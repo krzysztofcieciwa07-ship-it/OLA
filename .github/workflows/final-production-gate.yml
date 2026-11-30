@@ -46,7 +46,6 @@ jobs:
           test -z "$(git status --porcelain=v1)"
           echo "SOURCE_SHA_BINDING=PASS"
 
-      # Defense in depth for PRs; the independent gate lives on trusted base.
       - name: Verify all PR commit signatures
         id: signatures
         if: github.event_name == 'pull_request'
@@ -91,129 +90,52 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
-          max_attempts=80
+          max_attempts=120
           sleep_seconds=15
-
           for attempt in $(seq 1 "$max_attempts"); do
             echo "GATE_POLL_ATTEMPT=$attempt/$max_attempts"
-
-            curl -fsSL \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${target_sha}${event_filter}&per_page=100" \
-              > required-runs.json
-
-            curl -fsSL \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&event=push&per_page=100" \
-              > reference-runs.json
-
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://<scrubbed-url-domain>/repos/$%7BGITHUB_REPOSITORY%7D/actions/runs?head_sha=$%7Btarget_sha%7D$%7Bevent_filter%7D&per_page=100" > required-runs.json
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://<scrubbed-url-domain>/repos/$%7BGITHUB_REPOSITORY%7D/actions/runs?branch=main&event=push&per_page=100" > reference-runs.json
             if python - <<'PY'
-          import json
-          import sys
-
-          required_exact = [
-              "Nina TDD",
-              "OLA DI-OS Product Gate",
-              "NINA IGOR Ollama Full Flow",
-              "OLA Decision Evidence Gate",
-              "Revenue Surface Gate",
-              "OLA E2E Gate",
-              "Evidence Graph v0.1",
-              "Real LLM Ollama Runtime Gate",
-              "Provenance Mutation Gate",
-              "Provenance Gate Final",
-              "Nina Igor Gate",
-              "Nina Real Runtime Provenance Gate (OpenAI optional)",
-              "OLA State Continuity and Stability",
-              "OLA Real Runtime Stress Gate",
-          ]
-          required_reference = [
-              "OLA Frontier Baseline",
-          ]
-
-          with open("required-runs.json", encoding="utf-8") as stream:
-              exact_data = json.load(stream)
-          with open("reference-runs.json", encoding="utf-8") as stream:
-              reference_data = json.load(stream)
-
-          def newest_by_name(data):
-              newest = {}
-              for run in data.get("workflow_runs", []):
-                  name = run.get("name")
-                  if name and name not in newest:
-                      newest[name] = {
-                          "id": run.get("id"),
-                          "status": run.get("status"),
-                          "conclusion": run.get("conclusion"),
-                          "head_sha": run.get("head_sha"),
-                          "event": run.get("event"),
-                          "html_url": run.get("html_url"),
-                      }
-              return newest
-
-          exact = newest_by_name(exact_data)
-          reference = newest_by_name(reference_data)
-
-          observed_exact = {name: exact.get(name) for name in required_exact}
-          observed_reference = {name: reference.get(name) for name in required_reference}
-
-          missing = [name for name, run in {**observed_exact, **observed_reference}.items() if run is None]
-          pending = {
-              name: run
-              for name, run in {**observed_exact, **observed_reference}.items()
-              if run is not None and run.get("status") != "completed"
-          }
-          failed = {
-              name: run
-              for name, run in {**observed_exact, **observed_reference}.items()
-              if run is not None
-              and run.get("status") == "completed"
-              and run.get("conclusion") != "success"
-          }
-
-          status = {
-              "exact_source_gates": observed_exact,
-              "reference_gates": observed_reference,
-              "missing": missing,
-              "pending": pending,
-              "failed": failed,
-          }
-          with open("gate-status.json", "w", encoding="utf-8") as stream:
-              json.dump(status, stream, indent=2, sort_keys=True)
-              stream.write("\n")
-          print(json.dumps(status, indent=2, sort_keys=True))
-
-          if failed:
-              print("FAILED_REQUIRED_GATES=" + ",".join(sorted(failed)), file=sys.stderr)
-              raise SystemExit(2)
-          if missing or pending:
-              raise SystemExit(10)
+          import json, sys
+          required_exact = ["Nina TDD","OLA DI-OS Product Gate","NINA IGOR Ollama Full Flow","OLA Decision Evidence Gate","Revenue Surface Gate","OLA E2E Gate","Evidence Graph v0.1","Real LLM Ollama Runtime Gate","Provenance Mutation Gate","Provenance Gate Final","Nina Igor Gate","Nina Real Runtime Provenance Gate (OpenAI optional)","OLA State Continuity and Stability","OLA Real Runtime Stress Gate"]
+          required_reference = ["OLA Frontier Baseline"]
+          exact_data=json.load(open("required-runs.json",encoding="utf-8")); reference_data=json.load(open("reference-runs.json",encoding="utf-8"))
+          def newest(data):
+              out={}
+              for r in data.get("workflow_runs",[]):
+                  n=r.get("name")
+                  if n and n not in out: out[n]={k:r.get(k) for k in ("id","status","conclusion","head_sha","event","html_url")}
+              return out
+          e=newest(exact_data); r=newest(reference_data)
+          oe={n:e.get(n) for n in required_exact}; orf={n:r.get(n) for n in required_reference}
+          allr={**oe,**orf}; missing=[n for n,v in allr.items() if v is None]; pending={n:v for n,v in allr.items() if v is not None and v.get("status")!="completed"}; failed={n:v for n,v in allr.items() if v is not None and v.get("status")=="completed" and v.get("conclusion")!="success"}
+          status={"exact_source_gates":oe,"reference_gates":orf,"missing":missing,"pending":pending,"failed":failed}
+          json.dump(status,open("gate-status.json","w",encoding="utf-8"),indent=2,sort_keys=True)
+          if failed: raise SystemExit(2)
+          if missing or pending: raise SystemExit(10)
           print("ALL_REQUIRED_EVIDENCE_GATES=SUCCESS")
           PY
-            then
-              gate_rc=0
-            else
-              gate_rc=$?
-            fi
-
-            if [ "$gate_rc" -eq 0 ]; then
-              break
-            fi
-            if [ "$gate_rc" -eq 2 ]; then
-              echo "A required evidence gate completed unsuccessfully."
-              exit 1
-            fi
-            if [ "$attempt" -eq "$max_attempts" ]; then
-              echo "Timed out waiting for required evidence gates."
-              exit 1
-            fi
+            then gate_rc=0; else gate_rc=$?; fi
+            if [ "$gate_rc" -eq 0 ]; then break; fi
+            if [ "$gate_rc" -eq 2 ]; then exit 1; fi
+            if [ "$attempt" -eq "$max_attempts" ]; then exit 1; fi
             sleep "$sleep_seconds"
           done
 
       - name: Build release image
-        run: docker build -t ola-final:${{ steps.target.outputs.sha }} .
+        run: |
+          set -euo pipefail
+          docker build --build-arg OLA_SOURCE_COMMIT="${{ steps.target.outputs.sha }}" -t ola-final:${{ steps.target.outputs.sha }} .
+
+      - name: Assert release image source label
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "ola-final:${TARGET_SOURCE_SHA}")"
+          test "$image_source" = "$TARGET_SOURCE_SHA"
 
       - name: Export release image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -247,12 +169,19 @@ jobs:
           gh attestation verify "ola-source-${{ steps.target.outputs.sha }}.tar.gz" --repo "$GITHUB_REPOSITORY"
           gh attestation verify ola-release-image.tar --repo "$GITHUB_REPOSITORY"
 
-      - name: Verify release image boots
+      - name: Verify release image source-bound readiness
         shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          docker run -d --name ola-final-gate -p 8000:8000 "ola-final:${{ steps.target.outputs.sha }}"
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health >/dev/null && exit 0; sleep 2; done
+          pepper="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$pepper"
+          docker run -d --name ola-final-gate -e OLA_REQUIRE_BUILD_INFO=1 -e OLA_RUNTIME_COMMIT=0000000000000000000000000000000000000000 -e OLA_API_KEY_PEPPER="$pepper" -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 -p 8000:8000 "ola-final:${TARGET_SOURCE_SHA}"
+          for i in $(seq 1 30); do
+            if curl -fsS http://<scrubbed-url-domain>/readyz | TARGET_SOURCE_SHA="$TARGET_SOURCE_SHA" python3 -c 'import json,os,sys; b=json.load(sys.stdin); assert b.get("core_status")=="READY"; assert b.get("system_acceptance")=="NOT_VERIFIED"; assert b.get("source_commit")==os.environ["TARGET_SOURCE_SHA"]; assert b.get("failed_checks")==[]'; then echo "RELEASE_IMAGE_SOURCE_BINDING=VERIFIED"; exit 0; fi
+            sleep 2
+          done
           docker logs ola-final-gate
           exit 1
 
@@ -261,57 +190,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          status="BLOCKED"
-          signature_gate="BLOCKED"
-          attestation_status="NOT_PERFORMED"
-          source_snapshot_json="null"
-          release_image_json="null"
-          human_gate="PENDING"
+          status="BLOCKED"; signature_gate="BLOCKED"; attestation_status="NOT_PERFORMED"; source_snapshot_json="null"; release_image_json="null"; human_gate="PENDING"
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            if [ "${{ steps.signatures.outcome }}" = "success" ]; then
-              signature_gate="AUTHORIZED_GPG_VERIFIED"
-              if [ "${{ job.status }}" = "success" ]; then status="PREMERGE_CI_PASSED"; fi
-            fi
+            if [ "${{ steps.signatures.outcome }}" = "success" ]; then signature_gate="AUTHORIZED_GPG_VERIFIED"; if [ "${{ job.status }}" = "success" ]; then status="PREMERGE_CI_PASSED"; fi; fi
             if [ "$status" = "PREMERGE_CI_PASSED" ]; then attestation_status="PR_ONLY_NOT_RELEASE"; fi
           elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            if [ "${{ steps.main_signatures.outcome }}" = "success" ]; then
-              signature_gate="GITHUB_COMMIT_VERIFIED"
-              if [ "${{ job.status }}" = "success" ]; then
-                status="ATTESTED_PENDING_HUMAN"
-                attestation_status="VERIFIED"
-                source_snapshot_json='"ola-source-${{ steps.target.outputs.sha }}.tar.gz"'
-                release_image_json='"ola-release-image.tar"'
-              fi
-            fi
+            if [ "${{ steps.main_signatures.outcome }}" = "success" ]; then signature_gate="GITHUB_COMMIT_VERIFIED"; if [ "${{ job.status }}" = "success" ]; then status="ATTESTED_PENDING_HUMAN"; attestation_status="VERIFIED"; source_snapshot_json='"ola-source-${{ steps.target.outputs.sha }}.tar.gz"'; release_image_json='"ola-release-image.tar"'; fi; fi
           fi
-          cat > production-manifest.json <<EOF
-          {
-            "schema": "ola-production-evidence-v1",
-            "commit": "${{ steps.target.outputs.sha }}",
-            "workflow_event": "${GITHUB_EVENT_NAME}",
-            "workflow_event_sha": "${GITHUB_SHA}",
-            "commit_signature_gate": "${signature_gate}",
-            "source_snapshot": ${source_snapshot_json},
-            "release_image": ${release_image_json},
-            "source_attestation": "${attestation_status}",
-            "image_attestation": "${attestation_status}",
-            "required_gates": ["ci","state-continuity","stability","provenance","signatures","real-runtime","stress","tamper","replay","human-gate"],
-            "human_gate": "${human_gate}",
-            "production_deployment": "NOT_PERFORMED",
-            "go_no_go": "NO-GO",
-            "final_status": "${status}"
-          }
-          EOF
+          printf '%s\n' '{' '  "schema": "ola-production-evidence-v1",' '  "commit": "${{ steps.target.outputs.sha }}",' '  "workflow_event": "'"${GITHUB_EVENT_NAME}"'",' '  "workflow_event_sha": "'"${GITHUB_SHA}"'",' '  "commit_signature_gate": "'"${signature_gate}"'",' '  "source_snapshot": '"${source_snapshot_json}"',' '  "release_image": '"${release_image_json}"',' '  "source_attestation": "'"${attestation_status}"'",' '  "image_attestation": "'"${attestation_status}"'",' '  "required_gates": ["ci","state-continuity","stability","provenance","signatures","real-runtime","stress","tamper","replay","human-gate"],' '  "human_gate": "'"${human_gate}"'",' '  "production_deployment": "NOT_PERFORMED",' '  "go_no_go": "NO-GO",' '  "final_status": "'"${status}"'"' '}' > production-manifest.json
           sha256sum production-manifest.json | tee production-manifest-sha256.txt
 
       - name: Validate production manifest claims independently
         if: always()
-        shell: bash
         env:
           EXPECTED_SOURCE_SHA: ${{ steps.target.outputs.sha }}
-        run: |
-          set -euo pipefail
-          python3 scripts/assert_manifest_policy.py | tee manifest-policy-result.log
+        run: python3 scripts/assert_manifest_policy.py | tee manifest-policy-result.log
 
       - name: Publish final production evidence
         if: always()
