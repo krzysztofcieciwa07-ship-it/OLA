@@ -33,41 +33,45 @@ Branches:
 
 Status: `SALVAGE-FIRST / SECURITY-HOLD`.
 
-Evidence:
-- tip changes `final-production-gate.yml` to correct the import of `scripts.release_gate`;
-- branch contains `scripts/release_gate.py` with exact PR/head/base binding, canonical workflow-path filtering and exact-main-run filtering;
-- branch contains `tests/test_release_gate_pr_scope.py` covering wrong PR/base/head/event, spoofed workflow name/path, missing paths and invalid/duplicate paths;
-- current `main` does not contain `scripts/release_gate.py` or `test_release_gate_pr_scope.py` and its final production gate selects required runs primarily by workflow name;
-- branch `test_release_source_binding.py` also contains additional release-gate regression assertions not present in the current main version.
+Evidence: the branch contains exact PR/head/base binding, canonical workflow-path filtering and focused regression tests absent from the current baseline. No branch deletion before minimal salvage, tests and a re-run of the delete gate.
 
-Decision: no branch deletion. Before reconsideration, selectively port only the missing release-evidence identity/path protections onto current code, preserve fail-closed semantics, and validate with release-source/release-gate regression tests.
-
-### Next duplicate group
+### `ded7a5f7...` exact-source attestation pair
+Branches:
 - `fix/supply-chain-exact-source-attestation-20261118`
 - `verify/supply-chain-exact-source-attestation-20261118`
-Shared tip: `ded7a5f7f31b7dc078588f4d7cbcf692a4b72c5a`.
-Status: `REVIEW` until the full high-risk gate completes.
+
+Status: `SALVAGE-INTEGRATED / CI-VERIFICATION-PENDING / SECURITY-HOLD`.
+
+Implemented on the cleanup branch:
+- fail-closed exact-source SLSA verifier;
+- negative tests for wrong source, digest, repository, workflow path/ref/trigger, missing identity and ambiguous subjects;
+- exact-source image build and OCI revision assertion;
+- stored and revalidated image/SBOM digests;
+- separate main-push-only `attest-main` job;
+- attestation write and OIDC permissions removed from `security-image` and isolated in `attest-main`;
+- independent GitHub attestation verification followed by the local fail-closed verifier.
+
+Local isolated contract run: 11 tests passed. This is not yet a full-repository or GitHub Actions proof.
+
+Remaining blockers:
+1. validate workflow YAML and Actions execution on the cleanup branch;
+2. run existing supply-chain, Gitleaks and release-source regression tests;
+3. obtain a real/sanitized `gh attestation verify --format json` compatibility fixture;
+4. verify main-push attestation end to end on an immutable candidate SHA;
+5. synchronize Execution Map and Retention Registry;
+6. retain both source branches until the complete delete gate is rerun.
 
 ## Mandatory high-risk analysis checklist
-Before any new disposition:
-1. exact branch/ref and current HEAD;
-2. PR/history and branch-name dependencies;
-3. ancestry/reachability evidence distinct from semantic supersession;
-4. unique commits/files/tests/docs/scripts;
-5. security/evidence/provenance and Human Gate effects;
-6. migrations/data compatibility;
-7. CI, ruleset, release, deployment and attestation dependencies;
-8. worst-case consequence of a wrong deletion;
-9. explicit assumptions, missing evidence, weakest evidence and counterargument;
-10. post-write verification of control documents.
+Before any final disposition: exact refs; PR/history; ancestry; unique code/tests; security/provenance; migrations; CI/deployment; worst case; explicit unknowns; and post-write verification.
 
-Tool/read failure is not positive evidence. An affected destructive decision remains blocked while unrelated read-only inventory may continue.
+Tool/read failure is not positive evidence. An affected destructive decision remains blocked while unrelated read-only work may continue.
 
 ## Phase B — SALVAGE-FIRST
 Current hold set:
 - release-gate path-binding pair `62044a46...`;
+- exact-source attestation pair `ded7a5f7...` pending CI proof;
 - crypto-monitor group;
-- PR #99 AI Studio/Aurora, Human Gate fix isolated from Studio/UI material;
+- PR #99 Human Gate fix separated from Studio/UI material;
 - PR #90 Events/Webhooks;
 - PR #88 Verified Console;
 - PR #86 Public CVE intelligence;
@@ -87,10 +91,10 @@ Classify `USED`, `DEAD`, `GENERATED`, `DUPLICATE`, `UNKNOWN`; delete only proven
 Run relevant tests/build/security/evidence gates after mutating cleanup batches. Final merge requires no new failure, no lost required behavior and no weaker security/evidence posture.
 
 ## Current ordered queue
-1. Analyze same-tip pair `ded7a5f7...`.
-2. Continue remaining identical-tip discovery.
-3. Prepare minimal salvage design for `62044a46...` without bulk cherry-pick.
-4. Narrow SALVAGE-FIRST analysis beginning with PR #99 Human Gate change.
-5. Security/evidence reconciliation.
-6. Workflow/file cleanup.
-7. Full regression and GO/NO-GO.
+1. Validate the integrated `ded7a5f7...` salvage in CI and against real attestation payload shape.
+2. Synchronize Execution Map and Retention Registry for `ded7a5f7...`.
+3. Implement and validate minimal `62044a46...` salvage.
+4. Continue remaining identical-tip discovery.
+5. Human Gate reconciliation and automated contract tests.
+6. Full security/evidence reconciliation.
+7. Candidate freeze, full regression, rollback proof and GO/NO-GO Evidence Pack.
