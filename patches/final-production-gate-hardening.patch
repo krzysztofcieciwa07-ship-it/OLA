@@ -1,0 +1,64 @@
+diff --git a/.github/workflows/final-production-gate.yml b/.github/workflows/final-production-gate.yml
+--- a/.github/workflows/final-production-gate.yml
++++ b/.github/workflows/final-production-gate.yml
+@@
+-          max_attempts=80
++          # Producer workflows may run for up to 25 minutes. Cover that
++          # contract plus queue latency instead of timing out after 20 minutes.
++          max_attempts=120
+           sleep_seconds=15
+@@
+       - name: Build release image
+-        run: docker build -t ola-final:${{ steps.target.outputs.sha }} .
++        run: |
++          set -euo pipefail
++          docker build \
++            --build-arg OLA_SOURCE_COMMIT="${{ steps.target.outputs.sha }}" \
++            -t ola-final:${{ steps.target.outputs.sha }} .
++
++      - name: Assert release image source label
++        shell: bash
++        env:
++          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
++        run: |
++          set -euo pipefail
++          image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "ola-final:${TARGET_SOURCE_SHA}")"
++          if [ "$image_source" != "$TARGET_SOURCE_SHA" ]; then
++            echo "::error::Release image source mismatch: $image_source != $TARGET_SOURCE_SHA"
++            exit 1
++          fi
+@@
+-      - name: Verify release image boots
++      - name: Verify release image source-bound readiness
+         shell: bash
++        env:
++          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+         run: |
+           set -euo pipefail
+-          docker run -d --name ola-final-gate -p 8000:8000 "ola-final:${{ steps.target.outputs.sha }}"
+-          for i in $(seq 1 30); do curl -fsS http://<scrubbed-url-domain>/health >/dev/null && exit 0; sleep 2; done
++          pepper="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
++          echo "::add-mask::$pepper"
++          docker run -d --name ola-final-gate \
++            -e OLA_REQUIRE_BUILD_INFO=1 \
++            -e OLA_RUNTIME_COMMIT=0000000000000000000000000000000000000000 \
++            -e OLA_API_KEY_PEPPER="$pepper" \
++            -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' \
++            -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 \
++            -p 8000:8000 "ola-final:${TARGET_SOURCE_SHA}"
++          for i in $(seq 1 30); do
++            if curl -fsS http://<scrubbed-url-domain>/readyz | TARGET_SOURCE_SHA="$TARGET_SOURCE_SHA" python3 -c '
++          import json, os, sys
++          body = json.load(sys.stdin)
++          assert body.get("core_status") == "READY", body
++          assert body.get("system_acceptance") == "NOT_VERIFIED", body
++          assert body.get("source_commit") == os.environ["TARGET_SOURCE_SHA"], body
++          assert body.get("failed_checks") == [], body
++          '; then
++              echo "RELEASE_IMAGE_SOURCE_BINDING=VERIFIED"
++              exit 0
++            fi
++            sleep 2
++          done
+           docker logs ola-final-gate
+           exit 1
