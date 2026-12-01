@@ -215,3 +215,4 @@ jobs:
       actions: read
       id-token: write
       attestations: write
+      artifact-metadata: write
