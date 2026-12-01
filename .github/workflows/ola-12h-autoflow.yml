@@ -87,6 +87,7 @@ jobs:
       actions: read
       id-token: write
       attestations: write
+      artifact-metadata: write
     uses: ./.github/workflows/nina-igor-ollama.yml
 
   classify:
@@ -135,6 +136,13 @@ jobs:
           SOURCE_COMMIT: ${{ env.OLA_SOURCE_SHA }}
         run: |
           set -euo pipefail
+          expected_attestation_policy="DEFERRED_TO_CANONICAL_MAIN_PUSH"
+          attestation_status="DEFERRED_TO_CANONICAL_MAIN_PUSH"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            expected_attestation_policy="REQUIRED_CANONICAL_MAIN_PUSH"
+            attestation_status="BLOCKED"
+          fi
+          export EXPECTED_ATTESTATION_POLICY="$expected_attestation_policy"
           status="BLOCKED"
           reason="unknown"
           preflight_evidence="MISSING"
@@ -180,6 +188,7 @@ jobs:
           manifest = json.loads((root / "MANIFEST.json").read_text())
           result = json.loads((root / "verification/igor-result.json").read_text())
           assert manifest["source_commit"] == os.environ["SOURCE_COMMIT"]
+          assert manifest["attestation_policy"] == os.environ["EXPECTED_ATTESTATION_POLICY"]
           assert manifest["igor"] == "VERIFIED"
           assert manifest["tamper"] == "BLOCK"
           assert manifest["human_gate"] == "PENDING"
@@ -199,6 +208,11 @@ jobs:
 
           if [ "$PREFLIGHT_RESULT" = "success" ] && [ "$OLLAMA_RESULT" = "success" ] && [ "$preflight_evidence" = "VERIFIED" ] && [ "$ollama_evidence" = "VERIFIED" ] && [ "$independent_igor_evidence" = "VERIFIED" ]; then
             status="RUNTIME_CHAIN_VERIFIED"
+            if [ "$expected_attestation_policy" = "REQUIRED_CANONICAL_MAIN_PUSH" ]; then
+              attestation_status="VERIFIED"
+            else
+              attestation_status="DEFERRED_TO_CANONICAL_MAIN_PUSH"
+            fi
             reason="PREFLIGHT_REAL_OLLAMA_INDEPENDENT_IGOR_PROVENANCE_AND_REPLAY_EVIDENCE_VERIFIED"
           elif [ "$reason" = "unknown" ]; then
             reason="evidence_missing_or_integrity_check_failed"
@@ -216,6 +230,8 @@ jobs:
             "preflight_artifact_integrity": "$preflight_evidence",
             "ollama_artifact_integrity": "$ollama_evidence",
             "independent_igor_artifact_integrity": "$independent_igor_evidence",
+            "attestation_policy": "$expected_attestation_policy",
+            "attestation_status": "$attestation_status",
             "status": "$status",
             "reason": "$reason",
             "openai_required": false,
@@ -244,4 +260,10 @@ jobs:
         run: |
           set -euo pipefail
           status="$(python -c 'import json; print(json.load(open("ola-auto-evidence.json"))["status"])')"
+          attestation_status="$(python -c 'import json; print(json.load(open("ola-auto-evidence.json"))["attestation_status"])')"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            test "$attestation_status" = "VERIFIED"
+          else
+            test "$attestation_status" = "DEFERRED_TO_CANONICAL_MAIN_PUSH"
+          fi
           test "$status" = "RUNTIME_CHAIN_VERIFIED"
