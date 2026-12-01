@@ -19,6 +19,7 @@ jobs:
       actions: read
       id-token: write
       attestations: write
+      artifact-metadata: write
     timeout-minutes: 45
     steps:
       - name: Resolve target source SHA
