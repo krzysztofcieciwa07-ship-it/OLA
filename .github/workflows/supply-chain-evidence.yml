@@ -117,6 +117,7 @@ jobs:
       contents: read
       security-events: write
       attestations: write
+      artifact-metadata: write
       id-token: write
     steps:
       - name: Checkout
@@ -182,17 +183,20 @@ jobs:
         run: docker save --output ola-image.tar ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Generate SLSA provenance attestation
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
         with:
           subject-path: ola-image.tar
 
       - name: Generate SBOM attestation
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ola-image.tar
           sbom-path: sbom.spdx.json
 
       - name: Independently verify artifact attestation
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
