@@ -26,6 +26,7 @@ jobs:
       actions: read
       id-token: write
       attestations: write
+      artifact-metadata: write
     if: ${{ inputs.source_commit != '' && inputs.nina_artifact_name != '' }}
     env:
       SOURCE_COMMIT: ${{ inputs.source_commit }}
