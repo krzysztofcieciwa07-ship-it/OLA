@@ -172,6 +172,9 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('"attestation_status"', content)
         self.assertIn('test "$attestation_status" = "VERIFIED"', content)
         self.assertIn('test "$attestation_status" = "DEFERRED_TO_CANONICAL_MAIN_PUSH"', content)
+        igor = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
+        self.assertIn('"attestation_policy":result["attestation_policy"]', igor)
+        self.assertIn('manifest["attestation_policy"]', content)
 
 
 if __name__ == "__main__":
