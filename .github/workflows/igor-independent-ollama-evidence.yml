@@ -226,7 +226,8 @@ jobs:
             "model":os.environ["OLLAMA_MODEL"],
             "igor":"VERIFIED",
             "tamper":"BLOCK",
-            "human_gate":"PENDING"
+            "human_gate":"PENDING",
+            "attestation_policy":result["attestation_policy"]
           }
           (root/"MANIFEST.json").write_text(json.dumps(manifest,sort_keys=True,indent=2)+"\n")
           PY
