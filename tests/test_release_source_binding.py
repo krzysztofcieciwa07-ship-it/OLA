@@ -135,5 +135,44 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('status="PREMERGE_CI_PASSED"', content)
 
 
+    def test_sigstore_attestations_are_limited_to_trusted_main_push(self):
+        supply = (ROOT / ".github/workflows/supply-chain-evidence.yml").read_text(encoding="utf-8")
+        igor = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
+        trusted_main = "if: github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+        for workflow, step_names in (
+            (supply, ("Generate SLSA provenance attestation", "Generate SBOM attestation", "Independently verify artifact attestation")),
+            (igor, ("Generate IGOR evidence attestation", "Verify IGOR evidence attestation")),
+        ):
+            for step_name in step_names:
+                with self.subTest(step=step_name):
+                    marker = f"- name: {step_name}"
+                    start = workflow.index(marker)
+                    next_step = workflow.find("\n      - name:", start + len(marker))
+                    block = workflow[start: next_step if next_step >= 0 else len(workflow)]
+                    self.assertIn(trusted_main, block)
+
+        for filename in (
+            ".github/workflows/supply-chain-evidence.yml",
+            ".github/workflows/igor-independent-ollama-evidence.yml",
+            ".github/workflows/nina-igor-ollama.yml",
+            ".github/workflows/ola-12h-autoflow.yml",
+            ".github/workflows/final-production-gate.yml",
+        ):
+            with self.subTest(workflow=filename):
+                content = (ROOT / filename).read_text(encoding="utf-8")
+                self.assertIn("artifact-metadata: write", content)
+
+    def test_12h_evidence_records_deferred_vs_verified_attestation_state(self):
+        content = (ROOT / ".github/workflows/ola-12h-autoflow.yml").read_text(encoding="utf-8")
+        self.assertIn("EXPECTED_ATTESTATION_POLICY", content)
+        self.assertIn("DEFERRED_TO_CANONICAL_MAIN_PUSH", content)
+        self.assertIn("REQUIRED_CANONICAL_MAIN_PUSH", content)
+        self.assertIn('"attestation_policy"', content)
+        self.assertIn('"attestation_status"', content)
+        self.assertIn('test "$attestation_status" = "VERIFIED"', content)
+        self.assertIn('test "$attestation_status" = "DEFERRED_TO_CANONICAL_MAIN_PUSH"', content)
+
+
 if __name__ == "__main__":
     unittest.main()
