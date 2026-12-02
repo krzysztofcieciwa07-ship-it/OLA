@@ -107,7 +107,7 @@ jobs:
       - name: Download preflight evidence from this run
         if: always()
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ola-preflight-evidence-${{ env.OLA_SOURCE_SHA }}
           path: downloaded/preflight
@@ -115,7 +115,7 @@ jobs:
       - name: Download real Ollama evidence from this run
         if: ${{ always() && needs.real_ollama_flow.result == 'success' }}
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nina-igor-ollama-full-flow-${{ github.event.pull_request.head.sha || github.sha }}
           path: downloaded/ollama
@@ -123,7 +123,7 @@ jobs:
       - name: Download independent IGOR evidence from this run
         if: ${{ always() && needs.real_ollama_flow.result == 'success' }}
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: igor-independent-ollama-evidence-${{ github.event.pull_request.head.sha || github.sha }}
           path: downloaded/independent-igor
