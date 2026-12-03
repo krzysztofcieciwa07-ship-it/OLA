@@ -255,6 +255,20 @@ jobs:
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
 
+      - name: Create source snapshot subjects
+        run: |
+          git archive --format=tar.gz --output=ola-source-${{ steps.target.outputs.sha }}.tar.gz "${{ steps.target.outputs.sha }}"
+          sha256sum "ola-source-${{ steps.target.outputs.sha }}.tar.gz" | tee source-sha256.txt
+          sha256sum ola-release-image.tar | tee image-sha256.txt
+
+      - name: Generate SPDX SBOM from the exact release image
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with:
+          image: ola-final:${{ steps.target.outputs.sha }}
+          format: spdx-json
+          output-file: ola-release-image.spdx.json
+          artifact-name: ola-release-image-${{ steps.target.outputs.sha }}.spdx.json
+
       - name: Trivy blocking scan of the exact exported release image archive
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -265,20 +279,6 @@ jobs:
           exit-code: "1"
           ignore-unfixed: false
           version: v0.77.0
-
-      - name: Generate SPDX SBOM from the exact release image
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
-        with:
-          image: ola-final:${{ steps.target.outputs.sha }}
-          format: spdx-json
-          output-file: ola-release-image.spdx.json
-          artifact-name: ola-release-image-${{ steps.target.outputs.sha }}.spdx.json
-
-      - name: Create source snapshot subjects
-        run: |
-          git archive --format=tar.gz --output=ola-source-${{ steps.target.outputs.sha }}.tar.gz "${{ steps.target.outputs.sha }}"
-          sha256sum "ola-source-${{ steps.target.outputs.sha }}.tar.gz" | tee source-sha256.txt
-          sha256sum ola-release-image.tar | tee image-sha256.txt
 
       - name: Attest source snapshot
         if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))

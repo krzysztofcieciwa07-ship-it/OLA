@@ -10,7 +10,9 @@ def test_container_build_pins_python_and_applies_expat_cve_fix():
 
     assert "PYTHON_VERSION=3.13.18" in dockerfile
     assert "PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68" in dockerfile
-    assert "patch -p1 < /tmp/cpython-expat-cve.patch" in dockerfile
+    assert "apply_cpython_expat_cve_2026_137992.sh" in dockerfile
+    patcher = (ROOT / "scripts/apply_cpython_expat_cve_2026_137992.sh").read_text(encoding="utf-8")
+    assert "CPYTHON_EXPAT_CVE_2026_137992_PATCH=APPLIED" in patcher
     assert "verify_expat_cve_2026_137992.py" in dockerfile
     assert "defineAttribute" in patch
     assert "if (value || isId)" in patch

@@ -16,7 +16,7 @@ ENV PYTHON_VERSION=3.13.18 \
 RUN set -eux; \
     apk add --no-cache --virtual .build-deps \
         bzip2-dev dpkg-dev dpkg findutils g++ gcc gdbm-dev gnupg libc-dev \
-        libffi-dev linux-headers make ncurses-dev openssl-dev patch pax-utils \
+        libffi-dev linux-headers make ncurses-dev openssl-dev pax-utils \
         readline-dev sqlite-dev tar xz xz-dev zlib-dev; \
     wget -O python.tar.xz "https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tar.xz"; \
     echo "${PYTHON_SHA256} *python.tar.xz" | sha256sum -c -; \
@@ -30,12 +30,12 @@ RUN set -eux; \
     tar --extract --directory /usr/src/python --strip-components=1 --file python.tar.xz; \
     rm python.tar.xz
 
-COPY docker/patches/cpython-3.13.18-expat-cve-2026-137992.patch /tmp/cpython-expat-cve.patch
+COPY scripts/apply_cpython_expat_cve_2026_137992.sh /tmp/apply_cpython_expat_cve_2026_137992.sh
 COPY scripts/verify_expat_cve_2026_137992.py /tmp/verify_expat_cve_2026_137992.py
 
 RUN set -eux; \
     cd /usr/src/python; \
-    patch -p1 < /tmp/cpython-expat-cve.patch; \
+    sh /tmp/apply_cpython_expat_cve_2026_137992.sh Modules/expat/xmlparse.c; \
     grep -Fq 'NAMED *const nameFound' Modules/expat/xmlparse.c; \
     gnuArch="$(dpkg-architecture --query DEB_BUILD_GNU_TYPE)"; \
     ./configure --build="$gnuArch" --enable-loadable-sqlite-extensions \
@@ -57,7 +57,7 @@ RUN set -eux; \
     python3.13 --version; \
     python3.13 /tmp/verify_expat_cve_2026_137992.py; \
     cd /; \
-    rm -rf /usr/src/python /tmp/cpython-expat-cve.patch /tmp/verify_expat_cve_2026_137992.py; \
+    rm -rf /usr/src/python /tmp/apply_cpython_expat_cve_2026_137992.sh /tmp/verify_expat_cve_2026_137992.py; \
     find /usr/local -depth \( \( -type d -a \( -name test -o -name tests -o -name idle_test \) \) \
         -o \( -type f -a \( -name '*.pyc' -o -name '*.pyo' -o -name 'libpython*.a' \) \) \) -exec rm -rf '{}' +; \
     find /usr/local -type f -executable -not \( -name '*tkinter*' \) \
