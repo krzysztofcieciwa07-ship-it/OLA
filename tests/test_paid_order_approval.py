@@ -14,6 +14,229 @@ from app.main import app
 from app.models import ApiKey, CheckoutOrder, CheckoutOrderControl, Tenant, EvidenceRecord, CheckoutExecutionJob
 
 
+def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scope"):
+    """Build a test-only Signed Approval v1 record directly at the trusted test boundary."""
+    import base64
+    import json
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    import httpx
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from sqlalchemy import select
+
+    from app.approval_contract_v1 import (
+        oidc_subject_fingerprint, signing_input, validate_approval_semantics,
+    )
+    from app.database import SessionLocal, begin_write_transaction
+    from app.evidence_writer import append_evidence_v4_locked
+    from app.models import (
+        ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl,
+        EvidenceRecord, HumanGateMembership,
+    )
+    from app.runtime_provenance import runtime_source_commit
+    from app.signed_approval_runtime import signed_envelope_sha256
+
+    issuer = "https://login.example.test/tenant"
+    fingerprint_key = b"ola-test-only-fingerprint-key-material-32-bytes!"
+    fingerprint_key_id = "ci-identity-k1"
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    private_key = Ed25519PrivateKey.generate()
+    public_raw = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    key_id = "ci-human-approval-k1"
+    public_b64 = base64.urlsafe_b64encode(public_raw).rstrip(b"=").decode("ascii")
+    monkeypatch.setenv(
+        "OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON",
+        json.dumps({key_id: public_b64}),
+    )
+    monkeypatch.setenv("OLA_APPROVAL_POLICY_VERSION", "human-gate-v1")
+    monkeypatch.setenv("OLA_APPROVAL_POLICY_SHA256", "c" * 64)
+    monkeypatch.setenv("OLA_APPROVAL_REQUIRED_ACR", "urn:example:loa:2")
+    monkeypatch.setenv("OLA_APPROVAL_REQUIRED_AMR", "webauthn,mfa")
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        if order is None or control is None or order.tenant_id != ctx["tenant_id"]:
+            raise AssertionError("test paid-order fixture is incomplete")
+
+        requester_fp = oidc_subject_fingerprint(
+            fingerprint_key, fingerprint_key_id, ctx["tenant_id"],
+            issuer, f"requester:{ctx['requester_id']}",
+        )["value"]
+        approver_fp = oidc_subject_fingerprint(
+            fingerprint_key, fingerprint_key_id, ctx["tenant_id"],
+            issuer, f"approver:{ctx['approver_id']}",
+        )["value"]
+        db.add_all([
+            HumanGateMembership(
+                id=ctx["requester_id"], tenant_id=ctx["tenant_id"], issuer=issuer,
+                subject_fingerprint=requester_fp, fingerprint_key_id=fingerprint_key_id,
+                role="requester", membership_version=1, active=True, revoked_at=None,
+            ),
+            HumanGateMembership(
+                id=ctx["approver_id"], tenant_id=ctx["tenant_id"], issuer=issuer,
+                subject_fingerprint=approver_fp, fingerprint_key_id=fingerprint_key_id,
+                role="execution_approver", membership_version=1, active=True, revoked_at=None,
+            ),
+        ])
+        db.commit()
+
+        # Read the two trusted pre-approval records, then end the read transaction
+        # before taking the tenant evidence-chain write lock.
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        evidence_rows = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"]
+        ).order_by(EvidenceRecord.seq.asc())).all()
+        checkout = next(row for row in evidence_rows if row.record_type == "stripe.checkout_created")
+        payment = next(row for row in evidence_rows if row.record_type == "stripe.payment_confirmed")
+        if control.payment_evidence_id != payment.id or payment.record_hash != ctx["tip_hash"]:
+            raise AssertionError("test signed approval must bind the current payment evidence tip")
+        db.commit()
+
+        job_id = str(uuid.uuid4())
+        def actor(principal_id, role, fingerprint):
+            return {
+                "principal_id": principal_id,
+                "tenant_id": ctx["tenant_id"],
+                "issuer": issuer,
+                "subject_fingerprint": fingerprint,
+                "fingerprint_key_id": fingerprint_key_id,
+                "role": role,
+                "membership_version": 1,
+            }
+
+        issued_at = now.isoformat(timespec="seconds").replace("+00:00", "Z")
+        auth_time = (now - timedelta(seconds=10)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        payload = {
+            "schema": "ola.signed-approval/v1",
+            "approval_id": str(uuid.uuid4()),
+            "tenant_id": ctx["tenant_id"],
+            "operation_id": job_id,
+            "request": {
+                "action": "EXECUTE_PAID_ORDER",
+                "resource_type": "checkout_order",
+                "resource_id": order.id,
+                "sha256": order.request_hash,
+            },
+            "effect": {
+                "action": "QUEUE_SINGLE_EXECUTION",
+                "target_id": order.id,
+                "target_sha256": order.request_hash,
+            },
+            "decision": "ALLOW",
+            "effect_authorized": True,
+            "execution_observed": "NOT_STARTED",
+            "author": actor(ctx["requester_id"], "requester", requester_fp),
+            "reviewer": actor(ctx["approver_id"], "execution_approver", approver_fp),
+            "prior_approvers": [],
+            "reviewer_authentication": {
+                "auth_time": auth_time,
+                "acr": "urn:example:loa:2",
+                "amr": ["webauthn", "mfa"],
+                "session_fingerprint": "d" * 64,
+            },
+            "policy": {"version": "human-gate-v1", "sha256": "c" * 64},
+            "evidence": {
+                "tip_hash": payment.record_hash,
+                "records": [
+                    {
+                        "id": checkout.id, "sequence": checkout.seq,
+                        "record_type": checkout.record_type, "record_hash": checkout.record_hash,
+                    },
+                    {
+                        "id": payment.id, "sequence": payment.seq,
+                        "record_type": payment.record_type, "record_hash": payment.record_hash,
+                    },
+                ],
+            },
+            "runtime": {"source_commit": runtime_source_commit()},
+            "reason": reason,
+            "nonce": str(uuid.uuid4()),
+            "issued_at": issued_at,
+            "expires_at": (now + timedelta(minutes=5)).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "closure": {"operational": "OPEN", "epistemic": "OPEN", "remedial": "OPEN"},
+        }
+        validate_approval_semantics(payload, now=now)
+        signature = base64.urlsafe_b64encode(
+            private_key.sign(signing_input(payload))
+        ).rstrip(b"=").decode("ascii")
+        envelope = {
+            "payload": payload,
+            "signature": {"algorithm": "Ed25519", "key_id": key_id, "value": signature},
+        }
+        envelope_json = json.dumps(
+            envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        envelope_digest = signed_envelope_sha256(envelope)
+
+        begin_write_transaction(db, tenant_id=ctx["tenant_id"])
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.id == ctx["order_id"]
+        ).with_for_update())
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ).with_for_update())
+        approval_record = append_evidence_v4_locked(
+            db, ctx["tenant_id"], "human.revenue_execution_approval", {
+                "event": "human.revenue_execution_approval",
+                "order_id": order.id,
+                "tenant_id": ctx["tenant_id"],
+                "requester_id": ctx["requester_id"],
+                "approver_id": ctx["approver_id"],
+                "approver_role": "execution_approver",
+                "reason": reason,
+                "checkout_session_id": order.stripe_session_id,
+                "stripe_event_id": order.payment_event_id,
+                "checkout_evidence_id": checkout.id,
+                "checkout_evidence_hash": checkout.record_hash,
+                "payment_evidence_id": payment.id,
+                "payment_evidence_hash": payment.record_hash,
+                "request_hash": order.request_hash,
+                "approved_tip_hash": payment.record_hash,
+                "source_commit": runtime_source_commit(),
+                "approved_at": int(now.timestamp()),
+                "decision": "APPROVED_FOR_EXECUTION",
+                "execution_authorized": True,
+                "deployment_authorized": False,
+                "production_authorized": False,
+                "signed_approval_envelope_sha256": envelope_digest,
+                "approval_id": payload["approval_id"],
+                "operation_id": payload["operation_id"],
+                "nonce": payload["nonce"],
+            }, producer_id="ola_runtime",
+        )
+        control.status = "APPROVED_FOR_EXECUTION"
+        control.approver_id = ctx["approver_id"]
+        control.approval_reason = reason
+        control.approved_tip_hash = payment.record_hash
+        control.approval_record_hash = approval_record["record_hash"]
+        control.approved_at = int(now.timestamp())
+        control.signed_approval_envelope_json = envelope_json
+        db.add(CheckoutExecutionJob(
+            id=job_id,
+            tenant_id=ctx["tenant_id"],
+            order_id=order.id,
+            approval_record_hash=approval_record["record_hash"],
+            task=order.task,
+            status="QUEUED",
+            attempt_count=0,
+        ))
+        db.commit()
+
+    return httpx.Response(200, json={
+        "status": "APPROVED_FOR_EXECUTION",
+        "order_id": ctx["order_id"],
+        "execution": "QUEUED",
+    })
+
+
 def test_paid_order_approval_route_is_registered():
     routes = {route.path for route in app.routes}
     assert "/checkout-orders/{order_id}/approve" in routes
@@ -445,17 +668,15 @@ def test_checkout_webhook_success_redirect_and_human_approval_form_one_bound_cha
         f"/internal/checkout-execution/{approval.json()['execution_job_id']}/run",
         headers={"X-OLA-Worker-Token": worker_token},
     )
-    assert execution.status_code == 200, execution.text
-    assert execution.json()["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert execution.json()["igor_status"] == "VERIFIED"
-    assert execution.json()["invocation_type"] == "local_deterministic_model"
-    assert execution.json()["real_llm_invoked"] is False
-    assert execution.json()["customer_delivery"] == "NOT_DELIVERED"
+    # The legacy API-key approval creates a queued record but is not an
+    # execution authorization. The shared worker must fail closed before NINA.
+    assert execution.status_code == 409, execution.text
+    assert "signed Human Gate envelope is required" in execution.text
 
-    executed_success = client.get("/payment-success", params={"session_id": session_id})
-    assert executed_success.status_code == 200, executed_success.text
-    assert executed_success.json()["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert executed_success.json()["customer_delivery"] == "NOT_DELIVERED"
+    blocked_success = client.get("/payment-success", params={"session_id": session_id})
+    assert blocked_success.status_code == 200, blocked_success.text
+    assert blocked_success.json()["status"] == "BLOCKED"
+    assert blocked_success.json()["customer_delivery"] == "NOT_DELIVERED"
 
     checkout_retry = client.post(
         "/checkout",
@@ -466,18 +687,23 @@ def test_checkout_webhook_success_redirect_and_human_approval_form_one_bound_cha
         json={"task": task},
     )
     assert checkout_retry.status_code == 200, checkout_retry.text
-    assert checkout_retry.json()["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert checkout_retry.json()["execution_job_status"] == "EXECUTED_REVIEW_REQUIRED"
+    assert checkout_retry.json()["status"] == "BLOCKED"
+    assert checkout_retry.json()["execution_job_status"] == "BLOCKED"
 
     with SessionLocal() as db:
         control = db.scalar(select(CheckoutOrderControl).where(
             CheckoutOrderControl.order_id == order_id
         ))
         order = db.get(CheckoutOrder, order_id)
-    assert order.status == "EXECUTED_REVIEW_REQUIRED"
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == order_id
+        ))
+    assert order.status == "BLOCKED"
     assert control.requester_id == requester_id
     assert control.approver_id == approver_id
     assert control.status == "APPROVED_FOR_EXECUTION"
+    assert job.status == "BLOCKED"
+    assert job.attempt_count == 0
 
 
 def test_payment_success_rejects_session_task_not_bound_to_reserved_order(monkeypatch):
@@ -552,6 +778,63 @@ def test_paid_order_approval_rejects_ordinary_tenant_key_without_side_effects(mo
 
     response = _approve(ctx, key=ordinary_key)
     assert response.status_code == 403, response.text
+    with SessionLocal() as db:
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        jobs = db.scalars(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        )).all()
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert control.status == "PAID_PENDING_REVIEW"
+    assert control.approver_id is None
+    assert jobs == []
+    assert approvals == []
+
+
+
+def test_signed_approval_ingress_requires_bearer_before_touching_order(monkeypatch):
+    from app.models import CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+
+    ctx = _seed_paid_order(monkeypatch)
+    client = TestClient(app)
+    response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        json={"envelope": {"payload": {}, "signature": {}}},
+    )
+    assert response.status_code == 401, response.text
+    with SessionLocal() as db:
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        jobs = db.scalars(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        )).all()
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert control.status == "PAID_PENDING_REVIEW"
+    assert control.approver_id is None
+    assert control.signed_approval_envelope_json is None
+    assert jobs == []
+    assert approvals == []
+
+
+
+def test_signed_approval_challenge_requires_bearer_before_order_access(monkeypatch):
+    from app.models import CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+
+    ctx = _seed_paid_order(monkeypatch)
+    client = TestClient(app)
+    response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval/challenge",
+        json={"reason": "Independent approver reviewed the exact order and task digest."},
+    )
+    assert response.status_code == 401, response.text
     with SessionLocal() as db:
         control = db.scalar(select(CheckoutOrderControl).where(
             CheckoutOrderControl.order_id == ctx["order_id"]
