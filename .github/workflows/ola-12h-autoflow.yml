@@ -17,11 +17,11 @@ on:
     branches:
       - main
 
-# A PR run must never replace a queued main/scheduled evidence run.
-# All main triggers intentionally share one group to prevent overlapping
-# schedule, push and Watchdog-dispatched full flows.
+# Each PR head SHA gets its own evidence-flow slot, so a fresh commit is
+# never blocked behind an obsolete run for the same PR. Main triggers still
+# share a stable group to prevent overlapping push/schedule/Watchdog full flows.
 concurrency:
-  group: ola-12h-autoflow-${{ github.event.pull_request.number || github.ref }}
+  group: ola-12h-autoflow-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || 'main' }}
   cancel-in-progress: false
 
 permissions:
