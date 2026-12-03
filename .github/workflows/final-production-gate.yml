@@ -252,6 +252,22 @@ jobs:
           image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-final:${TARGET_SOURCE_SHA})"
           test "$image_source" = "$TARGET_SOURCE_SHA"
 
+      - name: Trivy final release image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ola-final:${{ steps.target.outputs.sha }}
+          format: sarif
+          output: trivy-final-release-image.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Record final image scan result
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'status=PASS\n' > final-image-trivy-status.txt
+          sha256sum trivy-final-release-image.sarif | tee trivy-final-release-image-sha256.txt
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
 
@@ -322,6 +338,14 @@ jobs:
           status="BLOCKED"
           source_attestation="NOT_PERFORMED"
           image_attestation="NOT_PERFORMED"
+          image_security_scan="NOT_COMPLETED"
+          trivy_report_sha256="NOT_AVAILABLE"
+          if [ -f final-image-trivy-status.txt ]; then
+            image_security_scan="$(cut -d= -f2 final-image-trivy-status.txt)"
+          fi
+          if [ -f trivy-final-release-image-sha256.txt ]; then
+            trivy_report_sha256="$(awk '{print $1}' trivy-final-release-image-sha256.txt)"
+          fi
           if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "${{ job.status }}" = "success" ]; then
             status="ATTESTED_PENDING_HUMAN"
             source_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
@@ -337,6 +361,9 @@ jobs:
             "release_image": "ola-release-image.tar",
             "source_attestation": "${source_attestation}",
             "image_attestation": "${image_attestation}",
+            "image_security_scan": "${image_security_scan}",
+            "trivy_report": "trivy-final-release-image.sarif",
+            "trivy_report_sha256": "${trivy_report_sha256}",
             "required_gates": ["ci","state-continuity","stability","provenance","signatures","real-runtime","stress","tamper","replay","human-gate"],
             "final_status": "${status}"
           }
@@ -356,6 +383,9 @@ jobs:
             production-manifest-sha256.txt
             source-sha256.txt
             image-sha256.txt
+            trivy-final-release-image.sarif
+            trivy-final-release-image-sha256.txt
+            final-image-trivy-status.txt
             ola-source-${{ steps.target.outputs.sha }}.tar.gz
             ola-release-image.tar
 

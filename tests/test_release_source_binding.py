@@ -134,6 +134,22 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('image_attestation="NOT_PERFORMED"', content)
         self.assertIn('status="PREMERGE_CI_PASSED"', content)
 
+    def test_final_gate_scans_exact_release_image_before_export(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        build = content.index("      - name: Build release image")
+        scan = content.index("      - name: Trivy final release image scan")
+        export = content.index("      - name: Export release image")
+        self.assertLess(build, scan)
+        self.assertLess(scan, export)
+        scan_end = content.index("      - name:", scan + 1)
+        scan_block = content[scan:scan_end]
+        self.assertIn("image-ref: ola-final:${{ steps.target.outputs.sha }}", scan_block)
+        self.assertIn("severity: CRITICAL,HIGH", scan_block)
+        self.assertIn('exit-code: \"1\"', scan_block)
+        self.assertIn("trivy-final-release-image.sarif", content)
+        self.assertIn('"image_security_scan": "${image_security_scan}"', content)
+        self.assertIn('image_security_scan="NOT_COMPLETED"', content)
+
 
 if __name__ == "__main__":
     unittest.main()
