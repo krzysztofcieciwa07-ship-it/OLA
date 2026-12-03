@@ -208,7 +208,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         build = supply.split("      - name: Build immutable local image", 1)[1].split(
             "      - name: Trivy filesystem and config report", 1
         )[0]
-        self.assertIn("--build-arg OLA_SOURCE_COMMIT=", build)
+        self.assertIn('--build-arg "OLA_SOURCE_COMMIT=', build)
         self.assertIn("org.opencontainers.image.revision", build)
         self.assertIn("SUPPLY_CHAIN_IMAGE_SOURCE_LABEL=VERIFIED", build)
         self.assertIn("SUPPLY_CHAIN_IMAGE_BUILD_INFO=VERIFIED", build)
