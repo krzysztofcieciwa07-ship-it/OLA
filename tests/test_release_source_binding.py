@@ -129,7 +129,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("source_commit: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
     def test_pull_request_manifest_never_claims_attestation(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && success()", content)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success'", content)
         self.assertIn('source_attestation="NOT_PERFORMED"', content)
         self.assertIn('image_attestation="NOT_PERFORMED"', content)
         self.assertIn('status="PREMERGE_CI_PASSED"', content)
@@ -233,6 +233,21 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertNotIn("id-token: write", security_image_job)
         self.assertIn('json.dumps(record, sort_keys=True) + "\\n"', supply)
 
+
+    def test_attestation_write_permissions_are_confined_to_main_only_job(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        producer = content.split("  final-production:", 1)[1].split("  release-attestation:", 1)[0]
+        attestation = content.split("  release-attestation:", 1)[1].split("  finalize-production-evidence:", 1)[0]
+        manifest = content.split("  finalize-production-evidence:", 1)[1]
+        self.assertNotIn("id-token: write", producer)
+        self.assertNotIn("attestations: write", producer)
+        self.assertIn("id-token: write", attestation)
+        self.assertIn("attestations: write", attestation)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success'", attestation)
+        self.assertNotIn("id-token: write", manifest)
+        self.assertNotIn("attestations: write", manifest)
+        self.assertIn("actions/download-artifact@", attestation)
+        self.assertIn("release-attestation-summary.json", manifest)
 
 
 if __name__ == "__main__":
