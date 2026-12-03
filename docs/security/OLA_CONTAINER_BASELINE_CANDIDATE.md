@@ -6,7 +6,7 @@
 ## Changes in this candidate
 
 - Replace the Debian 13.8 system-Python image with a minimal Alpine 3.24 build; upgrade the base repository packages before installing build/runtime dependencies and verify no system Python toolchain remains in the final image.
-- Build CPython 3.13.18 from the official source archive after verifying the pinned SHA-256 checksum. This candidate does not separately verify the archive's PGP/GPG or Sigstore signature.
+- Build CPython 3.13.18 from the official source archive after verifying the pinned SHA-256 checksum and detached OpenPGP signature. The release key is restricted to the independently pinned full fingerprint `7169605F62C751356D054A26A821E680E5FA6305` (Thomas Wouters, `thomas@python.org`); the build obtains it from `keys.openpgp.org`, checks the full fingerprint, then verifies `Python-3.13.18.tar.xz.asc` against the exact archive.
 - Apply two upstream libexpat security fixes to CPython's bundled `Modules/expat/xmlparse.c` using fail-closed, exact-block source transformations:
   - PR #1537 / CVE-2026-137992: duplicate attribute-name detection also covers valueless `#IMPLIED` / `#REQUIRED` declarations.
   - PR #1535 / CVE-2026-141595: `storeAtts()` iterates only value-bearing default attributes, avoiding a per-element scan of all valueless declarations; the patch also updates DTD copy/reset/destroy ownership for the new index.
