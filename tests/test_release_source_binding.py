@@ -135,5 +135,13 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('status="PREMERGE_CI_PASSED"', content)
 
 
+    def test_trivy_manifest_metadata_is_newline_separated_and_complete(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("verification_lines = [", workflow)
+        self.assertIn(r'"\\n".join(verification_lines) + "\\n"', workflow)
+        self.assertIn('trivy_report_artifact != "ola-release-image.tar"', workflow)
+        self.assertIn(r'[[ "$trivy_report_sha256" =~ ^[0-9a-f]{64}$ ]]', workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
