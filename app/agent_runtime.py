@@ -41,7 +41,7 @@ def _validate_ollama_base_url(base_url):
     try:
         parsed = urlsplit(base_url)
         host = (parsed.hostname or "").rstrip(".").lower()
-        parsed.port
+        port = parsed.port
     except ValueError:
         raise RuntimeError("OLLAMA_BASE_URL is not an approved Ollama endpoint") from None
     if (not host or parsed.username or parsed.password or parsed.query or parsed.fragment
@@ -58,8 +58,11 @@ def _validate_ollama_base_url(base_url):
     }
     if parsed.scheme == "http" and not is_loopback:
         raise RuntimeError("OLLAMA_BASE_URL requires loopback HTTP or an allowlisted HTTPS host")
-    if parsed.scheme == "https" and not is_loopback and host not in allowed_hosts:
-        raise RuntimeError("OLLAMA_BASE_URL requires loopback HTTP or an allowlisted HTTPS host")
+    if parsed.scheme == "https" and not is_loopback:
+        if host not in allowed_hosts:
+            raise RuntimeError("OLLAMA_BASE_URL requires loopback HTTP or an allowlisted HTTPS host")
+        if port not in (None, 443):
+            raise RuntimeError("remote OLLAMA_BASE_URL must use HTTPS port 443")
     return base_url
 
 
@@ -166,10 +169,20 @@ def _invoke_llm(agent, task, context):
         if not model:
             raise RuntimeError("OLA_LLM_MODEL must be explicitly configured when LLM mode is required")
         base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-        parsed_url = urlsplit(base_url)
-        allowed_hosts = {host.strip().lower() for host in os.getenv("OLA_LLM_ALLOWED_HOSTS", "api.openai.com").split(",") if host.strip()}
-        if (parsed_url.scheme != "https" or not parsed_url.hostname
-                or parsed_url.hostname.lower() not in allowed_hosts
+        try:
+            parsed_url = urlsplit(base_url)
+            openai_host = (parsed_url.hostname or "").lower().rstrip(".")
+            openai_port = parsed_url.port
+        except ValueError:
+            raise RuntimeError("OPENAI_BASE_URL is not an approved HTTPS LLM endpoint") from None
+        allowed_hosts = {
+            host.strip().lower().rstrip(".")
+            for host in os.getenv("OLA_LLM_ALLOWED_HOSTS", "api.openai.com").split(",")
+            if host.strip()
+        }
+        if (parsed_url.scheme != "https" or not openai_host
+                or openai_host not in allowed_hosts
+                or openai_port not in (None, 443)
                 or parsed_url.username or parsed_url.password or parsed_url.query or parsed_url.fragment):
             raise RuntimeError("OPENAI_BASE_URL is not an approved HTTPS LLM endpoint")
         endpoint = base_url + "/responses"
@@ -185,6 +198,8 @@ def _invoke_llm(agent, task, context):
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json=payload,
             timeout=min(15.0, max(1.0, float(os.getenv("OLA_LLM_TIMEOUT", "15")))),
+            follow_redirects=False,
+            trust_env=False,
         )
         response.raise_for_status()
         body = response.json()
@@ -270,6 +285,8 @@ def _invoke_llm(agent, task, context):
             headers={"Content-Type": "application/json"},
             json=payload,
             timeout=min(15.0, max(1.0, float(os.getenv("OLA_LLM_TIMEOUT", "15")))),
+            follow_redirects=False,
+            trust_env=False,
         )
         response.raise_for_status()
         body = response.json()

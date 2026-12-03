@@ -264,10 +264,17 @@ def test_openai_multipart_output_uses_real_newline_separator(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OLA_LLM_MODEL", "test-model")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
-    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: Response())
+    calls = []
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
 
     result = _invoke_llm("codeact", "calculate 1+1", {})
     assert result["output"] == "part one\npart two"
+    assert calls[0][1]["follow_redirects"] is False
+    assert calls[0][1]["trust_env"] is False
 
 
 def test_ollama_rejects_non_loopback_http_endpoint(monkeypatch):
@@ -311,7 +318,7 @@ def test_ollama_remote_https_uses_explicitly_allowlisted_host(monkeypatch):
 
     calls = []
     def fake_post(url, **kwargs):
-        calls.append(url)
+        calls.append((url, kwargs))
         return Response()
 
     monkeypatch.setenv("OLA_LLM_MODE", "required")
@@ -322,5 +329,35 @@ def test_ollama_remote_https_uses_explicitly_allowlisted_host(monkeypatch):
     monkeypatch.setattr(httpx, "post", fake_post)
 
     result = _invoke_llm("codeact", "calculate 1+1", {})
-    assert calls == ["https://ollama.internal.example/api/chat"]
+    assert [url for url, _ in calls] == ["https://ollama.internal.example/api/chat"]
+    assert calls[0][1]["follow_redirects"] is False
+    assert calls[0][1]["trust_env"] is False
     assert result["output"] == "advisory output"
+
+
+def test_openai_rejects_nonstandard_https_port(monkeypatch):
+    import pytest
+    from app.agent_runtime import _invoke_llm
+
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OLA_LLM_MODEL", "test-model")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com:8443/v1")
+
+    with pytest.raises(RuntimeError, match="approved HTTPS"):
+        _invoke_llm("codeact", "calculate 1+1", {})
+
+
+def test_ollama_remote_https_rejects_nonstandard_port(monkeypatch):
+    import pytest
+    from app.agent_runtime import _invoke_llm
+
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLA_LLM_MODEL", "test-model")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "https://ollama.internal.example:11434")
+    monkeypatch.setenv("OLA_OLLAMA_ALLOWED_HOSTS", "ollama.internal.example")
+
+    with pytest.raises(RuntimeError, match="HTTPS port 443"):
+        _invoke_llm("codeact", "calculate 1+1", {})
