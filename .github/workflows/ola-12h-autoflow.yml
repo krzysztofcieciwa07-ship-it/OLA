@@ -291,7 +291,7 @@ jobs:
           assert igor["status"] == "VERIFIED", igor
           PY
           (cd evidence/downloaded/independent-igor && sha256sum --check --strict igor-ollama-evidence-bundle.sha256)
-          (cd evidence/downloaded/independent-igor/evidence-bundle && sha256sum --check --strict integrity/bundle-files.sha256)
+          (cd evidence/downloaded/independent-igor && sha256sum --check --strict evidence-bundle/integrity/bundle-files.sha256)
           tar -czf "ola-12h-evidence-${OLA_SOURCE_SHA}.tar.gz" -C evidence .
           sha256sum "ola-12h-evidence-${OLA_SOURCE_SHA}.tar.gz" | tee ola-12h-evidence.sha256
 
