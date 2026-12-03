@@ -293,7 +293,7 @@ jobs:
           subject-path: ola-release-image.tar
 
       - name: Attest release image SBOM
-        if: ${newCondition}
+        if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ola-release-image.tar

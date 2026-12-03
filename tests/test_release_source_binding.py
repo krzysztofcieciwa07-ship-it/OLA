@@ -127,12 +127,19 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('test "$(cat runtime-image-revision.txt)" = "$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn('OLA_BUILD_EXPECTED_SHA="$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn("source_commit: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
-    def test_pull_request_manifest_never_claims_attestation(self):
+    def test_pull_request_manifest_only_claims_verified_premerge_attestation(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && success()", content)
+        attestation_condition = "if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))"
+        self.assertEqual(content.count(attestation_condition), 4)
+        self.assertIn('status="PREMERGE_CI_ATTESTED"', content)
+        self.assertIn('source_attestation="VERIFIED_FOR_PR_SOURCE"', content)
+        self.assertIn('image_attestation="VERIFIED_FOR_PR_IMAGE"', content)
+        self.assertIn('sbom_attestation="VERIFIED_FOR_PR_IMAGE"', content)
+        self.assertIn('status="ATTESTED_PENDING_HUMAN"', content)
         self.assertIn('source_attestation="NOT_PERFORMED"', content)
         self.assertIn('image_attestation="NOT_PERFORMED"', content)
-        self.assertIn('status="PREMERGE_CI_PASSED"', content)
+        self.assertIn('status="BLOCKED"', content)
+        self.assertNotIn('status="VERIFIED"', content)
 
 
 if __name__ == "__main__":
