@@ -17,6 +17,7 @@ ARG PYTHON_VERSION=3.13.18
 ARG PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
 
 RUN set -eux; \
+    apk upgrade --no-cache; \
     apk add --no-cache ca-certificates tzdata; \
     apk add --no-cache --virtual .build-deps \
         bluez-dev \
@@ -94,6 +95,10 @@ RUN set -eux; \
         | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
         | xargs -rt apk add --no-network --virtual .python-rundeps; \
     apk del --no-network .build-deps; \
+    for package in python3 py3-pip py3-msgpack py3-setuptools py3-urllib3; do \
+        if apk info -e "$package" >/dev/null 2>&1; then apk del --no-network "$package"; fi; \
+    done; \
+    if apk info -e python3 >/dev/null 2>&1; then echo "system Python remained after build-dependency cleanup"; exit 1; fi; \
     rm -rf /usr/src/python /tmp/apply_expat_cve_patch.py /tmp/verify_expat_duplicate_attlist.py
 
 RUN set -eux; \
@@ -120,7 +125,19 @@ RUN set -eux; \
            /opt/venv/lib/python3.13/site-packages/wheel \
            /opt/venv/lib/python3.13/site-packages/wheel-*.dist-info \
            /opt/venv/lib/python3.13/site-packages/pkg_resources; \
-    rm -f /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.13
+    rm -rf /usr/local/lib/python3.13/site-packages/pip \
+           /usr/local/lib/python3.13/site-packages/pip-*.dist-info \
+           /usr/local/lib/python3.13/site-packages/setuptools \
+           /usr/local/lib/python3.13/site-packages/setuptools-*.dist-info \
+           /usr/local/lib/python3.13/site-packages/wheel \
+           /usr/local/lib/python3.13/site-packages/wheel-*.dist-info \
+           /usr/local/lib/python3.13/site-packages/pkg_resources \
+           /usr/local/lib/python3.13/ensurepip; \
+    rm -f /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.13 \
+          /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.13; \
+    if [ -e /usr/local/lib/python3.13/ensurepip ] || [ -e /usr/local/lib/python3.13/site-packages/pip ]; then \
+        echo "build-time pip/ensurepip artefacts remained in runtime image"; exit 1; \
+    fi
 
 ENV PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
