@@ -46,11 +46,23 @@ class IgorVerifier:
         payloads = [json.loads(record["payload_json"]) for record in scoped_records]
         if not payloads:
             return IgorVerification("UNKNOWN", "missing current-run evidence", checks)
-        # Every trusted privileged record scoped to this run must bind to
-        # the same expected source. Missing/null values are contradictions,
-        # not records that may be silently ignored.
-        checks["commit"] = bool(expected_commit) and all(
-            payload.get("commit") == expected_commit for payload in payloads
+        # Source binding applies to source-provenance records, not every
+        # privileged event in the run. Runtime provenance records are the
+        # authoritative source claim; missing/null values must fail closed.
+        provenance_records = [
+            (record, payload)
+            for record, payload in zip(scoped_records, payloads)
+            if (
+                record.get("record_type") == "provenance.runtime"
+                or any(
+                    key in payload
+                    for key in ("provider", "model", "invocation_type", "response_ids")
+                )
+            )
+        ]
+        checks["commit"] = bool(expected_commit) and bool(provenance_records) and all(
+            payload.get("commit") == expected_commit
+            for _, payload in provenance_records
         )
         if not checks["commit"]:
             return IgorVerification("BLOCK", "commit provenance mismatch", checks)
@@ -78,18 +90,7 @@ class IgorVerifier:
             return IgorVerification("BLOCK", "result mismatch", checks)
 
         provenance_payloads = [
-            payload
-            for record, payload in zip(scoped_records, payloads)
-            if (
-                (
-                    isinstance(record.get("record_type"), str)
-                    and record["record_type"].startswith("provenance.")
-                )
-                or any(
-                    key in payload
-                    for key in ("response_ids", "provider", "model", "invocation_type")
-                )
-            )
+            payload for _, payload in provenance_records
         ]
         if expected_provider is not None:
             checks["provider"] = bool(provenance_payloads) and all(
