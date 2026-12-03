@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
@@ -842,6 +842,110 @@ def approve_checkout_order(
         )
     except PaidOrderApprovalRejected as exc:
         raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
+
+
+@app.post("/checkout-orders/{order_id}/signed-approval/challenge")
+def prepare_signed_checkout_order_approval_challenge(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Return a read-only canonical signing challenge for an external KMS/HSM."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"reason"}:
+        raise HTTPException(status_code=400, detail="request must contain only an approval reason")
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 1000:
+        raise HTTPException(status_code=400, detail="approval reason must contain 1 to 1000 characters")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC reviewer token could not be verified") from None
+
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            prepare_signed_paid_order_approval_challenge,
+        )
+        with SessionLocal() as db:
+            return prepare_signed_paid_order_approval_challenge(
+                db,
+                order_id=order_id,
+                reason=reason,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="signed approval challenge conflicts with current order state",
+        ) from None
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="signed approval challenge storage is unavailable",
+        ) from None
+
+
+@app.post("/checkout-orders/{order_id}/signed-approval")
+def submit_signed_checkout_order_approval(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Accept an external Ed25519 approval bound to the live OIDC reviewer session."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"envelope"}:
+        raise HTTPException(status_code=400, detail="request must contain only a signed approval envelope")
+    try:
+        envelope_size = len(json.dumps(
+            body["envelope"], ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
+        raise HTTPException(status_code=400, detail="signed approval envelope is invalid") from None
+    if envelope_size > 66_000:
+        raise HTTPException(status_code=413, detail="signed approval envelope exceeds size limit")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC reviewer token could not be verified") from None
+
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            accept_signed_paid_order_approval,
+        )
+        with SessionLocal() as db:
+            return accept_signed_paid_order_approval(
+                db,
+                order_id=order_id,
+                envelope=body["envelope"],
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="signed approval conflicts with an existing order or operation",
+        ) from None
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="signed approval storage is unavailable; execution remains blocked",
+        ) from None
 
 
 @app.post("/checkout-orders/{order_id}/review-report")

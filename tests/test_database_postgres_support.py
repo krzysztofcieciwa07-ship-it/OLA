@@ -117,3 +117,88 @@ def test_postgres_runtime_schema_only_verifies_and_never_runs_ddl(monkeypatch):
 def test_database_url_rejects_unsupported_dialects():
     with pytest.raises(ValueError, match="PostgreSQL/psycopg or SQLite"):
         database.database_url_from_env({"OLA_DATABASE_URL": "mysql://ola:secret@db/ola"})
+
+
+def test_human_gate_tenant_scope_uses_transaction_local_postgres_setting():
+    import uuid
+    from types import SimpleNamespace
+    from app import database
+
+    tenant_id = str(uuid.uuid4())
+    calls = []
+
+    class Result:
+        def scalar_one_or_none(self):
+            return None
+
+    class FakeSession:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+        def get_bind(self):
+            return self.bind
+        def execute(self, statement, params=None):
+            calls.append((str(statement), params))
+            return Result()
+
+    database.set_human_gate_tenant_scope(FakeSession(), tenant_id)
+    assert len(calls) == 2
+    assert "current_setting('ola.human_gate_tenant_id'" in calls[0][0]
+    assert "set_config('ola.human_gate_tenant_id'" in calls[1][0]
+    assert "true" in calls[1][0]
+    assert calls[1][1] == {"tenant_id": tenant_id}
+
+
+def test_human_gate_tenant_scope_cannot_switch_tenant_inside_transaction():
+    import uuid
+    from types import SimpleNamespace
+    from app import database
+
+    tenant_a, tenant_b = str(uuid.uuid4()), str(uuid.uuid4())
+    calls = []
+
+    class Result:
+        def scalar_one_or_none(self):
+            return tenant_a
+
+    class FakeSession:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+        def get_bind(self):
+            return self.bind
+        def execute(self, statement, params=None):
+            calls.append((str(statement), params))
+            return Result()
+
+    with pytest.raises(RuntimeError, match="cannot change within the same transaction"):
+        database.set_human_gate_tenant_scope(FakeSession(), tenant_b)
+    assert len(calls) == 1
+    assert "set_config" not in calls[0][0]
+
+
+def test_human_gate_tenant_scope_rejects_noncanonical_tenant_ids():
+    from types import SimpleNamespace
+    from app import database
+
+    class FakeSession:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+        def get_bind(self):
+            return self.bind
+        def execute(self, *args, **kwargs):
+            raise AssertionError("invalid IDs must be rejected before SQL")
+
+    with pytest.raises(ValueError, match="canonical UUID"):
+        database.set_human_gate_tenant_scope(FakeSession(), "not-a-uuid")
+
+
+def test_human_gate_tenant_scope_is_noop_for_sqlite():
+    from types import SimpleNamespace
+    from app import database
+
+    class FakeSession:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+        def get_bind(self):
+            return self.bind
+        def execute(self, *args, **kwargs):
+            raise AssertionError("SQLite must not issue PostgreSQL RLS SQL")
+
+    database.set_human_gate_tenant_scope(
+        FakeSession(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    )
