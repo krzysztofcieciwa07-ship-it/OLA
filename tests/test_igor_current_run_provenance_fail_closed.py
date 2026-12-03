@@ -149,6 +149,29 @@ def test_igor_blocks_agent_event_when_its_source_commit_is_missing(agent_record_
     assert verdict.checks["chain"] is True
 
 
+def test_igor_ignores_non_source_revenue_event_metadata_for_commit_binding():
+    revenue_event = {
+        "run_id": RUN_ID,
+        "task": EXPECTED_TASK,
+        "result": EXPECTED_RESULT,
+        "invocation_type": "real_llm",
+        "status": "COMPLETED",
+    }
+    records = _records(
+        _payload(),
+        revenue_event,
+        record_types=["provenance.runtime", "revenue.execution_completed"],
+    )
+
+    verdict = _verify(records)
+
+    assert verdict.status == "VERIFIED"
+    assert verdict.checks["chain"] is True
+    assert verdict.checks["commit"] is True
+    assert verdict.checks["provider"] is True
+    assert verdict.checks["model"] is True
+
+
 def test_igor_accepts_source_bound_agent_event_without_provider_metadata():
     agent_event = {
         "run_id": RUN_ID,
