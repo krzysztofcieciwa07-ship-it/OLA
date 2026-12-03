@@ -46,8 +46,12 @@ class IgorVerifier:
         payloads = [json.loads(record["payload_json"]) for record in scoped_records]
         if not payloads:
             return IgorVerification("UNKNOWN", "missing current-run evidence", checks)
-        provenance_values = {payload.get("commit") for payload in payloads if payload.get("commit") is not None}
-        checks["commit"] = bool(expected_commit) and expected_commit in provenance_values
+        # Every trusted privileged record scoped to this run must bind to
+        # the same expected source. Missing/null values are contradictions,
+        # not records that may be silently ignored.
+        checks["commit"] = bool(expected_commit) and all(
+            payload.get("commit") == expected_commit for payload in payloads
+        )
         if not checks["commit"]:
             return IgorVerification("BLOCK", "commit provenance mismatch", checks)
 
@@ -74,14 +78,21 @@ class IgorVerifier:
             return IgorVerification("BLOCK", "result mismatch", checks)
 
         provenance_payloads = [
-            payload for payload in payloads
-            if isinstance(payload.get("response_ids"), list)
-            or payload.get("provider") is not None
-            or payload.get("model") is not None
-            or payload.get("invocation_type") is not None
+            payload
+            for record, payload in zip(scoped_records, payloads)
+            if (
+                (
+                    isinstance(record.get("record_type"), str)
+                    and record["record_type"].startswith("provenance.")
+                )
+                or any(
+                    key in payload
+                    for key in ("response_ids", "provider", "model", "invocation_type")
+                )
+            )
         ]
         if expected_provider is not None:
-            checks["provider"] = bool(provenance_payloads) and any(
+            checks["provider"] = bool(provenance_payloads) and all(
                 payload.get("provider") == expected_provider
                 and payload.get("invocation_type") == "real_llm"
                 for payload in provenance_payloads
@@ -98,7 +109,7 @@ class IgorVerifier:
                     return IgorVerification("BLOCK", "real LLM response ids missing", checks)
                 checks["response_ids"] = True
         if expected_model is not None:
-            checks["model"] = bool(provenance_payloads) and any(
+            checks["model"] = bool(provenance_payloads) and all(
                 payload.get("model") == expected_model
                 for payload in provenance_payloads
             )
