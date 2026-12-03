@@ -3,7 +3,9 @@ from app.workflow_engine import WorkflowPlanError, validate_plan
 from app.nina_workflow import run_nina_workflow
 
 
-def test_end_to_end_workflow_service_records_every_step():
+def test_end_to_end_workflow_service_records_every_step(monkeypatch):
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
     nodes = validate_plan({"nodes": [
         {"id": "first", "tool": "safe_expression", "task": "2+3", "needs": []},
         {"id": "next", "tool": "local_mcp_tool_registry.sha256", "task": "hash", "needs": ["first"]},
@@ -29,7 +31,9 @@ def test_end_to_end_workflow_service_records_every_step():
     assert all(item[0] == "tenantA" for item in writes)
 
 
-def test_evidence_sink_error_never_reports_success():
+def test_evidence_sink_error_never_reports_success(monkeypatch):
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "b" * 40)
     nodes = validate_plan({"nodes": [
         {"id": "a", "tool": "safe_expression", "task": "1+1", "needs": []}
     ]}, allowed_tools={"safe_expression"})
@@ -227,3 +231,59 @@ def test_independent_goal_requires_model_chosen_parallel_nodes(monkeypatch):
     assert len(requests) == 2 and all(req["independent_only"] is True for req in requests)
     assert provenance["attempts"] == 2
     assert provenance["response_id"] == "plan-2"
+
+
+def test_workflow_uses_embedded_build_source_not_runtime_environment_sentinel(monkeypatch, tmp_path):
+    import json
+    import app.igor_workflow as igor_workflow
+
+    source_sha = "c" * 40
+    build_info = tmp_path / "ola-build-info.json"
+    build_info.write_text(json.dumps({
+        "schema": "ola-build-info/v1", "source_commit": source_sha,
+    }), encoding="utf-8")
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(build_info))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "0" * 40)
+
+    nodes = validate_plan({"nodes": [
+        {"id": "first", "tool": "safe_expression", "task": "2+3", "needs": []},
+    ]}, allowed_tools={"safe_expression"})
+    writes = []
+    expected_commits = []
+
+    def append(tenant, kind, payload):
+        writes.append((tenant, kind, payload))
+        return {"id": str(len(writes))}
+
+    def fake_verify(records, **kwargs):
+        expected_commits.append(kwargs["expected_commit"])
+        return {"status": "UNKNOWN", "reason": "verification intentionally stubbed"}
+
+    monkeypatch.setattr(igor_workflow, "verify_dag_records", fake_verify)
+    result = run_nina_workflow(
+        tenant_id="tenant-source", requester_id="requester", goal="test",
+        allowed_tools=["safe_expression"], append=append,
+        planner=lambda goal, tools: (nodes, {"provider": "test", "model": "test", "response_id": "plan"}),
+        executor=lambda node, deps: "5",
+        fetch_records=lambda tenant: [],
+    )
+
+    assert result["status"] == "COMPLETED_UNVERIFIED"
+    assert all(payload["commit"] == source_sha for _, _, payload in writes)
+    assert expected_commits == [source_sha]
+    assert all(payload["commit"] != "0" * 40 for _, _, payload in writes)
+
+
+def test_workflow_blocks_spoofed_environment_commit_when_build_metadata_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(tmp_path / "missing-build-info.json"))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "d" * 40)
+    planned = []
+    with pytest.raises(WorkflowPlanError, match="runtime source identity unavailable"):
+        run_nina_workflow(
+            tenant_id="tenant-source", requester_id="requester", goal="test",
+            allowed_tools=["safe_expression"], append=lambda *args: {"id": "1"},
+            planner=lambda *args: planned.append(True),
+        )
+    assert planned == []
