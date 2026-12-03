@@ -35,7 +35,7 @@ RUN set -eux; \
         ncurses-dev \
         openssl-dev \
         pax-utils \
-        patch \
+        python3 \
         readline-dev \
         sqlite-dev \
         tar \
@@ -54,11 +54,11 @@ RUN set -eux; \
     rm /tmp/python.tar.xz
 
 WORKDIR /usr/src/python
-COPY patches/cpython-3.13-expat-duplicate-attlist.patch /tmp/expat-duplicate-attlist.patch
+COPY scripts/apply_expat_cve_patch.py /tmp/apply_expat_cve_patch.py
 COPY scripts/verify_expat_duplicate_attlist.py /tmp/verify_expat_duplicate_attlist.py
 
 RUN set -eux; \
-    patch --fuzz=2 -p1 < /tmp/expat-duplicate-attlist.patch; \
+    /usr/bin/python3 /tmp/apply_expat_cve_patch.py Modules/expat/xmlparse.c; \
     patched_block="$(sed -n '/^defineAttribute(ELEMENT_TYPE/,/^}/p' Modules/expat/xmlparse.c)"; \
     printf '%s\n' "$patched_block" | grep -Fq 'NAMED *const nameFound'; \
     if printf '%s\n' "$patched_block" | grep -Fq 'if (value || isId)'; then echo 'Expat patch was not applied'; exit 1; fi; \
@@ -94,7 +94,7 @@ RUN set -eux; \
         | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
         | xargs -rt apk add --no-network --virtual .python-rundeps; \
     apk del --no-network .build-deps; \
-    rm -rf /usr/src/python /tmp/expat-duplicate-attlist.patch /tmp/verify_expat_duplicate_attlist.py
+    rm -rf /usr/src/python /tmp/apply_expat_cve_patch.py /tmp/verify_expat_duplicate_attlist.py
 
 RUN set -eux; \
     for src in idle3 pip3 pydoc3 python3 python3-config; do \

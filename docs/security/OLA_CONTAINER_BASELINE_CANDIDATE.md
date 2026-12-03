@@ -7,7 +7,7 @@
 
 - Replace the Debian 13.8 system-Python image with a minimal Alpine 3.24 build.
 - Build CPython 3.13.18 from the official source archive after verifying the published SHA-256 checksum.
-- Apply the upstream libexpat fix from libexpat/libexpat PR #1537 to CPython's bundled `Modules/expat/xmlparse.c`. The patch moves duplicate-name detection outside the conditional that skipped `#IMPLIED` / `#REQUIRED` declarations.
+- Apply the upstream libexpat fix from libexpat/libexpat PR #1537 to CPython's bundled `Modules/expat/xmlparse.c` using a fail-closed exact-block source transformation. The patch moves duplicate-name detection outside the conditional that skipped `#IMPLIED` / `#REQUIRED` declarations.
 - Run a parser scaling regression test during the image build. It measures 40k and 80k repeated non-ID `#IMPLIED` declarations plus matching element instances; the build fails on an absolute or super-linear time budget.
 - Pin `cryptography==51.0.0` directly in runtime requirements.
 - Put a blocking Trivy scan (CRITICAL,HIGH, fixed and unfixed) on the exact exported `ola-release-image.tar`, generate SPDX SBOM, create attestations on `main` pushes only, independently verify them, and record image ID/hash and scan/attestation statuses.
