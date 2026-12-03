@@ -46,22 +46,15 @@ class IgorVerifier:
         payloads = [json.loads(record["payload_json"]) for record in scoped_records]
         if not payloads:
             return IgorVerification("UNKNOWN", "missing current-run evidence", checks)
-        # Source binding applies to source-provenance records, not every
-        # privileged event in the run. Runtime provenance records and the
-        # source-bearing agent.codeact event are authoritative source claims;
-        # missing/null commit values on either must fail closed.
+        # Only the actual runtime-source event families bind a run to code.
+        # Arbitrary metadata fields on workflow, revenue, or payment records
+        # must not turn those records into source-provenance claims.
         source_provenance_records = [
             (record, payload)
             for record, payload in zip(scoped_records, payloads)
             if (
                 isinstance(record.get("record_type"), str)
-                and record.get("record_type").startswith("provenance.")
-            ) or (
-                isinstance(record.get("record_type"), str)
-                and record.get("record_type").startswith("agent.")
-            ) or any(
-                key in payload
-                for key in ("provider", "model", "invocation_type", "response_ids")
+                and record.get("record_type").startswith(("provenance.", "agent."))
             )
         ]
         checks["commit"] = (
@@ -97,17 +90,21 @@ class IgorVerifier:
         if not matching_result:
             return IgorVerification("BLOCK", "result mismatch", checks)
 
-        # Provider/model assertions apply only to records that actually
-        # attest runtime invocation metadata. agent.codeact binds source SHA
-        # but is not itself a provider/model attestation.
+        # Provider/model checks use the aggregate runtime attestation and
+        # agent events that actually carry invocation metadata. An agent event
+        # without those fields still binds its source commit above.
         runtime_provenance_payloads = [
             payload
             for record, payload in zip(scoped_records, payloads)
             if (
                 record.get("record_type") == "provenance.runtime"
-                or any(
-                    key in payload
-                    for key in ("provider", "model", "invocation_type", "response_ids")
+                or (
+                    isinstance(record.get("record_type"), str)
+                    and record.get("record_type").startswith("agent.")
+                    and any(
+                        key in payload
+                        for key in ("provider", "model", "invocation_type", "response_ids")
+                    )
                 )
             )
         ]
