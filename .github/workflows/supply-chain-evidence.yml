@@ -116,8 +116,6 @@ jobs:
     permissions:
       contents: read
       security-events: write
-      attestations: write
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,49 +179,32 @@ jobs:
       - name: Save immutable image subject
         run: docker save --output ola-image.tar ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Generate SLSA provenance attestation
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
-        with:
-          subject-path: ola-image.tar
-
-      - name: Generate SBOM attestation
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-path: ola-image.tar
-          sbom-path: sbom.spdx.json
-
-      - name: Independently verify artifact attestation
+      - name: Mark release attestations as delegated to the final production gate
         env:
-          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          gh attestation verify ola-image.tar -R "$GITHUB_REPOSITORY" --format json > attestation-verification.json
           python - <<'PY'
           import json
-          import sys
+          import os
+          from pathlib import Path
 
-          data=json.load(open("attestation-verification.json",encoding="utf-8"))
-          results=[]
-          for item in data:
-              vr=item.get("verificationResult", {})
-              statement=vr.get("statement", {})
-              results.append({
-                  "statement_type": statement.get("_type"),
-                  "predicate_type": statement.get("predicateType"),
-                  "subject": statement.get("subject"),
-              })
-
-          print(json.dumps({"verification":results},sort_keys=True))
-          if not results:
-              sys.exit("No verified attestation statement returned")
-          if not any(x.get("statement_type")=="https://in-toto.io/Statement/v1" for x in results):
-              sys.exit("IN_TOTO_STATEMENT_MISSING")
-          if not any(x.get("predicate_type")=="https://slsa.dev/provenance/v1" for x in results):
-              sys.exit("SLSA_PROVENANCE_MISSING")
+          record = {
+              "schema": "ola-attestation-state/v1",
+              "source_sha": os.environ["EXPECTED_SOURCE_SHA"],
+              "status": "NOT_PERFORMED",
+              "authority": ".github/workflows/final-production-gate.yml",
+              "reason": (
+                  "Release source, image and SBOM attestations are produced and "
+                  "independently verified by Final Production Gate only after a "
+                  "successful push to canonical main."
+              ),
+          }
+          Path("attestation-verification.json").write_text(
+              json.dumps(record, sort_keys=True) + "\\n", encoding="utf-8"
+          )
+          print("SUPPLY_CHAIN_ATTESTATIONS=NOT_PERFORMED")
           PY
-          echo "SIGSTORE=VERIFIED"
-          echo "IN_TOTO=VERIFIED"
-          echo "SLSA_PROVENANCE=VERIFIED"
 
       - name: Upload supply-chain evidence
         if: always()
