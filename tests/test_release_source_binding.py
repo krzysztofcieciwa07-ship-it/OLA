@@ -158,5 +158,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("actual_fingerprint", dockerfile)
 
 
+    def test_runtime_image_copies_only_runtime_scripts(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        runtime_section = dockerfile.split("WORKDIR /app", 1)[1]
+        self.assertNotIn("COPY scripts ./scripts", runtime_section)
+        for build_only in (
+            "apply_expat_cve_patch.py",
+            "apply_expat_valueless_default_patch.py",
+            "verify_expat_duplicate_attlist.py",
+            "verify_expat_valueless_default_attlist.py",
+        ):
+            with self.subTest(script=build_only):
+                self.assertNotIn("scripts/" + build_only, runtime_section)
+        self.assertIn("COPY scripts/run_paid_order_worker.py", runtime_section)
+
+
 if __name__ == "__main__":
     unittest.main()
