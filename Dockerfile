@@ -76,11 +76,11 @@ ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json
 
 COPY requirements.txt ./
 RUN python3.13 -m venv /opt/venv \
-    && python -m pip install --no-cache-dir --upgrade pip \
-    && python -m pip install --no-cache-dir --force-reinstall -r requirements.txt \
-    && python -m pip check \
-    && python -c "import cryptography, msgpack, psycopg, setuptools, urllib3, wheel; print('DEPENDENCY_VERSIONS', cryptography.__version__, msgpack.__version__, psycopg.__version__, setuptools.__version__, urllib3.__version__, wheel.__version__)" \
-    && python -m pip uninstall -y pytest \
+    && /opt/venv/bin/python -m pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/python -m pip install --no-cache-dir --force-reinstall -r requirements.txt \
+    && /opt/venv/bin/python -m pip check \
+    && /opt/venv/bin/python -c "import cryptography, msgpack, psycopg, setuptools, urllib3, wheel; print('DEPENDENCY_VERSIONS', cryptography.__version__, msgpack.__version__, psycopg.__version__, setuptools.__version__, urllib3.__version__, wheel.__version__)" \
+    && /opt/venv/bin/python -m pip uninstall -y pytest \
     && rm -rf /opt/venv/lib/python3.13/site-packages/pip \
               /opt/venv/lib/python3.13/site-packages/pip-*.dist-info \
               /opt/venv/lib/python3.13/site-packages/setuptools \
