@@ -149,6 +149,29 @@ def test_igor_blocks_agent_event_when_its_source_commit_is_missing(agent_record_
     assert verdict.checks["chain"] is True
 
 
+def test_igor_accepts_source_bound_agent_event_without_provider_metadata():
+    agent_event = {
+        "run_id": RUN_ID,
+        "commit": EXPECTED_COMMIT,
+        "task": EXPECTED_TASK,
+        "result": EXPECTED_RESULT,
+        # Source binding is present; invocation metadata remains on provenance.runtime.
+    }
+    records = _records(
+        _payload(),
+        agent_event,
+        record_types=["provenance.runtime", "agent.codeact"],
+    )
+
+    verdict = _verify(records)
+
+    assert verdict.status == "VERIFIED"
+    assert verdict.checks["chain"] is True
+    assert verdict.checks["commit"] is True
+    assert verdict.checks["provider"] is True
+    assert verdict.checks["model"] is True
+
+
 def test_igor_verifies_multiple_records_with_consistent_current_run_provenance():
     records = _records(
         _payload(),
