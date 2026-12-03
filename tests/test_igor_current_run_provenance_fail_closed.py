@@ -118,17 +118,28 @@ def test_igor_blocks_incomplete_or_contradictory_same_run_provenance(
     assert verdict.checks["chain"] is True
 
 
-def test_igor_blocks_agent_codeact_when_its_source_commit_is_missing():
+@pytest.mark.parametrize(
+    "agent_record_type",
+    [
+        "agent.codeact",
+        "agent.react",
+        "agent.agentic_rag",
+        "agent.mcp_tool_use",
+        "agent.self_reflection",
+        "agent.multi_agent",
+    ],
+)
+def test_igor_blocks_agent_event_when_its_source_commit_is_missing(agent_record_type):
     agent_event = {
         "run_id": RUN_ID,
         "task": EXPECTED_TASK,
         "result": EXPECTED_RESULT,
-        # No commit/provider/model fields: agent.codeact is still source-bearing.
+        # No commit/provider/model fields: every agent event is source-bearing.
     }
     records = _records(
         _payload(),
         agent_event,
-        record_types=["provenance.runtime", "agent.codeact"],
+        record_types=["provenance.runtime", agent_record_type],
     )
 
     verdict = _verify(records)
