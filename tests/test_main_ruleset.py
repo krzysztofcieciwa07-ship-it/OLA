@@ -105,3 +105,9 @@ def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     )
     assert module.main() == 0
     assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
+
+def test_policy_uses_exact_current_main_matrix_job_context_names():
+    assert "real_ollama_flow / nina-igor-ollama-full-flow" in module.CHECKS
+    assert "real_ollama_flow / pr2-focused-tests" in module.CHECKS
+    assert "nina-igor-ollama-full-flow" not in module.CHECKS
+    assert "pr2-focused-tests" not in module.CHECKS
