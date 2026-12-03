@@ -212,9 +212,6 @@ def run_sprint_retro(*, tenant_id, requester_id, cycle_id, channel_id, start, en
     tenant_id = _text(tenant_id, 120)
     requester_id = _text(requester_id, 120)
     _window(start, end)
-    commit = runtime_source_commit()
-    if not isinstance(commit, str) or not commit:
-        raise RetroBlocked("runtime source identity unavailable")
     if not (callable(linear_reader) and callable(slack_reader)):
         raise RetroBlocked("Linear and Slack connectors are not configured")
     if not (callable(append) and callable(fetch_records)):
@@ -222,6 +219,9 @@ def run_sprint_retro(*, tenant_id, requester_id, cycle_id, channel_id, start, en
     synth = model_synthesize if synthesizer is None else synthesizer
     if not callable(synth):
         raise RetroBlocked("synthesizer unavailable")
+    commit = runtime_source_commit()
+    if not isinstance(commit, str) or not commit:
+        raise RetroBlocked("runtime source identity unavailable")
 
     nodes = validate_plan({"nodes": [
         {"id": "linear", "tool": "retro.linear.read", "task": "Read closed sprint", "needs": []},

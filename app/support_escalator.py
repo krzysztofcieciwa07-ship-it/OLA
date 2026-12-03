@@ -192,13 +192,13 @@ def run_support_escalation(*, tenant_id, requester_id, conversation_id,
     conversation_id = _str(conversation_id, "conversation ID", 120)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", conversation_id):
         raise EscalationBlocked("invalid conversation identifier")
-    commit = runtime_source_commit()
-    if not isinstance(commit, str) or not commit:
-        raise EscalationBlocked("runtime source identity unavailable")
     if not all(callable(x) for x in (intercom_reader, repro_runner, code_searcher)):
         raise EscalationBlocked("Intercom/repro/code connectors required")
     if not all(callable(x) for x in (append, fetch_records)):
         raise EscalationBlocked("evidence connectors required")
+    commit = runtime_source_commit()
+    if not isinstance(commit, str) or not commit:
+        raise EscalationBlocked("runtime source identity unavailable")
     correlation = "ola-support-escalation-" + sha256(
         (tenant_id + "|" + conversation_id).encode()).hexdigest()[:24]
     nodes = validate_plan({"nodes": [
