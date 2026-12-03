@@ -162,6 +162,11 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         runtime_section = dockerfile.split("WORKDIR /app", 1)[1]
         self.assertNotIn("COPY scripts ./scripts", runtime_section)
+        copy_block = dockerfile.split("COPY scripts/apply_main_ruleset.py", 1)[1].split("COPY web", 1)[0]
+        continuation_lines = copy_block.splitlines()[:-1]
+        for line in continuation_lines:
+            self.assertTrue(line.endswith("\\"))
+            self.assertFalse(line.endswith("\\\\"))
         for build_only in (
             "apply_expat_cve_patch.py",
             "apply_expat_valueless_default_patch.py",

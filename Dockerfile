@@ -156,21 +156,21 @@ RUN set -eux; \
 ENV PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
 COPY app ./app
-COPY scripts/apply_main_ruleset.py \\
-     scripts/check_codeql_sarif.py \\
-     scripts/migrate_postgres.py \\
-     scripts/project_continuity.py \\
-     scripts/run_paid_order_worker.py \\
-     scripts/staging_rehearsal.py \\
-     scripts/staging_verify.py \\
-     scripts/state_continuity_runtime.py \\
-     scripts/stress_runtime.py \\
-     scripts/verify_agent_runtime.py \\
-     scripts/verify_business_invoice.py \\
-     scripts/verify_decision_report.py \\
-     scripts/verify_nina_igor_gate.py \\
-     scripts/verify_nina_parallel_ollama.py \\
-     scripts/verify_provenance_runtime.py \\
+COPY scripts/apply_main_ruleset.py \
+     scripts/check_codeql_sarif.py \
+     scripts/migrate_postgres.py \
+     scripts/project_continuity.py \
+     scripts/run_paid_order_worker.py \
+     scripts/staging_rehearsal.py \
+     scripts/staging_verify.py \
+     scripts/state_continuity_runtime.py \
+     scripts/stress_runtime.py \
+     scripts/verify_agent_runtime.py \
+     scripts/verify_business_invoice.py \
+     scripts/verify_decision_report.py \
+     scripts/verify_nina_igor_gate.py \
+     scripts/verify_nina_parallel_ollama.py \
+     scripts/verify_provenance_runtime.py \
      scripts/verify_readme_claims.py \
      ./scripts/
 COPY web ./web
