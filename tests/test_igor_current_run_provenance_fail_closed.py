@@ -32,24 +32,29 @@ def _payload(**overrides):
     return value
 
 
-def _records(*payloads):
+def _records(*payloads, record_types=None):
+    if record_types is None:
+        record_types = [RECORD_TYPE] * len(payloads)
+    if len(record_types) != len(payloads):
+        raise ValueError("one record type is required for every payload")
+
     previous_hash = "0" * 64
     records = []
-    for seq, payload in enumerate(payloads):
-        payload_json = sealed_payload_json(RECORD_TYPE, payload)
+    for seq, (payload, record_type) in enumerate(zip(payloads, record_types)):
+        payload_json = sealed_payload_json(record_type, payload)
         record = {
             "id": f"evidence-{seq}",
             "tenant_id": TENANT_ID,
             "seq": seq,
             "prev_hash": previous_hash,
-            "record_type": RECORD_TYPE,
+            "record_type": record_type,
             "payload_json": payload_json,
         }
         record["record_hash"] = compute_record_hash_v2(
             TENANT_ID,
             seq,
             previous_hash,
-            RECORD_TYPE,
+            record_type,
             "ola_runtime",
             payload_json,
         )
@@ -110,6 +115,26 @@ def test_igor_blocks_incomplete_or_contradictory_same_run_provenance(
 
     assert verdict.status == "BLOCK"
     assert verdict.reason == expected_reason
+    assert verdict.checks["chain"] is True
+
+
+def test_igor_blocks_agent_codeact_when_its_source_commit_is_missing():
+    agent_event = {
+        "run_id": RUN_ID,
+        "task": EXPECTED_TASK,
+        "result": EXPECTED_RESULT,
+        # No commit/provider/model fields: agent.codeact is still source-bearing.
+    }
+    records = _records(
+        _payload(),
+        agent_event,
+        record_types=["provenance.runtime", "agent.codeact"],
+    )
+
+    verdict = _verify(records)
+
+    assert verdict.status == "BLOCK"
+    assert verdict.reason == "commit provenance mismatch"
     assert verdict.checks["chain"] is True
 
 
