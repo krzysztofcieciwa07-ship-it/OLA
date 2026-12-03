@@ -175,7 +175,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         ):
             with self.subTest(script=build_only):
                 self.assertNotIn("scripts/" + build_only, runtime_section)
-        self.assertIn("COPY scripts/run_paid_order_worker.py", runtime_section)
+        self.assertIn("scripts/run_paid_order_worker.py", copy_block)
 
 
     def test_expat_valueless_default_verifier_covers_semantics_and_dtd_copy(self):
