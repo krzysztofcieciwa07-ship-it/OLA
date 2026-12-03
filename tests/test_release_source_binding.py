@@ -213,7 +213,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("SUPPLY_CHAIN_IMAGE_SOURCE_LABEL=VERIFIED", build)
         self.assertIn("SUPPLY_CHAIN_IMAGE_BUILD_INFO=VERIFIED", build)
         self.assertIn("version: v0.77.0", supply)
-        self.assertIn('ignore-unfixed: false\\n          skip-setup-trivy: true', supply)
+        self.assertIn('ignore-unfixed: false\n          skip-setup-trivy: true', supply)
         self.assertIn('SUPPLY_CHAIN_ATTESTATIONS=NOT_PERFORMED', supply)
         self.assertIn(".github/workflows/final-production-gate.yml", supply)
         self.assertNotIn("actions/attest-build-provenance@", supply)
