@@ -30,8 +30,65 @@ from .stripe_webhook import process_checkout_event
 from .order_approval import approve_paid_order, PaidOrderApprovalRejected
 from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
+from .vantage_adapter import VantageAdapterError, evaluate_vantage
 
 app = FastAPI(title="OLA Execution Gate")
+
+
+def _vantage_preflight(task_text, task_type: str, route: str):
+    """Return tenant-safe Vantage metadata; unavailable/invalid results deny."""
+    try:
+        evaluation = evaluate_vantage(task_text, task_type)
+    except VantageAdapterError as exc:
+        try:
+            raw = task_text.encode("utf-8") if isinstance(task_text, str) else canonical_json(task_text).encode("utf-8")
+        except Exception:
+            raw = b"invalid-task"
+        return {
+            "route": route,
+            "status": "UNAVAILABLE",
+            "decision": "BLOCK",
+            "failure_code": exc.code,
+            "task_sha256": hashlib.sha256(raw).hexdigest(),
+            "source_class": "anonymous_tool",
+            "effect_authorization": "NONE",
+        }
+    if evaluation is None:
+        return None
+    return evaluation.as_evidence(route)
+
+
+def _vantage_preflight_allows(record) -> bool:
+    if record is None:
+        return True
+    return (
+        record.get("status") == "VERIFIED"
+        and record.get("decision") == "ALLOW"
+        and record.get("effect_authorization") == "NONE"
+    )
+
+
+def _vantage_preflight_rejection(record) -> str:
+    if not record or record.get("status") != "VERIFIED":
+        return "vantage_unavailable"
+    if record.get("decision") == "HUMAN_APPROVAL":
+        return "vantage_human_review_required"
+    return "vantage_block"
+
+
+def _require_vantage_preflight(tenant_id: str, task_text: str, task_type: str, route: str):
+    """Run and durably record Vantage preflight before NINA/LLM work can start."""
+    record = _vantage_preflight(task_text, task_type, route)
+    if record is None:
+        return None
+    try:
+        append_record(tenant_id, "vantage.preflight", record)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Vantage preflight evidence unavailable") from None
+    if not _vantage_preflight_allows(record):
+        raise HTTPException(status_code=403, detail=_vantage_preflight_rejection(record))
+    return record
+
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
@@ -694,12 +751,23 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
         reason = "gate_exception"
         allowed = False
 
+    if allowed:
+        vantage_record = _vantage_preflight(task, "security", "agent-run")
+        if vantage_record is not None and not _vantage_preflight_allows(vantage_record):
+            allowed = False
+            reason = _vantage_preflight_rejection(vantage_record)
+        elif vantage_record is None:
+            vantage_record = {"status": "DISABLED", "decision": "NOT_RUN"}
+    else:
+        vantage_record = {"status": "NOT_RUN", "decision": "NOT_RUN", "reason": "ola_execution_gate_denied"}
+
     try:
         append_record(tenant_id, "execution.safety_gate", {
             "decision": "ALLOW" if allowed else "DENY",
             "agent_id": agent_id, "risk": risk, "reason": reason,
             "action": "run_agent_task",
             "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
+            "vantage": vantage_record,
         })
     except Exception as exc:
         raise HTTPException(status_code=403, detail="gate evidence unavailable") from exc
@@ -726,6 +794,7 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
     # This must happen before NINA or the LLM planner is invoked.
     if len(requested_tools) > len(REGISTERED_TOOLS) or len(set(requested_tools)) != len(requested_tools):
         raise HTTPException(status_code=400, detail="requested_tools must be unique and bounded")
+    _require_vantage_preflight(tenant_id, task_text, "research", "nina-workflow")
     nina_task = NinaTask.create(tenant_id, task_text, requested_tools)
     policy = NinaOrchestrator().plan(nina_task)
     if policy.status != "ALLOW":
@@ -795,11 +864,12 @@ def approve_nina_workflow(run_id: str, body: dict,
 def create_nina_run(body: dict, x_api_key: str | None = Header(default=None)):
     tenant_id, requester_id = identity_from_key(x_api_key)
     task_text = body.get("task")
-    if not task_text:
+    if not isinstance(task_text, str) or not task_text.strip():
         raise HTTPException(status_code=400, detail="task is required")
     requested_tools = body.get("requested_tools", ["safe_expression"])
     if not isinstance(requested_tools, list):
         raise HTTPException(status_code=400, detail="requested_tools must be a list")
+    _require_vantage_preflight(tenant_id, task_text, "research", "nina-run")
     from .nina_execution import run_nina_task
     try:
         return run_nina_task(tenant_id, requester_id, task_text, requested_tools)

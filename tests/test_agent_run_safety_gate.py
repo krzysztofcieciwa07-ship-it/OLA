@@ -164,3 +164,76 @@ def test_evidence_write_failure_blocks_runtime(monkeypatch):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "gate evidence unavailable"
+
+
+def test_vantage_block_denies_agent_run_before_execution(monkeypatch):
+    from app.main import app
+
+    tenant_id, headers = _tenant()
+    monkeypatch.setenv("OLA_VANTAGE_ENABLED", "1")
+    monkeypatch.setattr(main_module, "_vantage_preflight", lambda *_args: {
+        "route": "agent-run",
+        "status": "VERIFIED",
+        "decision": "BLOCK",
+        "effect_authorization": "NONE",
+        "task_sha256": "a" * 64,
+        "request_id": str(uuid.uuid4()),
+        "runtime_commit": "b" * 40,
+    })
+    monkeypatch.setattr(main_module, "run_agent_task", lambda *_args: 1 / 0)
+
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "do not execute"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "vantage_block"
+    rows = _evidence(tenant_id)
+    assert len(rows) == 1
+    assert rows[0][1]["decision"] == "DENY"
+    assert rows[0][1]["vantage"]["decision"] == "BLOCK"
+    assert "task" not in rows[0][1]["vantage"]
+
+
+def test_vantage_human_approval_is_not_automatic_approval(monkeypatch):
+    tenant_id, headers = _tenant()
+    monkeypatch.setenv("OLA_VANTAGE_ENABLED", "1")
+    monkeypatch.setattr(main_module, "_vantage_preflight", lambda *_args: {
+        "route": "agent-run",
+        "status": "VERIFIED",
+        "decision": "HUMAN_APPROVAL",
+        "effect_authorization": "NONE",
+        "task_sha256": "b" * 64,
+    })
+    monkeypatch.setattr(main_module, "run_agent_task", lambda *_args: 1 / 0)
+
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "review only"},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "vantage_human_review_required"
+    assert _evidence(tenant_id)[0][1]["vantage"]["decision"] == "HUMAN_APPROVAL"
+
+
+def test_vantage_allow_does_not_override_ola_execution_gate(monkeypatch):
+    tenant_id, headers = _tenant()
+    monkeypatch.setenv("OLA_VANTAGE_ENABLED", "1")
+    monkeypatch.setattr(main_module, "_vantage_preflight", lambda *_args: {
+        "route": "agent-run",
+        "status": "VERIFIED",
+        "decision": "ALLOW",
+        "effect_authorization": "NONE",
+        "task_sha256": "c" * 64,
+    })
+    monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", lambda **_kwargs: None)
+    monkeypatch.setattr(main_module, "run_agent_task", lambda *_args: 1 / 0)
+
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "must stay blocked"},
+    )
+    assert response.status_code == 403
+    assert _evidence(tenant_id)[0][1]["reason"] == "gate_denied_or_missing_decision"
+    assert _evidence(tenant_id)[0][1]["vantage"]["decision"] == "NOT_RUN"
