@@ -84,6 +84,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("chown -R root:root /app", dockerfile)
         self.assertIn("chmod -R a-w /app", dockerfile)
         self.assertIn("ola-build-info.json", dockerfile)
+        self.assertIn("OLA_REQUIRE_BUILD_INFO=1", dockerfile)
         self.assertIn("--build-arg OLA_SOURCE_COMMIT=", nina)
         self.assertIn("OLA_REQUIRE_BUILD_INFO=1", nina)
         self.assertIn("0000000000000000000000000000000000000000", nina)
