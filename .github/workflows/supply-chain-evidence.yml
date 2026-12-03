@@ -151,6 +151,7 @@ jobs:
           severity: CRITICAL,HIGH,MEDIUM
           exit-code: "0"
           ignore-unfixed: true
+          version: v0.77.0
 
       - name: Upload Trivy filesystem SARIF
         if: always()
@@ -158,17 +159,73 @@ jobs:
         with:
           sarif_file: trivy-fs-results.sarif
 
+      - name: Verify the installed runtime package inventory
+        env:
+          IMAGE: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /opt/venv/bin/python "$IMAGE" -c '
+          from importlib.metadata import version
+          expected = {
+              "msgpack": "1.2.3",
+              "urllib3": "2.8.0",
+              "cryptography": "51.0.0",
+              "psycopg-binary": "3.3.9",
+          }
+          for package, wanted in expected.items():
+              actual = version(package)
+              print(f"RUNTIME_PACKAGE {package}={actual}")
+              if actual != wanted:
+                  raise SystemExit(f"{package}: expected {wanted}, got {actual}")
+          '
+
       - name: Trivy container report and blocking gate
+        id: trivy_container
         env:
           IMAGE: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
-          format: table
+          format: json
+          output: trivy-container-results.json
           severity: CRITICAL,HIGH
           exit-code: "1"
-          ignore-unfixed: true
-          skip-setup-trivy: true
+          ignore-unfixed: false
+          version: v0.77.0
+
+      - name: Explain Trivy container findings
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -s trivy-container-results.json ]; then
+            echo "TRIVY_JSON_REPORT=NOT_GENERATED"
+            exit 0
+          fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("trivy-container-results.json").read_text(encoding="utf-8"))
+          findings = []
+          for result in report.get("Results") or []:
+              for item in result.get("Vulnerabilities") or []:
+                  findings.append({
+                      "target": result.get("Target"),
+                      "class": result.get("Class"),
+                      "type": result.get("Type"),
+                      "vulnerability": item.get("VulnerabilityID"),
+                      "package": item.get("PkgName"),
+                      "installed": item.get("InstalledVersion"),
+                      "fixed": item.get("FixedVersion"),
+                      "severity": item.get("Severity"),
+                      "path": item.get("PkgPath") or item.get("FilePath"),
+                      "data_source": (item.get("DataSource") or {}).get("URL"),
+                  })
+          print(json.dumps(findings, indent=2, sort_keys=True))
+          print("TRIVY_FINDING_COUNT=" + str(len(findings)))
+          PY
 
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
@@ -232,6 +289,7 @@ jobs:
           name: ola-supply-chain-evidence-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             trivy-fs-results.sarif
+            trivy-container-results.json
             sbom.spdx.json
             ola-image.tar
             attestation-verification.json

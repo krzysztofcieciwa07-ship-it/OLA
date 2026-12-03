@@ -60,3 +60,23 @@ def test_final_manifest_records_each_gate_outcome_independently():
     assert "BLOCKED_SCAN_OR_CRITICAL_HIGH_FINDINGS" in workflow
     assert "CREATED_NOT_VERIFIED" in workflow
     assert "VERIFIED_FOR_PR_IMAGE" in workflow
+
+
+def test_supply_chain_uses_the_same_current_trivy_and_blocks_unfixed_container_vulnerabilities():
+    workflow = (ROOT / ".github/workflows/supply-chain-evidence.yml").read_text(encoding="utf-8")
+    fs_start = workflow.index("Trivy filesystem and config report")
+    container_start = workflow.index("Trivy container report and blocking gate")
+    fs_block = workflow[fs_start:container_start]
+    container_block = workflow[container_start:workflow.index("Generate SPDX SBOM", container_start)]
+
+    assert "version: v0.77.0" in fs_block
+    assert "version: v0.77.0" in container_block
+    assert "severity: CRITICAL,HIGH" in container_block
+    assert 'exit-code: "1"' in container_block
+    assert "ignore-unfixed: false" in container_block
+    assert "skip-setup-trivy: true" not in container_block
+    assert "format: json" in container_block
+    assert "output: trivy-container-results.json" in container_block
+    assert "Verify the installed runtime package inventory" in workflow
+    assert "trivy-container-results.json" in workflow
+    assert "TRIVY_FINDING_COUNT=" in workflow
