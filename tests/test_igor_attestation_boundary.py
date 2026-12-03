@@ -44,6 +44,8 @@ def test_12h_oidc_attestation_is_separate_and_main_push_only():
     assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in block
     assert "id-token: write" in block
     assert "attestations: write" in block
+    assert "OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in block
+    assert "OLA_SOURCE_SHA: ${{ env.OLA_SOURCE_SHA }}" not in block
     assert "uses: actions/attest-build-provenance@" in block
     assert "gh attestation verify" in block
     assert 'result["status"] == "RUNTIME_CHAIN_VERIFIED"' in block
