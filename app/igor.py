@@ -47,22 +47,27 @@ class IgorVerifier:
         if not payloads:
             return IgorVerification("UNKNOWN", "missing current-run evidence", checks)
         # Source binding applies to source-provenance records, not every
-        # privileged event in the run. Runtime provenance records are the
-        # authoritative source claim; missing/null values must fail closed.
-        provenance_records = [
+        # privileged event in the run. Runtime provenance records and the
+        # source-bearing agent.codeact event are authoritative source claims;
+        # missing/null commit values on either must fail closed.
+        source_provenance_records = [
             (record, payload)
             for record, payload in zip(scoped_records, payloads)
             if (
-                record.get("record_type") == "provenance.runtime"
-                or any(
-                    key in payload
-                    for key in ("provider", "model", "invocation_type", "response_ids")
-                )
+                isinstance(record.get("record_type"), str)
+                and record.get("record_type").startswith("provenance.")
+            ) or record.get("record_type") == "agent.codeact" or any(
+                key in payload
+                for key in ("provider", "model", "invocation_type", "response_ids")
             )
         ]
-        checks["commit"] = bool(expected_commit) and bool(provenance_records) and all(
-            payload.get("commit") == expected_commit
-            for _, payload in provenance_records
+        checks["commit"] = (
+            bool(expected_commit)
+            and bool(source_provenance_records)
+            and all(
+                payload.get("commit") == expected_commit
+                for _, payload in source_provenance_records
+            )
         )
         if not checks["commit"]:
             return IgorVerification("BLOCK", "commit provenance mismatch", checks)
@@ -89,30 +94,41 @@ class IgorVerifier:
         if not matching_result:
             return IgorVerification("BLOCK", "result mismatch", checks)
 
-        provenance_payloads = [
-            payload for _, payload in provenance_records
+        # Provider/model assertions apply only to records that actually
+        # attest runtime invocation metadata. agent.codeact binds source SHA
+        # but is not itself a provider/model attestation.
+        runtime_provenance_payloads = [
+            payload
+            for record, payload in zip(scoped_records, payloads)
+            if (
+                record.get("record_type") == "provenance.runtime"
+                or any(
+                    key in payload
+                    for key in ("provider", "model", "invocation_type", "response_ids")
+                )
+            )
         ]
         if expected_provider is not None:
-            checks["provider"] = bool(provenance_payloads) and all(
+            checks["provider"] = bool(runtime_provenance_payloads) and all(
                 payload.get("provider") == expected_provider
                 and payload.get("invocation_type") == "real_llm"
-                for payload in provenance_payloads
+                for payload in runtime_provenance_payloads
             )
             if not checks["provider"]:
                 return IgorVerification("BLOCK", "provider provenance mismatch", checks)
             if expected_provider != "local":
                 response_ids = [
                     response_id
-                    for payload in provenance_payloads
+                    for payload in runtime_provenance_payloads
                     for response_id in payload.get("response_ids", [])
                 ]
                 if not response_ids:
                     return IgorVerification("BLOCK", "real LLM response ids missing", checks)
                 checks["response_ids"] = True
         if expected_model is not None:
-            checks["model"] = bool(provenance_payloads) and all(
+            checks["model"] = bool(runtime_provenance_payloads) and all(
                 payload.get("model") == expected_model
-                for payload in provenance_payloads
+                for payload in runtime_provenance_payloads
             )
             if not checks["model"]:
                 return IgorVerification("BLOCK", "model provenance mismatch", checks)
