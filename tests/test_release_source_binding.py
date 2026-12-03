@@ -203,6 +203,27 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertNotIn("manifest-list/index digest", docs)
 
 
+    def test_supply_chain_image_and_attestation_boundary(self):
+        supply = (ROOT / ".github/workflows/supply-chain-evidence.yml").read_text(encoding="utf-8")
+        build = supply.split("      - name: Build immutable local image", 1)[1].split(
+            "      - name: Trivy filesystem and config report", 1
+        )[0]
+        self.assertIn("--build-arg OLA_SOURCE_COMMIT=", build)
+        self.assertIn("org.opencontainers.image.revision", build)
+        self.assertIn("SUPPLY_CHAIN_IMAGE_SOURCE_LABEL=VERIFIED", build)
+        self.assertIn("SUPPLY_CHAIN_IMAGE_BUILD_INFO=VERIFIED", build)
+        self.assertIn("version: v0.77.0", supply)
+        self.assertIn('ignore-unfixed: false\\n          skip-setup-trivy: true', supply)
+        self.assertIn('SUPPLY_CHAIN_ATTESTATIONS=NOT_PERFORMED', supply)
+        self.assertIn(".github/workflows/final-production-gate.yml", supply)
+        self.assertNotIn("actions/attest-build-provenance@", supply)
+        self.assertNotIn("actions/attest@", supply)
+        security_image_job = supply.split("  security-image:", 1)[1]
+        self.assertNotIn("attestations: write", security_image_job)
+        self.assertNotIn("id-token: write", security_image_job)
+        self.assertIn('json.dumps(record, sort_keys=True) + "\\n"', supply)
+
+
 
 if __name__ == "__main__":
     unittest.main()
