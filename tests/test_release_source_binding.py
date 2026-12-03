@@ -127,12 +127,39 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('test "$(cat runtime-image-revision.txt)" = "$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn('OLA_BUILD_EXPECTED_SHA="$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn("source_commit: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
-    def test_pull_request_manifest_never_claims_attestation(self):
+    def test_final_gate_scans_the_exact_release_archive_with_blocking_trivy(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && success()", content)
-        self.assertIn('source_attestation="NOT_PERFORMED"', content)
-        self.assertIn('image_attestation="NOT_PERFORMED"', content)
-        self.assertIn('status="PREMERGE_CI_PASSED"', content)
+        self.assertIn("Trivy blocking scan of the exact exported release image archive", content)
+        self.assertIn("input: ola-release-image.tar", content)
+        self.assertIn("version: v0.77.0", content)
+        self.assertIn("severity: CRITICAL,HIGH", content)
+        self.assertIn('exit-code: "1"', content)
+        self.assertIn("ignore-unfixed: true", content)
+
+    def test_final_gate_generates_and_attests_sbom_for_same_image_archive(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("image: ola-final:${{ steps.target.outputs.sha }}", content)
+        self.assertIn("output-file: ola-release-image.spdx.json", content)
+        self.assertIn("subject-path: ola-release-image.tar", content)
+        self.assertIn("sbom-path: ola-release-image.spdx.json", content)
+        self.assertIn("RELEASE_IMAGE_SPDX_SBOM=VERIFIED", content)
+
+    def test_pull_request_source_and_release_image_are_attested_and_verified(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event_name == 'pull_request'", content)
+        self.assertIn("gh attestation verify", content)
+        self.assertIn("ola-source-${{ steps.target.outputs.sha }}.tar.gz", content)
+        self.assertIn("gh attestation verify ola-release-image.tar", content)
+        self.assertIn('status="PREMERGE_CI_ATTESTED"', content)
+        self.assertIn('source_attestation="VERIFIED_FOR_PR_SOURCE"', content)
+        self.assertIn('image_attestation="VERIFIED_FOR_PR_IMAGE"', content)
+
+    def test_final_gate_records_release_image_digest_and_scan_status(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("release_image_sha256", content)
+        self.assertIn("release_image_id", content)
+        self.assertIn("trivy_release_image", content)
+        self.assertIn("sbom_attestation", content)
 
 
 if __name__ == "__main__":

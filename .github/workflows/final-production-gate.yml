@@ -243,7 +243,7 @@ jobs:
       - name: Build release image
         run: docker build --build-arg OLA_SOURCE_COMMIT="$(git rev-parse HEAD)" -t ola-final:${{ steps.target.outputs.sha }} .
 
-      - name: Assert release image source label
+      - name: Assert release image source label and record immutable image ID
         env:
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
         shell: bash
@@ -251,36 +251,99 @@ jobs:
           set -euo pipefail
           image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-final:${TARGET_SOURCE_SHA})"
           test "$image_source" = "$TARGET_SOURCE_SHA"
+          docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-id.txt
 
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
 
       - name: Create source snapshot subjects
         run: |
+          set -euo pipefail
           git archive --format=tar.gz --output=ola-source-${{ steps.target.outputs.sha }}.tar.gz "${{ steps.target.outputs.sha }}"
           sha256sum "ola-source-${{ steps.target.outputs.sha }}.tar.gz" | tee source-sha256.txt
           sha256sum ola-release-image.tar | tee image-sha256.txt
 
+      - name: Trivy blocking scan of the exact exported release image archive
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ola-release-image.tar
+          format: json
+          output: trivy-release-image.json
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+          version: v0.77.0
+
+      - name: Generate SPDX SBOM from the exact release image
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with:
+          image: ola-final:${{ steps.target.outputs.sha }}
+          format: spdx-json
+          output-file: ola-release-image.spdx.json
+          artifact-name: ola-release-image-${{ steps.target.outputs.sha }}.spdx.json
+
       - name: Attest source snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
+        if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
         with:
           subject-path: "ola-source-${{ steps.target.outputs.sha }}.tar.gz"
 
       - name: Attest release image archive
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
+        if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
         with:
           subject-path: ola-release-image.tar
 
-      - name: Independently verify source and image attestations
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
+      - name: Attest release image SBOM
+        if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ola-release-image.tar
+          sbom-path: ola-release-image.spdx.json
+
+      - name: Independently verify source, image, and SBOM attestations
+        if: success() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh attestation verify "ola-source-${{ steps.target.outputs.sha }}.tar.gz" --repo "$GITHUB_REPOSITORY"
-          gh attestation verify ola-release-image.tar --repo "$GITHUB_REPOSITORY"
+          gh attestation verify "ola-source-${{ steps.target.outputs.sha }}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
+          gh attestation verify ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          python - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          def statements(path):
+              data = json.loads(Path(path).read_text(encoding="utf-8"))
+              if not isinstance(data, list):
+                  raise SystemExit(f"Unexpected attestation response shape: {path}")
+              return [
+                  item.get("verificationResult", {}).get("statement", {})
+                  for item in data
+              ]
+
+          source = statements("source-attestation-verification.json")
+          image = statements("image-attestation-verification.json")
+          in_toto = "https://in-toto.io/Statement/v1"
+          slsa = "https://slsa.dev/provenance/v1"
+          spdx = "https://spdx.dev/Document"
+
+          def require(items, statement_type, predicate_type, label):
+              if not any(
+                  item.get("_type") == statement_type
+                  and item.get("predicateType") == predicate_type
+                  for item in items
+              ):
+                  raise SystemExit(label + "_MISSING_OR_UNVERIFIED")
+
+          require(source, in_toto, slsa, "SOURCE_SLSA_PROVENANCE")
+          require(image, in_toto, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
+          require(image, in_toto, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          print("SOURCE_SLSA_PROVENANCE=VERIFIED")
+          print("RELEASE_IMAGE_SLSA_PROVENANCE=VERIFIED")
+          print("RELEASE_IMAGE_SPDX_SBOM=VERIFIED")
+          PY
 
       - name: Verify release image source-bound readiness
         shell: bash
@@ -322,21 +385,59 @@ jobs:
           status="BLOCKED"
           source_attestation="NOT_PERFORMED"
           image_attestation="NOT_PERFORMED"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "${{ job.status }}" = "success" ]; then
-            status="ATTESTED_PENDING_HUMAN"
-            source_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
-            image_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
-          elif [ "${{ job.status }}" = "success" ]; then
-            status="PREMERGE_CI_PASSED"
+          sbom_attestation="NOT_PERFORMED"
+          trivy_release_image="NOT_COMPLETED"
+          sbom_generation="NOT_COMPLETED"
+          job_status="${{ job.status }}"
+          if [ -f trivy-release-image.json ]; then
+            trivy_release_image="REPORT_GENERATED_BUT_GATE_NOT_CONFIRMED"
           fi
+          if [ -f ola-release-image.spdx.json ]; then
+            sbom_generation="GENERATED"
+          fi
+
+          if [ "$job_status" = "success" ]; then
+            trivy_release_image="PASS_CRITICAL_HIGH"
+            if [ -f ola-release-image.spdx.json ]; then
+              sbom_generation="GENERATED"
+            fi
+            if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+              status="PREMERGE_CI_ATTESTED"
+              source_attestation="VERIFIED_FOR_PR_SOURCE"
+              image_attestation="VERIFIED_FOR_PR_IMAGE"
+              sbom_attestation="VERIFIED_FOR_PR_IMAGE"
+            elif { [ "$GITHUB_EVENT_NAME" = "push" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; } && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              status="ATTESTED_PENDING_HUMAN"
+              source_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+              image_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+              sbom_attestation="VERIFIED_FOR_RELEASE_IMAGE"
+            else
+              status="PREMERGE_CI_PASSED"
+            fi
+          fi
+
+          release_image_sha256="NOT_GENERATED"
+          release_image_id="NOT_GENERATED"
+          if [ -f image-sha256.txt ]; then
+            release_image_sha256="$(awk '{print $1}' image-sha256.txt)"
+          fi
+          if [ -f release-image-id.txt ]; then
+            release_image_id="$(cat release-image-id.txt)"
+          fi
+
           cat > production-manifest.json <<EOF
           {
             "schema": "ola-production-evidence-v1",
             "commit": "${{ steps.target.outputs.sha }}",
             "source_snapshot": "ola-source-${{ steps.target.outputs.sha }}.tar.gz",
             "release_image": "ola-release-image.tar",
+            "release_image_sha256": "${release_image_sha256}",
+            "release_image_id": "${release_image_id}",
+            "trivy_release_image": "${trivy_release_image}",
+            "sbom_generation": "${sbom_generation}",
             "source_attestation": "${source_attestation}",
             "image_attestation": "${image_attestation}",
+            "sbom_attestation": "${sbom_attestation}",
             "required_gates": ["ci","state-continuity","stability","provenance","signatures","real-runtime","stress","tamper","replay","human-gate"],
             "final_status": "${status}"
           }
@@ -348,6 +449,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ola-final-production-${{ steps.target.outputs.sha }}
+          if-no-files-found: warn
           path: |
             required-runs.json
             reference-runs.json
@@ -356,6 +458,11 @@ jobs:
             production-manifest-sha256.txt
             source-sha256.txt
             image-sha256.txt
+            release-image-id.txt
+            trivy-release-image.json
+            ola-release-image.spdx.json
+            source-attestation-verification.json
+            image-attestation-verification.json
             ola-source-${{ steps.target.outputs.sha }}.tar.gz
             ola-release-image.tar
 
