@@ -96,6 +96,17 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("build_info_mutable", (ROOT / "app/main.py").read_text(encoding="utf-8"))
         self.assertIn("OLA_RUNTIME_COMMIT is a compatibility fallback", runtime)
 
+    def test_ci_provenance_verifiers_use_canonical_runtime_source_resolver(self):
+        parallel = (ROOT / "scripts/verify_nina_parallel_ollama.py").read_text(encoding="utf-8")
+        provenance = (ROOT / "scripts/verify_provenance_runtime.py").read_text(encoding="utf-8")
+        self.assertIn("from app.runtime_provenance import runtime_source_commit", parallel)
+        self.assertIn("commit = runtime_source_commit()", parallel)
+        self.assertNotIn('os.environ["OLA_RUNTIME_COMMIT"]', parallel)
+        self.assertIn("from app.runtime_provenance import runtime_source_commit", provenance)
+        self.assertIn("actual_commit = runtime_source_commit()", provenance)
+        self.assertNotIn('os.getenv("OLA_RUNTIME_COMMIT")', provenance)
+
+
     def test_automated_runtime_never_claims_human_approval(self):
         proof = (ROOT / ".github/workflows/nina-real-runtime-provenance.yml").read_text(encoding="utf-8")
         igor = (ROOT / ".github/workflows/igor-independent-evidence.yml").read_text(encoding="utf-8")
