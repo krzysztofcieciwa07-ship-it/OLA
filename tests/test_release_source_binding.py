@@ -143,5 +143,16 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn(r'[[ "$trivy_report_sha256" =~ ^[0-9a-f]{64}$ ]]', workflow)
 
 
+    def test_python_image_backports_and_checks_both_expat_fixes(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        backport = (ROOT / "scripts/apply_expat_valueless_default_patch.py").read_text(encoding="utf-8")
+        self.assertIn("apply_expat_cve_patch.py Modules/expat/xmlparse.c", dockerfile)
+        self.assertIn("apply_expat_valueless_default_patch.py Modules/expat/xmlparse.c", dockerfile)
+        self.assertIn("verify_expat_duplicate_attlist.py", dockerfile)
+        self.assertIn("verify_expat_valueless_default_attlist.py", dockerfile)
+        self.assertIn("CVE-2026-141595", backport)
+        self.assertIn("d6febd894fd9e1df62af203d16bd478f7e7e50b4", backport)
+
+
 if __name__ == "__main__":
     unittest.main()
