@@ -243,7 +243,7 @@ jobs:
       - name: Build release image
         run: docker build --build-arg OLA_SOURCE_COMMIT="$(git rev-parse HEAD)" -t ola-final:${{ steps.target.outputs.sha }} .
 
-      - name: Assert release image source label and record immutable index digest
+      - name: Assert release image source label and record immutable image ID
         env:
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
         shell: bash
@@ -251,7 +251,7 @@ jobs:
           set -euo pipefail
           image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-final:${TARGET_SOURCE_SHA})"
           test "$image_source" = "$TARGET_SOURCE_SHA"
-          docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-index-digest.txt
+          docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-id.txt
 
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
@@ -497,15 +497,15 @@ jobs:
           fi
 
           release_image_sha256="NOT_GENERATED"
-          release_image_index_digest="NOT_GENERATED"
+          release_image_id="NOT_GENERATED"
           release_image_config_digest="NOT_VERIFIED"
           trivy_report_sha256="NOT_VERIFIED"
           trivy_report_artifact="NOT_VERIFIED"
           if [ -f image-sha256.txt ]; then
             release_image_sha256="$(awk '{print $1}' image-sha256.txt)"
           fi
-          if [ -f release-image-index-digest.txt ]; then
-            release_image_index_digest="$(cat release-image-index-digest.txt)"
+          if [ -f release-image-id.txt ]; then
+            release_image_id="$(cat release-image-id.txt)"
           fi
           if [ -f release-image-config-digest.txt ]; then
             release_image_config_digest="$(cat release-image-config-digest.txt)"
@@ -528,7 +528,7 @@ jobs:
             "source_snapshot": "ola-source-${{ steps.target.outputs.sha }}.tar.gz",
             "release_image": "ola-release-image.tar",
             "release_image_sha256": "${release_image_sha256}",
-            "release_image_index_digest": "${release_image_index_digest}",
+            "release_image_id": "${release_image_id}",
             "release_image_config_digest": "${release_image_config_digest}",
             "trivy_report_artifact": "${trivy_report_artifact}",
             "trivy_report_sha256": "${trivy_report_sha256}",
@@ -557,7 +557,7 @@ jobs:
             production-manifest-sha256.txt
             source-sha256.txt
             image-sha256.txt
-            release-image-index-digest.txt
+            release-image-id.txt
             release-image-config-digest.txt
             trivy-release-image-verification.txt
             trivy-release-image.json

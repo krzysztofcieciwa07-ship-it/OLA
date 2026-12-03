@@ -10,9 +10,9 @@
 - Apply two upstream libexpat security fixes to CPython's bundled `Modules/expat/xmlparse.c` using fail-closed, exact-block source transformations:
   - PR #1537 / CVE-2026-137992: duplicate attribute-name detection also covers valueless `#IMPLIED` / `#REQUIRED` declarations.
   - PR #1535 / CVE-2026-141595: `storeAtts()` iterates only value-bearing default attributes, avoiding a per-element scan of all valueless declarations; the patch also updates DTD copy/reset/destroy ownership for the new index.
-- Run two parser regression checks during the image build: duplicate-ATTLIST scaling (40k/80k) and valueless-default scaling (500 declarations × 5k tags versus 1k × 10k tags), including semantic checks that `#IMPLIED` attributes stay absent and the value-bearing default remains present.
+- Run two parser regression checks during the image build: duplicate-ATTLIST scaling (40k/80k) and valueless-default scaling (500 declarations × 5k tags versus 1k × 10k tags), including omitted and explicitly supplied `#IMPLIED` attributes, tokenized-value normalization, duplicate explicit attributes, interleaved defaults and DTD-copy behavior.
 - Pin `cryptography==51.0.0` directly in runtime requirements.
-- Put a blocking Trivy scan (CRITICAL,HIGH, fixed and unfixed) on the exact exported `ola-release-image.tar`, generate SPDX SBOM, create attestations on `main` pushes only, independently verify them, and record the Docker manifest-list/index digest, the Docker archive config digest, the archive SHA-256, Trivy report SHA-256 and exact Trivy ArtifactName/ImageID binding.
+- Put a blocking Trivy scan (CRITICAL,HIGH, fixed and unfixed) on the exact exported `ola-release-image.tar`, generate SPDX SBOM, create attestations on `main` pushes only, independently verify them, and record the Docker image ID, independently recomputed archive config digest, archive SHA-256, Trivy report SHA-256 and exact Trivy ArtifactName/ImageID binding.
 
 ## Provenance of the Expat backports
 

@@ -178,5 +178,31 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("COPY scripts/run_paid_order_worker.py", runtime_section)
 
 
+    def test_expat_valueless_default_verifier_covers_semantics_and_dtd_copy(self):
+        verifier = (ROOT / "scripts/verify_expat_valueless_default_attlist.py").read_text(encoding="utf-8")
+        for contract in (
+            "verify_implied_attribute_unspecified",
+            "verify_implied_attribute_specified_and_normalized",
+            "verify_duplicate_explicit_implied_attribute_rejected",
+            "verify_interleaved_value_defaults",
+            "verify_dtd_copy_preserves_default_index",
+            "ExternalEntityParserCreate",
+            "XML_ERROR_DUPLICATE_ATTRIBUTE",
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, verifier)
+
+    def test_production_manifest_labels_docker_image_id_accurately(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        docs = (ROOT / "docs/security/OLA_CONTAINER_BASELINE_CANDIDATE.md").read_text(encoding="utf-8")
+        self.assertIn("release-image-id.txt", workflow)
+        self.assertIn('"release_image_id":', workflow)
+        self.assertNotIn("release_image_index_digest", workflow)
+        self.assertNotIn("release-image-index-digest.txt", workflow)
+        self.assertIn("Docker image ID", docs)
+        self.assertNotIn("manifest-list/index digest", docs)
+
+
+
 if __name__ == "__main__":
     unittest.main()
