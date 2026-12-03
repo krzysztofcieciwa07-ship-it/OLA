@@ -261,3 +261,61 @@ def test_rehashed_retrospective_document_must_match_recorded_synthesis(monkeypat
         run_id=out["run_id"], cycle_id=CYCLE, expected_commit="retro-ci-head")
     assert verdict["status"] == "BLOCK", verdict
     assert "differs" in verdict["reason"]
+
+
+def test_retro_source_binding_uses_embedded_build_metadata_not_environment_sentinel(monkeypatch, tmp_path):
+    import json
+    import app.igor_sprint_retro as igor_retro
+
+    source_sha = "f" * 40
+    build_info = tmp_path / "ola-build-info.json"
+    build_info.write_text(json.dumps({
+        "schema": "ola-build-info/v1", "source_commit": source_sha,
+    }), encoding="utf-8")
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(build_info))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "0" * 40)
+    tickets, messages = source_items()
+    writes, verifier_calls = [], []
+
+    def append(tenant, kind, payload):
+        writes.append((tenant, kind, payload))
+        return {"id": str(len(writes))}
+
+    def verify(records, **kwargs):
+        verifier_calls.append(kwargs)
+        return {"status": "VERIFIED", "reason": "test verifier"}
+
+    monkeypatch.setattr(igor_retro, "verify_sprint_retro_records", verify)
+    result = run_sprint_retro(
+        tenant_id="strict-retro-tenant", requester_id="requester",
+        cycle_id=CYCLE, channel_id="C123", start=START, end=END,
+        linear_reader=lambda _: {"cycle_id": CYCLE, "closed": True, "tickets": tickets},
+        slack_reader=lambda channel, start, end: {"channel_id": channel, "messages": messages},
+        synthesizer=compose, append=append, fetch_records=lambda _: [],
+    )
+
+    assert result["igor"]["status"] == "VERIFIED"
+    assert writes and all(payload["commit"] == source_sha for _, _, payload in writes)
+    assert verifier_calls == [{
+        "tenant_id": "strict-retro-tenant", "run_id": result["run_id"],
+        "cycle_id": CYCLE, "expected_commit": source_sha,
+    }]
+    assert all(payload["commit"] != "0" * 40 for _, _, payload in writes)
+
+
+def test_retro_without_build_metadata_blocks_before_connectors(monkeypatch, tmp_path):
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(tmp_path / "missing-build-info.json"))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
+    calls = []
+    with pytest.raises(RetroBlocked, match="runtime source identity unavailable"):
+        run_sprint_retro(
+            tenant_id="strict-retro-tenant", requester_id="requester",
+            cycle_id=CYCLE, channel_id="C123", start=START, end=END,
+            linear_reader=lambda *_: calls.append("linear"),
+            slack_reader=lambda *_: calls.append("slack"),
+            synthesizer=compose,
+            append=lambda *_: calls.append("append"), fetch_records=lambda _: [],
+        )
+    assert calls == []

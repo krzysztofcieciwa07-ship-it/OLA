@@ -34,9 +34,11 @@ def repro(_):
 
 
 def code_search(_):
+    from app.runtime_provenance import runtime_source_commit
+    commit = runtime_source_commit() or "UNKNOWN"
     return {
         "component": "app/checkout.py",
-        "refs": [{"url": f"https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/{os.getenv('OLA_RUNTIME_COMMIT', 'UNKNOWN')}/app/checkout.py#L42",
+        "refs": [{"url": f"https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/{commit}/app/checkout.py#L42",
                   "path": "app/checkout.py"}],
     }
 
@@ -273,3 +275,67 @@ def test_escalation_rejects_misbound_source_permalink(monkeypatch, substitute):
             conversation_id="conv-4512", intercom_reader=lambda _: conversation(),
             repro_runner=repro, code_searcher=lambda _: result,
             append=append_record, fetch_records=read_tenant_evidence)
+
+
+def test_escalation_source_binding_uses_embedded_build_metadata_not_env_sentinel(monkeypatch, tmp_path):
+    import json
+    import app.igor_support_escalation as igor_support
+
+    source_sha = "e" * 40
+    build_info = tmp_path / "ola-build-info.json"
+    build_info.write_text(json.dumps({
+        "schema": "ola-build-info/v1", "source_commit": source_sha,
+    }), encoding="utf-8")
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(build_info))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "0" * 40)
+    writes, verifier_calls, search_urls = [], [], []
+
+    def search(_):
+        result = code_search(None)
+        search_urls.extend(item["url"] for item in result["refs"])
+        return result
+
+    def append(tenant, kind, payload):
+        writes.append((tenant, kind, payload))
+        return {"id": str(len(writes))}
+
+    def verify(records, **kwargs):
+        verifier_calls.append(kwargs)
+        return {"status": "VERIFIED", "reason": "test verifier",
+                "chain_tip": "a" * 64, "report_digest": "b" * 64}
+
+    monkeypatch.setattr(igor_support, "verify_escalation_records", verify)
+    result = run_support_escalation(
+        tenant_id="strict-escalation-tenant", requester_id="support-agent",
+        conversation_id="conv-4512", intercom_reader=lambda _: conversation(),
+        repro_runner=repro, code_searcher=search, append=append, fetch_records=lambda _: [],
+    )
+
+    assert result["source_commit"] == source_sha
+    assert search_urls == [
+        f"https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/{source_sha}/app/checkout.py#L42"
+    ]
+    assert writes and all(payload["commit"] == source_sha for _, _, payload in writes)
+    assert verifier_calls == [{
+        "tenant_id": "strict-escalation-tenant", "run_id": result["run_id"],
+        "conversation_id": "conv-4512", "expected_commit": source_sha,
+    }]
+    assert all(payload["commit"] != "0" * 40 for _, _, payload in writes)
+
+
+def test_escalation_without_build_metadata_blocks_before_external_connectors(monkeypatch, tmp_path):
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(tmp_path / "missing-build-info.json"))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "c" * 40)
+    calls = []
+    with pytest.raises(EscalationBlocked, match="runtime source identity unavailable"):
+        run_support_escalation(
+            tenant_id="strict-escalation-tenant", requester_id="support-agent",
+            conversation_id="conv-4512",
+            intercom_reader=lambda *_: calls.append("intercom"),
+            repro_runner=lambda *_: calls.append("repro"),
+            code_searcher=lambda *_: calls.append("search"),
+            append=lambda *_: calls.append("append"), fetch_records=lambda _: [],
+        )
+    assert calls == []
