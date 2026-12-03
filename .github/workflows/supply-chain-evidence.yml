@@ -218,7 +218,7 @@ jobs:
               ),
           }
           Path("attestation-verification.json").write_text(
-              json.dumps(record, sort_keys=True) + "\\n", encoding="utf-8"
+              json.dumps(record, sort_keys=True) + "\n", encoding="utf-8"
           )
           print("SUPPLY_CHAIN_ATTESTATIONS=NOT_PERFORMED")
           PY
