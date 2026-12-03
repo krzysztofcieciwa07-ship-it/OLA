@@ -148,7 +148,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('exit-code: \"1\"', scan_block)
         self.assertIn("trivy-final-release-image.sarif", content)
         self.assertIn('"image_security_scan": "${image_security_scan}"', content)
-        self.assertIn('image_security_scan="NOT_COMPLETED"', content)
+        self.assertIn('image_security_scan="NOT_REACHED"', content)
 
 
 if __name__ == "__main__":

@@ -253,6 +253,7 @@ jobs:
           test "$image_source" = "$TARGET_SOURCE_SHA"
 
       - name: Trivy final release image scan
+        id: final_image_trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ola-final:${{ steps.target.outputs.sha }}
@@ -263,11 +264,16 @@ jobs:
           ignore-unfixed: true
 
       - name: Record final image scan result
+        if: always()
         shell: bash
+        env:
+          TRIVY_OUTCOME: ${{ steps.final_image_trivy.outcome }}
         run: |
           set -euo pipefail
-          printf 'status=PASS\n' > final-image-trivy-status.txt
-          sha256sum trivy-final-release-image.sarif | tee trivy-final-release-image-sha256.txt
+          printf 'status=%s\n' "${TRIVY_OUTCOME:-unknown}" > final-image-trivy-status.txt
+          if [ -f trivy-final-release-image.sarif ]; then
+            sha256sum trivy-final-release-image.sarif | tee trivy-final-release-image-sha256.txt
+          fi
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
 
@@ -338,7 +344,7 @@ jobs:
           status="BLOCKED"
           source_attestation="NOT_PERFORMED"
           image_attestation="NOT_PERFORMED"
-          image_security_scan="NOT_COMPLETED"
+          image_security_scan="NOT_REACHED"
           trivy_report_sha256="NOT_AVAILABLE"
           if [ -f final-image-trivy-status.txt ]; then
             image_security_scan="$(cut -d= -f2 final-image-trivy-status.txt)"
