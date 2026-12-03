@@ -14,11 +14,11 @@ permissions: {}
 jobs:
   final-production:
     runs-on: ubuntu-latest
+    outputs:
+      target_sha: ${{ steps.target.outputs.sha }}
     permissions:
       contents: read
       actions: read
-      id-token: write
-      attestations: write
     timeout-minutes: 45
     steps:
       - name: Resolve target source SHA
@@ -261,27 +261,6 @@ jobs:
           sha256sum "ola-source-${{ steps.target.outputs.sha }}.tar.gz" | tee source-sha256.txt
           sha256sum ola-release-image.tar | tee image-sha256.txt
 
-      - name: Attest source snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
-        with:
-          subject-path: "ola-source-${{ steps.target.outputs.sha }}.tar.gz"
-
-      - name: Attest release image archive
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
-        with:
-          subject-path: ola-release-image.tar
-
-      - name: Independently verify source and image attestations
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh attestation verify "ola-source-${{ steps.target.outputs.sha }}.tar.gz" --repo "$GITHUB_REPOSITORY"
-          gh attestation verify ola-release-image.tar --repo "$GITHUB_REPOSITORY"
-
       - name: Verify release image source-bound readiness
         shell: bash
         env:
@@ -314,6 +293,18 @@ jobs:
           docker logs ola-final-gate
           exit 1
 
+      - name: Publish pre-attestation production inputs
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-final-production-input-${{ steps.target.outputs.sha }}
+          if-no-files-found: error
+          path: |
+            ola-source-${{ steps.target.outputs.sha }}.tar.gz
+            ola-release-image.tar
+            source-sha256.txt
+            image-sha256.txt
+
       - name: Generate final production manifest
         if: always()
         shell: bash
@@ -323,9 +314,7 @@ jobs:
           source_attestation="NOT_PERFORMED"
           image_attestation="NOT_PERFORMED"
           if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "${{ job.status }}" = "success" ]; then
-            status="ATTESTED_PENDING_HUMAN"
-            source_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
-            image_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+            status="RELEASE_SUBJECTS_READY_FOR_ATTESTATION"
           elif [ "${{ job.status }}" = "success" ]; then
             status="PREMERGE_CI_PASSED"
           fi
@@ -362,3 +351,208 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker rm -f ola-final-gate >/dev/null 2>&1 || true
+
+  release-attestation:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success'
+    needs:
+      - final-production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    timeout-minutes: 20
+    steps:
+      - name: Download exact-source production inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ola-final-production-input-${{ needs.final-production.outputs.target_sha }}
+          path: evidence
+
+      - name: Verify release subjects and checksums
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          test -f "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz"
+          test -f evidence/ola-release-image.tar
+          (cd evidence && sha256sum --check --strict source-sha256.txt)
+          (cd evidence && sha256sum --check --strict image-sha256.txt)
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+          root = Path("evidence")
+          target_sha = os.environ["TARGET_SOURCE_SHA"]
+          with tarfile.open(root / "ola-release-image.tar", "r") as archive:
+              manifest = json.load(archive.extractfile("manifest.json"))
+              config = json.load(archive.extractfile(manifest[0]["Config"]))
+          labels = config.get("config", {}).get("Labels", {})
+          if labels.get("org.opencontainers.image.revision") != target_sha:
+              raise SystemExit("Release image source label mismatch before attestation")
+          if not (root / f"ola-source-{target_sha}.tar.gz").is_file():
+              raise SystemExit("Exact-source snapshot missing before attestation")
+          for name in ("source-sha256.txt", "image-sha256.txt"):
+              line = (root / name).read_text(encoding="utf-8").strip().split()
+              if len(line) != 2 or len(line[0]) != 64:
+                  raise SystemExit("Malformed subject checksum: " + name)
+          print("RELEASE_SUBJECTS=VERIFIED")
+          PY
+
+      - name: Attest source snapshot
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: evidence/ola-source-${{ needs.final-production.outputs.target_sha }}.tar.gz
+
+      - name: Attest release image archive
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: evidence/ola-release-image.tar
+
+      - name: Independently verify source and image attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ("source-attestation-verification.json", "image-attestation-verification.json"):
+              data = json.loads(Path(name).read_text(encoding="utf-8"))
+              if not isinstance(data, list) or not data:
+                  raise SystemExit("Missing verified attestation result: " + name)
+              statements = [item.get("verificationResult", {}).get("statement", {}) for item in data]
+              if not any(item.get("_type") == "https://in-toto.io/Statement/v1" and item.get("predicateType") == "https://slsa.dev/provenance/v1" for item in statements):
+                  raise SystemExit("SLSA provenance missing or unverified: " + name)
+          print("SOURCE_SLSA_PROVENANCE=VERIFIED")
+          print("IMAGE_SLSA_PROVENANCE=VERIFIED")
+          PY
+
+      - name: Create release attestation summary
+        env:
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          root = Path("evidence")
+          summary = {
+              "schema": "ola-release-attestation-v1",
+              "source_sha": os.environ["TARGET_SOURCE_SHA"],
+              "source_snapshot_sha256": (root / "source-sha256.txt").read_text().split()[0],
+              "release_image_sha256": (root / "image-sha256.txt").read_text().split()[0],
+              "source_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
+              "image_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
+              "human_gate": "PENDING",
+          }
+          Path("release-attestation-summary.json").write_text(json.dumps(summary, sort_keys=True) + "\\n", encoding="utf-8")
+          print("RELEASE_ATTESTATION=VERIFIED")
+          print("HUMAN_GATE=PENDING")
+          PY
+
+      - name: Publish release attestation evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-release-attestations-${{ needs.final-production.outputs.target_sha }}
+          if-no-files-found: warn
+          path: |
+            source-attestation-verification.json
+            image-attestation-verification.json
+            release-attestation-summary.json
+
+  finalize-production-evidence:
+    if: always()
+    needs:
+      - final-production
+      - release-attestation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download release attestation evidence
+        if: needs.release-attestation.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ola-release-attestations-${{ needs.final-production.outputs.target_sha }}
+          path: attestations
+
+      - name: Generate final production manifest
+        if: always()
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha || github.event.pull_request.head.sha || github.sha }}
+          FINAL_PRODUCTION_RESULT: ${{ needs.final-production.result }}
+          RELEASE_ATTESTATION_RESULT: ${{ needs.release-attestation.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p attestations
+          status="BLOCKED"
+          source_attestation="NOT_PERFORMED"
+          image_attestation="NOT_PERFORMED"
+          human_gate="NOT_APPROVED"
+          if [ "$FINAL_PRODUCTION_RESULT" = "success" ]; then
+            if [ "$EVENT_NAME" = "push" ] && [ "$EVENT_REF" = "refs/heads/main" ]; then
+              if [ "$RELEASE_ATTESTATION_RESULT" = "success" ] && [ -f attestations/release-attestation-summary.json ]; then
+                python - "$TARGET_SOURCE_SHA" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          summary = json.loads(Path("attestations/release-attestation-summary.json").read_text(encoding="utf-8"))
+          if summary.get("source_sha") != sys.argv[1]:
+              raise SystemExit("Release attestation source SHA mismatch")
+          for key in ("source_attestation", "image_attestation"):
+              if summary.get(key) != "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION":
+                  raise SystemExit("Release attestation missing: " + key)
+          if summary.get("human_gate") != "PENDING":
+              raise SystemExit("Human Gate must remain pending")
+          PY
+                status="ATTESTED_PENDING_HUMAN"
+                source_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+                image_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+                human_gate="PENDING"
+              else
+                echo "::error::Main push lacks successful release attestations"
+              fi
+            else
+              status="PREMERGE_CI_PASSED"
+            fi
+          fi
+          cat > production-manifest-final.json <<EOF
+          {
+            "schema": "ola-production-evidence-v1",
+            "commit": "$TARGET_SOURCE_SHA",
+            "source_attestation": "$source_attestation",
+            "image_attestation": "$image_attestation",
+            "human_gate": "$human_gate",
+            "final_status": "$status"
+          }
+          EOF
+          sha256sum production-manifest-final.json | tee production-manifest-final-sha256.txt
+          if [ "$status" = "BLOCKED" ]; then exit 1; fi
+
+      - name: Publish final production manifest
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-final-production-manifest-${{ needs.final-production.outputs.target_sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            production-manifest-final.json
+            production-manifest-final-sha256.txt
+            attestations/
