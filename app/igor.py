@@ -56,7 +56,10 @@ class IgorVerifier:
             if (
                 isinstance(record.get("record_type"), str)
                 and record.get("record_type").startswith("provenance.")
-            ) or record.get("record_type") == "agent.codeact" or any(
+            ) or (
+                isinstance(record.get("record_type"), str)
+                and record.get("record_type").startswith("agent.")
+            ) or any(
                 key in payload
                 for key in ("provider", "model", "invocation_type", "response_ids")
             )
