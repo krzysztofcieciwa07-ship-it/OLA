@@ -29,12 +29,34 @@ def test_final_release_gate_scans_the_exported_image_without_ignoring_findings()
     assert "version: v0.77.0" in workflow
 
 
-def test_final_release_gate_generates_and_verifies_image_spdx_attestation():
+def test_final_release_gate_scans_exact_image_then_generates_sbom():
     workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
 
-    assert "Generate SPDX SBOM from the exact release image" in workflow
+    assert workflow.index("Export release image") < workflow.index("Trivy blocking scan of the exact exported release image archive")
+    assert workflow.index("Trivy blocking scan of the exact exported release image archive") < workflow.index("Generate SPDX SBOM from the exact release image")
+    assert "input: ola-release-image.tar" in workflow
+    assert "severity: CRITICAL,HIGH" in workflow
+    assert "ignore-unfixed: false" in workflow
+    assert 'exit-code: "1"' in workflow
     assert "format: spdx-json" in workflow
     assert "Attest release image SBOM" in workflow
     assert "sbom-path: ola-release-image.spdx.json" in workflow
     assert "--predicate-type https://spdx.dev/Document" in workflow
-    assert '"trivy_release_image"' in workflow
+
+
+def test_final_manifest_records_each_gate_outcome_independently():
+    workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+
+    for outcome in (
+        "steps.trivy_scan.outcome",
+        "steps.sbom_generate.outcome",
+        "steps.attest_source.outcome",
+        "steps.attest_image.outcome",
+        "steps.attest_sbom.outcome",
+        "steps.verify_attestations.outcome",
+        "steps.image_readiness.outcome",
+    ):
+        assert outcome in workflow
+    assert "BLOCKED_SCAN_OR_CRITICAL_HIGH_FINDINGS" in workflow
+    assert "CREATED_NOT_VERIFIED" in workflow
+    assert "VERIFIED_FOR_PR_IMAGE" in workflow
