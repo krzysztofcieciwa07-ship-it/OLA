@@ -152,6 +152,10 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("verify_expat_valueless_default_attlist.py", dockerfile)
         self.assertIn("CVE-2026-141595", backport)
         self.assertIn("d6febd894fd9e1df62af203d16bd478f7e7e50b4", backport)
+        self.assertIn("gnupg", dockerfile)
+        self.assertIn("PYTHON_GPG_FINGERPRINT=7169605F62C751356D054A26A821E680E5FA6305", dockerfile)
+        self.assertIn("gpg --batch --verify /tmp/python.tar.xz.asc /tmp/python.tar.xz", dockerfile)
+        self.assertIn("actual_fingerprint", dockerfile)
 
 
 if __name__ == "__main__":
