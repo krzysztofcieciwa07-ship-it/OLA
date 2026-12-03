@@ -68,27 +68,42 @@ class IgorVerifier:
         if not checks["commit"]:
             return IgorVerification("BLOCK", "commit provenance mismatch", checks)
 
+        # Task and result must be bound by the same current-run source record.
+        # Unrelated workflow/revenue/payment records cannot satisfy either claim.
+        source_payloads = [payload for _, payload in source_provenance_records]
         expected_task_digest = hashlib.sha256(expected_task.encode("utf-8")).hexdigest()
-        matching_task = any(
-            payload.get("task") == expected_task
-            or payload.get("task_digest") == expected_task_digest
-            for payload in payloads
-        )
+
+        def task_matches(payload):
+            return (
+                payload.get("task") == expected_task
+                or payload.get("task_digest") == expected_task_digest
+            )
+
+        def result_matches(payload):
+            return (
+                str(payload.get("result")) == str(expected_result)
+                or str(payload.get("tool_output")) == str(expected_result)
+            )
+
+        matching_task = any(task_matches(payload) for payload in source_payloads)
         checks["task"] = matching_task
         checks["task_binding"] = "sha256_commitment" if any(
-            payload.get("task_digest") == expected_task_digest for payload in payloads
+            payload.get("task_digest") == expected_task_digest for payload in source_payloads
         ) else "plaintext_match" if matching_task else "missing"
         if not matching_task:
             return IgorVerification("BLOCK", "task mismatch", checks)
 
-        matching_result = any(
-            str(payload.get("result")) == str(expected_result)
-            or str(payload.get("tool_output")) == str(expected_result)
-            for payload in payloads
-        )
+        matching_result = any(result_matches(payload) for payload in source_payloads)
         checks["result"] = matching_result
         if not matching_result:
             return IgorVerification("BLOCK", "result mismatch", checks)
+
+        checks["task_result_binding"] = any(
+            task_matches(payload) and result_matches(payload)
+            for payload in source_payloads
+        )
+        if not checks["task_result_binding"]:
+            return IgorVerification("BLOCK", "task/result binding mismatch", checks)
 
         # Provider/model checks use the aggregate runtime attestation and
         # agent events that actually carry invocation metadata. An agent event
@@ -117,11 +132,21 @@ class IgorVerifier:
             if not checks["provider"]:
                 return IgorVerification("BLOCK", "provider provenance mismatch", checks)
             if expected_provider != "local":
-                response_ids = [
-                    response_id
-                    for payload in runtime_provenance_payloads
-                    for response_id in payload.get("response_ids", [])
-                ]
+                response_ids = []
+                for payload in runtime_provenance_payloads:
+                    candidate_ids = payload.get("response_ids", [])
+                    if (
+                        not isinstance(candidate_ids, list)
+                        or any(
+                            not isinstance(response_id, str) or not response_id.strip()
+                            for response_id in candidate_ids
+                        )
+                        or len(candidate_ids) != len(set(candidate_ids))
+                    ):
+                        return IgorVerification(
+                            "BLOCK", "malformed real LLM response ids", checks
+                        )
+                    response_ids.extend(candidate_ids)
                 if not response_ids:
                     return IgorVerification("BLOCK", "real LLM response ids missing", checks)
                 checks["response_ids"] = True

@@ -209,3 +209,62 @@ def test_igor_verifies_multiple_records_with_consistent_current_run_provenance()
     assert verdict.checks["provider"] is True
     assert verdict.checks["model"] is True
     assert verdict.evidence_ids == ("evidence-0", "evidence-1")
+
+def test_igor_does_not_accept_task_and_result_from_unrelated_privileged_event():
+    runtime_payload = _payload(task="Different task", result="not-391")
+    unrelated_revenue_event = {
+        "run_id": RUN_ID,
+        "task": EXPECTED_TASK,
+        "result": EXPECTED_RESULT,
+    }
+    records = _records(
+        runtime_payload,
+        unrelated_revenue_event,
+        record_types=["provenance.runtime", "revenue.execution_completed"],
+    )
+
+    verdict = _verify(records)
+
+    assert verdict.status == "BLOCK"
+    assert verdict.reason == "task mismatch"
+
+
+def test_igor_requires_task_and_result_to_share_a_source_bound_record():
+    runtime_payload = _payload(result="not-391")
+    agent_payload = {
+        "run_id": RUN_ID,
+        "commit": EXPECTED_COMMIT,
+        "task": "Different task",
+        "result": EXPECTED_RESULT,
+    }
+    records = _records(
+        runtime_payload,
+        agent_payload,
+        record_types=["provenance.runtime", "agent.codeact"],
+    )
+
+    verdict = _verify(records)
+
+    assert verdict.status == "BLOCK"
+    assert verdict.reason == "task/result binding mismatch"
+
+
+@pytest.mark.parametrize(
+    "response_ids",
+    [
+        None,
+        "ollama:response-1",
+        [None],
+        [""],
+        [123],
+        ["duplicate", "duplicate"],
+    ],
+)
+def test_igor_blocks_malformed_real_llm_response_id_shapes(response_ids):
+    records = _records(_payload(response_ids=response_ids))
+
+    verdict = _verify(records)
+
+    assert verdict.status == "BLOCK"
+    assert verdict.reason == "malformed real LLM response ids"
+
