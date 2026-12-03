@@ -105,6 +105,10 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("from app.runtime_provenance import runtime_source_commit", provenance)
         self.assertIn("actual_commit = runtime_source_commit()", provenance)
         self.assertNotIn('os.getenv("OLA_RUNTIME_COMMIT")', provenance)
+        self.assertIn("APP_ROOT = Path(__file__).resolve().parents[1]", provenance)
+        self.assertIn("sys.path.insert(0, str(APP_ROOT))", provenance)
+        self.assertLess(provenance.index("sys.path.insert(0, str(APP_ROOT))"),
+                        provenance.index("from app.runtime_provenance import runtime_source_commit"))
 
 
     def test_automated_runtime_never_claims_human_approval(self):
