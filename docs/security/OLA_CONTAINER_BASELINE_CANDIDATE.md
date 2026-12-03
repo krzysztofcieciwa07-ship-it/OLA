@@ -12,7 +12,10 @@
   - PR #1535 / CVE-2026-141595: `storeAtts()` iterates only value-bearing default attributes, avoiding a per-element scan of all valueless declarations; the patch also updates DTD copy/reset/destroy ownership for the new index.
 - Run two parser regression checks during the image build: duplicate-ATTLIST scaling (40k/80k) and valueless-default scaling (500 declarations × 5k tags versus 1k × 10k tags), including omitted and explicitly supplied `#IMPLIED` attributes, tokenized-value normalization, duplicate explicit attributes, interleaved defaults and DTD-copy behavior.
 - Pin `cryptography==51.0.0` directly in runtime requirements.
-- Put a blocking Trivy scan (CRITICAL,HIGH, fixed and unfixed) on the exact exported `ola-release-image.tar`, generate SPDX SBOM, create attestations on `main` pushes only, independently verify them, and record the Docker image ID, independently recomputed archive config digest, archive SHA-256, Trivy report SHA-256 and exact Trivy ArtifactName/ImageID binding.
+- Put a blocking Trivy scan (CRITICAL,HIGH, fixed and unfixed) on the exact exported `ola-release-image.tar`, generate SPDX SBOM, create attestations on `main` pushes only, independently verify them, and record the archive SHA-256, Trivy report SHA-256 and exact Trivy ArtifactName/ImageID binding.
+- Record Docker Engine `ImageInspect.Id` as `release_image_id`, together with the Engine version and `docker info` image-store metadata. Treat `.Id` as an image-store-specific identifier: with Docker Engine 29+ and the containerd image store it can represent the image target descriptor (manifest or index), while the legacy image store historically used the config digest. Do not assume it equals the archive config digest.
+- The authoritative `release_image_config_digest` is recomputed from the config blob inside the exact exported `ola-release-image.tar`; the Trivy report's `Metadata.ImageID` must match that digest. This is the image identity binding used by the security gate.
+- Image-store references: [Docker containerd image store](https://docs.docker.com/engine/storage/containerd/) and [Moby discussion of image ID differences](https://github.com/moby/moby/discussions/53307).
 
 ## Provenance of the Expat backports
 

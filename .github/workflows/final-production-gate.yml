@@ -252,6 +252,8 @@ jobs:
           image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-final:${TARGET_SOURCE_SHA})"
           test "$image_source" = "$TARGET_SOURCE_SHA"
           docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-id.txt
+          docker version --format '{{.Server.Version}}' | tee docker-engine-version.txt
+          docker info --format '{{json .DriverStatus}}' | tee docker-image-store.json
 
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
@@ -499,6 +501,8 @@ jobs:
           release_image_sha256="NOT_GENERATED"
           release_image_id="NOT_GENERATED"
           release_image_config_digest="NOT_VERIFIED"
+          docker_engine_version="NOT_RECORDED"
+          docker_image_store="null"
           trivy_report_sha256="NOT_VERIFIED"
           trivy_report_artifact="NOT_VERIFIED"
           if [ -f image-sha256.txt ]; then
@@ -509,6 +513,16 @@ jobs:
           fi
           if [ -f release-image-config-digest.txt ]; then
             release_image_config_digest="$(cat release-image-config-digest.txt)"
+          fi
+          if [ -f docker-engine-version.txt ]; then
+            docker_engine_version="$(tr -d '\r\n' < docker-engine-version.txt)"
+          fi
+          if [ -f docker-image-store.json ]; then
+            docker_image_store="$(cat docker-image-store.json)"
+            if ! python -c 'import json,sys; json.loads(sys.stdin.read())' <<< "$docker_image_store"; then
+              echo "::error::Docker image-store metadata is not valid JSON"
+              exit 1
+            fi
           fi
           if [ -f trivy-release-image-verification.txt ]; then
             trivy_report_sha256="$(awk -F= '/^report_sha256=/{print $2}' trivy-release-image-verification.txt)"
@@ -529,7 +543,10 @@ jobs:
             "release_image": "ola-release-image.tar",
             "release_image_sha256": "${release_image_sha256}",
             "release_image_id": "${release_image_id}",
+            "release_image_id_semantics": "Docker Engine image inspect .Id; image-store-specific target identifier, not assumed equal to exported archive config digest",
             "release_image_config_digest": "${release_image_config_digest}",
+            "docker_engine_version": "${docker_engine_version}",
+            "docker_image_store": ${docker_image_store},
             "trivy_report_artifact": "${trivy_report_artifact}",
             "trivy_report_sha256": "${trivy_report_sha256}",
             "trivy_release_image": "${trivy_release_image}",
@@ -559,6 +576,8 @@ jobs:
             image-sha256.txt
             release-image-id.txt
             release-image-config-digest.txt
+            docker-engine-version.txt
+            docker-image-store.json
             trivy-release-image-verification.txt
             trivy-release-image.json
             ola-release-image.spdx.json
