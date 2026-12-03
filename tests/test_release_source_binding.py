@@ -134,7 +134,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("version: v0.77.0", content)
         self.assertIn("severity: CRITICAL,HIGH", content)
         self.assertIn('exit-code: "1"', content)
-        self.assertIn("ignore-unfixed: true", content)
+        self.assertIn("ignore-unfixed: false", content)
 
     def test_final_gate_generates_and_attests_sbom_for_same_image_archive(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")

@@ -271,7 +271,7 @@ jobs:
           output: trivy-release-image.json
           severity: CRITICAL,HIGH
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
           version: v0.77.0
 
       - name: Generate SPDX SBOM from the exact release image
