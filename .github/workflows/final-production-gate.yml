@@ -243,7 +243,7 @@ jobs:
       - name: Build release image
         run: docker build --build-arg OLA_SOURCE_COMMIT="$(git rev-parse HEAD)" -t ola-final:${{ steps.target.outputs.sha }} .
 
-      - name: Assert release image source label and record immutable image ID
+      - name: Assert release image source label and record immutable index digest
         env:
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
         shell: bash
@@ -251,10 +251,50 @@ jobs:
           set -euo pipefail
           image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-final:${TARGET_SOURCE_SHA})"
           test "$image_source" = "$TARGET_SOURCE_SHA"
-          docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-id.txt
+          docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-index-digest.txt
 
       - name: Export release image
         run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
+
+      - name: Verify exported archive identity and source label
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+
+          expected_source = os.environ["TARGET_SOURCE_SHA"]
+          with tarfile.open("ola-release-image.tar", "r") as archive:
+              manifest = json.load(archive.extractfile("manifest.json"))
+              if not isinstance(manifest, list) or len(manifest) != 1:
+                  raise SystemExit("release archive must contain exactly one image")
+              image = manifest[0]
+              expected_tag = f"ola-final:{expected_source}"
+              if expected_tag not in image.get("RepoTags", []):
+                  raise SystemExit("release archive tag does not match target source SHA")
+              config_path = image.get("Config")
+              if not isinstance(config_path, str) or not config_path:
+                  raise SystemExit("release archive config path is missing")
+              config_stream = archive.extractfile(config_path)
+              if config_stream is None:
+                  raise SystemExit("release archive config blob is missing")
+              config_bytes = config_stream.read()
+          config = json.loads(config_bytes)
+          labels = config.get("config", {}).get("Labels", {})
+          if labels.get("org.opencontainers.image.revision") != expected_source:
+              raise SystemExit("release archive source label does not match target source SHA")
+          config_digest = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+          Path("release-image-config-digest.txt").write_text(config_digest + "\n", encoding="utf-8")
+          print("RELEASE_ARCHIVE_TAG=VERIFIED")
+          print("RELEASE_ARCHIVE_SOURCE_LABEL=VERIFIED")
+          print("RELEASE_IMAGE_CONFIG_DIGEST=" + config_digest)
+          PY
 
       - name: Create source snapshot subjects
         run: |
@@ -273,6 +313,48 @@ jobs:
           exit-code: "1"
           ignore-unfixed: false
           version: v0.77.0
+
+      - name: Verify Trivy report is bound to the exact release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("trivy-release-image.json").read_text(encoding="utf-8"))
+          if report.get("ArtifactName") != "ola-release-image.tar":
+              raise SystemExit("Trivy report ArtifactName is not the exported release archive")
+          if report.get("ArtifactType") != "container_image":
+              raise SystemExit("Trivy report ArtifactType is not container_image")
+          metadata = report.get("Metadata") or {}
+          scanned_image_id = metadata.get("ImageID")
+          expected_image_id = Path("release-image-config-digest.txt").read_text(encoding="utf-8").strip()
+          if scanned_image_id != expected_image_id:
+              raise SystemExit("Trivy ImageID does not match the exported archive config digest")
+          if metadata.get("OS", {}).get("Family") != "alpine":
+              raise SystemExit("Trivy did not identify the expected Alpine release image")
+          high_critical = []
+          for result in report.get("Results") or []:
+              for vulnerability in result.get("Vulnerabilities") or []:
+                  if vulnerability.get("Severity") in {"HIGH", "CRITICAL"}:
+                      high_critical.append(vulnerability.get("VulnerabilityID", "UNKNOWN"))
+          if high_critical:
+              raise SystemExit("Trivy report contains HIGH/CRITICAL findings: " + ",".join(high_critical))
+          report_digest = hashlib.sha256(Path("trivy-release-image.json").read_bytes()).hexdigest()
+          Path("trivy-release-image-verification.txt").write_text(
+              "artifact=ola-release-image.tar\\n"
+              + "artifact_type=container_image\\n"
+              + "image_config_digest=" + scanned_image_id + "\\n"
+              + "report_sha256=" + report_digest + "\\n"
+              + "high_critical_findings=0\\n",
+              encoding="utf-8",
+          )
+          print("TRIVY_ARTIFACT_BINDING=VERIFIED")
+          print("TRIVY_IMAGE_CONFIG_DIGEST=VERIFIED")
+          print("TRIVY_HIGH_CRITICAL_FINDINGS=0")
+          PY
 
       - name: Generate SPDX SBOM from the exact release image
         uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
@@ -412,12 +494,22 @@ jobs:
           fi
 
           release_image_sha256="NOT_GENERATED"
-          release_image_id="NOT_GENERATED"
+          release_image_index_digest="NOT_GENERATED"
+          release_image_config_digest="NOT_VERIFIED"
+          trivy_report_sha256="NOT_VERIFIED"
+          trivy_report_artifact="NOT_VERIFIED"
           if [ -f image-sha256.txt ]; then
             release_image_sha256="$(awk '{print $1}' image-sha256.txt)"
           fi
-          if [ -f release-image-id.txt ]; then
-            release_image_id="$(cat release-image-id.txt)"
+          if [ -f release-image-index-digest.txt ]; then
+            release_image_index_digest="$(cat release-image-index-digest.txt)"
+          fi
+          if [ -f release-image-config-digest.txt ]; then
+            release_image_config_digest="$(cat release-image-config-digest.txt)"
+          fi
+          if [ -f trivy-release-image-verification.txt ]; then
+            trivy_report_sha256="$(awk -F= '/^report_sha256=/{print $2}' trivy-release-image-verification.txt)"
+            trivy_report_artifact="$(awk -F= '/^artifact=/{print $2}' trivy-release-image-verification.txt)"
           fi
 
           cat > production-manifest.json <<EOF
@@ -427,7 +519,10 @@ jobs:
             "source_snapshot": "ola-source-${{ steps.target.outputs.sha }}.tar.gz",
             "release_image": "ola-release-image.tar",
             "release_image_sha256": "${release_image_sha256}",
-            "release_image_id": "${release_image_id}",
+            "release_image_index_digest": "${release_image_index_digest}",
+            "release_image_config_digest": "${release_image_config_digest}",
+            "trivy_report_artifact": "${trivy_report_artifact}",
+            "trivy_report_sha256": "${trivy_report_sha256}",
             "trivy_release_image": "${trivy_release_image}",
             "sbom_generation": "${sbom_generation}",
             "source_attestation": "${source_attestation}",
@@ -453,7 +548,9 @@ jobs:
             production-manifest-sha256.txt
             source-sha256.txt
             image-sha256.txt
-            release-image-id.txt
+            release-image-index-digest.txt
+            release-image-config-digest.txt
+            trivy-release-image-verification.txt
             trivy-release-image.json
             ola-release-image.spdx.json
             source-attestation-verification.json
