@@ -192,39 +192,63 @@ jobs:
           subject-path: ola-image.tar
           sbom-path: sbom.spdx.json
 
-      - name: Independently verify artifact attestation
+      - name: Independently verify SLSA provenance attestation
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh attestation verify ola-image.tar -R "$GITHUB_REPOSITORY" --format json > attestation-verification.json
+          gh attestation verify ola-image.tar \
+            -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/supply-chain-evidence.yml" \
+            --predicate-type https://slsa.dev/provenance/v1 \
+            --format json > attestation-verification.json
+
+      - name: Independently verify SPDX SBOM attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify ola-image.tar \
+            -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/supply-chain-evidence.yml" \
+            --predicate-type https://spdx.dev/Document/v2.3 \
+            --format json > sbom-attestation-verification.json
+
+      - name: Assert both attestations bind the exact image archive digest
+        shell: bash
+        run: |
+          set -euo pipefail
           python - <<'PY'
+          import hashlib
           import json
-          import sys
+          from pathlib import Path
 
-          data=json.load(open("attestation-verification.json",encoding="utf-8"))
-          results=[]
-          for item in data:
-              vr=item.get("verificationResult", {})
-              statement=vr.get("statement", {})
-              results.append({
-                  "statement_type": statement.get("_type"),
-                  "predicate_type": statement.get("predicateType"),
-                  "subject": statement.get("subject"),
-              })
+          expected_sha = hashlib.sha256(Path("ola-image.tar").read_bytes()).hexdigest()
 
-          print(json.dumps({"verification":results},sort_keys=True))
-          if not results:
-              sys.exit("No verified attestation statement returned")
-          if not any(x.get("statement_type")=="https://in-toto.io/Statement/v1" for x in results):
-              sys.exit("IN_TOTO_STATEMENT_MISSING")
-          if not any(x.get("predicate_type")=="https://slsa.dev/provenance/v1" for x in results):
-              sys.exit("SLSA_PROVENANCE_MISSING")
+          def verify_result(path, expected_predicate):
+              data = json.loads(Path(path).read_text(encoding="utf-8"))
+              if not isinstance(data, list) or not data:
+                  raise SystemExit(f"ATTESTATION_EMPTY: {path}")
+              matched = False
+              for item in data:
+                  result = item.get("verificationResult", {})
+                  statement = result.get("statement", {})
+                  if statement.get("_type") != "https://in-toto.io/Statement/v1":
+                      continue
+                  if statement.get("predicateType") != expected_predicate:
+                      continue
+                  for subject in statement.get("subject", []):
+                      digest = subject.get("digest", {})
+                      if subject.get("name") == "ola-image.tar" and digest.get("sha256") == expected_sha:
+                          matched = True
+              if not matched:
+                  raise SystemExit(f"ATTESTATION_SUBJECT_MISMATCH: {path}")
+              print(f"ATTESTATION_VERIFIED={expected_predicate} sha256:{expected_sha}")
+
+          verify_result("attestation-verification.json", "https://slsa.dev/provenance/v1")
+          verify_result("sbom-attestation-verification.json", "https://spdx.dev/Document/v2.3")
+          print("SLSA_AND_SPDX_ATTESTATIONS=VERIFIED_FOR_SAME_IMAGE")
           PY
-          echo "SIGSTORE=VERIFIED"
-          echo "IN_TOTO=VERIFIED"
-          echo "SLSA_PROVENANCE=VERIFIED"
-
       - name: Upload supply-chain evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -235,4 +259,5 @@ jobs:
             sbom.spdx.json
             ola-image.tar
             attestation-verification.json
+            sbom-attestation-verification.json
           retention-days: 30
