@@ -77,12 +77,6 @@ jobs:
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${target_sha}${event_filter}&per_page=100" \
               > required-runs.json
 
-            curl -fsSL \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&event=push&per_page=100" \
-              > reference-runs.json
-
             if python - <<'PY'
           import json
           import sys
@@ -110,15 +104,8 @@ jobs:
               "OLA State Continuity and Stability",
               "OLA Real Runtime Stress Gate",
           ]
-          required_reference = [
-              "OLA Frontier Baseline",
-          ]
-
           with open("required-runs.json", encoding="utf-8") as stream:
               exact_data = json.load(stream)
-          with open("reference-runs.json", encoding="utf-8") as stream:
-              reference_data = json.load(stream)
-
           def newest_by_name(data):
               newest = {}
               for run in data.get("workflow_runs", []):
@@ -135,10 +122,8 @@ jobs:
               return newest
 
           exact = newest_by_name(exact_data)
-          reference = newest_by_name(reference_data)
 
           observed_exact = {name: exact.get(name) for name in required_exact}
-          observed_reference = {name: reference.get(name) for name in required_reference}
 
           # The 12h workflow is the single PR/main orchestrator. NINA and
           # independent IGOR are reusable jobs nested inside that exact-SHA
@@ -187,38 +172,47 @@ jobs:
                       }
 
 
-          missing = [name for name, run in {**observed_exact, **observed_reference}.items() if run is None]
+          mismatched_source = {
+              name: run
+              for name, run in observed_exact.items()
+              if run is not None and run.get("head_sha") != target_sha
+          }
+          missing = [name for name, run in observed_exact.items() if run is None]
           pending = {
               name: run
-              for name, run in {**observed_exact, **observed_reference}.items()
+              for name, run in observed_exact.items()
               if run is not None and run.get("status") != "completed"
           }
           failed = {
               name: run
-              for name, run in {**observed_exact, **observed_reference}.items()
+              for name, run in observed_exact.items()
               if run is not None
               and run.get("status") == "completed"
               and run.get("conclusion") != "success"
           }
 
           status = {
+              "target_sha": target_sha,
               "exact_source_gates": observed_exact,
-              "reference_gates": observed_reference,
               "missing": missing,
               "pending": pending,
               "failed": failed,
+              "mismatched_source": mismatched_source,
           }
           with open("gate-status.json", "w", encoding="utf-8") as stream:
               json.dump(status, stream, indent=2, sort_keys=True)
               stream.write("\n")
           print(json.dumps(status, indent=2, sort_keys=True))
 
+          if mismatched_source:
+              print("MISMATCHED_REQUIRED_GATE_SOURCE=" + ",".join(sorted(mismatched_source)), file=sys.stderr)
+              raise SystemExit(2)
           if failed:
               print("FAILED_REQUIRED_GATES=" + ",".join(sorted(failed)), file=sys.stderr)
               raise SystemExit(2)
           if missing or pending:
               raise SystemExit(10)
-          print("ALL_REQUIRED_EVIDENCE_GATES=SUCCESS")
+          print("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS")
           PY
             then
               gate_rc=0
@@ -409,7 +403,6 @@ jobs:
           if-no-files-found: warn
           path: |
             required-runs.json
-            reference-runs.json
             gate-status.json
             source-sha256.txt
             image-sha256.txt

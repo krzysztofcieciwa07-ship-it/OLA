@@ -39,7 +39,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
     def test_final_gate_requires_v4_and_runtime_contract_gates(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         start = content.index("required_exact = [")
-        end = content.index("required_reference =", start)
+        end = content.index('with open("required-runs.json"', start)
         required = content[start:end]
         for gate in (
             "Evidence Cryptography V4 Contract",
@@ -49,6 +49,18 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         ):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
+
+
+    def test_final_gate_never_accepts_evidence_from_another_commit(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertNotIn("required_reference", content)
+        self.assertNotIn("reference-runs.json", content)
+        self.assertNotIn("reference_gates", content)
+        self.assertNotIn("branch=main&event=push", content)
+        self.assertIn('"target_sha": target_sha', content)
+        self.assertIn('run.get("head_sha") != target_sha', content)
+        self.assertIn("mismatched_source", content)
+        self.assertIn("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
 
     def test_release_manifest_never_calls_green_ci_production_verified(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
