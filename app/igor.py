@@ -46,8 +46,25 @@ class IgorVerifier:
         payloads = [json.loads(record["payload_json"]) for record in scoped_records]
         if not payloads:
             return IgorVerification("UNKNOWN", "missing current-run evidence", checks)
-        provenance_values = {payload.get("commit") for payload in payloads if payload.get("commit") is not None}
-        checks["commit"] = bool(expected_commit) and expected_commit in provenance_values
+        # Only the actual runtime-source event families bind a run to code.
+        # Arbitrary metadata fields on workflow, revenue, or payment records
+        # must not turn those records into source-provenance claims.
+        source_provenance_records = [
+            (record, payload)
+            for record, payload in zip(scoped_records, payloads)
+            if (
+                isinstance(record.get("record_type"), str)
+                and record.get("record_type").startswith(("provenance.", "agent."))
+            )
+        ]
+        checks["commit"] = (
+            bool(expected_commit)
+            and bool(source_provenance_records)
+            and all(
+                payload.get("commit") == expected_commit
+                for _, payload in source_provenance_records
+            )
+        )
         if not checks["commit"]:
             return IgorVerification("BLOCK", "commit provenance mismatch", checks)
 
@@ -73,34 +90,45 @@ class IgorVerifier:
         if not matching_result:
             return IgorVerification("BLOCK", "result mismatch", checks)
 
-        provenance_payloads = [
-            payload for payload in payloads
-            if isinstance(payload.get("response_ids"), list)
-            or payload.get("provider") is not None
-            or payload.get("model") is not None
-            or payload.get("invocation_type") is not None
+        # Provider/model checks use the aggregate runtime attestation and
+        # agent events that actually carry invocation metadata. An agent event
+        # without those fields still binds its source commit above.
+        runtime_provenance_payloads = [
+            payload
+            for record, payload in zip(scoped_records, payloads)
+            if (
+                record.get("record_type") == "provenance.runtime"
+                or (
+                    isinstance(record.get("record_type"), str)
+                    and record.get("record_type").startswith("agent.")
+                    and any(
+                        key in payload
+                        for key in ("provider", "model", "invocation_type", "response_ids")
+                    )
+                )
+            )
         ]
         if expected_provider is not None:
-            checks["provider"] = bool(provenance_payloads) and any(
+            checks["provider"] = bool(runtime_provenance_payloads) and all(
                 payload.get("provider") == expected_provider
                 and payload.get("invocation_type") == "real_llm"
-                for payload in provenance_payloads
+                for payload in runtime_provenance_payloads
             )
             if not checks["provider"]:
                 return IgorVerification("BLOCK", "provider provenance mismatch", checks)
             if expected_provider != "local":
                 response_ids = [
                     response_id
-                    for payload in provenance_payloads
+                    for payload in runtime_provenance_payloads
                     for response_id in payload.get("response_ids", [])
                 ]
                 if not response_ids:
                     return IgorVerification("BLOCK", "real LLM response ids missing", checks)
                 checks["response_ids"] = True
         if expected_model is not None:
-            checks["model"] = bool(provenance_payloads) and any(
+            checks["model"] = bool(runtime_provenance_payloads) and all(
                 payload.get("model") == expected_model
-                for payload in provenance_payloads
+                for payload in runtime_provenance_payloads
             )
             if not checks["model"]:
                 return IgorVerification("BLOCK", "model provenance mismatch", checks)
