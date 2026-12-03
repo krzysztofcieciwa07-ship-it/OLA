@@ -15,16 +15,16 @@ from xml.parsers import expat
 
 def document(declaration_count: int, tag_count: int) -> str:
     declarations = "".join(
-        f"  implied_{index} CDATA #IMPLIED\\n"
+        f"  implied_{index} CDATA #IMPLIED\n"
         for index in range(declaration_count)
     )
-    declarations += "  valued CDATA 'expected'\\n"
+    declarations += "  valued CDATA 'expected'\n"
     items = "<item/>" * tag_count
     return (
-        "<!DOCTYPE root [\\n"
-        "<!ATTLIST item\\n"
+        "<!DOCTYPE root [\n"
+        "<!ATTLIST item\n"
         + declarations
-        + ">\\n]>\\n"
+        + ">\n]>\n"
         + "<root>"
         + items
         + "</root>"
