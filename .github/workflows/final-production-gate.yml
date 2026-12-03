@@ -698,6 +698,14 @@ jobs:
           else
             validation_error=1
           fi
+          human_gate="NOT_APPROVED"
+          release_attestation_artifact="NOT_PERFORMED"
+          if [ "$status" = "ATTESTED_PENDING_HUMAN" ]; then
+            human_gate="PENDING"
+            release_attestation_artifact="ola-release-attestations-${target_sha}"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$EVENT_REF" = "refs/heads/main" ]; then
+            release_attestation_artifact="FAILED_OR_MISSING"
+          fi
           cat > production-manifest.json <<EOF
           {
             "schema": "ola-production-evidence-v1",
@@ -718,8 +726,9 @@ jobs:
             "source_attestation": "${source_attestation}",
             "image_attestation": "${image_attestation}",
             "sbom_attestation": "${sbom_attestation}",
-            "release_attestation_artifact": "${RELEASE_ATTESTATION_RESULT}",
-            "human_gate": "${status == 'ATTESTED_PENDING_HUMAN' ? 'PENDING' : 'NOT_APPROVED'}",
+            "release_attestation_artifact": "${release_attestation_artifact}",
+            "release_attestation_job_result": "${RELEASE_ATTESTATION_RESULT}",
+            "human_gate": "${human_gate}",
             "required_gates": ["ci","state-continuity","stability","provenance","signatures","real-runtime","stress","tamper","replay","human-gate"],
             "final_status": "${status}"
           }

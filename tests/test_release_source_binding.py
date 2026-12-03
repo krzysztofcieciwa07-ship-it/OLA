@@ -248,6 +248,8 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertNotIn("attestations: write", manifest)
         self.assertIn("actions/download-artifact@", attestation)
         self.assertIn("release-attestation-summary.json", manifest)
+        self.assertIn('"human_gate": "${human_gate}"', manifest)
+        self.assertNotIn("${status ==", manifest)
 
 
 if __name__ == "__main__":
