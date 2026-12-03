@@ -15,6 +15,7 @@ ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json
 
 ARG PYTHON_VERSION=3.13.18
 ARG PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
+ARG PYTHON_GPG_FINGERPRINT=7169605F62C751356D054A26A821E680E5FA6305
 
 RUN set -eux; \
     apk upgrade --no-cache; \
@@ -27,6 +28,7 @@ RUN set -eux; \
         g++ \
         gcc \
         gdbm-dev \
+        gnupg \
         libc-dev \
         libffi-dev \
         libnsl-dev \
@@ -50,6 +52,14 @@ RUN set -eux; \
     ; \
     wget -O /tmp/python.tar.xz "https://www.python.org/ftp/python/${PYTHON_VERSION%%[a-z]*}/Python-$PYTHON_VERSION.tar.xz"; \
     echo "$PYTHON_SHA256  /tmp/python.tar.xz" | sha256sum -c -; \
+    wget -O /tmp/python.tar.xz.asc "https://www.python.org/ftp/python/${PYTHON_VERSION%%[a-z]*}/Python-$PYTHON_VERSION.tar.xz.asc"; \
+    export GNUPGHOME="$(mktemp -d)"; \
+    gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys "$PYTHON_GPG_FINGERPRINT"; \
+    actual_fingerprint="$(gpg --batch --with-colons --fingerprint "$PYTHON_GPG_FINGERPRINT" | awk -F: '$1 == "fpr" { print $10; exit }')"; \
+    test "$actual_fingerprint" = "$PYTHON_GPG_FINGERPRINT"; \
+    gpg --batch --verify /tmp/python.tar.xz.asc /tmp/python.tar.xz; \
+    gpgconf --kill all; \
+    rm -rf "$GNUPGHOME" /tmp/python.tar.xz.asc; \
     mkdir -p /usr/src/python; \
     tar --extract --directory /usr/src/python --strip-components=1 --file /tmp/python.tar.xz; \
     rm /tmp/python.tar.xz
