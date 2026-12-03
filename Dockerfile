@@ -1,37 +1,144 @@
-FROM debian:13-slim
+FROM alpine:3.24
 
-ENV DEBIAN_FRONTEND=noninteractive     PYTHONDONTWRITEBYTECODE=1     PYTHONUNBUFFERED=1     OLA_EG_DB_PATH=/data/ola.db     PATH=/opt/venv/bin:$PATH
-
-RUN apt-get update     && apt-get upgrade -y     && apt-get install -y --no-install-recommends python3.13 python3.13-venv ca-certificates     && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /app
+ENV PATH=/usr/local/bin:$PATH \
+    LANG=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OLA_EG_DB_PATH=/data/ola.db
 
 ARG OLA_SOURCE_COMMIT=UNKNOWN
 LABEL org.opencontainers.image.revision=${OLA_SOURCE_COMMIT}
-RUN OLA_SOURCE_COMMIT="$OLA_SOURCE_COMMIT" python3.13 -c 'import json,os,pathlib; pathlib.Path("/app/ola-build-info.json").write_text(json.dumps({"schema":"ola-build-info/v1","source_commit":os.environ["OLA_SOURCE_COMMIT"]},sort_keys=True),encoding="utf-8")'
+RUN OLA_SOURCE_COMMIT="$OLA_SOURCE_COMMIT" \
+    && mkdir -p /app \
+    && /bin/sh -c 'printf "{\"schema\":\"ola-build-info/v1\",\"source_commit\":\"%s\"}" "$OLA_SOURCE_COMMIT" > /app/ola-build-info.json'
 ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json
 
+ARG PYTHON_VERSION=3.13.18
+ARG PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
+
+RUN set -eux; \
+    apk add --no-cache ca-certificates tzdata; \
+    apk add --no-cache --virtual .build-deps \
+        bluez-dev \
+        bzip2-dev \
+        dpkg-dev dpkg \
+        findutils \
+        g++ \
+        gcc \
+        gdbm-dev \
+        libc-dev \
+        libffi-dev \
+        libnsl-dev \
+        libtirpc-dev \
+        linux-headers \
+        make \
+        ncurses-dev \
+        openssl-dev \
+        pax-utils \
+        patch \
+        readline-dev \
+        sqlite-dev \
+        tar \
+        tcl-dev \
+        tk \
+        tk-dev \
+        util-linux-dev \
+        xz \
+        xz-dev \
+        zlib-dev \
+    ; \
+    wget -O /tmp/python.tar.xz "https://www.python.org/ftp/python/${PYTHON_VERSION%%[a-z]*}/Python-$PYTHON_VERSION.tar.xz"; \
+    echo "$PYTHON_SHA256  /tmp/python.tar.xz" | sha256sum -c -; \
+    mkdir -p /usr/src/python; \
+    tar --extract --directory /usr/src/python --strip-components=1 --file /tmp/python.tar.xz; \
+    rm /tmp/python.tar.xz
+
+WORKDIR /usr/src/python
+COPY patches/cpython-3.13-expat-duplicate-attlist.patch /tmp/expat-duplicate-attlist.patch
+COPY scripts/verify_expat_duplicate_attlist.py /tmp/verify_expat_duplicate_attlist.py
+
+RUN set -eux; \
+    patch --fuzz=2 -p1 < /tmp/expat-duplicate-attlist.patch; \
+    patched_block="$(sed -n '/^defineAttribute(ELEMENT_TYPE/,/^}/p' Modules/expat/xmlparse.c)"; \
+    printf '%s\n' "$patched_block" | grep -Fq 'NAMED *const nameFound'; \
+    if printf '%s\n' "$patched_block" | grep -Fq 'if (value || isId)'; then echo 'Expat patch was not applied'; exit 1; fi; \
+    ./configure \
+        --enable-loadable-sqlite-extensions \
+        --enable-option-checking=fatal \
+        --enable-shared \
+        --with-ensurepip; \
+    nproc="$(nproc)"; \
+    EXTRA_CFLAGS="-DTHREAD_STACK_SIZE=0x100000"; \
+    LDFLAGS="${LDFLAGS:-} -Wl,--strip-all"; \
+    arch="$(apk --print-arch)"; \
+    case "$arch" in \
+        x86_64|aarch64) EXTRA_CFLAGS="$EXTRA_CFLAGS -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" ;; \
+        *) EXTRA_CFLAGS="$EXTRA_CFLAGS -fno-omit-frame-pointer" ;; \
+    esac; \
+    make -j "$nproc" "EXTRA_CFLAGS=$EXTRA_CFLAGS" "LDFLAGS=$LDFLAGS"; \
+    rm -f python; \
+    make -j "$nproc" "EXTRA_CFLAGS=$EXTRA_CFLAGS" "LDFLAGS=$LDFLAGS -Wl,-rpath='\$\$ORIGIN/../lib'" python; \
+    make install; \
+    /usr/local/bin/python3.13 --version; \
+    /usr/local/bin/python3.13 /tmp/verify_expat_duplicate_attlist.py; \
+    export PYTHONDONTWRITEBYTECODE=1; \
+    find /usr/local -depth \
+        \( \
+            \( -type d -a \( -name test -o -name tests -o -name idle_test \) \) \
+            -o \( -type f -a \( -name '*.pyc' -o -name '*.pyo' -o -name 'libpython*.a' \) \) \
+        \) -exec rm -rf '{}' +; \
+    find /usr/local -type f -executable -not \( -name '*tkinter*' \) \
+        -exec scanelf --needed --nobanner --format '%n#p' '{}' ';' \
+        | tr ',' '\n' \
+        | sort -u \
+        | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
+        | xargs -rt apk add --no-network --virtual .python-rundeps; \
+    apk del --no-network .build-deps; \
+    rm -rf /usr/src/python /tmp/expat-duplicate-attlist.patch /tmp/verify_expat_duplicate_attlist.py
+
+RUN set -eux; \
+    for src in idle3 pip3 pydoc3 python3 python3-config; do \
+        dst="$(echo "$src" | tr -d 3)"; \
+        [ -s "/usr/local/bin/$src" ]; \
+        [ ! -e "/usr/local/bin/$dst" ]; \
+        ln -svT "$src" "/usr/local/bin/$dst"; \
+    done
+
+WORKDIR /app
 COPY requirements.txt ./
-RUN python3.13 -m venv /opt/venv     && python -m pip install --no-cache-dir --upgrade pip     && python -m pip install --no-cache-dir --force-reinstall -r requirements.txt     && python -m pip check     && python -c "import msgpack, setuptools, urllib3, wheel; print('DEPENDENCY_VERSIONS', msgpack.__version__, setuptools.__version__, urllib3.__version__, wheel.__version__)" \
-    && python -m pip uninstall -y pytest \
-    && rm -rf /opt/venv/lib/python3.13/site-packages/pip \
-              /opt/venv/lib/python3.13/site-packages/pip-*.dist-info \
-              /opt/venv/lib/python3.13/site-packages/setuptools \
-              /opt/venv/lib/python3.13/site-packages/setuptools-*.dist-info \
-              /opt/venv/lib/python3.13/site-packages/wheel \
-              /opt/venv/lib/python3.13/site-packages/wheel-*.dist-info \
-              /opt/venv/lib/python3.13/site-packages/pkg_resources \
-    && rm -f /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.13
+RUN set -eux; \
+    python3.13 -m venv /opt/venv; \
+    /opt/venv/bin/python -m pip install --no-cache-dir --upgrade pip; \
+    /opt/venv/bin/python -m pip install --no-cache-dir --force-reinstall -r requirements.txt; \
+    /opt/venv/bin/python -m pip check; \
+    /opt/venv/bin/python -c "import cryptography, msgpack, psycopg, sqlalchemy; print('DEPENDENCY_VERSIONS', cryptography.__version__, msgpack.__version__, psycopg.__version__, sqlalchemy.__version__)"; \
+    /opt/venv/bin/python -m pip uninstall -y pytest; \
+    rm -rf /opt/venv/lib/python3.13/site-packages/pip \
+           /opt/venv/lib/python3.13/site-packages/pip-*.dist-info \
+           /opt/venv/lib/python3.13/site-packages/setuptools \
+           /opt/venv/lib/python3.13/site-packages/setuptools-*.dist-info \
+           /opt/venv/lib/python3.13/site-packages/wheel \
+           /opt/venv/lib/python3.13/site-packages/wheel-*.dist-info \
+           /opt/venv/lib/python3.13/site-packages/pkg_resources; \
+    rm -f /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.13
+
+ENV PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
 COPY app ./app
 COPY scripts ./scripts
 COPY web ./web
 
-RUN useradd --create-home --uid 10001 ola     && mkdir -p /data     && chown -R root:root /app     && chmod -R a-w /app     && chown -R ola:ola /data
+RUN set -eux; \
+    adduser -D -u 10001 -h /home/ola ola; \
+    mkdir -p /data; \
+    chown -R root:root /app; \
+    chmod -R a-w /app; \
+    chown -R ola:ola /data /home/ola
 
 USER ola
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
