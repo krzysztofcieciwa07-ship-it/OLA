@@ -1,9 +1,8 @@
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS python-build
 
 ENV PATH=/usr/local/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    OLA_EG_DB_PATH=/data/ola.db
+    PYTHONUNBUFFERED=1
 
 RUN set -eux; \
     apk update; \
@@ -64,8 +63,30 @@ RUN set -eux; \
         -exec scanelf --needed --nobanner --format '%n#p' '{}' ';' \
         | tr ',' '\n' | sort -u \
         | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
-        | xargs -rt apk add --no-network --virtual .python-rundeps; \
+        > /tmp/python-runtime-libs.txt; \
+    test -s /tmp/python-runtime-libs.txt; \
     apk del --no-network .build-deps
+
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+
+ENV PATH=/usr/local/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OLA_EG_DB_PATH=/data/ola.db
+
+RUN set -eux; \
+    apk update; \
+    apk upgrade --no-cache; \
+    apk add --no-cache ca-certificates tzdata
+
+COPY --from=python-build /usr/local /usr/local
+COPY --from=python-build /tmp/python-runtime-libs.txt /tmp/python-runtime-libs.txt
+
+RUN set -eux; \
+    set -- $(cat /tmp/python-runtime-libs.txt); \
+    if [ "$#" -gt 0 ]; then apk add --no-cache "$@"; fi; \
+    rm -f /tmp/python-runtime-libs.txt; \
+    python3.13 --version
 
 WORKDIR /app
 

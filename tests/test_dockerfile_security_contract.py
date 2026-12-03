@@ -80,3 +80,23 @@ def test_supply_chain_uses_the_same_current_trivy_and_blocks_unfixed_container_v
     assert "Verify the installed runtime package inventory" in workflow
     assert "trivy-container-results.json" in workflow
     assert "TRIVY_FINDING_COUNT=" in workflow
+
+
+def test_python_build_stage_isolated_from_final_runtime_image():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stages = dockerfile.split("\\nFROM ")
+    assert len(stages) == 2
+    assert "AS python-build" in stages[0]
+    assert "AS runtime" in stages[1]
+    assert "g++" in stages[0]
+    assert "gnupg" in stages[0]
+    assert "make" in stages[0]
+    assert "python-runtime-libs.txt" in stages[0]
+    assert "apk del --no-network .build-deps" in stages[0]
+    assert "COPY --from=python-build /usr/local /usr/local" in stages[1]
+    assert "COPY --from=python-build /tmp/python-runtime-libs.txt" in stages[1]
+    assert "apk add --no-cache \\" in stages[1]
+    assert "g++" not in stages[1]
+    assert "gnupg" not in stages[1]
+    assert "make" not in stages[1]
+    assert "/usr/local/lib/python3.13/site-packages" not in stages[1].split("COPY requirements.txt")[0]
