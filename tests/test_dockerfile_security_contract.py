@@ -84,19 +84,22 @@ def test_supply_chain_uses_the_same_current_trivy_and_blocks_unfixed_container_v
 
 def test_python_build_stage_isolated_from_final_runtime_image():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    stages = dockerfile.split("\\nFROM ")
+    stages = dockerfile.split("\nFROM ")
     assert len(stages) == 2
-    assert "AS python-build" in stages[0]
-    assert "AS runtime" in stages[1]
-    assert "g++" in stages[0]
-    assert "gnupg" in stages[0]
-    assert "make" in stages[0]
-    assert "python-runtime-libs.txt" in stages[0]
-    assert "apk del --no-network .build-deps" in stages[0]
-    assert "COPY --from=python-build /usr/local /usr/local" in stages[1]
-    assert "COPY --from=python-build /tmp/python-runtime-libs.txt" in stages[1]
-    assert "apk add --no-cache \\" in stages[1]
-    assert "g++" not in stages[1]
-    assert "gnupg" not in stages[1]
-    assert "make" not in stages[1]
-    assert "/usr/local/lib/python3.13/site-packages" not in stages[1].split("COPY requirements.txt")[0]
+    builder_stage, runtime_stage = stages
+
+    assert "AS python-build" in builder_stage
+    assert "AS runtime" in runtime_stage
+    assert "g++" in builder_stage
+    assert "gnupg" in builder_stage
+    assert "make" in builder_stage
+    assert "python-runtime-libs.txt" in builder_stage
+    assert "apk del --no-network .build-deps" in builder_stage
+
+    assert "COPY --from=python-build /usr/local /usr/local" in runtime_stage
+    assert "COPY --from=python-build /tmp/python-runtime-libs.txt" in runtime_stage
+    assert "apk add --no-cache" in runtime_stage
+    assert "g++" not in runtime_stage
+    assert "gnupg" not in runtime_stage
+    assert "make" not in runtime_stage
+    assert "/usr/local/lib/python3.13/site-packages" not in runtime_stage.split("COPY requirements.txt")[0]
