@@ -11,7 +11,8 @@ LABEL org.opencontainers.image.revision=${OLA_SOURCE_COMMIT}
 RUN OLA_SOURCE_COMMIT="$OLA_SOURCE_COMMIT" \
     && mkdir -p /app \
     && /bin/sh -c 'printf "{\"schema\":\"ola-build-info/v1\",\"source_commit\":\"%s\"}" "$OLA_SOURCE_COMMIT" > /app/ola-build-info.json'
-ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json
+ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json \
+    OLA_REQUIRE_BUILD_INFO=1
 
 ARG PYTHON_VERSION=3.13.18
 ARG PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
