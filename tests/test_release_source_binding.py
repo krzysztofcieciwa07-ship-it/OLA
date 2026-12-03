@@ -206,7 +206,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("docker_image_store", workflow)
         self.assertNotIn("release_image_index_digest", workflow)
         self.assertNotIn("release-image-index-digest.txt", workflow)
-        self.assertIn("Docker Engine ImageInspect.Id", docs)
+        self.assertIn("Docker Engine `ImageInspect.Id`", docs)
         self.assertIn("containerd image store", docs)
         self.assertIn("target descriptor", docs)
         self.assertIn("archive config digest", docs)
