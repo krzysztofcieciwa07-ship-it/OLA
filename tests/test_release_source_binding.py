@@ -127,6 +127,23 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('test "$(cat runtime-image-revision.txt)" = "$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn('OLA_BUILD_EXPECTED_SHA="$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn("source_commit: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+
+    def test_attestation_permissions_are_confined_to_main_only_job(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        producer = content.split("  final-production:", 1)[1].split("  release-attestation:", 1)[0]
+        attestation = content.split("  release-attestation:", 1)[1].split("  finalize-production-evidence:", 1)[0]
+        manifest = content.split("  finalize-production-evidence:", 1)[1]
+        self.assertNotIn("id-token: write", producer)
+        self.assertNotIn("attestations: write", producer)
+        self.assertIn("id-token: write", attestation)
+        self.assertIn("attestations: write", attestation)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success'", attestation)
+        self.assertNotIn("id-token: write", manifest)
+        self.assertNotIn("attestations: write", manifest)
+        self.assertIn("actions/download-artifact@", attestation)
+        self.assertIn("release-attestation-summary.json", manifest)
+        self.assertIn('"human_gate": "$human_gate"', manifest)
+
     def test_pull_request_manifest_never_claims_attestation(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && success()", content)
