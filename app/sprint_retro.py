@@ -6,11 +6,11 @@ Linear/Slack adapters are injected by an authorized host; disconnected = BLOCK.
 import hashlib
 import json
 import math
-import os
 import re
 from datetime import datetime
 from urllib.parse import urlsplit
 
+from .runtime_provenance import runtime_source_commit
 from .workflow_engine import WorkflowEngine, WorkflowPlanError, validate_plan
 
 
@@ -212,6 +212,9 @@ def run_sprint_retro(*, tenant_id, requester_id, cycle_id, channel_id, start, en
     tenant_id = _text(tenant_id, 120)
     requester_id = _text(requester_id, 120)
     _window(start, end)
+    commit = runtime_source_commit()
+    if not isinstance(commit, str) or not commit:
+        raise RetroBlocked("runtime source identity unavailable")
     if not (callable(linear_reader) and callable(slack_reader)):
         raise RetroBlocked("Linear and Slack connectors are not configured")
     if not (callable(append) and callable(fetch_records)):
@@ -232,8 +235,6 @@ def run_sprint_retro(*, tenant_id, requester_id, cycle_id, channel_id, start, en
     provenance = {"mode": "REVIEWED_RETRO_TEMPLATE_NOT_LLM_PLANNED",
                   "cycle_id": cycle_id, "channel_id": channel_id,
                   "start": start, "end": end}
-    commit = os.getenv("OLA_RUNTIME_COMMIT", "UNKNOWN")
-
     def execute(node, deps):
         if node.id == "linear":
             return _linear_data(linear_reader(cycle_id), cycle_id)
@@ -260,7 +261,7 @@ def run_sprint_retro(*, tenant_id, requester_id, cycle_id, channel_id, start, en
     from .igor_sprint_retro import verify_sprint_retro_records
     report = verify_sprint_retro_records(fetch_records(tenant_id),
         tenant_id=tenant_id, run_id=execution["run_id"],
-        cycle_id=cycle_id, expected_commit=commit if commit != "UNKNOWN" else None)
+        cycle_id=cycle_id, expected_commit=commit)
     if report["status"] != "VERIFIED":
         raise RetroBlocked("IGOR rejected retrospective evidence: " + report["reason"])
     final = execution["results"]["document"]
