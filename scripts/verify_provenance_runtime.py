@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 
+from app.runtime_provenance import runtime_source_commit
+
 
 def block(reason, **details):
     result = {"status": "BLOCK", "reason": reason}
@@ -21,7 +23,7 @@ def main():
     parser.add_argument("--db-path", default=os.getenv("OLA_EG_DB_PATH", "/data/ola.db"))
     args = parser.parse_args()
 
-    actual_commit = os.getenv("OLA_RUNTIME_COMMIT")
+    actual_commit = runtime_source_commit()
     if not actual_commit:
         result = block("runtime commit provenance is missing")
         print(json.dumps(result, sort_keys=True))

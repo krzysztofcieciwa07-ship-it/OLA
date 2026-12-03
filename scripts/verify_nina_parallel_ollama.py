@@ -12,6 +12,7 @@ from app.database import SessionLocal
 from app.models import Tenant
 from app.main import append_record, read_tenant_evidence
 from app.workflow_engine import validate_plan
+from app.runtime_provenance import runtime_source_commit
 from app.nina_workflow import model_plan, run_nina_workflow
 from app.igor_workflow import verify_dag_records
 
@@ -19,7 +20,8 @@ from app.igor_workflow import verify_dag_records
 def main():
     assert os.getenv("OLA_LLM_PROVIDER") == "ollama"
     assert os.getenv("OLA_LLM_MODE") == "required"
-    commit = os.environ["OLA_RUNTIME_COMMIT"]
+    commit = runtime_source_commit()
+    assert isinstance(commit, str) and commit, "runtime source identity unavailable"
     tenant_id = str(uuid.uuid4())
     with SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="isolated-parallel-dag-ollama"))
