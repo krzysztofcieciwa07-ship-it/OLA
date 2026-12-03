@@ -34,6 +34,8 @@ def test_workflow_endpoint_runs_real_route_with_mocked_external_model(monkeypatc
     key = f"workflow-enabled-{uuid.uuid4()}"
     _tenant(key)
     monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "e" * 40)
     calls = []
 
     def fake_provider(agent, task, context):
