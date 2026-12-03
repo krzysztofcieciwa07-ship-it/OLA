@@ -1,4 +1,4 @@
-"""Contract tests for independently attesting real Ollama evidence."""
+"""Contract tests for independently verifying and bundling real Ollama evidence."""
 from pathlib import Path
 import unittest
 
@@ -24,11 +24,19 @@ class OllamaIndependentEvidenceContractTest(unittest.TestCase):
             "--db-path",
             "nina-ollama-evidence.sqlite3",
             "TAMPER_MUTATION=BLOCK",
-            "ATTESTED",
+            "DEFERRED_TO_TRUSTED_MAIN_AUTOFLOW",
             "HUMAN_GATE=PENDING",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, workflow)
+
+    def test_fork_pr_verifier_does_not_request_release_attestation_permissions(self):
+        workflow = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
+        self.assertNotIn("id-token: write", workflow)
+        self.assertNotIn("attestations: write", workflow)
+        self.assertNotIn("uses: actions/attest@", workflow)
+        self.assertNotIn("gh attestation verify", workflow)
+        self.assertIn("DEFERRED_TO_TRUSTED_MAIN_AUTOFLOW", workflow)
 
     def test_human_gate_is_never_auto_approved(self):
         workflow = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
