@@ -343,12 +343,15 @@ jobs:
           if high_critical:
               raise SystemExit("Trivy report contains HIGH/CRITICAL findings: " + ",".join(high_critical))
           report_digest = hashlib.sha256(Path("trivy-release-image.json").read_bytes()).hexdigest()
+          verification_lines = [
+              "artifact=ola-release-image.tar",
+              "artifact_type=container_image",
+              "image_config_digest=" + scanned_image_id,
+              "report_sha256=" + report_digest,
+              "high_critical_findings=0",
+          ]
           Path("trivy-release-image-verification.txt").write_text(
-              "artifact=ola-release-image.tar\\n"
-              + "artifact_type=container_image\\n"
-              + "image_config_digest=" + scanned_image_id + "\\n"
-              + "report_sha256=" + report_digest + "\\n"
-              + "high_critical_findings=0\\n",
+              "\n".join(verification_lines) + "\n",
               encoding="utf-8",
           )
           print("TRIVY_ARTIFACT_BINDING=VERIFIED")
@@ -510,6 +513,12 @@ jobs:
           if [ -f trivy-release-image-verification.txt ]; then
             trivy_report_sha256="$(awk -F= '/^report_sha256=/{print $2}' trivy-release-image-verification.txt)"
             trivy_report_artifact="$(awk -F= '/^artifact=/{print $2}' trivy-release-image-verification.txt)"
+          fi
+          if [ "$job_status" = "success" ]; then
+            if [ "$trivy_report_artifact" != "ola-release-image.tar" ] || ! [[ "$trivy_report_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Trivy report metadata is missing or malformed; refusing PREMERGE_CI_PASSED"
+              exit 1
+            fi
           fi
 
           cat > production-manifest.json <<EOF
