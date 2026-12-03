@@ -85,8 +85,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      id-token: write
-      attestations: write
     uses: ./.github/workflows/nina-igor-ollama.yml
 
   classify:
@@ -245,3 +243,77 @@ jobs:
           set -euo pipefail
           status="$(python -c 'import json; print(json.load(open("ola-auto-evidence.json"))["status"])')"
           test "$status" = "RUNTIME_CHAIN_VERIFIED"
+
+  attest-aggregate-evidence:
+    needs: classify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.classify.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Download exact-source 12h evidence bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ola-auto-evidence-${{ env.OLA_SOURCE_SHA }}
+          path: evidence
+
+      - name: Verify aggregate and nested IGOR evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd evidence && sha256sum --check --strict ola-auto-evidence.sha256)
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path("evidence")
+          source_sha = os.environ["OLA_SOURCE_SHA"]
+          result = json.loads((root / "ola-auto-evidence.json").read_text(encoding="utf-8"))
+          assert result["source_commit"] == source_sha, result
+          assert result["status"] == "RUNTIME_CHAIN_VERIFIED", result
+          assert result["preflight_artifact_integrity"] == "VERIFIED", result
+          assert result["ollama_artifact_integrity"] == "VERIFIED", result
+          assert result["independent_igor_artifact_integrity"] == "VERIFIED", result
+          nested = root / "downloaded" / "independent-igor"
+          assert (nested / "igor-ollama-evidence-bundle.tar.gz").is_file()
+          assert (nested / "igor-ollama-evidence-bundle.sha256").is_file()
+          manifest = json.loads((nested / "evidence-bundle" / "MANIFEST.json").read_text(encoding="utf-8"))
+          igor = json.loads((nested / "evidence-bundle" / "verification" / "igor-result.json").read_text(encoding="utf-8"))
+          assert manifest["source_commit"] == source_sha, manifest
+          assert manifest["igor"] == "VERIFIED", manifest
+          assert manifest["tamper"] == "BLOCK", manifest
+          assert manifest["human_gate"] == "PENDING", manifest
+          assert igor["source_commit"] == source_sha, igor
+          assert igor["status"] == "VERIFIED", igor
+          PY
+          (cd evidence/downloaded/independent-igor && sha256sum --check --strict igor-ollama-evidence-bundle.sha256)
+          (cd evidence/downloaded/independent-igor && sha256sum --check --strict evidence-bundle/integrity/bundle-files.sha256)
+          tar -czf "ola-12h-evidence-${OLA_SOURCE_SHA}.tar.gz" -C evidence .
+          sha256sum "ola-12h-evidence-${OLA_SOURCE_SHA}.tar.gz" | tee ola-12h-evidence.sha256
+
+      - name: Attest the complete 12h evidence bundle
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: ola-12h-evidence-${{ env.OLA_SOURCE_SHA }}.tar.gz
+
+      - name: Independently verify the 12h evidence attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "ola-12h-evidence-${OLA_SOURCE_SHA}.tar.gz" -R "$GITHUB_REPOSITORY"
+          echo "OLA_12H_EVIDENCE_ATTESTATION=VERIFIED"
+
+      - name: Publish main-only 12h attestation evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-12h-evidence-attestation-${{ env.OLA_SOURCE_SHA }}
+          if-no-files-found: warn
+          path: |
+            ola-12h-evidence-${{ env.OLA_SOURCE_SHA }}.tar.gz
+            ola-12h-evidence.sha256
