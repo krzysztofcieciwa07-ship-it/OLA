@@ -154,6 +154,11 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('source_attestation="VERIFIED_FOR_PR_SOURCE"', content)
         self.assertIn('image_attestation="VERIFIED_FOR_PR_IMAGE"', content)
 
+
+    def test_release_runtime_cryptography_is_directly_pinned(self):
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("cryptography==51.0.0", requirements.splitlines())
+
     def test_final_gate_records_release_image_digest_and_scan_status(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         self.assertIn("release_image_sha256", content)
