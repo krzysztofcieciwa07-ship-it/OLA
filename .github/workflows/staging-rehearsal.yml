@@ -2,6 +2,9 @@ name: OLA Local Staging Rehearsal
 
 on:
   pull_request:
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +23,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      - name: Assert checkout matches exact candidate source SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "${OLA_RUNTIME_COMMIT}"
 
       - name: Create disposable local-only auth pepper (masked)
         shell: bash
