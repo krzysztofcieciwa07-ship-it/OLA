@@ -26,7 +26,7 @@
   Upstream merge commit: `d6febd894fd9e1df62af203d16bd478f7e7e50b4`
   Candidate backport: `scripts/apply_expat_valueless_default_patch.py`.
 
-CPython source baseline: `3.13.18`. Neither upstream fix is claimed to be present in that original CPython release; both are applied and regression-tested during the candidate image build.
+CPython source baseline: `3.13.18`. The original CPython release provides both OpenPGP and Sigstore verification materials; this candidate enforces the OpenPGP signature and pinned SHA-256 before extraction. Neither upstream Expat fix is claimed to be present in that original CPython release; both are applied and regression-tested during the candidate image build.
 
 ## Important limits
 
