@@ -155,3 +155,30 @@ def test_sqlite_startup_rejects_incompatible_v5_state_table():
             install_append_only_triggers(isolated_engine)
     finally:
         isolated_engine.dispose()
+
+
+
+def test_sqlite_v1_application_field_named_v5_does_not_activate_v5_mode():
+    tenant_id = "v5-db-v1-collision-" + str(uuid.uuid4())
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        install_append_only_triggers(isolated_engine)
+        v1_payload_with_marker = json.dumps({
+            "legacy_application_data": True,
+            "__ola_evidence_v5__": {"version": 5},
+        })
+        v4_payload = json.dumps({"__ola_evidence_v4__": {"version": 4}})
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 0, v1_payload_with_marker)
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 1, v4_payload)
+
+        with isolated_engine.connect() as connection:
+            state = connection.execute(
+                text("SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            ).one()
+        assert tuple(state) == (1, 0)
+    finally:
+        isolated_engine.dispose()

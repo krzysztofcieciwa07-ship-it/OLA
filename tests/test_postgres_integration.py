@@ -266,6 +266,39 @@ def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
             )
 
 
+def test_postgres_v1_application_field_named_v5_does_not_activate_v5_mode(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_payload(seq, payload):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                    json.dumps(payload), "0" * 64 if seq == 0 else "1" * 64,
+                    str(seq + 1).zfill(64),
+                ),
+            )
+
+    insert_payload(0, {
+        "legacy_application_data": True,
+        "__ola_evidence_v5__": {"version": 5},
+    })
+    insert_payload(1, {"__ola_evidence_v4__": {"version": 4}})
+
+    with migration_engine.connect() as conn:
+        state = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(state) == (1, False)
+
+
 def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
     _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())

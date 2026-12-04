@@ -143,9 +143,19 @@ def create_postgres_append_only_triggers(connection):
             (new_payload ? '__ola_evidence_v5__')
             AND NOT (new_payload ? '__ola_evidence_v4__')
             AND NOT (new_payload ? '__ola_evidence_v2__')
-            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__') = 'object'
+            AND CASE
+                WHEN jsonb_typeof(new_payload -> '__ola_evidence_v5__') = 'object'
+                THEN jsonb_object_length(new_payload -> '__ola_evidence_v5__') = 4
+                ELSE FALSE
+            END
             AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'version') = 'number'
-            AND new_payload -> '__ola_evidence_v5__' ->> 'version' = '5',
+            AND new_payload -> '__ola_evidence_v5__' ->> 'version' = '5'
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'key_id') = 'string'
+            AND length(new_payload -> '__ola_evidence_v5__' ->> 'key_id') BETWEEN 1 AND 128
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'record_type') = 'string'
+            AND new_payload -> '__ola_evidence_v5__' ->> 'record_type' = NEW.record_type
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'producer') = 'string'
+            AND new_payload -> '__ola_evidence_v5__' ->> 'producer' IN ('ola_runtime', 'tenant_api'),
             FALSE
         );
         INSERT INTO {quoted_schema}.ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
@@ -160,9 +170,19 @@ def create_postgres_append_only_triggers(connection):
                   AND payload_json::jsonb ? '__ola_evidence_v5__'
                   AND NOT (payload_json::jsonb ? '__ola_evidence_v4__')
                   AND NOT (payload_json::jsonb ? '__ola_evidence_v2__')
-                  AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__') = 'object'
+                  AND CASE
+                      WHEN jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__') = 'object'
+                      THEN jsonb_object_length(payload_json::jsonb -> '__ola_evidence_v5__') = 4
+                      ELSE FALSE
+                  END
                   AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__' -> 'version') = 'number'
                   AND payload_json::jsonb -> '__ola_evidence_v5__' ->> 'version' = '5'
+                  AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__' -> 'key_id') = 'string'
+                  AND length(payload_json::jsonb -> '__ola_evidence_v5__' ->> 'key_id') BETWEEN 1 AND 128
+                  AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__' -> 'record_type') = 'string'
+                  AND payload_json::jsonb -> '__ola_evidence_v5__' ->> 'record_type' = record_type
+                  AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__' -> 'producer') = 'string'
+                  AND payload_json::jsonb -> '__ola_evidence_v5__' ->> 'producer' IN ('ola_runtime', 'tenant_api')
             )
         )
         ON CONFLICT (tenant_id) DO NOTHING;
@@ -237,9 +257,16 @@ BEGIN
         CASE WHEN EXISTS (
             SELECT 1 FROM evidence_records
             WHERE tenant_id = NEW.tenant_id
-              AND json_type(payload_json, '$.__ola_evidence_v5__') = 'object'
+AND json_type(payload_json, '$.__ola_evidence_v5__') = 'object'
+              AND (SELECT COUNT(*) FROM json_each(payload_json, '$.__ola_evidence_v5__')) = 4
               AND json_type(payload_json, '$.__ola_evidence_v5__.version') = 'integer'
               AND json_extract(payload_json, '$.__ola_evidence_v5__.version') = 5
+              AND json_type(payload_json, '$.__ola_evidence_v5__.key_id') = 'text'
+              AND length(json_extract(payload_json, '$.__ola_evidence_v5__.key_id')) BETWEEN 1 AND 128
+              AND json_type(payload_json, '$.__ola_evidence_v5__.record_type') = 'text'
+              AND json_extract(payload_json, '$.__ola_evidence_v5__.record_type') = record_type
+              AND json_type(payload_json, '$.__ola_evidence_v5__.producer') = 'text'
+              AND json_extract(payload_json, '$.__ola_evidence_v5__.producer') IN ('ola_runtime', 'tenant_api')
               AND json_type(payload_json, '$.__ola_evidence_v4__') IS NULL
               AND json_type(payload_json, '$.__ola_evidence_v2__') IS NULL
         ) THEN 1 ELSE 0 END
@@ -257,9 +284,16 @@ BEGIN
             WHERE tenant_id = NEW.tenant_id
         ) = 1
         AND NOT (
-            json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+            AND (SELECT COUNT(*) FROM json_each(NEW.payload_json, '$.__ola_evidence_v5__')) = 4
             AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
             AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+            AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.key_id') = 'text'
+            AND length(json_extract(NEW.payload_json, '$.__ola_evidence_v5__.key_id')) BETWEEN 1 AND 128
+            AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.record_type') = 'text'
+            AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.record_type') = NEW.record_type
+            AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.producer') = 'text'
+            AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.producer') IN ('ola_runtime', 'tenant_api')
             AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
             AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
         )
