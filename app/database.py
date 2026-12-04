@@ -215,6 +215,10 @@ def create_postgres_append_only_triggers(connection):
     DECLARE
         target_tenant_id text;
     BEGIN
+        IF TG_OP = 'DELETE' THEN
+            RAISE EXCEPTION 'human_gate_memberships rows are not deletable; revoke with active = false'
+                USING ERRCODE = '55000';
+        END IF;
         IF TG_OP = 'UPDATE' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
             RAISE EXCEPTION 'human_gate_memberships tenant_id is immutable'
                 USING ERRCODE = '55000';
@@ -224,17 +228,10 @@ def create_postgres_append_only_triggers(connection):
             RAISE EXCEPTION 'human_gate_memberships membership_version must advance by exactly one'
                 USING ERRCODE = '55000';
         END IF;
-        IF TG_OP = 'DELETE' THEN
-            target_tenant_id := OLD.tenant_id::text;
-        ELSE
-            target_tenant_id := NEW.tenant_id::text;
-        END IF;
+        target_tenant_id := NEW.tenant_id::text;
         PERFORM pg_advisory_xact_lock(
             hashtextextended('ola:human-gate-membership:v1:' || target_tenant_id, 0)
         );
-        IF TG_OP = 'DELETE' THEN
-            RETURN OLD;
-        END IF;
         RETURN NEW;
     END;
     $ola$;
@@ -334,6 +331,11 @@ def install_append_only_triggers(bind=None):
             BEFORE UPDATE ON human_gate_memberships
             WHEN NEW.membership_version != OLD.membership_version + 1
             BEGIN SELECT RAISE(ABORT, 'human_gate_memberships membership_version must advance by exactly one'); END;
+            """)
+            conn.exec_driver_sql("""
+            CREATE TRIGGER IF NOT EXISTS human_gate_membership_no_delete
+            BEFORE DELETE ON human_gate_memberships
+            BEGIN SELECT RAISE(ABORT, 'human_gate_memberships rows are not deletable; revoke with active = false'); END;
             """)
             conn.exec_driver_sql("""
             CREATE TRIGGER IF NOT EXISTS human_gate_membership_version_monotonic
@@ -449,6 +451,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         membership_version_guard_migration = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_human_gate_membership_version_guard_v1"}).first()
+        membership_no_delete_migration = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_human_gate_membership_no_delete_v1"}).first()
         signed_approval_migration = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_signed_human_gate_approval_v1"}).first()
@@ -549,6 +554,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL Human Gate membership serialization migration version is missing")
     if membership_version_guard_migration is None:
         raise RuntimeError("PostgreSQL Human Gate membership-version guard migration is missing")
+    if membership_no_delete_migration is None:
+        raise RuntimeError("PostgreSQL Human Gate membership no-delete migration is missing")
     if signed_approval_migration is None:
         raise RuntimeError("PostgreSQL signed Human Gate approval migration version is missing")
     if membership_rls_migration is None:
@@ -697,6 +704,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             or (
                 is_membership_lock
                 and "NEW.MEMBERSHIP_VERSION IS DISTINCT FROM OLD.MEMBERSHIP_VERSION + 1" not in normalized_function
+            )
+            or (
+                is_membership_lock
+                and "HUMAN_GATE_MEMBERSHIPS ROWS ARE NOT DELETABLE" not in normalized_function
             )
         ):
             raise RuntimeError(
@@ -852,6 +863,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_human_gate_membership_version_guard_v1",
             "description": "Require monotonically increasing membership versions on every tenant membership update",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_human_gate_membership_no_delete_v1",
+            "description": "Prevent membership deletion from resurrecting an old principal and signed approval version",
         })
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)

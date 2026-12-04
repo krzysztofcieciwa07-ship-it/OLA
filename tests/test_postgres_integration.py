@@ -988,9 +988,21 @@ def test_postgres_membership_security_updates_require_version_increment(postgres
             WHERE id = :principal_id
         '''), {"principal_id": principal_id})
 
+    with pytest.raises(DBAPIError):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.execute(text(f'''
+                DELETE FROM "{schema}".human_gate_memberships
+                WHERE id = :principal_id
+            '''), {"principal_id": principal_id})
+
     with database.SessionLocal() as db:
         database.set_human_gate_tenant_scope(db, tenant_id)
         row = db.get(HumanGateMembership, principal_id)
+        assert row is not None
         assert row.active is True
         assert row.revoked_at is None
         assert row.membership_version == 3

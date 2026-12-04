@@ -55,6 +55,8 @@ This defines the authorization linearization point at the committed one-use nonc
 Nonce storage is independently protected by PostgreSQL `ENABLE + FORCE RLS` with exactly one tenant policy, separate from the membership policy. The runtime must set the transaction-local tenant scope before nonce reads or inserts; startup rejects a missing, duplicated or semantically different nonce policy, and runtime cannot own/bypass the nonce table RLS.
 
 
+Membership rows are not physically deletable in either PostgreSQL or SQLite; revocation is represented by an inactive row with a new version. This prevents a deleted principal from being reinserted at the same ID/version and reviving an unexpired signed approval.
+
 Membership version is enforced by the database trigger, not only by the admin workflow: every UPDATE must advance `membership_version` by exactly one. A revoke/re-activate cycle therefore cannot resurrect an older signed approval, even when the previous envelope is still inside its five-minute TTL. Startup requires the `ola_human_gate_membership_version_guard_v1` migration marker and verifies the trigger contains this rule.
 
 ## Remaining scope boundary

@@ -129,6 +129,18 @@ def test_fingerprint_key_id_is_bound_to_membership(db):
         )
 
 
+def test_membership_rows_cannot_be_deleted(db):
+    from sqlalchemy.exc import IntegrityError
+
+    row = seed_membership(db)
+    principal_id = row.id
+    db.delete(row)
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    assert db.get(HumanGateMembership, principal_id) is not None
+
+
 def test_membership_security_updates_require_monotonic_version(db):
     from sqlalchemy.exc import IntegrityError
 
