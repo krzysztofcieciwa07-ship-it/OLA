@@ -11,7 +11,7 @@ from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema
+from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -180,28 +180,9 @@ def core_readiness():
         with engine.connect() as conn:
             conn.exec_driver_sql("SELECT 1").scalar_one()
         if engine.dialect.name == "sqlite":
-            with engine.connect() as conn:
-                # A named trigger can be a no-op, so verify stored definitions.
-                definitions = dict(conn.exec_driver_sql(
-                    "SELECT name, sql FROM sqlite_master "
-                    "WHERE type='trigger' AND tbl_name='evidence_records'"
-                ).all())
-            expected = {
-                "evidence_no_update": (
-                    "create trigger evidence_no_update before update on evidence_records "
-                    "begin select raise(abort, 'evidence_records is append-only'); end"
-                ),
-                "evidence_no_delete": (
-                    "create trigger evidence_no_delete before delete on evidence_records "
-                    "begin select raise(abort, 'evidence_records is append-only'); end"
-                ),
-            }
-            if any(
-                re.sub(r"\s+", " ", definitions.get(name) or "").strip().lower().rstrip(";")
-                != definition
-                for name, definition in expected.items()
-            ):
-                failed.append("evidence_append_only")
+            # Validate the exact persisted append-only and V5 anti-downgrade
+            # guards, not merely their names. This detects post-startup drift.
+            verify_sqlite_evidence_guards(engine)
         elif engine.dialect.name == "postgresql":
             verify_postgres_schema(engine)
         else:
