@@ -1,19 +1,19 @@
-"""Production Human Gate boundary.
+"""Fail-closed boundary for legacy API-key Human Gate routes.
 
-The current paid-order API-key role model is a technical separation-of-duties
-control, not proof of distinct human principals. Keep approvals disabled until
-the OIDC, authoritative membership, step-up MFA, Ed25519 signer and durable
-single-use nonce flow is integrated end-to-end.
-"""
+Paid-order execution uses a separate signed OIDC/Ed25519 approval path and
+revalidates it in the worker. This module deliberately continues to block
+legacy API-key approval and report-review actions that do not carry that
+cryptographic authorization.
 from dataclasses import dataclass
 
 
 HUMAN_GATE_V1_BLOCK_REASON = (
-    "Human Gate v1 is not integrated: OIDC subject verification, authoritative "
-    "tenant membership and role lookup, step-up MFA, Ed25519 KMS/HSM signing, "
-    "and atomic one-use nonce consumption are absent from the paid-order "
-    "approval path. API keys are technical credentials, not human identities. "
-    "No execution approval or report release may be issued."
+    "Legacy API-key approval and report-review actions are disabled. Paid-order "
+    "execution requires the separate signed OIDC/Ed25519 envelope, current "
+    "tenant membership, source/policy/evidence binding and atomic one-use "
+    "PostgreSQL nonce claim. This legacy route does not validate that envelope. "
+    "API keys and caller-supplied actor/boolean fields are not human approvals. "
+    "No legacy execution approval or customer report release may be issued."
 )
 
 
@@ -35,10 +35,11 @@ class GateResult:
 
 
 def require_human_gate_v1() -> None:
-    """Fail closed until the complete stateful Human Gate v1 is wired and reviewed.
+    """Fail closed on legacy API-key approval/review routes.
 
-    Deliberately has no environment-variable override. A configuration flag
-    must never turn API-key role checks into proof of a human identity.
+    The externally signed OIDC paid-order path has its own verifier and worker
+    boundary. This guard has no environment-variable override and must never
+    be bypassed by configuration to turn an API key into human authorization.
     """
     raise HumanGateUnavailable(HUMAN_GATE_V1_BLOCK_REASON)
 
