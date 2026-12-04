@@ -47,6 +47,12 @@ def postgres_db(monkeypatch):
             conn.exec_driver_sql(
                 f'GRANT SELECT ON TABLE "{schema}".ola_schema_migrations TO "{runtime_role}"'
             )
+            conn.exec_driver_sql(
+                f'REVOKE ALL ON TABLE "{schema}".ola_evidence_chain_modes FROM "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
+                f'GRANT SELECT ON TABLE "{schema}".ola_evidence_chain_modes TO "{runtime_role}"'
+            )
 
         runtime_engine = create_engine(
             POSTGRES_URL,
@@ -77,6 +83,35 @@ def postgres_db(monkeypatch):
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
             conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         admin_engine.dispose()
+
+
+
+def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_marker(seq, marker):
+        payload_json = json.dumps({marker: {"version": 5 if marker == "__ola_evidence_v5__" else 4}})
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                    payload_json, "0" * 64 if seq == 0 else "1" * 64,
+                    str(seq + 1).zfill(64),
+                ),
+            )
+
+    insert_marker(0, "__ola_evidence_v4__")
+    insert_marker(1, "__ola_evidence_v5__")
+    insert_marker(2, "__ola_evidence_v5__")
+
+    with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+        insert_marker(3, "__ola_evidence_v4__")
 
 
 def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postgres_db):

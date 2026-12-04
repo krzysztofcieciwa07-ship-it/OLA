@@ -1,0 +1,68 @@
+import json
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
+
+from app import models  # noqa: F401
+from app.database import Base, install_append_only_triggers
+
+
+def _insert_record(bind, tenant_id, seq, payload_json, *, record_id=None):
+    bind.execute(
+        text("""
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES
+                (:id, :tenant_id, :seq, :record_type, :payload_json, :prev_hash, :record_hash)
+        """),
+        {
+            "id": record_id or str(uuid.uuid4()),
+            "tenant_id": tenant_id,
+            "seq": seq,
+            "record_type": "customer.note",
+            "payload_json": payload_json,
+            "prev_hash": "0" * 64 if seq == 0 else "1" * 64,
+            "record_hash": str(seq + 1).zfill(64),
+        },
+    )
+
+
+def test_sqlite_database_blocks_v4_after_v5_and_allows_ordered_v5_continuation():
+    tenant_id = "v5-db-guard-" + str(uuid.uuid4())
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        install_append_only_triggers(isolated_engine)
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 0, json.dumps({"__ola_evidence_v4__": {"version": 4}}))
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 1, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 2, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+
+        with pytest.raises(IntegrityError, match="downgrade blocked after V5"):
+            with isolated_engine.begin() as connection:
+                _insert_record(connection, tenant_id, 3, json.dumps({"__ola_evidence_v4__": {"version": 4}}))
+
+        with pytest.raises(IntegrityError, match="sequence discontinuity blocked"):
+            with isolated_engine.begin() as connection:
+                _insert_record(connection, tenant_id, 5, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+    finally:
+        isolated_engine.dispose()
+
+
+def test_sqlite_guard_bootstraps_from_preexisting_v5_history():
+    tenant_id = "v5-db-bootstrap-" + str(uuid.uuid4())
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 0, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+        install_append_only_triggers(isolated_engine)
+        with pytest.raises(IntegrityError, match="downgrade blocked after V5"):
+            with isolated_engine.begin() as connection:
+                _insert_record(connection, tenant_id, 1, json.dumps({"__ola_evidence_v4__": {"version": 4}}))
+    finally:
+        isolated_engine.dispose()

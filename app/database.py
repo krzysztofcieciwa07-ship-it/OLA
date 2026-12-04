@@ -114,6 +114,79 @@ def create_postgres_append_only_triggers(connection):
     BEFORE DELETE ON evidence_records
     FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_mutation()
     """)
+    connection.exec_driver_sql("""
+    CREATE TABLE IF NOT EXISTS ola_evidence_chain_modes (
+        tenant_id VARCHAR(36) PRIMARY KEY,
+        last_seq INTEGER NOT NULL,
+        v5_activated BOOLEAN NOT NULL DEFAULT FALSE
+    )
+    """)
+    schema = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
+    if not schema:
+        raise RuntimeError("current PostgreSQL schema is unavailable for V5 downgrade guard")
+    quoted_schema = connection.dialect.identifier_preparer.quote_schema(schema)
+    connection.exec_driver_sql(f"""
+    CREATE OR REPLACE FUNCTION ola_reject_evidence_version_downgrade()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, {quoted_schema}
+    AS $ola$
+    DECLARE
+        new_is_v5 BOOLEAN;
+        tenant_last_seq INTEGER;
+        tenant_v5_activated BOOLEAN;
+    BEGIN
+        new_is_v5 := COALESCE((NEW.payload_json::jsonb ? '__ola_evidence_v5__'), FALSE);
+        INSERT INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+        VALUES (
+            NEW.tenant_id,
+            COALESCE((
+                SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
+            ), -1),
+            EXISTS(
+                SELECT 1 FROM evidence_records
+                WHERE tenant_id = NEW.tenant_id
+                  AND payload_json::jsonb ? '__ola_evidence_v5__'
+            )
+        )
+        ON CONFLICT (tenant_id) DO NOTHING;
+
+        SELECT mode.last_seq, mode.v5_activated
+        INTO tenant_last_seq, tenant_v5_activated
+        FROM ola_evidence_chain_modes AS mode
+        WHERE mode.tenant_id = NEW.tenant_id
+        FOR UPDATE;
+
+        IF NEW.seq <> tenant_last_seq + 1 THEN
+            RAISE EXCEPTION 'evidence sequence discontinuity blocked by database'
+                USING ERRCODE = '55000';
+        END IF;
+
+        IF tenant_v5_activated AND NOT new_is_v5 THEN
+            RAISE EXCEPTION 'evidence version downgrade blocked after V5'
+                USING ERRCODE = '55000';
+        END IF;
+
+        UPDATE ola_evidence_chain_modes
+        SET last_seq = NEW.seq,
+            v5_activated = (tenant_v5_activated OR new_is_v5)
+        WHERE tenant_id = NEW.tenant_id;
+        RETURN NEW;
+    END;
+    $ola$;
+    """)
+    connection.exec_driver_sql(
+        "REVOKE ALL ON TABLE ola_evidence_chain_modes FROM PUBLIC"
+    )
+    connection.exec_driver_sql(
+        "DROP TRIGGER IF EXISTS evidence_no_v5_downgrade ON evidence_records"
+    )
+    connection.exec_driver_sql("""
+    CREATE TRIGGER evidence_no_v5_downgrade
+    BEFORE INSERT ON evidence_records
+    FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_version_downgrade()
+    """)
 
 
 def install_append_only_triggers(bind=None):
@@ -131,6 +204,53 @@ def install_append_only_triggers(bind=None):
             BEFORE DELETE ON evidence_records
             BEGIN SELECT RAISE(ABORT, 'evidence_records is append-only'); END;
             """)
+            conn.exec_driver_sql("""
+            CREATE TABLE IF NOT EXISTS ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) PRIMARY KEY,
+                last_seq INTEGER NOT NULL,
+                v5_activated INTEGER NOT NULL DEFAULT 0 CHECK (v5_activated IN (0, 1))
+            )
+            """)
+            conn.exec_driver_sql("""
+            CREATE TRIGGER IF NOT EXISTS evidence_no_v5_downgrade
+            BEFORE INSERT ON evidence_records
+            BEGIN
+                INSERT OR IGNORE INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+                VALUES (
+                    NEW.tenant_id,
+                    COALESCE((
+                        SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
+                    ), -1),
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM evidence_records
+                        WHERE tenant_id = NEW.tenant_id
+                          AND json_type(payload_json, '$.__ola_evidence_v5__') IS NOT NULL
+                    ) THEN 1 ELSE 0 END
+                );
+                SELECT CASE
+                    WHEN NEW.seq <> (
+                        SELECT last_seq + 1 FROM ola_evidence_chain_modes
+                        WHERE tenant_id = NEW.tenant_id
+                    )
+                    THEN RAISE(ABORT, 'evidence sequence discontinuity blocked by database')
+                END;
+                SELECT CASE
+                    WHEN (
+                        SELECT v5_activated FROM ola_evidence_chain_modes
+                        WHERE tenant_id = NEW.tenant_id
+                    ) = 1
+                    AND json_type(NEW.payload_json, '$.__ola_evidence_v5__') IS NULL
+                    THEN RAISE(ABORT, 'evidence version downgrade blocked after V5')
+                END;
+                UPDATE ola_evidence_chain_modes
+                SET last_seq = NEW.seq,
+                    v5_activated = CASE
+                        WHEN json_type(NEW.payload_json, '$.__ola_evidence_v5__') IS NOT NULL THEN 1
+                        ELSE v5_activated
+                    END
+                WHERE tenant_id = NEW.tenant_id;
+            END;
+            """)
         return
     if target.dialect.name == "postgresql":
         verify_postgres_schema(target)
@@ -147,6 +267,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             "id", "tenant_id", "seq", "record_type", "payload_json",
             "prev_hash", "record_hash",
         },
+        "ola_evidence_chain_modes": {"tenant_id", "last_seq", "v5_activated"},
         "stripe_events": {"id", "event_id", "status", "run_id", "task", "result_json"},
         "checkout_orders": {
             "id", "tenant_id", "idempotency_key_hash", "request_hash", "task", "status",
@@ -182,6 +303,14 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 f"PostgreSQL table {table_name} is missing required columns: " + ", ".join(absent)
             )
 
+    expected_primary_keys = {
+        "ola_evidence_chain_modes": ("tenant_id",),
+    }
+    for table_name, expected_columns in expected_primary_keys.items():
+        actual_columns = tuple(inspector.get_pk_constraint(table_name).get("constrained_columns") or ())
+        if actual_columns != expected_columns:
+            raise RuntimeError(f"PostgreSQL table {table_name} is missing its required primary key")
+
     expected_unique_constraints = {
         "api_keys": {("key_hash",)},
         "evidence_records": {("tenant_id", "seq")},
@@ -212,6 +341,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_paid_order_report_review_v3"}).first()
+        v5_guard_applied = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
         trigger_rows = conn.execute(text("""
             SELECT t.tgname, pg_get_triggerdef(t.oid), p.proname,
                    pg_get_functiondef(p.oid)
@@ -227,27 +359,45 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             evidence_privileges = conn.execute(text("""
                 SELECT has_table_privilege(current_user, 'evidence_records', 'UPDATE'),
                        has_table_privilege(current_user, 'evidence_records', 'DELETE'),
-                       has_table_privilege(current_user, 'evidence_records', 'TRUNCATE')
+                       has_table_privilege(current_user, 'evidence_records', 'TRUNCATE'),
+                       has_table_privilege(current_user, 'ola_evidence_chain_modes', 'INSERT'),
+                       has_table_privilege(current_user, 'ola_evidence_chain_modes', 'UPDATE'),
+                       has_table_privilege(current_user, 'ola_evidence_chain_modes', 'DELETE'),
+                       has_table_privilege(current_user, 'ola_evidence_chain_modes', 'TRUNCATE')
             """)).one()
         else:
-            evidence_privileges = (False, False)
-    if applied is None:
+            evidence_privileges = (False, False, False, False, False, False, False)
+    if applied is None or v5_guard_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
-    if enforce_runtime_privileges and any(evidence_privileges):
+    if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
+    if enforce_runtime_privileges and any(evidence_privileges[3:]):
+        raise RuntimeError("PostgreSQL runtime role must not mutate ola_evidence_chain_modes")
     definitions = {row[0]: (row[1], row[2], row[3]) for row in trigger_rows}
-    expected = {"evidence_no_update": "BEFORE UPDATE", "evidence_no_delete": "BEFORE DELETE"}
-    for name, action in expected.items():
+    expected = {
+        "evidence_no_update": ("BEFORE UPDATE", "ola_reject_evidence_mutation"),
+        "evidence_no_delete": ("BEFORE DELETE", "ola_reject_evidence_mutation"),
+        "evidence_no_v5_downgrade": ("BEFORE INSERT", "ola_reject_evidence_version_downgrade"),
+    }
+    for name, (action, expected_function) in expected.items():
         trigger_def, function_name, function_def = definitions.get(name, ("", "", ""))
         normalized_trigger = re.sub(r"\s+", " ", trigger_def).upper()
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
-        if (
-            action not in normalized_trigger
-            or function_name != "ola_reject_evidence_mutation"
-            or "RAISE EXCEPTION 'EVIDENCE_RECORDS IS APPEND-ONLY'" not in normalized_function
-            or "USING ERRCODE = '55000'" not in normalized_function
-        ):
-            raise RuntimeError("PostgreSQL evidence append-only trigger definition is invalid")
+        valid_common = action in normalized_trigger and function_name == expected_function
+        if name == "evidence_no_v5_downgrade":
+            valid_specific = (
+                "EVIDENCE VERSION DOWNGRADE BLOCKED AFTER V5" in normalized_function
+                and "SECURITY DEFINER" in normalized_function
+                and "SET SEARCH_PATH" in normalized_function
+                and "OLA_EVIDENCE_CHAIN_MODES" in normalized_function
+            )
+        else:
+            valid_specific = (
+                "RAISE EXCEPTION 'EVIDENCE_RECORDS IS APPEND-ONLY'" in normalized_function
+                and "USING ERRCODE = '55000'" in normalized_function
+            )
+        if not (valid_common and valid_specific):
+            raise RuntimeError(f"PostgreSQL evidence trigger definition is invalid: {name}")
 
 
 def _migrate_sqlite_private_order_tasks(bind):
@@ -338,6 +488,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_paid_order_report_review_v3",
             "description": "Add order-bound independent report review and authenticated customer delivery records",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_evidence_v5_monotonic_writer_v1",
+            "description": "Install database-enforced per-tenant monotonic V5 evidence writer mode",
         })
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
