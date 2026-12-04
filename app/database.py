@@ -304,8 +304,15 @@ json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
         v5_activated = CASE
             WHEN (
                 json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+                AND (SELECT COUNT(*) FROM json_each(NEW.payload_json, '$.__ola_evidence_v5__')) = 4
                 AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
                 AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+                AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.key_id') = 'text'
+                AND length(json_extract(NEW.payload_json, '$.__ola_evidence_v5__.key_id')) BETWEEN 1 AND 128
+                AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.record_type') = 'text'
+                AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.record_type') = NEW.record_type
+                AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.producer') = 'text'
+                AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.producer') IN ('ola_runtime', 'tenant_api')
                 AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
                 AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
             ) THEN 1
