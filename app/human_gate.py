@@ -4,6 +4,8 @@ Paid-order execution uses a separate signed OIDC/Ed25519 approval path and
 revalidates it in the worker. This module deliberately continues to block
 legacy API-key approval and report-review actions that do not carry that
 cryptographic authorization.
+"""
+
 from dataclasses import dataclass
 
 
