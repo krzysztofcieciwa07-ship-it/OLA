@@ -145,7 +145,7 @@ def create_postgres_append_only_triggers(connection):
             AND NOT (new_payload ? '__ola_evidence_v2__')
             AND CASE
                 WHEN jsonb_typeof(new_payload -> '__ola_evidence_v5__') = 'object'
-                THEN jsonb_object_length(new_payload -> '__ola_evidence_v5__') = 4
+                THEN (SELECT COUNT(*) FROM jsonb_object_keys(new_payload -> '__ola_evidence_v5__')) = 4
                 ELSE FALSE
             END
             AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'version') = 'number'
@@ -172,7 +172,7 @@ def create_postgres_append_only_triggers(connection):
                   AND NOT (payload_json::jsonb ? '__ola_evidence_v2__')
                   AND CASE
                       WHEN jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__') = 'object'
-                      THEN jsonb_object_length(payload_json::jsonb -> '__ola_evidence_v5__') = 4
+                      THEN (SELECT COUNT(*) FROM jsonb_object_keys(payload_json::jsonb -> '__ola_evidence_v5__')) = 4
                       ELSE FALSE
                   END
                   AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__' -> 'version') = 'number'
