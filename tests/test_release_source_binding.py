@@ -36,6 +36,14 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                 self.assertIn('if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then', content)
                 self.assertIn('exit 1', content)
 
+    def test_staging_rehearsal_runs_on_main_push(self):
+        content = (ROOT / ".github/workflows/staging-rehearsal.yml").read_text(encoding="utf-8")
+        trigger_block = content.split("\\non:", 1)[1].split("\\npermissions:", 1)[0]
+        self.assertRegex(
+            trigger_block,
+            r"(?m)^  push:\\n    branches:\\n      - main\\s*$",
+        )
+
     def test_final_gate_requires_v4_and_runtime_contract_gates(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         start = content.index("required_exact = [")
