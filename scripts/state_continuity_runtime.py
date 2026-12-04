@@ -21,6 +21,7 @@ def chain_snapshot(tenant_id):
     with SessionLocal() as db:
         rows = db.query(EvidenceRecord).filter(EvidenceRecord.tenant_id == tenant_id).order_by(EvidenceRecord.seq.asc()).all()
         chain = [{
+            "id": r.id,
             "tenant_id": r.tenant_id,
             "seq": r.seq,
             "prev_hash": r.prev_hash,

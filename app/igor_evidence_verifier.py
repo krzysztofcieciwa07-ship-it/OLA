@@ -13,17 +13,22 @@ import json
 import math
 import os
 import re
+import uuid
 from typing import Any, Mapping
 
 GENESIS_HASH = "0" * 64
 V2_META_KEY = "__ola_evidence_v2__"
 V4_META_KEY = "__ola_evidence_v4__"
+V5_META_KEY = "__ola_evidence_v5__"
 V4_DOMAIN = "OLA-EVIDENCE-CHAIN-V4"
+V5_DOMAIN = "OLA-EVIDENCE-CHAIN-V5"
 V3_DOMAIN = "OLA-EVIDENCE-CHAIN-V3"
 V2_DOMAIN = "OLA-EVIDENCE-CHAIN-V2"
 V3_PEPPER_ENV = "OLA_API_KEY_PEPPER"
 V4_KEYRING_ENV = "OLA_EVIDENCE_V4_KEYRING_JSON"
 V4_ACTIVE_KEY_ENV = "OLA_EVIDENCE_V4_ACTIVE_KEY_ID"
+V5_KEYRING_ENV = "OLA_EVIDENCE_V5_KEYRING_JSON"
+V5_ACTIVE_KEY_ENV = "OLA_EVIDENCE_V5_ACTIVE_KEY_ID"
 MAX_PAYLOAD_BYTES = 1_048_576
 MAX_JSON_DEPTH = 32
 MAX_KEYRING_ENTRIES = 32
@@ -214,10 +219,93 @@ def _v4_digest(record, payload, environ):
     return hmac.new(key, material, hashlib.sha256).hexdigest()
 
 
+def _v5_digest(record, payload, environ):
+    """Independently verify V5; record.id is part of the authenticated envelope."""
+    if V2_META_KEY in payload or V4_META_KEY in payload:
+        raise IndependentEvidenceError("V5 payload contains legacy version metadata")
+    metadata = payload.get(V5_META_KEY)
+    if not isinstance(metadata, dict) or set(metadata) != {"version", "key_id", "record_type", "producer"}:
+        raise IndependentEvidenceError("V5 metadata malformed")
+    if type(metadata["version"]) is not int or metadata["version"] != 5:
+        raise IndependentEvidenceError("unsupported V5 version")
+    key_id = metadata["key_id"]
+    if not isinstance(key_id, str) or not KEY_ID_PATTERN.fullmatch(key_id):
+        raise IndependentEvidenceError("invalid V5 key_id")
+    if metadata["record_type"] != record.get("record_type"):
+        raise IndependentEvidenceError("V5 record type binding mismatch")
+    producer = metadata["producer"]
+    if producer not in (TRUSTED_PRODUCER, PUBLIC_PRODUCER):
+        raise IndependentEvidenceError("V5 producer invalid")
+    if is_privileged_type(record.get("record_type")) and producer != TRUSTED_PRODUCER:
+        raise IndependentEvidenceError("untrusted V5 producer on privileged record")
+
+    record_id = record.get("id")
+    if not isinstance(record_id, str):
+        raise IndependentEvidenceError("V5 record id is required")
+    try:
+        if str(uuid.UUID(record_id)) != record_id:
+            raise ValueError("noncanonical UUID")
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise IndependentEvidenceError("V5 record id must be a lowercase canonical UUID") from exc
+
+    raw = environ.get(V5_KEYRING_ENV, "")
+    active = environ.get(V5_ACTIVE_KEY_ENV, "")
+    if not raw or not active:
+        raise IndependentEvidenceError("V5 keyring unavailable")
+    try:
+        encoded_keys = json.loads(raw, object_pairs_hook=_reject_duplicate_members)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise IndependentEvidenceError("invalid V5 keyring JSON") from exc
+    if not isinstance(encoded_keys, dict) or not encoded_keys or len(encoded_keys) > MAX_KEYRING_ENTRIES:
+        raise IndependentEvidenceError("invalid V5 keyring size")
+    keys = {}
+    for candidate_id, encoded in encoded_keys.items():
+        if not isinstance(candidate_id, str) or not KEY_ID_PATTERN.fullmatch(candidate_id):
+            raise IndependentEvidenceError("invalid V5 key identifier")
+        if not isinstance(encoded, str):
+            raise IndependentEvidenceError("invalid V5 key encoding")
+        try:
+            key = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise IndependentEvidenceError("invalid V5 key encoding") from exc
+        if len(key) < 32:
+            raise IndependentEvidenceError("V5 key shorter than 256 bits")
+        keys[candidate_id] = key
+    if active not in keys:
+        raise IndependentEvidenceError("active V5 key is absent")
+    key = keys.get(key_id)
+    if key is None:
+        raise IndependentEvidenceError("unknown V5 key_id")
+
+    envelope = {
+        "domain": V5_DOMAIN,
+        "version": 5,
+        "key_id": key_id,
+        "id": record_id,
+        "tenant_id": record["tenant_id"],
+        "seq": record["seq"],
+        "prev_hash": record["prev_hash"],
+        "record_type": record["record_type"],
+        "producer": producer,
+        "payload_json": record["payload_json"],
+    }
+    material = _canonical(envelope).encode("utf-8")
+    if len(material) > MAX_PAYLOAD_BYTES:
+        raise IndependentEvidenceError("V5 authenticated material exceeds size limit")
+    return hmac.new(key, material, hashlib.sha256).hexdigest()
+
+
 def evidence_version(record):
     payload = _json_object(record.get("payload_json"), strict=False)
-    if V4_META_KEY in payload and V2_META_KEY in payload:
+    version_keys = [key for key in (V2_META_KEY, V4_META_KEY, V5_META_KEY) if key in payload]
+    if len(version_keys) > 1:
         raise IndependentEvidenceError("ambiguous evidence version metadata")
+    if V5_META_KEY in payload:
+        meta = payload[V5_META_KEY]
+        if (not isinstance(meta, dict) or type(meta.get("version")) is not int
+                or meta["version"] != 5):
+            raise IndependentEvidenceError("invalid V5 metadata")
+        return 5
     if V4_META_KEY in payload:
         meta = payload[V4_META_KEY]
         if not isinstance(meta, dict) or type(meta.get("version")) is not int or meta["version"] != 4:
@@ -234,6 +322,8 @@ def verify_chain(records, environ=None):
     expected_prev = GENESIS_HASH
     expected_seq = 0
     expected_tenant = None
+    v5_seen = False
+    seen_record_ids = set()
     try:
         for record in records:
             if not isinstance(record, Mapping):
@@ -256,14 +346,25 @@ def verify_chain(records, environ=None):
             record_type = record.get("record_type")
             if not isinstance(record_type, str) or not record_type:
                 return False, "record_type invalid"
+            record_id = record.get("id")
+            if record_id is not None:
+                if not isinstance(record_id, str) or not record_id:
+                    return False, "record id malformed"
+                if record_id in seen_record_ids:
+                    return False, "duplicate evidence record id"
+                seen_record_ids.add(record_id)
             supplied = record.get("record_hash")
             if not isinstance(supplied, str) or not HASH_PATTERN.fullmatch(supplied):
                 return False, "record_hash malformed"
             payload = _json_object(record.get("payload_json"), strict=False)
             version = evidence_version(record)
-            if version == 4:
+            if v5_seen and version != 5:
+                return False, "evidence version downgrade after V5"
+            if version == 5:
+                v5_seen = True
+            if version in (4, 5):
                 payload = _json_object(record["payload_json"], strict=True)
-                expected = _v4_digest(record, payload, env)
+                expected = _v4_digest(record, payload, env) if version == 4 else _v5_digest(record, payload, env)
             else:
                 version, producer = _legacy_metadata(payload, record)
                 expected = _legacy_digest(record, payload, version, producer, env)
@@ -284,6 +385,19 @@ def trusted_record(record):
     """Trust policy only; caller must first verify the complete tenant chain."""
     try:
         payload = _json_object(record.get("payload_json"), strict=False)
+        if V5_META_KEY in payload:
+            if V2_META_KEY in payload or V4_META_KEY in payload:
+                return False
+            meta = payload[V5_META_KEY]
+            version = meta.get("version") if isinstance(meta, dict) else None
+            producer = meta.get("producer") if isinstance(meta, dict) else None
+            bound_type = meta.get("record_type") if isinstance(meta, dict) else None
+            return (
+                type(version) is int and version == 5
+                and bound_type == record.get("record_type")
+                and producer == TRUSTED_PRODUCER
+                and is_privileged_type(record.get("record_type"))
+            )
         if V4_META_KEY in payload:
             if V2_META_KEY in payload:
                 return False

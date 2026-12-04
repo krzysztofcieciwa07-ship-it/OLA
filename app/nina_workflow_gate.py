@@ -45,7 +45,7 @@ def approve_workflow(*, tenant_id, approver_id, run_id, tip_hash, report_digest,
         if not rows or rows[-1].record_hash != tip_hash:
             raise WorkflowApprovalRejected(409, "tip hash is stale or unknown")
         records = [{
-            "tenant_id": row.tenant_id, "seq": row.seq,
+            "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
             "record_hash": row.record_hash, "prev_hash": row.prev_hash,
             "record_type": row.record_type, "payload_json": row.payload_json,
         } for row in rows]
@@ -126,7 +126,7 @@ def approve_nina_candidate(*, tenant_id, approver_id, run_id, tip_hash,
         if not rows or rows[-1].record_hash != tip_hash:
             raise WorkflowApprovalRejected(409, "stale or unknown evidence tip")
         records = [{
-            "tenant_id": row.tenant_id, "seq": row.seq,
+            "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
             "record_hash": row.record_hash, "prev_hash": row.prev_hash,
             "record_type": row.record_type, "payload_json": row.payload_json,
         } for row in rows]
