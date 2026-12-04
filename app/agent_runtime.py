@@ -724,7 +724,7 @@ def verify_agent_run(tenant_id, run_id):
                 "evidence_count": len(run_rows)}
 
     chain = [{
-        "tenant_id": row.tenant_id, "seq": row.seq, "prev_hash": row.prev_hash,
+        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq, "prev_hash": row.prev_hash,
         "record_hash": row.record_hash, "record_type": row.record_type,
         "payload_json": row.payload_json,
     } for row in rows]

@@ -65,6 +65,7 @@ def test_product_e2e_task_fault_recovery_verification():
     ]
     chain = [
         {
+            "id": row.id,
             "tenant_id": row.tenant_id,
             "seq": row.seq,
             "prev_hash": row.prev_hash,
