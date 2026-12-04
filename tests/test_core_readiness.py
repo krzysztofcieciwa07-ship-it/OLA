@@ -134,6 +134,6 @@ def test_readyz_blocks_if_v5_downgrade_guard_is_removed(monkeypatch):
             conn.exec_driver_sql("DROP TRIGGER IF EXISTS evidence_no_v5_downgrade")
         response = client().get("/readyz")
         assert response.status_code == 503
-        assert "evidence_store" in response.json()["failed_checks"]
+        assert "evidence_append_only" in response.json()["failed_checks"]
     finally:
         install_append_only_triggers()
