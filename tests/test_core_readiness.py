@@ -122,3 +122,18 @@ def test_strict_readyz_accepts_read_only_embedded_build_info(monkeypatch, tmp_pa
         assert body["core_status"] == "READY"
     finally:
         tmp_path.chmod(0o755)
+
+
+
+def test_readyz_blocks_if_v5_downgrade_guard_is_removed(monkeypatch):
+    """Readiness must detect loss of the monotonic V5 anti-downgrade trigger."""
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "runtime-check-fixture-0123456789abcdef")
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "e" * 40)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP TRIGGER IF EXISTS evidence_no_v5_downgrade")
+        response = client().get("/readyz")
+        assert response.status_code == 503
+        assert "evidence_store" in response.json()["failed_checks"]
+    finally:
+        install_append_only_triggers()
