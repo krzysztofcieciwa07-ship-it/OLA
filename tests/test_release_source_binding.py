@@ -288,10 +288,15 @@ class ReleaseSourceBindingTest(unittest.TestCase):
 
     def test_staging_rehearsal_runs_on_main_push_with_exact_source_sha(self):
         workflow = (ROOT / ".github/workflows/staging-rehearsal.yml").read_text(encoding="utf-8")
-        self.assertRegex(
-            workflow,
-            r"(?ms)^on:\\n  push:\\n    branches:\\n      - main\\n  pull_request:\\n  workflow_dispatch:\\n",
+        trigger_lines = workflow.split("permissions:", 1)[0].splitlines()
+        push_index = trigger_lines.index("  push:")
+        self.assertEqual(
+            trigger_lines[push_index + 1:push_index + 3],
+            ["    branches:", "      - main"],
         )
+        self.assertIn("  pull_request:", trigger_lines)
+        self.assertIn("  workflow_dispatch:", trigger_lines)
+        self.assertLess(push_index, trigger_lines.index("  pull_request:"))
         self.assertIn("ref: " + SOURCE, workflow)
         self.assertIn("OLA_RUNTIME_COMMIT: " + SOURCE, workflow)
         trigger_end = workflow.index("permissions:")
