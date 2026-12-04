@@ -80,9 +80,11 @@ def postgres_db(monkeypatch):
             runtime_engine.dispose()
         migration_engine.dispose()
         with admin_engine.begin() as conn:
+            # Drop the isolated schema first: security regression tests may
+            # deliberately transfer a trigger function to the runtime role.
+            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
-            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         admin_engine.dispose()
 
 
