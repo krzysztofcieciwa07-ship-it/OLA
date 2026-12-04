@@ -223,7 +223,6 @@ def test_api_key_report_reviewer_cannot_release_without_real_human_gate(monkeypa
     assert deliveries == []
 
 
-
 def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
     from app import report_review as review_module
     from app.human_gate import require_human_gate_v1

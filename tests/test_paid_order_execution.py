@@ -403,11 +403,6 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     assert events == []
 
 
-assert job.status == "BLOCKED"
-        assert job.attempt_count == 0
-
-
-
 def test_worker_fails_closed_when_sqlite_nonce_ledger_is_unavailable(monkeypatch):
     from sqlalchemy import select
     from app.database import SessionLocal

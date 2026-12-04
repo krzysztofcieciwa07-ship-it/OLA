@@ -815,20 +815,6 @@ def test_boolean_actor_string_cannot_promote_verified_candidate_to_human_approva
     assert "API keys are technical credentials" in result.reason
 
 
-jobs = db.scalars(select(CheckoutExecutionJob).where(
-            CheckoutExecutionJob.order_id == ctx["order_id"]
-        )).all()
-        approvals = db.scalars(select(EvidenceRecord).where(
-            EvidenceRecord.tenant_id == ctx["tenant_id"],
-            EvidenceRecord.record_type == "human.revenue_execution_approval",
-        )).all()
-    assert control.status == "PAID_PENDING_REVIEW"
-    assert control.approver_id is None
-    assert jobs == []
-    assert approvals == []
-
-
-
 def test_signed_approval_ingress_requires_bearer_before_touching_order(monkeypatch):
     from app.models import CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
 
