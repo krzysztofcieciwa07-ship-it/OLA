@@ -151,7 +151,6 @@ def test_api_key_role_does_not_satisfy_real_nina_workflow_human_gate(monkeypatch
     from sqlalchemy import select
     from app.models import EvidenceRecord
     keys, _, result = setup_workflow(monkeypatch)
-    before = len(read_tenant_evidence(result["tenant_id"])) if "tenant_id" in result else None
     monkeypatch.setattr(workflow_gate, "require_human_gate_v1", require_human_gate_v1)
     report = result["igor"]
     response = approval_request(
