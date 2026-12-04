@@ -133,11 +133,20 @@ def create_postgres_append_only_triggers(connection):
     SET search_path = pg_catalog
     AS $ola$
     DECLARE
+        new_payload JSONB;
         new_is_v5 BOOLEAN;
         tenant_last_seq INTEGER;
         tenant_v5_activated BOOLEAN;
     BEGIN
-        new_is_v5 := COALESCE((NEW.payload_json::jsonb ? '__ola_evidence_v5__'), FALSE);
+        new_payload := NEW.payload_json::jsonb;
+        new_is_v5 := COALESCE(
+            (new_payload ? '__ola_evidence_v5__')
+            AND NOT (new_payload ? '__ola_evidence_v4__')
+            AND NOT (new_payload ? '__ola_evidence_v2__')
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__') = 'object'
+            AND new_payload -> '__ola_evidence_v5__' ->> 'version' = '5',
+            FALSE
+        );
         INSERT INTO {quoted_schema}.ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
         VALUES (
             NEW.tenant_id,
@@ -148,6 +157,10 @@ def create_postgres_append_only_triggers(connection):
                 SELECT 1 FROM {quoted_schema}.evidence_records
                 WHERE tenant_id = NEW.tenant_id
                   AND payload_json::jsonb ? '__ola_evidence_v5__'
+                  AND NOT (payload_json::jsonb ? '__ola_evidence_v4__')
+                  AND NOT (payload_json::jsonb ? '__ola_evidence_v2__')
+                  AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__') = 'object'
+                  AND payload_json::jsonb -> '__ola_evidence_v5__' ->> 'version' = '5'
             )
         )
         ON CONFLICT (tenant_id) DO NOTHING;
@@ -224,7 +237,10 @@ def install_append_only_triggers(bind=None):
                     CASE WHEN EXISTS (
                         SELECT 1 FROM evidence_records
                         WHERE tenant_id = NEW.tenant_id
-                          AND json_type(payload_json, '$.__ola_evidence_v5__') IS NOT NULL
+                          AND json_type(payload_json, '$.__ola_evidence_v5__') = 'object'
+                          AND json_extract(payload_json, '$.__ola_evidence_v5__.version') = 5
+                          AND json_type(payload_json, '$.__ola_evidence_v4__') IS NULL
+                          AND json_type(payload_json, '$.__ola_evidence_v2__') IS NULL
                     ) THEN 1 ELSE 0 END
                 );
                 SELECT CASE
@@ -239,13 +255,23 @@ def install_append_only_triggers(bind=None):
                         SELECT v5_activated FROM ola_evidence_chain_modes
                         WHERE tenant_id = NEW.tenant_id
                     ) = 1
-                    AND json_type(NEW.payload_json, '$.__ola_evidence_v5__') IS NULL
+                    AND NOT (
+                        json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+                        AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+                        AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
+                        AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
+                    )
                     THEN RAISE(ABORT, 'evidence version downgrade blocked after V5')
                 END;
                 UPDATE ola_evidence_chain_modes
                 SET last_seq = NEW.seq,
                     v5_activated = CASE
-                        WHEN json_type(NEW.payload_json, '$.__ola_evidence_v5__') IS NOT NULL THEN 1
+                        WHEN (
+                            json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+                            AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+                            AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
+                            AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
+                        ) THEN 1
                         ELSE v5_activated
                     END
                 WHERE tenant_id = NEW.tenant_id;
