@@ -66,3 +66,42 @@ def test_sqlite_guard_bootstraps_from_preexisting_v5_history():
                 _insert_record(connection, tenant_id, 1, json.dumps({"__ola_evidence_v4__": {"version": 4}}))
     finally:
         isolated_engine.dispose()
+
+
+
+def test_sqlite_v4_record_with_v5_named_payload_field_does_not_activate_v5_mode():
+    tenant_id = "v5-db-collision-" + str(uuid.uuid4())
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        install_append_only_triggers(isolated_engine)
+        v4_payload_with_collision = json.dumps({
+            "__ola_evidence_v4__": {"version": 4},
+            "__ola_evidence_v5__": {"version": 5},
+            "application_data": "untrusted marker collision",
+        })
+        v4_payload = json.dumps({"__ola_evidence_v4__": {"version": 4}})
+        v5_payload = json.dumps({"__ola_evidence_v5__": {"version": 5}})
+
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 0, v4_payload_with_collision)
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 1, v4_payload)
+
+        with isolated_engine.connect() as connection:
+            mode = connection.execute(
+                text("SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            ).one()
+        assert tuple(mode) == (1, 0)
+
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 2, v5_payload)
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 3, v5_payload)
+
+        with pytest.raises(IntegrityError, match="downgrade blocked after V5"):
+            with isolated_engine.begin() as connection:
+                _insert_record(connection, tenant_id, 4, v4_payload)
+    finally:
+        isolated_engine.dispose()
