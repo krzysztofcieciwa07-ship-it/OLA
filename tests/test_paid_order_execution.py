@@ -352,3 +352,48 @@ def test_worker_rechecks_execution_approver_role_before_running_nina(monkeypatch
         order = db.get(CheckoutOrder, ctx["order_id"])
     assert job.status == "BLOCKED"
     assert order.status == "BLOCKED"
+
+
+
+def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
+    from app import paid_order_execution as execution_module
+    from app.human_gate import require_human_gate_v1
+    from app.database import SessionLocal
+    from app.models import CheckoutExecutionJob, CheckoutOrder, EvidenceRecord
+    from sqlalchemy import select
+    from test_paid_order_approval import _seed_paid_order, _approve
+
+    ctx = _seed_paid_order(monkeypatch)
+    approved = _approve(ctx)
+    assert approved.status_code == 200, approved.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        job_id = job.id
+
+    # Restore the production guard: a legacy queued job must not be executable.
+    monkeypatch.setattr(execution_module, "require_human_gate_v1", require_human_gate_v1)
+    calls = []
+    def forbidden_runner(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError("runner must not be reached")
+
+    with pytest.raises(execution_module.PaidOrderExecutionRejected) as exc:
+        execution_module.execute_paid_order_job(job_id, runner=forbidden_runner)
+    assert exc.value.code == 503
+    assert "OIDC subject verification" in str(exc.value)
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        events = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type.in_([
+                "revenue.execution_started", "revenue.execution_completed"
+            ]),
+        )).all()
+    assert job.status == "QUEUED"
+    assert job.attempt_count == 0
+    assert order.status == "APPROVED_FOR_EXECUTION"
+    assert events == []

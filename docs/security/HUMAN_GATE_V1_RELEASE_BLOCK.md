@@ -4,8 +4,8 @@
 
 ## Enforced behavior
 
-The paid-order execution approval and customer-report release service functions
-now fail closed with HTTP 503. No configuration flag can enable the previous
+The paid-order execution approval, execution worker, customer-report approval,
+and report retrieval/delivery service functions now fail closed with HTTP 503. No configuration flag can enable the previous
 API-key-only behavior. The API-key roles remain useful for tenant scoping and
 legacy business-logic tests, but they are not accepted as proof of human
 identity or approval.
@@ -50,3 +50,9 @@ Dedicated regression tests restore the production guard and assert that:
 
 There is deliberately no `OLA_HUMAN_GATE_ENABLED` override. The block may be
 removed only in the same reviewed change that wires the full stateful v1 flow.
+
+
+The worker and report-delivery guards also reject legacy state already stored
+before this interlock was installed. An old `QUEUED` job remains unexecuted,
+and a previously `APPROVED` report cannot be retrieved or marked delivered
+until the complete Human Gate v1 replaces this block.
