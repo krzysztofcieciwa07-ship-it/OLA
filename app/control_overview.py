@@ -87,7 +87,7 @@ def build_control_overview(
 ) -> ControlOverview:
     """Normalize only facts actually observed by this API request.
 
-    \`\`source_commit\`\` must come from immutable build metadata. Callers must
+    source_commit must come from immutable build metadata. Callers must
     pass None when strict build metadata is not enabled or not verifiable.
     """
     now = datetime.now(timezone.utc)
