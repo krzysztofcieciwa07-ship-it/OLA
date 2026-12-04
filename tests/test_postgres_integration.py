@@ -179,6 +179,52 @@ def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_d
         conn.exec_driver_sql("DROP TABLE pg_temp.ola_evidence_chain_modes")
 
 
+def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    v5_payload = json.dumps({
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-key",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    })
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TRIGGER evidence_no_v5_downgrade ON evidence_records")
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                str(uuid.uuid4()), tenant_id, 0, "customer.note",
+                v5_payload, "0" * 64, "1" * 64,
+            ),
+        )
+        conn.exec_driver_sql("""
+            CREATE TRIGGER evidence_no_v5_downgrade
+            BEFORE INSERT ON evidence_records
+            FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_version_downgrade()
+        """)
+
+    with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, 1, "customer.note",
+                    json.dumps({"__ola_evidence_v4__": {"version": 4}}),
+                    "1" * 64, "2" * 64,
+                ),
+            )
+
+
 def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
     _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())
