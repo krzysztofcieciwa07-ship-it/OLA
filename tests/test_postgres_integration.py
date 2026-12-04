@@ -116,6 +116,18 @@ def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
 
 
 
+
+def test_postgres_schema_rejects_nullable_v5_sequence_state(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".ola_evidence_chain_modes ALTER COLUMN last_seq DROP NOT NULL'
+        )
+    with pytest.raises(RuntimeError, match=r"ola_evidence_chain_modes.last_seq"):
+        database.verify_postgres_schema(runtime_engine)
+
+
+
 def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_db):
     _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())

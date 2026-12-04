@@ -3,7 +3,7 @@ import os
 import re
 import uuid
 
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import Boolean, Integer, String, create_engine, inspect, select, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 
@@ -333,6 +333,24 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             raise RuntimeError(
                 f"PostgreSQL table {table_name} is missing required columns: " + ", ".join(absent)
             )
+
+    mode_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("ola_evidence_chain_modes")
+    }
+    mode_contract = {
+        "tenant_id": String,
+        "last_seq": Integer,
+        "v5_activated": Boolean,
+    }
+    for column_name, expected_type in mode_contract.items():
+        column = mode_columns[column_name]
+        if not isinstance(column["type"], expected_type) or column["nullable"]:
+            raise RuntimeError(
+                f"PostgreSQL ola_evidence_chain_modes.{column_name} has an invalid type or nullable contract"
+            )
+    if getattr(mode_columns["tenant_id"]["type"], "length", None) != 36:
+        raise RuntimeError("PostgreSQL ola_evidence_chain_modes.tenant_id must be VARCHAR(36)")
 
     expected_primary_keys = {
         "ola_evidence_chain_modes": ("tenant_id",),
