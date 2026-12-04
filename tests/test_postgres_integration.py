@@ -671,6 +671,14 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
             (ctx["approver_id"],),
         )
 
+    # Reactivation must not resurrect the correctly signed pre-revocation envelope.
+    resurrected_envelope_response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"envelope": envelope},
+    )
+    assert resurrected_envelope_response.status_code == 403, resurrected_envelope_response.text
+
     # A revoked/reactivated membership has a new version. The old envelope
     # remains stale; obtain and sign a fresh challenge for the current version.
     refreshed_challenge_response = client.post(
