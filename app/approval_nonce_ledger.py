@@ -102,6 +102,8 @@ class PostgresApprovalNonceLedger:
             .returning(HumanGateApprovalNonce.id)
         )
         try:
+            from .database import set_human_gate_tenant_scope
+            set_human_gate_tenant_scope(db, tenant_id)
             row_id = db.execute(statement).scalar_one_or_none()
         except SQLAlchemyError:
             raise ApprovalNonceLedgerUnavailable(

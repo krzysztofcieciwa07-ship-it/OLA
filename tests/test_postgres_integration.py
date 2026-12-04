@@ -240,6 +240,9 @@ def test_postgres_human_gate_approval_nonce_is_atomic_append_only_and_tenant_sco
     assert len(replayed) == 7
 
     with database.SessionLocal() as db:
+        # SET LOCAL tenant context is required for RLS; it resets on commit.
+        assert db.scalars(select(HumanGateApprovalNonce)).all() == []
+        database.set_human_gate_tenant_scope(db, tenant_id)
         rows = db.scalars(
             select(HumanGateApprovalNonce).where(
                 HumanGateApprovalNonce.tenant_id == tenant_id
@@ -250,6 +253,30 @@ def test_postgres_human_gate_approval_nonce_is_atomic_append_only_and_tenant_sco
         assert rows[0].nonce == nonce
         assert rows[0].operation_id == operation_id
         assert rows[0].envelope_sha256 == envelope_sha256
+
+        # A tenant-A database scope cannot read or insert tenant-B nonce rows.
+        tenant_b = str(uuid.uuid4())
+        db.add(Tenant(id=tenant_b, name="Unrelated nonce tenant"))
+        db.commit()
+        database.set_human_gate_tenant_scope(db, tenant_id)
+        assert db.scalars(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_b
+        )).all() == []
+        with pytest.raises(DBAPIError):
+            db.add(HumanGateApprovalNonce(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_b,
+                approval_id=str(uuid.uuid4()),
+                nonce=str(uuid.uuid4()),
+                operation_id=str(uuid.uuid4()),
+                action="EXECUTE_PAID_ORDER",
+                resource_type="checkout_order",
+                resource_id=str(uuid.uuid4()),
+                envelope_sha256="b" * 64,
+                consumed_at=now + 5,
+            ))
+            db.flush()
+        db.rollback()
 
     # Either one-use key is sufficient to reject another consumption.
     with database.SessionLocal() as db:
