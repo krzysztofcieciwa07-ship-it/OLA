@@ -916,6 +916,7 @@ def test_postgres_membership_security_updates_require_version_increment(postgres
     import uuid
     from sqlalchemy import text
     from sqlalchemy.exc import DBAPIError
+    from app.models import Tenant, HumanGateMembership
 
     database, _runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     tenant_id = str(uuid.uuid4())
