@@ -182,7 +182,10 @@ def core_readiness():
         if engine.dialect.name == "sqlite":
             # Validate the exact persisted append-only and V5 anti-downgrade
             # guards, not merely their names. This detects post-startup drift.
-            verify_sqlite_evidence_guards(engine)
+            try:
+                verify_sqlite_evidence_guards(engine)
+            except RuntimeError:
+                failed.append("evidence_append_only")
         elif engine.dialect.name == "postgresql":
             verify_postgres_schema(engine)
         else:
