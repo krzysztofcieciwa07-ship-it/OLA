@@ -87,6 +87,74 @@ def postgres_db(monkeypatch):
 
 
 
+
+
+
+def test_postgres_on_conflict_do_nothing_does_not_advance_v5_mode(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    duplicate_id = str(uuid.uuid4())
+    v4_payload = json.dumps({"__ola_evidence_v4__": {"version": 4}})
+    v5_payload = json.dumps({
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-v5-k1",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    })
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (duplicate_id, tenant_id, 0, "customer.note", v4_payload, "0" * 64, "1" * 64),
+        )
+
+    # BEFORE INSERT validates and locks the mode row. The duplicate ID causes
+    # ON CONFLICT DO NOTHING, so the AFTER INSERT state-advance trigger must
+    # not run and must not consume seq=1 or activate V5.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (duplicate_id, tenant_id, 1, "customer.note", v5_payload, "1" * 64, "2" * 64),
+        )
+
+    with migration_engine.connect() as conn:
+        state = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(state) == (0, False)
+
+    # A V4 record at seq=1 remains valid because the conflicting insert was
+    # never committed to evidence_records.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (str(uuid.uuid4()), tenant_id, 1, "customer.note", v4_payload, "1" * 64, "2" * 64),
+        )
+
+    with migration_engine.connect() as conn:
+        state = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(state) == (1, False)
+
+
 def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
     _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())
@@ -251,6 +319,7 @@ def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
     })
     with migration_engine.begin() as conn:
         conn.exec_driver_sql("DROP TRIGGER evidence_no_v5_downgrade ON evidence_records")
+        conn.exec_driver_sql("DROP TRIGGER evidence_advance_v5_chain_mode ON evidence_records")
         conn.exec_driver_sql(
             """
             INSERT INTO evidence_records
@@ -266,6 +335,11 @@ def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
             CREATE TRIGGER evidence_no_v5_downgrade
             BEFORE INSERT ON evidence_records
             FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_version_downgrade()
+        """)
+        conn.exec_driver_sql("""
+            CREATE TRIGGER evidence_advance_v5_chain_mode
+            AFTER INSERT ON evidence_records
+            FOR EACH ROW EXECUTE FUNCTION ola_advance_evidence_chain_mode()
         """)
 
     with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
