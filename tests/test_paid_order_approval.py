@@ -323,7 +323,7 @@ def test_paid_order_approval_blocks_without_verified_runtime_source(monkeypatch)
     assert response.status_code == 409, response.text
 
 
-def test_checkout_webhook_success_redirect_and_human_approval_form_one_bound_chain(monkeypatch):
+def test_checkout_webhook_success_redirect_does_not_accept_api_key_as_human_approval(monkeypatch):
     import hmac
     import time
     from app import main as main_module
@@ -431,61 +431,37 @@ def test_checkout_webhook_success_redirect_and_human_approval_form_one_bound_cha
         headers={"Authorization": f"Bearer {approver_key}"},
         json={
             "tip_hash": tip_hash,
-            "reason": "Independent reviewer approved the paid sandbox order scope.",
+            "reason": "API-key roles are not proof of human approval.",
         },
     )
-    assert approval.status_code == 200, approval.text
-    assert approval.json()["status"] == "APPROVED_FOR_EXECUTION"
-    assert approval.json()["execution"] == "QUEUED"
-
-    approved_success = client.get("/payment-success", params={"session_id": session_id})
-    assert approved_success.status_code == 200, approved_success.text
-    assert approved_success.json()["status"] == "APPROVED_FOR_EXECUTION"
-    assert approved_success.json()["execution"] == "QUEUED"
-    assert approved_success.json()["next_gate"] == "EXECUTION_DISPATCH"
-    assert "approval_record_hash" not in approved_success.json()
-    assert "execution_job_id" not in approved_success.json()
-    assert "task" not in approved_success.json()
-
-    worker_token = "full-flow-worker-secret-" + "x" * 40
-    monkeypatch.setenv("OLA_EXECUTION_WORKER_TOKEN", worker_token)
-    execution = client.post(
-        f"/internal/checkout-execution/{approval.json()['execution_job_id']}/run",
-        headers={"X-OLA-Worker-Token": worker_token},
-    )
-    assert execution.status_code == 200, execution.text
-    assert execution.json()["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert execution.json()["igor_status"] == "VERIFIED"
-    assert execution.json()["invocation_type"] == "local_deterministic_model"
-    assert execution.json()["real_llm_invoked"] is False
-    assert execution.json()["customer_delivery"] == "NOT_DELIVERED"
-
-    executed_success = client.get("/payment-success", params={"session_id": session_id})
-    assert executed_success.status_code == 200, executed_success.text
-    assert executed_success.json()["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert executed_success.json()["customer_delivery"] == "NOT_DELIVERED"
-
-    checkout_retry = client.post(
-        "/checkout",
-        headers={
-            "X-API-Key": requester_key,
-            "Idempotency-Key": "full-paid-order-flow-123",
-        },
-        json={"task": task},
-    )
-    assert checkout_retry.status_code == 200, checkout_retry.text
-    assert checkout_retry.json()["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert checkout_retry.json()["execution_job_status"] == "EXECUTED_REVIEW_REQUIRED"
+    assert approval.status_code == 503, approval.text
+    assert "OIDC subject verification" in approval.text
 
     with SessionLocal() as db:
+        order = db.get(CheckoutOrder, order_id)
         control = db.scalar(select(CheckoutOrderControl).where(
             CheckoutOrderControl.order_id == order_id
         ))
-        order = db.get(CheckoutOrder, order_id)
-    assert order.status == "EXECUTED_REVIEW_REQUIRED"
+        jobs = db.scalars(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == order_id
+        )).all()
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+        execution_events = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type.in_([
+                "revenue.execution_started", "revenue.execution_completed"
+            ]),
+        )).all()
+
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert control.status == "PAID_PENDING_REVIEW"
     assert control.requester_id == requester_id
-    assert control.approver_id == approver_id
-    assert control.status == "APPROVED_FOR_EXECUTION"
+    assert jobs == []
+    assert approvals == []
+    assert execution_events == []
 
 
 def test_payment_success_rejects_session_task_not_bound_to_reserved_order(monkeypatch):
