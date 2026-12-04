@@ -1,7 +1,7 @@
 # CFR-2P-02 — Signed Approval Record v1 and OIDC subject binding
 
 **Date:** 2026-11-21  
-**State:** design + offline contract primitives + CI test candidate. Not wired to app routes, ORM, migrations, workers, signer, Railway or production. No real approval was created.
+**State:** Draft mainline integration candidate (2026-12-03), not merged or deployed. The candidate wires OIDC subject verification, tenant membership resolution, a signed-approval challenge/submission route, PostgreSQL membership RLS, a durable one-use nonce ledger and paid-order worker revalidation. It does not include a production KMS/HSM signing service, live key custody/rotation, membership provisioning or a production database migration. No real approval was created.
 
 ## 1. Why CFR-2P-02 is separate from CFR-2P-01
 
@@ -157,19 +157,19 @@ The candidate suite validates:
 
 CI adds `requirements-contracts.txt` for JSON Schema validation only. Dockerfile installs `requirements.txt`, not `requirements-contracts.txt`; this keeps the validator outside the production image.
 
-## 8. Not implemented / later gates
+## 8. Remaining gates / not implemented
 
-- No SQLAlchemy identity/membership model or migration.
-- No route integration into checkout, NINA, paid-order or report-review APIs.
-- No OIDC provider configuration, JWKS request or secrets in Railway.
-- No private Ed25519 signer or KMS key.
-- No durable nonce table or atomic nonce consumption.
-- No real Human Gate, approval, execution or customer delivery.
-- No permission, role or branch-protection changes.
-- No DB or Railway writes.
+The Draft mainline candidate adds application routes, ORM state, PostgreSQL migration checks and worker enforcement. The following items remain outside that code candidate:
 
-Required later sequence: independent design/security review → membership model and migration design → disposable PostgreSQL contract and negative tests → signer/key-custody review → API/broker integration → isolated staging DB binding evidence → real human acceptance test → separately authorized production rollout. No stage may be skipped because schema tests pass.
+- No OLA-operated private signing key, signer service, KMS/HSM adapter or key-custody process exists. The API verifies an envelope signed elsewhere; it never creates the Ed25519 signature.
+- Trusted public keys, identity-fingerprint HMAC keys, OIDC issuer/audience/JWKS settings, accepted ACR/AMR policy and policy digest must be configured and independently reviewed. Rotation and emergency revocation procedures remain operational work.
+- Membership grants/revocation are out-of-band only. No UI/API or audited administrative workflow is included. Each grant, revocation and membership-version change needs an owner-controlled procedure.
+- The PostgreSQL migration, runtime-role grants, RLS policy and append-only nonce ledger have not been run against staging or production databases. Runtime startup must fail closed until the exact schema and restricted role are present.
+- The OIDC session fingerprint binds approval to the session asserted at submission. The worker rechecks approval freshness, role/membership, source, policy and evidence; it does not call an IdP session-introspection endpoint to check whether the browser session remains active after signing.
+- Legacy pending jobs without a signed envelope must remain blocked and require explicit controlled reconciliation/cutover. An earlier API-key approval is not automatically upgraded to a signed approval.
+- No live paid-order approval, customer execution, report delivery, deployment or production authorization has been performed.
 
+Before any rollout: independent security review → disposable PostgreSQL integration test → staging migration with owner-approved role grants → external signer and public-key trust configuration → membership provisioning/revocation drill → two-person human acceptance test → separately approved deployment. A green CI result is not a substitute for these steps.
 
 ## 9. Exact-source CI evidence — 2026-11-21
 
@@ -178,3 +178,10 @@ Required later sequence: independent design/security review → membership model
 - Python Package CI run: [#44913349323](https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/44913349323) SUCCESS.
 - Its dedicated `Run offline signed-approval contract tests` step executed `PYTHONPATH=. pytest -q contract_tests` and passed 30 tests.
 - These are branch CI results only. They do not constitute independent code review, main-branch merge, a production signer, a real Human Gate approval, a database migration, or production deployment.
+
+
+## 10. Draft mainline integration candidate — 2026-12-03
+
+The current Draft candidate connects the signed envelope to one exact paid-order request, one operation/job ID, one queue effect, one tenant, the current runtime source commit, the configured policy digest, current author/reviewer memberships, step-up authentication metadata, trusted checkout/payment evidence and the exact evidence-chain tip. The execution worker revalidates those fields immediately before claiming the job and atomically consumes the approval ID/nonce in the same PostgreSQL transaction as the durable worker claim. External work begins only after that transaction commits. Membership lookup establishes a transaction-local tenant scope and uses an explicit tenant predicate under a forced PostgreSQL RLS policy.
+
+This remains a Draft code candidate. It does not mean that a signer, database migration, membership grant or live approval exists in the deployed system.

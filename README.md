@@ -185,3 +185,8 @@ Read [SECURITY.md](SECURITY.md) before reporting vulnerabilities or preparing a 
 Engineering rules, contribution steps, and the pull-request evidence format are maintained in docs/ENGINEERING_STANDARD.md, CONTRIBUTING.md, and .github/PULL_REQUEST_TEMPLATE.md. Security reporting and release-evidence requirements are defined in SECURITY.md. Dependency update checks are configured through Dependabot.
 
 Portfolio ownership and fork provenance: [Repository Catalog](docs/REPOSITORY_CATALOG.md), [machine-readable catalog](docs/REPOSITORY_CATALOG.json), [fork recovery map](docs/FORK_RECOVERY_MAP.md), and [metadata plan](docs/REPOSITORY_METADATA_PLAN.md). These are inventory records, not release-readiness claims.
+
+
+## Signed Human Gate — implementation status
+
+A Draft mainline candidate connects the bounded OIDC verifier and signed-approval contract to tenant-scoped membership, PostgreSQL `FORCE ROW LEVEL SECURITY`, signed approval challenge/submission routes, a one-use nonce ledger and paid-order worker revalidation. It is not merged or deployed. Production use still requires independently reviewed OIDC and key configuration, an external KMS/HSM signer and public-key lifecycle, out-of-band membership provisioning, a reviewed PostgreSQL migration/runtime-role grant set, staging acceptance and explicit human release approval. Until then, a legacy API-key approval alone must not authorize a paid-order side effect.
