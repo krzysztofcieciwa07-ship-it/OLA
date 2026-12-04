@@ -130,7 +130,7 @@ def create_postgres_append_only_triggers(connection):
     RETURNS trigger
     LANGUAGE plpgsql
     SECURITY DEFINER
-    SET search_path = pg_catalog, {quoted_schema}
+    SET search_path = pg_catalog
     AS $ola$
     DECLARE
         new_is_v5 BOOLEAN;
@@ -138,14 +138,14 @@ def create_postgres_append_only_triggers(connection):
         tenant_v5_activated BOOLEAN;
     BEGIN
         new_is_v5 := COALESCE((NEW.payload_json::jsonb ? '__ola_evidence_v5__'), FALSE);
-        INSERT INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+        INSERT INTO {quoted_schema}.ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
         VALUES (
             NEW.tenant_id,
             COALESCE((
-                SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
+                SELECT MAX(seq) FROM {quoted_schema}.evidence_records WHERE tenant_id = NEW.tenant_id
             ), -1),
             EXISTS(
-                SELECT 1 FROM evidence_records
+                SELECT 1 FROM {quoted_schema}.evidence_records
                 WHERE tenant_id = NEW.tenant_id
                   AND payload_json::jsonb ? '__ola_evidence_v5__'
             )
@@ -154,7 +154,7 @@ def create_postgres_append_only_triggers(connection):
 
         SELECT mode.last_seq, mode.v5_activated
         INTO tenant_last_seq, tenant_v5_activated
-        FROM ola_evidence_chain_modes AS mode
+        FROM {quoted_schema}.ola_evidence_chain_modes AS mode
         WHERE mode.tenant_id = NEW.tenant_id
         FOR UPDATE;
 
@@ -168,7 +168,7 @@ def create_postgres_append_only_triggers(connection):
                 USING ERRCODE = '55000';
         END IF;
 
-        UPDATE ola_evidence_chain_modes
+        UPDATE {quoted_schema}.ola_evidence_chain_modes
         SET last_seq = NEW.seq,
             v5_activated = (tenant_v5_activated OR new_is_v5)
         WHERE tenant_id = NEW.tenant_id;
@@ -219,7 +219,7 @@ def install_append_only_triggers(bind=None):
                 VALUES (
                     NEW.tenant_id,
                     COALESCE((
-                        SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
+                        SELECT MAX(seq) FROM {quoted_schema}.evidence_records WHERE tenant_id = NEW.tenant_id
                     ), -1),
                     CASE WHEN EXISTS (
                         SELECT 1 FROM evidence_records
