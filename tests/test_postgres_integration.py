@@ -1,4 +1,5 @@
 """Real PostgreSQL tests. Set OLA_TEST_POSTGRES_URL to enable them."""
+import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
