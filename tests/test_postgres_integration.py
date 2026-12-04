@@ -1008,6 +1008,79 @@ def test_postgres_membership_security_updates_require_version_increment(postgres
         assert row.membership_version == 3
 
 
+def test_postgres_concurrent_membership_updates_cannot_reuse_same_version(postgres_db):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    from app.models import Tenant
+
+    database, _runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    principal_id = str(uuid.uuid4())
+    with database.SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="Concurrent membership version tenant"))
+        db.commit()
+
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            INSERT INTO "{schema}".human_gate_memberships
+                (id, tenant_id, issuer, subject_fingerprint, fingerprint_key_id,
+                 role, membership_version, active, revoked_at, created_at)
+            VALUES
+                (:id, :tenant_id, :issuer, :fingerprint, :key_id,
+                 'execution_approver', 1, TRUE, NULL, 1795318200)
+        '''), {
+            "id": principal_id,
+            "tenant_id": tenant_id,
+            "issuer": "https://issuer.example.test/tenant",
+            "fingerprint": "d" * 64,
+            "key_id": "identity-k1",
+        })
+
+    barrier = threading.Barrier(2)
+
+    def update_to_same_next_version():
+        try:
+            with admin_engine.begin() as conn:
+                conn.execute(
+                    text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                    {"tenant_id": tenant_id},
+                )
+                barrier.wait(timeout=5)
+                conn.execute(text(f'''
+                    UPDATE "{schema}".human_gate_memberships
+                    SET role = 'report_reviewer', membership_version = 2
+                    WHERE id = :principal_id
+                '''), {"principal_id": principal_id})
+            return "committed"
+        except DBAPIError:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _index: update_to_same_next_version(), range(2)))
+
+    assert outcomes.count("committed") == 1
+    assert outcomes.count("rejected") == 1
+
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        row = conn.execute(text(f'''
+            SELECT role, membership_version
+            FROM "{schema}".human_gate_memberships
+            WHERE id = :principal_id
+        '''), {"principal_id": principal_id}).one()
+    assert row.role == "report_reviewer"
+    assert row.membership_version == 2
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time

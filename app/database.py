@@ -219,6 +219,17 @@ def create_postgres_append_only_triggers(connection):
             RAISE EXCEPTION 'human_gate_memberships rows are not deletable; revoke with active = false'
                 USING ERRCODE = '55000';
         END IF;
+        -- Take the same tenant lock as runtime authorization BEFORE checking
+        -- the version. Concurrent owner updates must validate against the
+        -- version left by the transaction that held this lock first.
+        IF TG_OP = 'UPDATE' THEN
+            target_tenant_id := OLD.tenant_id::text;
+        ELSE
+            target_tenant_id := NEW.tenant_id::text;
+        END IF;
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended('ola:human-gate-membership:v1:' || target_tenant_id, 0)
+        );
         IF TG_OP = 'UPDATE' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
             RAISE EXCEPTION 'human_gate_memberships tenant_id is immutable'
                 USING ERRCODE = '55000';
@@ -228,10 +239,6 @@ def create_postgres_append_only_triggers(connection):
             RAISE EXCEPTION 'human_gate_memberships membership_version must advance by exactly one'
                 USING ERRCODE = '55000';
         END IF;
-        target_tenant_id := NEW.tenant_id::text;
-        PERFORM pg_advisory_xact_lock(
-            hashtextextended('ola:human-gate-membership:v1:' || target_tenant_id, 0)
-        );
         RETURN NEW;
     END;
     $ola$;
