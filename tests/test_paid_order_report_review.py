@@ -178,3 +178,33 @@ def test_third_tenant_key_without_report_reviewer_role_is_rejected(monkeypatch):
         db.commit()
     response = _review(ctx, reviewer_key=ordinary_key)
     assert response.status_code == 403
+
+
+
+def test_api_key_report_reviewer_cannot_release_without_real_human_gate(monkeypatch):
+    from app import report_review as review_module
+    from app.human_gate import require_human_gate_v1
+    ctx = _completed_order(monkeypatch)
+    # Restore the real production guard after the legacy fixture's local bypass.
+    monkeypatch.setattr(review_module, "require_human_gate_v1", require_human_gate_v1)
+
+    response = _review(ctx)
+    assert response.status_code == 503, response.text
+    assert "OIDC subject verification" in response.text
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all()
+        deliveries = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+    assert review is None
+    assert order.status == "EXECUTED_REVIEW_REQUIRED"
+    assert approvals == []
+    assert deliveries == []
