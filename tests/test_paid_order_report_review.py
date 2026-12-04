@@ -236,6 +236,6 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
             EvidenceRecord.record_type == "revenue.report_delivered",
         )).all()
     assert review.status == "APPROVED"
-    assert order.status == "EXECUTED_REVIEW_REQUIRED"
+    assert order.status == "REPORT_APPROVED"
     assert review.delivery_evidence_id is None
     assert deliveries == []

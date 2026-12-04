@@ -359,7 +359,7 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     from app import paid_order_execution as execution_module
     from app.human_gate import require_human_gate_v1
     from app.database import SessionLocal
-    from app.models import CheckoutExecutionJob, CheckoutOrder, EvidenceRecord
+    from app.models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
     from sqlalchemy import select
     from test_paid_order_approval import _seed_paid_order, _approve
 
@@ -387,6 +387,9 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     with SessionLocal() as db:
         job = db.get(CheckoutExecutionJob, job_id)
         order = db.get(CheckoutOrder, ctx["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
         events = db.scalars(select(EvidenceRecord).where(
             EvidenceRecord.tenant_id == ctx["tenant_id"],
             EvidenceRecord.record_type.in_([
@@ -395,5 +398,6 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
         )).all()
     assert job.status == "QUEUED"
     assert job.attempt_count == 0
-    assert order.status == "APPROVED_FOR_EXECUTION"
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert control.status == "APPROVED_FOR_EXECUTION"
     assert events == []

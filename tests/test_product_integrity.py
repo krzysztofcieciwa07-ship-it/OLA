@@ -48,7 +48,8 @@ def test_human_gate_is_fail_closed():
     assert missing_actor.status == "BLOCK"
 
     approved = HumanGate.evaluate("VERIFIED", ReviewDecision(True, "human", "approved"))
-    assert approved.status == "VERIFIED"
+    assert approved.status == "BLOCK"
+    assert "API keys are technical credentials" in approved.reason
 
 
 def test_nina_igor_chain_blocks_unknown():
