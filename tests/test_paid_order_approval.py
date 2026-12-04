@@ -248,10 +248,10 @@ def _seed_paid_order(monkeypatch, *, include_checkout_proof=True):
     # Bypass only the service boundary in this isolated test process; dedicated
     # tests below verify that the unmodified production guard blocks by default.
     from app import order_approval as approval_module, report_review as review_module
-    from app import paid_order_execution as execution_module
+    # Legacy API-key fixtures are isolated to the old route/review unit tests.
+    # The worker is never bypassed: its signed-envelope verifier remains active.
     monkeypatch.setattr(approval_module, "require_human_gate_v1", lambda: None)
     monkeypatch.setattr(review_module, "require_human_gate_v1", lambda: None)
-    monkeypatch.setattr(execution_module, "require_human_gate_v1", lambda: None)
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
     tenant_id = str(uuid.uuid4())
     requester_id = str(uuid.uuid4())
