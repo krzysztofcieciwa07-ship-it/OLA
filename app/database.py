@@ -388,9 +388,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             _search_path_prefix, separator, search_path_tail = normalized_function.partition(
                 "SET SEARCH_PATH TO"
             )
+            search_path_lines = search_path_tail.splitlines()
             search_path_value = (
-                search_path_tail.partition("AS $OLA$")[0].replace("'", "").replace('"', "").strip()
-                if separator else ""
+                search_path_lines[0].replace("'", "").replace('"', "").strip()
+                if separator and search_path_lines else ""
             )
             valid_search_path = search_path_value == "PG_CATALOG"
             valid_specific = (
