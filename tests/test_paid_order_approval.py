@@ -20,6 +20,12 @@ def test_paid_order_approval_route_is_registered():
 
 
 def _seed_paid_order(monkeypatch, *, include_checkout_proof=True):
+    # These are legacy API-key workflow tests, not real-human approval tests.
+    # Bypass only the service boundary in this isolated test process; dedicated
+    # tests below verify that the unmodified production guard blocks by default.
+    from app import order_approval as approval_module, report_review as review_module
+    monkeypatch.setattr(approval_module, "require_human_gate_v1", lambda: None)
+    monkeypatch.setattr(review_module, "require_human_gate_v1", lambda: None)
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
     tenant_id = str(uuid.uuid4())
     requester_id = str(uuid.uuid4())
@@ -552,6 +558,34 @@ def test_paid_order_approval_rejects_ordinary_tenant_key_without_side_effects(mo
 
     response = _approve(ctx, key=ordinary_key)
     assert response.status_code == 403, response.text
+    with SessionLocal() as db:
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        jobs = db.scalars(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        )).all()
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert control.status == "PAID_PENDING_REVIEW"
+    assert control.approver_id is None
+    assert jobs == []
+    assert approvals == []
+
+
+
+def test_api_key_execution_approver_is_not_a_real_human_gate(monkeypatch):
+    from app import order_approval as approval_module
+    from app.human_gate import require_human_gate_v1
+    ctx = _seed_paid_order(monkeypatch)
+    # Restore the real production guard after the legacy fixture's local bypass.
+    monkeypatch.setattr(approval_module, "require_human_gate_v1", require_human_gate_v1)
+
+    response = _approve(ctx)
+    assert response.status_code == 503, response.text
+    assert "OIDC subject verification" in response.text
     with SessionLocal() as db:
         control = db.scalar(select(CheckoutOrderControl).where(
             CheckoutOrderControl.order_id == ctx["order_id"]

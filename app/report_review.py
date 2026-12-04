@@ -11,6 +11,7 @@ from .database import SessionLocal, begin_write_transaction
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
+from .human_gate import HumanGateUnavailable, require_human_gate_v1
 from .models import (
     CheckoutExecutionJob,
     CheckoutOrder,
@@ -84,6 +85,10 @@ def _trusted_review_evidence(records, review, order_id):
 
 def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str,
                               tip_hash: str, report_sha256: str, reason: str) -> dict:
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise PaidReportReviewRejected(503, str(exc)) from exc
     if not all(isinstance(value, str) and value.strip() for value in (
         tenant_id, reviewer_id, order_id, tip_hash, report_sha256, reason
     )):

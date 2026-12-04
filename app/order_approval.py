@@ -12,6 +12,7 @@ from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .models import ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
+from .human_gate import HumanGateUnavailable, require_human_gate_v1
 
 
 class PaidOrderApprovalRejected(ValueError):
@@ -153,6 +154,10 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
 
 def approve_paid_order(*, tenant_id: str, approver_id: str, order_id: str,
                        tip_hash: str, reason: str) -> dict:
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise PaidOrderApprovalRejected(503, str(exc)) from exc
     if not all(isinstance(value, str) and value.strip() for value in (
         tenant_id, approver_id, order_id, tip_hash, reason
     )):
