@@ -598,7 +598,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
         trigger_rows = conn.execute(text("""
             SELECT t.tgname, pg_get_triggerdef(t.oid), p.proname,
-                   pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, t.tgenabled
+                   pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, t.tgenabled,
+                   pg_has_role(current_user, p.proowner, 'MEMBER')
             FROM pg_trigger AS t
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_proc AS p ON p.oid = t.tgfoid
@@ -632,7 +633,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     if enforce_runtime_privileges and evidence_privileges[8]:
         raise RuntimeError("PostgreSQL runtime role must not have CREATE on the application schema")
     definitions = {
-        row[0]: (row[1], row[2], row[3], row[4], row[5], row[6])
+        row[0]: (row[1], row[2], row[3], row[4], row[5], row[6], row[7])
         for row in trigger_rows
     }
     expected = {
@@ -642,15 +643,17 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "evidence_advance_v5_chain_mode": ("AFTER INSERT", "ola_advance_evidence_chain_mode"),
     }
     for name, (action, expected_function) in expected.items():
-        trigger_def, function_name, function_def, is_security_definer, function_config, trigger_enabled = definitions.get(
-            name, ("", "", "", False, None, "D")
-        )
+        (
+            trigger_def, function_name, function_def, is_security_definer,
+            function_config, trigger_enabled, function_owner_membership,
+        ) = definitions.get(name, ("", "", "", False, None, "D", False))
         normalized_trigger = re.sub(r"\s+", " ", trigger_def).upper()
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
         valid_common = (
             action in normalized_trigger
             and function_name == expected_function
             and trigger_enabled in ("O", "A")
+            and (not enforce_runtime_privileges or not function_owner_membership)
         )
         if name in {"evidence_no_v5_downgrade", "evidence_advance_v5_chain_mode"}:
             search_path_config = {
@@ -681,6 +684,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and "USING ERRCODE = '55000'" in normalized_function
             )
         if not (valid_common and valid_specific):
+            if enforce_runtime_privileges and function_owner_membership:
+                raise RuntimeError(
+                    "PostgreSQL runtime role must not own or inherit ownership of evidence trigger functions"
+                )
             raise RuntimeError(f"PostgreSQL evidence trigger definition is invalid: {name}")
 
 

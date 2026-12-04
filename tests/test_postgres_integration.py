@@ -502,3 +502,24 @@ def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postg
             f'REVOKE UPDATE, TRUNCATE ON TABLE "{_schema}".evidence_records FROM "{runtime_role}"'
         )
     database.verify_postgres_schema(runtime_engine)
+
+
+
+def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_function(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'GRANT CREATE ON SCHEMA "{schema}" TO "{runtime_role}"'
+        )
+        conn.exec_driver_sql(
+            f'ALTER FUNCTION "{schema}".ola_advance_evidence_chain_mode() OWNER TO "{runtime_role}"'
+        )
+        conn.exec_driver_sql(
+            f'REVOKE CREATE ON SCHEMA "{schema}" FROM "{runtime_role}"'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="runtime role must not own or inherit ownership of evidence trigger functions",
+    ):
+        database.verify_postgres_schema(runtime_engine)
