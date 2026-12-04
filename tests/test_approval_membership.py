@@ -10,7 +10,7 @@ from app.approval_membership import (
     HumanGateMembershipError,
     resolve_human_gate_membership,
 )
-from app.database import Base
+from app.database import Base, install_append_only_triggers
 from app.models import HumanGateMembership, Tenant
 
 TENANT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -24,6 +24,7 @@ KEY_ID = "identity-k1"
 def db():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
+    install_append_only_triggers(engine)
     with Session(engine) as session:
         session.add(Tenant(id=TENANT, name="test-tenant"))
         session.commit()
@@ -126,6 +127,37 @@ def test_fingerprint_key_id_is_bound_to_membership(db):
             fingerprint_key=KEY, fingerprint_key_id="identity-k2",
             required_role="execution_approver",
         )
+
+
+def test_membership_security_updates_require_monotonic_version(db):
+    from sqlalchemy.exc import IntegrityError
+
+    row = seed_membership(db)
+    row.active = False
+    row.revoked_at = 1730000000
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+    row = db.get(HumanGateMembership, row.id)
+    row.active = False
+    row.revoked_at = 1730000000
+    row.membership_version = 2
+    db.commit()
+
+    row.active = True
+    row.revoked_at = None
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+    row = db.get(HumanGateMembership, row.id)
+    row.active = True
+    row.revoked_at = None
+    row.membership_version = 3
+    db.commit()
+    assert row.active is True
+    assert row.membership_version == 3
 
 
 def test_raw_subject_is_not_a_membership_column(db):

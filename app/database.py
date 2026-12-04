@@ -335,6 +335,12 @@ def install_append_only_triggers(bind=None):
             WHEN NEW.membership_version != OLD.membership_version + 1
             BEGIN SELECT RAISE(ABORT, 'human_gate_memberships membership_version must advance by exactly one'); END;
             """)
+            conn.exec_driver_sql("""
+            CREATE TRIGGER IF NOT EXISTS human_gate_membership_version_monotonic
+            BEFORE UPDATE ON human_gate_memberships
+            WHEN NEW.membership_version != OLD.membership_version + 1
+            BEGIN SELECT RAISE(ABORT, 'human_gate_memberships membership_version must advance by exactly one'); END;
+            """)
         return
     if target.dialect.name == "postgresql":
         verify_postgres_schema(target)

@@ -634,7 +634,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     # A currently revoked or re-roled reviewer membership cannot submit.
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET role = 'report_reviewer' WHERE id = %s",
+            "UPDATE human_gate_memberships SET role = 'report_reviewer', membership_version = 2 WHERE id = %s",
             (ctx["approver_id"],),
         )
     wrong_role_response = client.post(
@@ -645,7 +645,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert wrong_role_response.status_code == 403, wrong_role_response.text
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET role = 'execution_approver', membership_version = 2 WHERE id = %s",
+            "UPDATE human_gate_memberships SET role = 'execution_approver', membership_version = 3 WHERE id = %s",
             (ctx["approver_id"],),
         )
     changed_version_response = client.post(
@@ -656,7 +656,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert changed_version_response.status_code == 403, changed_version_response.text
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET membership_version = 1, active = FALSE, revoked_at = %s WHERE id = %s",
+            "UPDATE human_gate_memberships SET membership_version = 4, active = FALSE, revoked_at = %s WHERE id = %s",
             (int(time.time()), ctx["approver_id"]),
         )
     revoked_response = client.post(
@@ -667,9 +667,37 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert revoked_response.status_code == 403, revoked_response.text
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET active = TRUE, revoked_at = NULL WHERE id = %s",
+            "UPDATE human_gate_memberships SET active = TRUE, revoked_at = NULL, membership_version = 5 WHERE id = %s",
             (ctx["approver_id"],),
         )
+
+    # A revoked/reactivated membership has a new version. The old envelope
+    # remains stale; obtain and sign a fresh challenge for the current version.
+    refreshed_challenge_response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval/challenge",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"reason": reason},
+    )
+    assert refreshed_challenge_response.status_code == 200, refreshed_challenge_response.text
+    refreshed_challenge = refreshed_challenge_response.json()
+    assert refreshed_challenge["status"] == "CHALLENGE_READY"
+    payload = refreshed_challenge["payload"]
+    assert payload["reviewer"]["membership_version"] == 5
+    signing_bytes = base64.urlsafe_b64decode(
+        refreshed_challenge["signing"]["input"]
+        + "=" * ((4 - len(refreshed_challenge["signing"]["input"]) % 4) % 4)
+    )
+    assert signing_bytes == signing_input(payload)
+    assert hashlib.sha256(signing_bytes).hexdigest() == refreshed_challenge["signing"]["input_sha256"]
+    operation_id = payload["operation_id"]
+    signature = base64.urlsafe_b64encode(
+        private_key.sign(signing_bytes)
+    ).rstrip(b"=").decode("ascii")
+    envelope = {
+        "payload": payload,
+        "signature": {"algorithm": "Ed25519", "key_id": signer_key_id, "value": signature},
+    }
+    envelope_digest = signed_envelope_sha256(envelope)
 
     # Same tenant and reviewer, but a different live OIDC sid must not bind.
     wrong_session = approval_identity.VerifiedSubject(
