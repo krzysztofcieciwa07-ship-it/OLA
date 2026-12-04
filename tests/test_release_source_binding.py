@@ -288,3 +288,16 @@ class ReleaseSourceBindingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_staging_rehearsal_runs_on_main_push_with_exact_source_sha(self):
+        workflow = (ROOT / ".github/workflows/staging-rehearsal.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "on:\\n  push:\\n    branches:\\n      - main\\n  pull_request:\\n  workflow_dispatch:",
+            workflow,
+        )
+        self.assertIn("ref: " + SOURCE, workflow)
+        self.assertIn("OLA_RUNTIME_COMMIT: " + SOURCE, workflow)
+        trigger_end = workflow.index("permissions:")
+        triggers = workflow[:trigger_end]
+        self.assertNotIn("paths:", triggers)
