@@ -41,6 +41,8 @@ PostgreSQL tests are skipped when `OLA_TEST_POSTGRES_URL` is not configured. A g
 No production migration, secret write, merge or deployment is part of this Draft PR.
 
 
+OIDC ID-token audience handling is exact: this deployment trusts one configured client audience and rejects tokens with additional or malformed audiences. When an `azp` claim is present, it must equal the configured client audience.
+
 ## Membership revocation serialization
 
 The current integration also serializes authorization reads with out-of-band membership grants/revocations:

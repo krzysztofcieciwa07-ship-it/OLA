@@ -57,6 +57,32 @@ def test_verified_subject_signature_and_claims(monkeypatch, env, keypair):
     assert result == ai.VerifiedSubject("https://id.example.test/issuer", "person-123", "tenant-abc")
 
 
+@pytest.mark.parametrize("audience", [
+    ["ola-api", "other-client"],
+    ["other-client", "ola-api"],
+    ["ola-api", "ola-api"],
+    ["ola-api", 7],
+    7,
+])
+def test_untrusted_or_malformed_audience_rejected(monkeypatch, env, keypair, audience):
+    mock_fetch(monkeypatch, keypair[2])
+    with pytest.raises(ai.ApprovalIdentityError):
+        ai.verify_subject_token(token(keypair[0], aud=audience), environ=env)
+
+
+@pytest.mark.parametrize("authorized_party", ["other-client", 7, ["ola-api"]])
+def test_authorized_party_must_match_configured_audience(monkeypatch, env, keypair, authorized_party):
+    mock_fetch(monkeypatch, keypair[2])
+    with pytest.raises(ai.ApprovalIdentityError):
+        ai.verify_subject_token(token(keypair[0], azp=authorized_party), environ=env)
+
+
+def test_matching_authorized_party_is_accepted(monkeypatch, env, keypair):
+    mock_fetch(monkeypatch, keypair[2])
+    result = ai.verify_subject_token(token(keypair[0], azp="ola-api"), environ=env)
+    assert result.subject == "person-123"
+
+
 def test_bad_signature_rejected(monkeypatch, env, keypair):
     mock_fetch(monkeypatch, keypair[2])
     wrong = rsa.generate_private_key(public_exponent=65537, key_size=2048)
