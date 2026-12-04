@@ -388,7 +388,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             valid_specific = (
                 "EVIDENCE VERSION DOWNGRADE BLOCKED AFTER V5" in normalized_function
                 and "SECURITY DEFINER" in normalized_function
-                and "SET SEARCH_PATH" in normalized_function
+                and re.search(r"SET SEARCH_PATH TO PG_CATALOG\\s+AS \\$OLA\\$", normalized_function) is not None
                 and "OLA_EVIDENCE_CHAIN_MODES" in normalized_function
             )
         else:
