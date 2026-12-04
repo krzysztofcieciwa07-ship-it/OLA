@@ -219,7 +219,7 @@ def install_append_only_triggers(bind=None):
                 VALUES (
                     NEW.tenant_id,
                     COALESCE((
-                        SELECT MAX(seq) FROM {quoted_schema}.evidence_records WHERE tenant_id = NEW.tenant_id
+                        SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
                     ), -1),
                     CASE WHEN EXISTS (
                         SELECT 1 FROM evidence_records
@@ -385,10 +385,18 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
         valid_common = action in normalized_trigger and function_name == expected_function
         if name == "evidence_no_v5_downgrade":
+            _search_path_prefix, separator, search_path_tail = normalized_function.partition(
+                "SET SEARCH_PATH TO"
+            )
+            search_path_value = (
+                search_path_tail.partition("AS $OLA$")[0].strip(" '\\"")
+                if separator else ""
+            )
+            valid_search_path = search_path_value == "PG_CATALOG"
             valid_specific = (
                 "EVIDENCE VERSION DOWNGRADE BLOCKED AFTER V5" in normalized_function
                 and "SECURITY DEFINER" in normalized_function
-                and re.search(r"SET SEARCH_PATH TO PG_CATALOG\\s+AS \\$OLA\\$", normalized_function) is not None
+                and valid_search_path
                 and "OLA_EVIDENCE_CHAIN_MODES" in normalized_function
             )
         else:
