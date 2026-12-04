@@ -346,7 +346,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
         trigger_rows = conn.execute(text("""
             SELECT t.tgname, pg_get_triggerdef(t.oid), p.proname,
-                   pg_get_functiondef(p.oid)
+                   pg_get_functiondef(p.oid), p.prosecdef, p.proconfig
             FROM pg_trigger AS t
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_proc AS p ON p.oid = t.tgfoid
@@ -373,32 +373,34 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:]):
         raise RuntimeError("PostgreSQL runtime role must not mutate ola_evidence_chain_modes")
-    definitions = {row[0]: (row[1], row[2], row[3]) for row in trigger_rows}
+    definitions = {
+        row[0]: (row[1], row[2], row[3], row[4], row[5])
+        for row in trigger_rows
+    }
     expected = {
         "evidence_no_update": ("BEFORE UPDATE", "ola_reject_evidence_mutation"),
         "evidence_no_delete": ("BEFORE DELETE", "ola_reject_evidence_mutation"),
         "evidence_no_v5_downgrade": ("BEFORE INSERT", "ola_reject_evidence_version_downgrade"),
     }
     for name, (action, expected_function) in expected.items():
-        trigger_def, function_name, function_def = definitions.get(name, ("", "", ""))
+        trigger_def, function_name, function_def, is_security_definer, function_config = definitions.get(
+            name, ("", "", "", False, None)
+        )
         normalized_trigger = re.sub(r"\s+", " ", trigger_def).upper()
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
         valid_common = action in normalized_trigger and function_name == expected_function
         if name == "evidence_no_v5_downgrade":
-            _search_path_prefix, separator, search_path_tail = normalized_function.partition(
-                "SET SEARCH_PATH TO"
-            )
-            search_path_lines = search_path_tail.splitlines()
-            search_path_value = (
-                search_path_lines[0].replace("'", "").replace('"', "").strip()
-                if separator and search_path_lines else ""
-            )
-            valid_search_path = search_path_value == "PG_CATALOG"
+            search_path_config = {
+                str(setting).replace(" ", "").lower()
+                for setting in (function_config or ())
+            }
+            valid_search_path = search_path_config == {"search_path=pg_catalog"}
             valid_specific = (
                 "EVIDENCE VERSION DOWNGRADE BLOCKED AFTER V5" in normalized_function
-                and "SECURITY DEFINER" in normalized_function
+                and is_security_definer is True
                 and valid_search_path
-                and "OLA_EVIDENCE_CHAIN_MODES" in normalized_function
+                and ".OLA_EVIDENCE_CHAIN_MODES" in normalized_function
+                and ".EVIDENCE_RECORDS" in normalized_function
             )
         else:
             valid_specific = (
