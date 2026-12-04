@@ -12,6 +12,9 @@ from app.models import ApiKey, Tenant
 
 
 def _create_run(monkeypatch):
+    # Existing API-key workflow tests are isolated behind a test-process-only bypass.
+    import app.nina_workflow_gate as workflow_gate
+    monkeypatch.setattr(workflow_gate, "require_human_gate_v1", lambda: None)
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
     tenant_id = str(uuid.uuid4())
     keys = [f"human-gate-{uuid.uuid4().hex}" for _ in range(2)]
@@ -76,3 +79,25 @@ def test_concurrent_approvals_commit_only_one_record(monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = list(executor.map(submit, range(2)))
     assert sorted(results) == [200, 409], results
+
+
+
+def test_api_key_second_identity_is_not_a_real_nina_candidate_approval(monkeypatch):
+    import app.nina_workflow_gate as workflow_gate
+    from app.human_gate import require_human_gate_v1
+    from sqlalchemy import select
+    from app.models import EvidenceRecord
+    client, keys, run = _create_run(monkeypatch)
+    monkeypatch.setattr(workflow_gate, "require_human_gate_v1", require_human_gate_v1)
+    denied = _approve(client, keys[1], run)
+    assert denied.status_code == 503, denied.text
+    assert "OIDC subject verification" in denied.text
+    with SessionLocal() as db:
+        tenant_id = db.scalar(select(ApiKey.tenant_id).where(
+            ApiKey.key_hash == api_key_fingerprint(keys[0])
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.approval",
+        )).all()
+    assert approvals == []

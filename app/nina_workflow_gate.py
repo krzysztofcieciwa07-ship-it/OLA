@@ -12,7 +12,7 @@ from .models import EvidenceRecord
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .igor_workflow import verify_dag_records
-from .human_gate import HumanGate, ReviewDecision
+from .human_gate import HumanGate, ReviewDecision, HumanGateUnavailable, require_human_gate_v1
 from .nina_igor import NinaIgorChain, STATUS_FIELDS
 
 
@@ -23,6 +23,10 @@ class WorkflowApprovalRejected(ValueError):
 
 
 def approve_workflow(*, tenant_id, approver_id, run_id, tip_hash, report_digest, reason):
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise WorkflowApprovalRejected(503, str(exc)) from exc
     if not all(isinstance(x, str) and x.strip() for x in (
             tenant_id, approver_id, run_id, tip_hash, report_digest, reason)):
         raise WorkflowApprovalRejected(400, "approval requires tip, report digest and reason")
@@ -99,6 +103,10 @@ def approve_workflow(*, tenant_id, approver_id, run_id, tip_hash, report_digest,
 
 def approve_nina_candidate(*, tenant_id, approver_id, run_id, tip_hash,
                            report_sha256, reason):
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise WorkflowApprovalRejected(503, str(exc)) from exc
     """One-time, report-bound second-identity review; never a deploy permit."""
     if not isinstance(reason, str) or not reason.strip():
         raise WorkflowApprovalRejected(400, "nonempty review reason is required")
