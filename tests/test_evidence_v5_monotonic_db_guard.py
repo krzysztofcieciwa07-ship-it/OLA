@@ -260,3 +260,57 @@ def test_sqlite_insert_or_ignore_conflict_does_not_advance_v5_mode():
         assert tuple(state) == (1, 0)
     finally:
         isolated_engine.dispose()
+
+
+
+def test_sqlite_insert_or_replace_cannot_replace_append_only_history():
+    tenant_id = "v5-db-replace-" + str(uuid.uuid4())
+    duplicate_id = str(uuid.uuid4())
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        install_append_only_triggers(isolated_engine)
+        with isolated_engine.connect() as connection:
+            assert connection.exec_driver_sql("PRAGMA recursive_triggers").scalar_one() == 1
+
+        with isolated_engine.begin() as connection:
+            _insert_record(
+                connection,
+                tenant_id,
+                0,
+                json.dumps({"__ola_evidence_v4__": {"version": 4}}),
+                record_id=duplicate_id,
+            )
+
+        # SQLite's REPLACE algorithm deletes the conflicting row before insert.
+        # With recursive_triggers disabled, SQLite suppresses DELETE triggers
+        # for that implicit delete, allowing history replacement. The checkout
+        # hook must make the append-only trigger fire and abort the statement.
+        with pytest.raises(IntegrityError, match="append-only"):
+            with isolated_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    """
+                    INSERT OR REPLACE INTO evidence_records
+                        (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        duplicate_id, tenant_id, 1, "customer.note",
+                        json.dumps({"__ola_evidence_v4__": {"version": 4}}),
+                        "1" * 64, "2" * 64,
+                    ),
+                )
+
+        with isolated_engine.connect() as connection:
+            rows = connection.execute(
+                text("SELECT id, seq FROM evidence_records WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            ).all()
+            mode = connection.execute(
+                text("SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            ).one()
+        assert rows == [(duplicate_id, 0)]
+        assert tuple(mode) == (0, 0)
+    finally:
+        isolated_engine.dispose()

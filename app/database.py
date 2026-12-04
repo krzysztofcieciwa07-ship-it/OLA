@@ -3,7 +3,7 @@ import os
 import re
 import uuid
 
-from sqlalchemy import Boolean, Integer, String, create_engine, inspect, select, text
+from sqlalchemy import Boolean, Integer, String, create_engine, event, inspect, select, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 
@@ -65,6 +65,15 @@ def begin_write_transaction(db, tenant_id=None):
     raise RuntimeError(f"no atomic write policy for database dialect: {dialect}")
 
 
+def _enable_sqlite_recursive_triggers(dbapi_connection, _connection_record, _connection_proxy):
+    """Make REPLACE conflict handling honor append-only DELETE triggers on every checkout."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA recursive_triggers = ON")
+    finally:
+        cursor.close()
+
+
 DB_PATH = os.getenv("OLA_EG_DB_PATH", "ola.db")  # legacy SQLite tooling compatibility
 DB_URL = database_url_from_env()
 if DB_URL.startswith("sqlite:"):
@@ -72,6 +81,7 @@ if DB_URL.startswith("sqlite:"):
         DB_URL,
         connect_args={"check_same_thread": False, "timeout": 30},
     )
+    event.listen(engine, "checkout", _enable_sqlite_recursive_triggers)
 elif DB_URL.startswith("postgresql+psycopg://"):
     engine = create_engine(DB_URL, pool_pre_ping=True, isolation_level="READ COMMITTED")
 else:  # pragma: no cover - guarded by database_url_from_env
@@ -432,6 +442,9 @@ def verify_sqlite_evidence_guards(bind):
         "evidence_advance_v5_chain_mode": _SQLITE_EVIDENCE_ADVANCE_V5_CHAIN_MODE_SQL,
     }
     with bind.connect() as connection:
+        recursive_triggers = connection.exec_driver_sql("PRAGMA recursive_triggers").scalar_one()
+        if recursive_triggers != 1:
+            raise RuntimeError("SQLite recursive_triggers must be enabled for append-only evidence")
         actual_table_sql = connection.execute(
             text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = :name"),
             {"name": "ola_evidence_chain_modes"},
@@ -455,6 +468,8 @@ def install_append_only_triggers(bind=None):
     """Install SQLite evidence guards and verify their exact persisted definitions."""
     target = bind or engine
     if target.dialect.name == "sqlite":
+        if not event.contains(target, "checkout", _enable_sqlite_recursive_triggers):
+            event.listen(target, "checkout", _enable_sqlite_recursive_triggers)
         statements = (
             _SQLITE_EVIDENCE_NO_UPDATE_SQL,
             _SQLITE_EVIDENCE_NO_DELETE_SQL,
