@@ -716,6 +716,13 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 is_membership_lock
                 and "HUMAN_GATE_MEMBERSHIPS ROWS ARE NOT DELETABLE" not in normalized_function
             )
+            or (
+                is_membership_lock
+                and (
+                    normalized_function.find("PG_ADVISORY_XACT_LOCK")
+                    > normalized_function.find("NEW.MEMBERSHIP_VERSION IS DISTINCT FROM OLD.MEMBERSHIP_VERSION + 1")
+                )
+            )
         ):
             raise RuntimeError(
                 f"PostgreSQL append-only trigger definition is invalid for {key[0]}.{key[1]}"
