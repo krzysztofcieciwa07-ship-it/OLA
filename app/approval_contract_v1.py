@@ -1,8 +1,9 @@
-"""Offline contract primitives for OLA Signed Approval Record v1.
+"""Canonical contract primitives for OLA Signed Approval Record v1.
 
-This module is deliberately NOT wired into an API route, database model, worker,
-or production signer. It defines deterministic bytes and fail-closed semantic
-checks so implementation can be independently reviewed before any migration.
+The API intake and paid-order worker use these deterministic serialization,
+Ed25519 verification, and fail-closed semantic checks. This module does not
+hold a private signing key, discover trusted keys, resolve tenant memberships,
+consume a nonce, commit a transaction, or perform an external effect.
 """
 from __future__ import annotations
 
@@ -329,10 +330,11 @@ def validate_approval_semantics(
     *,
     now: datetime | None = None,
 ) -> None:
-    """Check cross-field authorization invariants after JSON Schema validation.
+    """Check cross-field authorization invariants after structural shape validation.
 
-    This does not verify a signature, authenticate a person, query membership,
-    consume a nonce, write evidence, or authorize an external effect.
+    Callers enforce exact object keys and field types before/around this check.
+    This function does not verify a signature, authenticate a person, query
+    membership, consume a nonce, write evidence, or authorize an external effect.
     """
     if not isinstance(payload, dict):
         raise ApprovalContractError("approval payload must be an object")
