@@ -11,10 +11,10 @@ from dataclasses import dataclass
 
 HUMAN_GATE_V1_BLOCK_REASON = (
     "Legacy API-key approval and report-review actions are disabled. Paid-order "
-    "execution requires the separate signed OIDC/Ed25519 envelope, current "
+    "execution on the signed path requires OIDC subject verification, current "
     "tenant membership, source/policy/evidence binding and atomic one-use "
-    "OIDC subject verification is not performed by this legacy route. "
-    "PostgreSQL nonce claim. This legacy route does not validate that envelope. "
+    "PostgreSQL nonce claim. This legacy route does not validate the signed "
+    "envelope or perform OIDC subject verification. "
     "API keys are technical credentials, not human identities; caller-supplied "
     "actor/boolean fields are not human approvals. "
     "No legacy execution approval or customer report release may be issued."
