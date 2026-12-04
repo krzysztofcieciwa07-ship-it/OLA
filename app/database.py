@@ -204,84 +204,167 @@ def create_postgres_append_only_triggers(connection):
     """)
 
 
+_SQLITE_CHAIN_MODE_TABLE_SQL = """
+CREATE TABLE ola_evidence_chain_modes (
+    tenant_id VARCHAR(36) NOT NULL PRIMARY KEY,
+    last_seq INTEGER NOT NULL,
+    v5_activated INTEGER NOT NULL DEFAULT 0 CHECK (v5_activated IN (0, 1))
+)
+"""
+
+_SQLITE_EVIDENCE_NO_UPDATE_SQL = """
+CREATE TRIGGER evidence_no_update
+BEFORE UPDATE ON evidence_records
+BEGIN SELECT RAISE(ABORT, 'evidence_records is append-only'); END
+"""
+
+_SQLITE_EVIDENCE_NO_DELETE_SQL = """
+CREATE TRIGGER evidence_no_delete
+BEFORE DELETE ON evidence_records
+BEGIN SELECT RAISE(ABORT, 'evidence_records is append-only'); END
+"""
+
+_SQLITE_EVIDENCE_NO_V5_DOWNGRADE_SQL = """
+CREATE TRIGGER evidence_no_v5_downgrade
+BEFORE INSERT ON evidence_records
+BEGIN
+    INSERT OR IGNORE INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+    VALUES (
+        NEW.tenant_id,
+        COALESCE((
+            SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
+        ), -1),
+        CASE WHEN EXISTS (
+            SELECT 1 FROM evidence_records
+            WHERE tenant_id = NEW.tenant_id
+              AND json_type(payload_json, '$.__ola_evidence_v5__') = 'object'
+              AND json_type(payload_json, '$.__ola_evidence_v5__.version') = 'integer'
+              AND json_extract(payload_json, '$.__ola_evidence_v5__.version') = 5
+              AND json_type(payload_json, '$.__ola_evidence_v4__') IS NULL
+              AND json_type(payload_json, '$.__ola_evidence_v2__') IS NULL
+        ) THEN 1 ELSE 0 END
+    );
+    SELECT CASE
+        WHEN NEW.seq <> (
+            SELECT last_seq + 1 FROM ola_evidence_chain_modes
+            WHERE tenant_id = NEW.tenant_id
+        )
+        THEN RAISE(ABORT, 'evidence sequence discontinuity blocked by database')
+    END;
+    SELECT CASE
+        WHEN (
+            SELECT v5_activated FROM ola_evidence_chain_modes
+            WHERE tenant_id = NEW.tenant_id
+        ) = 1
+        AND NOT (
+            json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+            AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
+            AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+            AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
+            AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
+        )
+        THEN RAISE(ABORT, 'evidence version downgrade blocked after V5')
+    END;
+    UPDATE ola_evidence_chain_modes
+    SET last_seq = NEW.seq,
+        v5_activated = CASE
+            WHEN (
+                json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+                AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
+                AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+                AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
+                AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
+            ) THEN 1
+            ELSE v5_activated
+        END
+    WHERE tenant_id = NEW.tenant_id;
+END
+"""
+
+
+def _normalized_sql_definition(value):
+    return re.sub(r"\s+", " ", (value or "").strip().rstrip(";")).casefold()
+
+
+def verify_sqlite_evidence_guards(bind):
+    """Fail closed if SQLite's V5 state table or trigger definitions drift."""
+    if bind.dialect.name != "sqlite":
+        raise RuntimeError("SQLite evidence guard verification requires SQLite")
+
+    inspector = inspect(bind)
+    if not inspector.has_table("evidence_records"):
+        raise RuntimeError("SQLite evidence_records table is missing")
+    if not inspector.has_table("ola_evidence_chain_modes"):
+        raise RuntimeError("SQLite V5 chain mode table is missing")
+
+    columns = {
+        column["name"]: column
+        for column in inspector.get_columns("ola_evidence_chain_modes")
+    }
+    expected_types = {
+        "tenant_id": String,
+        "last_seq": Integer,
+        "v5_activated": Integer,
+    }
+    for column_name, expected_type in expected_types.items():
+        column = columns.get(column_name)
+        if (
+            column is None
+            or not isinstance(column["type"], expected_type)
+            or column["nullable"]
+        ):
+            raise RuntimeError(
+                f"SQLite ola_evidence_chain_modes.{column_name} has an invalid type or nullable contract"
+            )
+    if getattr(columns["tenant_id"]["type"], "length", None) != 36:
+        raise RuntimeError("SQLite ola_evidence_chain_modes.tenant_id must be VARCHAR(36)")
+    if tuple(inspector.get_pk_constraint("ola_evidence_chain_modes").get("constrained_columns") or ()) != ("tenant_id",):
+        raise RuntimeError("SQLite ola_evidence_chain_modes primary key is invalid")
+
+    expected_table_sql = _normalized_sql_definition(_SQLITE_CHAIN_MODE_TABLE_SQL)
+    expected_triggers = {
+        "evidence_no_update": _SQLITE_EVIDENCE_NO_UPDATE_SQL,
+        "evidence_no_delete": _SQLITE_EVIDENCE_NO_DELETE_SQL,
+        "evidence_no_v5_downgrade": _SQLITE_EVIDENCE_NO_V5_DOWNGRADE_SQL,
+    }
+    with bind.connect() as connection:
+        actual_table_sql = connection.execute(
+            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = :name"),
+            {"name": "ola_evidence_chain_modes"},
+        ).scalar_one_or_none()
+        if _normalized_sql_definition(actual_table_sql) != expected_table_sql:
+            raise RuntimeError("SQLite ola_evidence_chain_modes DDL does not match the V5 contract")
+
+        actual_triggers = {
+            row[0]: row[1]
+            for row in connection.execute(text("""
+                SELECT name, sql FROM sqlite_master
+                WHERE type = 'trigger' AND tbl_name = 'evidence_records'
+            """)).all()
+        }
+    for name, expected_sql in expected_triggers.items():
+        if _normalized_sql_definition(actual_triggers.get(name)) != _normalized_sql_definition(expected_sql):
+            raise RuntimeError(f"SQLite evidence trigger definition is invalid: {name}")
+
+
 def install_append_only_triggers(bind=None):
-    """Create SQLite triggers; on PostgreSQL verify migration-installed triggers."""
+    """Install SQLite evidence guards and verify their exact persisted definitions."""
     target = bind or engine
     if target.dialect.name == "sqlite":
+        statements = (
+            _SQLITE_EVIDENCE_NO_UPDATE_SQL,
+            _SQLITE_EVIDENCE_NO_DELETE_SQL,
+            _SQLITE_CHAIN_MODE_TABLE_SQL,
+            _SQLITE_EVIDENCE_NO_V5_DOWNGRADE_SQL,
+        )
         with target.begin() as conn:
-            conn.exec_driver_sql("""
-            CREATE TRIGGER IF NOT EXISTS evidence_no_update
-            BEFORE UPDATE ON evidence_records
-            BEGIN SELECT RAISE(ABORT, 'evidence_records is append-only'); END;
-            """)
-            conn.exec_driver_sql("""
-            CREATE TRIGGER IF NOT EXISTS evidence_no_delete
-            BEFORE DELETE ON evidence_records
-            BEGIN SELECT RAISE(ABORT, 'evidence_records is append-only'); END;
-            """)
-            conn.exec_driver_sql("""
-            CREATE TABLE IF NOT EXISTS ola_evidence_chain_modes (
-                tenant_id VARCHAR(36) PRIMARY KEY,
-                last_seq INTEGER NOT NULL,
-                v5_activated INTEGER NOT NULL DEFAULT 0 CHECK (v5_activated IN (0, 1))
-            )
-            """)
-            conn.exec_driver_sql("""
-            CREATE TRIGGER IF NOT EXISTS evidence_no_v5_downgrade
-            BEFORE INSERT ON evidence_records
-            BEGIN
-                INSERT OR IGNORE INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
-                VALUES (
-                    NEW.tenant_id,
-                    COALESCE((
-                        SELECT MAX(seq) FROM evidence_records WHERE tenant_id = NEW.tenant_id
-                    ), -1),
-                    CASE WHEN EXISTS (
-                        SELECT 1 FROM evidence_records
-                        WHERE tenant_id = NEW.tenant_id
-                          AND json_type(payload_json, '$.__ola_evidence_v5__') = 'object'
-                          AND json_type(payload_json, '$.__ola_evidence_v5__.version') = 'integer'
-                          AND json_extract(payload_json, '$.__ola_evidence_v5__.version') = 5
-                          AND json_type(payload_json, '$.__ola_evidence_v4__') IS NULL
-                          AND json_type(payload_json, '$.__ola_evidence_v2__') IS NULL
-                    ) THEN 1 ELSE 0 END
-                );
-                SELECT CASE
-                    WHEN NEW.seq <> (
-                        SELECT last_seq + 1 FROM ola_evidence_chain_modes
-                        WHERE tenant_id = NEW.tenant_id
-                    )
-                    THEN RAISE(ABORT, 'evidence sequence discontinuity blocked by database')
-                END;
-                SELECT CASE
-                    WHEN (
-                        SELECT v5_activated FROM ola_evidence_chain_modes
-                        WHERE tenant_id = NEW.tenant_id
-                    ) = 1
-                    AND NOT (
-                        json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
-                        AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
-                        AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
-                        AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
-                        AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
-                    )
-                    THEN RAISE(ABORT, 'evidence version downgrade blocked after V5')
-                END;
-                UPDATE ola_evidence_chain_modes
-                SET last_seq = NEW.seq,
-                    v5_activated = CASE
-                        WHEN (
-                            json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
-                            AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
-                        AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
-                            AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
-                            AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
-                        ) THEN 1
-                        ELSE v5_activated
-                    END
-                WHERE tenant_id = NEW.tenant_id;
-            END;
-            """)
+            for statement in statements:
+                if statement.lstrip().startswith("CREATE TABLE "):
+                    idempotent = statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+                else:
+                    idempotent = statement.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1)
+                conn.exec_driver_sql(idempotent)
+        verify_sqlite_evidence_guards(target)
         return
     if target.dialect.name == "postgresql":
         verify_postgres_schema(target)

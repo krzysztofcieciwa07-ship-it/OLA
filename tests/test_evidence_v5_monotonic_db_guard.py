@@ -118,3 +118,40 @@ def test_sqlite_v4_record_with_v5_named_payload_field_does_not_activate_v5_mode(
                 _insert_record(connection, tenant_id, 6, v4_payload)
     finally:
         isolated_engine.dispose()
+
+
+def test_sqlite_startup_rejects_replaced_v5_guard_trigger():
+    tenant_id = "v5-db-tampered-trigger-" + str(uuid.uuid4())
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        install_append_only_triggers(isolated_engine)
+        with isolated_engine.begin() as connection:
+            connection.exec_driver_sql("DROP TRIGGER evidence_no_v5_downgrade")
+            connection.exec_driver_sql("""
+                CREATE TRIGGER evidence_no_v5_downgrade
+                BEFORE INSERT ON evidence_records
+                BEGIN SELECT RAISE(ABORT, 'tampered trigger'); END
+            """)
+        with pytest.raises(RuntimeError, match="evidence_no_v5_downgrade"):
+            install_append_only_triggers(isolated_engine)
+    finally:
+        isolated_engine.dispose()
+
+
+def test_sqlite_startup_rejects_incompatible_v5_state_table():
+    isolated_engine = create_engine("sqlite:///:memory:")
+    try:
+        Base.metadata.create_all(bind=isolated_engine)
+        with isolated_engine.begin() as connection:
+            connection.exec_driver_sql("""
+                CREATE TABLE ola_evidence_chain_modes (
+                    tenant_id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    last_seq INTEGER,
+                    v5_activated INTEGER
+                )
+            """)
+        with pytest.raises(RuntimeError, match="ola_evidence_chain_modes.last_seq"):
+            install_append_only_triggers(isolated_engine)
+    finally:
+        isolated_engine.dispose()
