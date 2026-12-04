@@ -26,6 +26,20 @@ input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px soli
 .detail{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;font-size:13px;border-bottom:1px solid #333a51}.detail strong{overflow-wrap:anywhere;max-width:70%;text-align:right}
 .result{margin-top:20px;padding:15px;background:#090f1e;border:1px solid #333a53;border-radius:12px;min-height:80px}.result p{font-size:14px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}.entry{padding-bottom:9px;margin-bottom:9px;border-bottom:1px solid #303650}.entry:last-child{border:0;margin-bottom:0}.entry strong{font-size:13px;color:#ad9fff}
 footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px;width:100%}
+
+.control-overview{margin:28px 0 34px;padding:20px;background:#111727e8;border:1px solid #303650;border-radius:18px}
+.overview-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.overview-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.overview-card{min-width:0;padding:14px;border:1px solid #303650;border-radius:13px;background:#090f1e}
+.overview-card h3{font-size:14px;line-height:1.35;margin:0 0 10px;overflow-wrap:anywhere}
+.overview-card .detail{font-size:12px;padding:7px 0}
+.overview-card p{font-size:11px;margin:9px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.overview-card code{display:block;color:#aeb8d3;font-size:10px;overflow-wrap:anywhere;margin-top:8px}
+.overview-note{font-size:11px;margin:10px 0 0;color:#9da8c3}
+@media(max-width:900px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.overview-grid{grid-template-columns:1fr}.control-overview{padding:16px}}
+
 @media(max-width:790px){header{margin-bottom:32px}.team,.workspace{grid-template-columns:1fr}.card .symbol{margin-bottom:10px}.card{padding:18px}}
 </style>
 </head>
@@ -33,6 +47,24 @@ footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px
 <main>
 <header><div class="brand"><span class="orb" aria-hidden="true"></span>OLA di-OS</div><span class="status warn">PRODUKCJA NIEPOTWIERDZONA</span></header>
 <section aria-labelledby="intro"><div class="eyebrow">PRYWATNE CENTRUM DOWODZENIA</div><h1 id="intro">Jeden cel. <em>Wspólny zespół.</em> Dowody zamiast obietnic.</h1><p class="lead">OLA kontroluje wykonanie, NINA koordynuje zadania, a IGOR niezależnie sprawdza dowody. Dostępność systemu wymaga osobnej weryfikacji.</p></section>
+<section class="control-overview" aria-labelledby="control-overview-title">
+  <div class="overview-head">
+    <div>
+      <h2 id="control-overview-title">Overview · stan systemu</h2>
+      <p class="hint">Odczyt tylko do podglądu. Brak adaptera lub świeżego dowodu jest pokazywany jako UNKNOWN / NOT_CONNECTED, nigdy jako ONLINE.</p>
+    </div>
+    <div class="overview-actions">
+      <span id="overview-aggregate" class="status warn">CONFIG_REQUIRED</span>
+      <button type="button" id="overview-refresh" disabled>Odśwież</button>
+    </div>
+  </div>
+  <label for="control-key">Klucz dostępu do panelu (osobny od klucza API)</label>
+  <input id="control-key" type="password" autocomplete="off" placeholder="OLA_CONTROL_PLANE_API_KEY" aria-describedby="control-key-hint">
+  <p id="control-key-hint" class="overview-note">Sekret musi być skonfigurowany po stronie serwera. Nie jest zapisywany w przeglądarce ani zwracany przez API.</p>
+  <p id="overview-generated" class="overview-note">Wymagany osobny klucz panelu; brak konfiguracji oznacza CONFIG_REQUIRED.</p>
+  <div id="overview-grid" class="overview-grid" aria-live="polite"></div>
+  <p class="overview-note">Odświeżanie co 15 sekund dotyczy wyłącznie tego snapshotu CORE. Panel nie zatwierdza Human Gate, nie uruchamia zadań i nie wykonuje deployów. Klucz nie jest zapisywany w pamięci trwałej przeglądarki.</p>
+</section>
 <section aria-labelledby="team-title"><h2 id="team-title">Zespół OLA</h2><div class="team">
   <article class="card"><div class="symbol" aria-hidden="true">◈</div><h3>OLA</h3><p class="role">Polityka i kontrola</p><p>Uprawnienia, Evidence Ledger i Human Gate.</p></article>
   <article class="card"><div class="symbol" aria-hidden="true">✧</div><h3>NINA</h3><p class="role">Planowanie i komunikacja</p><p>Rozmowa, dozwolone narzędzia, równoległe zadania DAG.</p></article>
@@ -195,10 +227,111 @@ async function loadEvidence() {
   } catch (_) { line("BŁĄD", "Nie udało się pobrać wszystkich rekordów Evidence."); }
   finally { busy(false); }
 }
+
+const controlKeyInput = el("#control-key");
+const overviewButton = el("#overview-refresh");
+const overviewAggregate = el("#overview-aggregate");
+const overviewGenerated = el("#overview-generated");
+const overviewGrid = el("#overview-grid");
+function overviewTone(status) {
+  if (["VERIFIED", "ONLINE"].includes(status)) return "good";
+  if (["BLOCKED", "ERROR"].includes(status)) return "bad";
+  return "warn";
+}
+function overviewStatus(target, value) {
+  target.textContent = value || "UNKNOWN";
+  target.className = "status " + overviewTone(value);
+}
+function renderControlOverview(body) {
+  overviewGrid.replaceChildren();
+  overviewStatus(overviewAggregate, body.overall_status || "UNKNOWN");
+  const generated = new Date(body.generated_at);
+  overviewGenerated.textContent = "Odczyt: " + (Number.isNaN(generated.getTime()) ? "UNKNOWN" : generated.toLocaleString()) +
+    " · schema=" + String(body.schema_version || "UNKNOWN") +
+    " · acceptance=" + String(body.production_acceptance || "UNKNOWN");
+  const observations = Array.isArray(body.source_observations) ? body.source_observations : [];
+  for (const observation of observations) {
+    const card = document.createElement("article");
+    const title = document.createElement("h3");
+    const status = document.createElement("span");
+    const source = document.createElement("p");
+    const reason = document.createElement("p");
+    const version = document.createElement("code");
+    const titleText = String(observation.resource_id || observation.source_id || "Unknown source");
+    title.textContent = titleText;
+    overviewStatus(status, String(observation.status || "UNKNOWN"));
+    source.textContent = String(observation.source_id || "UNKNOWN") +
+      " · freshness=" + String(observation.freshness || "UNKNOWN");
+    const details = observation.details && typeof observation.details === "object" ? observation.details : {};
+    const detailLines = [];
+    if (details.core_status) detailLines.push("CORE: " + String(details.core_status));
+    if (details.system_acceptance) detailLines.push("System acceptance: " + String(details.system_acceptance));
+    if (Array.isArray(details.failed_checks) && details.failed_checks.length) {
+      detailLines.push("Failed checks: " + details.failed_checks.map(String).join(", "));
+    }
+    reason.textContent = String(observation.last_error || detailLines.join(" · ") || "Brak dodatkowych informacji.");
+    version.textContent = observation.source_version ? "Source SHA: " + String(observation.source_version) :
+      "Source SHA: UNKNOWN";
+    card.className = "overview-card";
+    const row = document.createElement("div");
+    row.className = "detail";
+    const label = document.createElement("span");
+    label.textContent = "Status";
+    row.append(label, status);
+    card.append(title, row, source, reason, version);
+    overviewGrid.appendChild(card);
+  }
+  if (!observations.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "Brak obserwacji ze źródeł.";
+    overviewGrid.appendChild(empty);
+  }
+}
+async function refreshControlOverview() {
+  const key = controlKeyInput.value.trim();
+  if (!key) {
+    overviewStatus(overviewAggregate, "CONFIG_REQUIRED");
+    overviewGenerated.textContent = "Wprowadź osobny klucz panelu skonfigurowany po stronie serwera.";
+    overviewGrid.replaceChildren();
+    overviewButton.disabled = true;
+    return;
+  }
+  overviewButton.disabled = true;
+  overviewStatus(overviewAggregate, "CHECKING");
+  try {
+    const response = await fetch("/control/v1/overview", {
+      headers:{"X-OLA-Control-Key":key}, cache:"no-store"
+    });
+    const body = await readJson(response);
+    if (!response.ok) {
+      overviewGrid.replaceChildren();
+      overviewStatus(overviewAggregate, response.status === 503 ? "CONFIG_REQUIRED" :
+        response.status === 401 ? "AUTH_REQUIRED" : "UNAVAILABLE");
+      overviewGenerated.textContent = response.status === 503 ?
+        "Dostęp do panelu nie został skonfigurowany po stronie serwera." :
+        response.status === 401 ? "Klucz panelu został odrzucony." :
+        "Read-only overview niedostępny · HTTP " + response.status;
+      return;
+    }
+    renderControlOverview(body);
+  } catch (_) {
+    overviewGrid.replaceChildren();
+    overviewStatus(overviewAggregate, "UNAVAILABLE");
+    overviewGenerated.textContent = "Nie udało się odczytać overview. Ostatni wynik nie jest zachowywany jako świeży.";
+  } finally {
+    overviewButton.disabled = !controlKeyInput.value.trim();
+  }
+}
+overviewButton.addEventListener("click", refreshControlOverview);
+controlKeyInput.addEventListener("change", refreshControlOverview);
+setInterval(() => {
+  if (controlKeyInput.value.trim() && document.visibilityState === "visible") refreshControlOverview();
+}, 15000);
+
 el("#task-form").addEventListener("submit", sendChat);
 runButton.addEventListener("click", runNina);
 evidenceButton.addEventListener("click", loadEvidence);
-addEventListener("beforeunload", () => { keyInput.value = ""; });
+addEventListener("beforeunload", () => { keyInput.value = ""; controlKeyInput.value = ""; });
 </script>
 </body>
 </html>

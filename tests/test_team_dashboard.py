@@ -83,3 +83,22 @@ def test_inline_dashboard_javascript_parses_with_node():
     result = subprocess.run([node, "--check", "-"], input=script,
                             text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
+
+def test_control_overview_is_authenticated_read_only_and_fails_closed_in_the_ui():
+    html = TestClient(app).get("/").text
+    parsed = DashboardParser()
+    parsed.feed(html)
+    script = "\n".join(parsed.scripts)
+
+    assert {"control-overview-title", "control-key", "overview-aggregate", "overview-refresh",
+            "overview-generated", "overview-grid"} <= parsed.ids
+    assert 'fetch("/control/v1/overview"' in script
+    assert 'headers:{"X-OLA-Control-Key":key}' in script
+    assert 'setInterval(' in script and '15000' in script
+    assert '"CONFIG_REQUIRED"' in script
+    assert '"UNKNOWN"' in script
+    assert "createElement" in script and "textContent" in script
+    assert "innerHTML" not in script
+    assert "localStorage" not in script
+    assert "sessionStorage" not in script
+

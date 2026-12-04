@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -6,7 +7,7 @@ import uuid
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +31,7 @@ from .stripe_webhook import process_checkout_event
 from .order_approval import approve_paid_order, PaidOrderApprovalRejected
 from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
+from .control_overview import ControlOverview, build_control_overview
 
 app = FastAPI(title="OLA Execution Gate")
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
@@ -218,6 +220,47 @@ def core_readiness():
             "failed_checks": failed,
             "scope": "local_core_only",
         },
+    )
+
+
+
+@app.get("/control/v1/overview", response_model=ControlOverview)
+def control_overview(
+    response: Response,
+    x_ola_control_key: str | None = Header(default=None, alias="X-OLA-Control-Key"),
+):
+    """Read-only, API-key-authenticated owner-panel overview.
+
+    The current API-key check is an access gate, not owner SSO/MFA. The
+    response deliberately keeps production acceptance BLOCKED until a
+    separately verified operator identity and all required evidence exist.
+    """
+    expected_control_key = os.getenv("OLA_CONTROL_PLANE_API_KEY", "")
+    if len(expected_control_key.encode("utf-8")) < 32:
+        raise HTTPException(status_code=503, detail="control plane access is not configured")
+    if not x_ola_control_key:
+        raise HTTPException(status_code=401, detail="control plane key is required")
+    if not hmac.compare_digest(x_ola_control_key.encode("utf-8"), expected_control_key.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="control plane key is invalid")
+    response.headers["Cache-Control"] = "no-store, private"
+    readiness_response = core_readiness()
+    readiness = json.loads(readiness_response.body)
+    strict_build_info = os.getenv("OLA_REQUIRE_BUILD_INFO", "0") == "1"
+    candidate_commit = (
+        runtime_source_commit(require_build_info=True)
+        if strict_build_info else None
+    )
+    failed_checks = readiness.get("failed_checks")
+    failed_checks = failed_checks if isinstance(failed_checks, list) else []
+    source_commit = (
+        candidate_commit
+        if candidate_commit and not {"source_commit", "build_info_mutable", "build_info_missing"}.intersection(failed_checks)
+        else None
+    )
+    return build_control_overview(
+        readiness=readiness,
+        readiness_http_status=readiness_response.status_code,
+        source_commit=source_commit,
     )
 
 
