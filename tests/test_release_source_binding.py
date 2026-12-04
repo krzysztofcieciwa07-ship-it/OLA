@@ -44,6 +44,13 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             r"(?m)^  push:\n    branches:\n      - main\s*$",
         )
 
+    def test_paid_order_postgres_contract_runs_for_every_release_candidate(self):
+        content = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
+        trigger_block = content.split("\non:", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("  pull_request:", trigger_block)
+        self.assertIn("  push:\n    branches: [main]", trigger_block)
+        self.assertNotIn("paths:", trigger_block)
+
     def test_final_gate_requires_v4_and_runtime_contract_gates(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         start = content.index("required_exact = [")
