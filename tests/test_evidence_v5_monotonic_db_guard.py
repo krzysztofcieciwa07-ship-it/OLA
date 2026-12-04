@@ -81,6 +81,7 @@ def test_sqlite_v4_record_with_v5_named_payload_field_does_not_activate_v5_mode(
             "application_data": "untrusted marker collision",
         })
         v4_payload = json.dumps({"__ola_evidence_v4__": {"version": 4}})
+        invalid_string_v5_payload = json.dumps({"__ola_evidence_v5__": {"version": "5"}})
         v5_payload = json.dumps({"__ola_evidence_v5__": {"version": 5}})
 
         with isolated_engine.begin() as connection:
@@ -96,12 +97,24 @@ def test_sqlite_v4_record_with_v5_named_payload_field_does_not_activate_v5_mode(
         assert tuple(mode) == (1, 0)
 
         with isolated_engine.begin() as connection:
-            _insert_record(connection, tenant_id, 2, v5_payload)
+            _insert_record(connection, tenant_id, 2, invalid_string_v5_payload)
         with isolated_engine.begin() as connection:
-            _insert_record(connection, tenant_id, 3, v5_payload)
+            _insert_record(connection, tenant_id, 3, v4_payload)
+
+        with isolated_engine.connect() as connection:
+            mode = connection.execute(
+                text("SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            ).one()
+        assert tuple(mode) == (3, 0)
+
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 4, v5_payload)
+        with isolated_engine.begin() as connection:
+            _insert_record(connection, tenant_id, 5, v5_payload)
 
         with pytest.raises(IntegrityError, match="downgrade blocked after V5"):
             with isolated_engine.begin() as connection:
-                _insert_record(connection, tenant_id, 4, v4_payload)
+                _insert_record(connection, tenant_id, 6, v4_payload)
     finally:
         isolated_engine.dispose()

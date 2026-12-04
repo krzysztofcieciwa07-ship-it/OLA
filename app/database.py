@@ -144,6 +144,7 @@ def create_postgres_append_only_triggers(connection):
             AND NOT (new_payload ? '__ola_evidence_v4__')
             AND NOT (new_payload ? '__ola_evidence_v2__')
             AND jsonb_typeof(new_payload -> '__ola_evidence_v5__') = 'object'
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'version') = 'number'
             AND new_payload -> '__ola_evidence_v5__' ->> 'version' = '5',
             FALSE
         );
@@ -160,6 +161,7 @@ def create_postgres_append_only_triggers(connection):
                   AND NOT (payload_json::jsonb ? '__ola_evidence_v4__')
                   AND NOT (payload_json::jsonb ? '__ola_evidence_v2__')
                   AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__') = 'object'
+                  AND jsonb_typeof(payload_json::jsonb -> '__ola_evidence_v5__' -> 'version') = 'number'
                   AND payload_json::jsonb -> '__ola_evidence_v5__' ->> 'version' = '5'
             )
         )
@@ -238,6 +240,7 @@ def install_append_only_triggers(bind=None):
                         SELECT 1 FROM evidence_records
                         WHERE tenant_id = NEW.tenant_id
                           AND json_type(payload_json, '$.__ola_evidence_v5__') = 'object'
+                          AND json_type(payload_json, '$.__ola_evidence_v5__.version') = 'integer'
                           AND json_extract(payload_json, '$.__ola_evidence_v5__.version') = 5
                           AND json_type(payload_json, '$.__ola_evidence_v4__') IS NULL
                           AND json_type(payload_json, '$.__ola_evidence_v2__') IS NULL
@@ -257,6 +260,7 @@ def install_append_only_triggers(bind=None):
                     ) = 1
                     AND NOT (
                         json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
+                        AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
                         AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
                         AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
                         AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
@@ -268,7 +272,8 @@ def install_append_only_triggers(bind=None):
                     v5_activated = CASE
                         WHEN (
                             json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
-                            AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
+                            AND json_type(NEW.payload_json, '$.__ola_evidence_v5__.version') = 'integer'
+                        AND json_extract(NEW.payload_json, '$.__ola_evidence_v5__.version') = 5
                             AND json_type(NEW.payload_json, '$.__ola_evidence_v4__') IS NULL
                             AND json_type(NEW.payload_json, '$.__ola_evidence_v2__') IS NULL
                         ) THEN 1

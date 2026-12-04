@@ -115,6 +115,58 @@ def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
         insert_marker(3, "__ola_evidence_v4__")
 
 
+
+def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_db):
+    _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_marker(connection, seq, marker):
+        payload_json = json.dumps({marker: {"version": 5 if marker == "__ola_evidence_v5__" else 4}})
+        connection.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                payload_json, "0" * 64 if seq == 0 else "1" * 64,
+                str(seq + 1).zfill(64),
+            ),
+        )
+
+    with runtime_engine.begin() as conn:
+        # INSERT is granted on evidence_records; the private mode table is
+        # SELECT-only for this role. The trigger must update it as definer.
+        insert_marker(conn, 0, "__ola_evidence_v4__")
+        insert_marker(conn, 1, "__ola_evidence_v5__")
+
+    with runtime_engine.begin() as conn:
+        # The session can create temp objects. The trigger must not resolve
+        # persistent control-table references from pg_temp.
+        conn.exec_driver_sql("""
+            CREATE TEMP TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) PRIMARY KEY,
+                last_seq INTEGER NOT NULL,
+                v5_activated BOOLEAN NOT NULL
+            )
+        """)
+        conn.exec_driver_sql(
+            """
+            INSERT INTO pg_temp.ola_evidence_chain_modes
+                (tenant_id, last_seq, v5_activated)
+            VALUES (%s, %s, %s)
+            """,
+            (tenant_id, 1, False),
+        )
+
+        with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+            with conn.begin_nested():
+                insert_marker(conn, 2, "__ola_evidence_v4__")
+
+        conn.exec_driver_sql("DROP TABLE pg_temp.ola_evidence_chain_modes")
+
+
 def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
     _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())
@@ -140,19 +192,21 @@ def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
         "application_data": "untrusted marker collision",
     })
     insert_payload(1, {"__ola_evidence_v4__": {"version": 4}})
+    insert_payload(2, {"__ola_evidence_v5__": {"version": "5"}})
+    insert_payload(3, {"__ola_evidence_v4__": {"version": 4}})
 
     with migration_engine.connect() as conn:
         mode = conn.exec_driver_sql(
             "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
             (tenant_id,),
         ).one()
-    assert tuple(mode) == (1, False)
+    assert tuple(mode) == (3, False)
 
-    insert_payload(2, {"__ola_evidence_v5__": {"version": 5}})
-    insert_payload(3, {"__ola_evidence_v5__": {"version": 5}})
+    insert_payload(4, {"__ola_evidence_v5__": {"version": 5}})
+    insert_payload(5, {"__ola_evidence_v5__": {"version": 5}})
 
     with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
-        insert_payload(4, {"__ola_evidence_v4__": {"version": 4}})
+        insert_payload(6, {"__ola_evidence_v4__": {"version": 4}})
 
 
 def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postgres_db):
