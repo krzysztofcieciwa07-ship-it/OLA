@@ -177,6 +177,24 @@ def test_postgres_runtime_rejects_write_access_to_human_gate_memberships(postgre
 
 
 
+def test_postgres_schema_fails_closed_when_human_gate_approval_nonce_rls_policy_is_missing(postgres_db):
+    database, runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP POLICY IF EXISTS human_gate_approval_nonce_tenant_isolation '
+            f'ON "{schema}".human_gate_approval_nonce_ledger'
+        )
+
+    with pytest.raises(RuntimeError, match="approval nonce ledger RLS policy"):
+        database.verify_postgres_schema(runtime_engine)
+
+    with migration_engine.begin() as conn:
+        database.create_postgres_human_gate_approval_nonce_rls(conn)
+
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_schema_fails_closed_when_human_gate_approval_nonce_ledger_is_missing(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
 

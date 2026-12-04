@@ -105,6 +105,10 @@ class PostgresApprovalNonceLedger:
             from .database import set_human_gate_tenant_scope
             set_human_gate_tenant_scope(db, tenant_id)
             row_id = db.execute(statement).scalar_one_or_none()
+        except (ValueError, RuntimeError):
+            raise ApprovalNonceLedgerUnavailable(
+                "Human Gate approval nonce tenant scope is unavailable; execution must remain blocked"
+            ) from None
         except SQLAlchemyError:
             raise ApprovalNonceLedgerUnavailable(
                 "Human Gate approval nonce ledger write failed; execution must remain blocked"

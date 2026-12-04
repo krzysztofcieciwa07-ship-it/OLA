@@ -52,6 +52,8 @@ The current integration also serializes authorization reads with out-of-band mem
 
 This defines the authorization linearization point at the committed one-use nonce + worker claim. A revocation that obtains the lock first prevents the claim; a revocation that occurs after the committed claim does not retroactively cancel that already-authorized operation. Post-claim interruption/reconciliation remains a separate operational control.
 
+Nonce storage is independently protected by PostgreSQL `ENABLE + FORCE RLS` with exactly one tenant policy, separate from the membership policy. The runtime must set the transaction-local tenant scope before nonce reads or inserts; startup rejects a missing, duplicated or semantically different nonce policy, and runtime cannot own/bypass the nonce table RLS.
+
 ## Remaining scope boundary
 
 Signed OIDC Human Gate is wired for paid-order execution only. Legacy API-key execution approval stays blocked, and customer report review/delivery remain fail-closed until a separate signed `report_reviewer` envelope and nonce lifecycle is implemented. No live OIDC provider, fingerprint key, KMS/HSM signer, PostgreSQL migration or production acceptance has been provisioned by this branch.
