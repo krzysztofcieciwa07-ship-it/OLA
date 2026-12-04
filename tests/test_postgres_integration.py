@@ -179,6 +179,30 @@ def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_d
         conn.exec_driver_sql("DROP TABLE pg_temp.ola_evidence_chain_modes")
 
 
+def test_postgres_runtime_role_cannot_create_triggers_or_schema_objects(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'GRANT TRIGGER ON TABLE "{schema}".evidence_records TO "{runtime_role}"'
+        )
+    with pytest.raises(RuntimeError, match="must not have TRIGGER on evidence_records"):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'REVOKE TRIGGER ON TABLE "{schema}".evidence_records FROM "{runtime_role}"'
+        )
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f'GRANT CREATE ON SCHEMA "{schema}" TO "{runtime_role}"')
+    with pytest.raises(RuntimeError, match="must not have CREATE on the application schema"):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f'REVOKE CREATE ON SCHEMA "{schema}" FROM "{runtime_role}"')
+
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_runtime_verifier_rejects_disabled_v5_guard(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     with admin_engine.begin() as conn:
