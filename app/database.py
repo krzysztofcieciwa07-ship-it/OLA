@@ -49,6 +49,35 @@ def lock_tenant_evidence_chain(db, tenant_id):
     raise RuntimeError(f"no evidence-chain lock policy for database dialect: {dialect}")
 
 
+def lock_tenant_human_gate_memberships(db, tenant_id):
+    """Serialize authorization reads with OLA-owned membership grants/revocations.
+
+    PostgreSQL membership mutations take this same transaction advisory lock
+    in a database trigger. Runtime keeps SELECT-only privileges on the
+    membership table; it does not need row UPDATE or SELECT FOR UPDATE.
+    """
+    if not isinstance(tenant_id, str):
+        raise ValueError("tenant_id is required for a Human Gate membership lock")
+    try:
+        normalized = str(uuid.UUID(tenant_id))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("tenant_id must be a canonical UUID for Human Gate membership locking") from None
+    if normalized != tenant_id:
+        raise ValueError("tenant_id must be a canonical UUID for Human Gate membership locking")
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        # BEGIN IMMEDIATE already serializes SQLite writers.
+        return
+    if dialect == "postgresql":
+        db.execute(text("""
+            SELECT pg_advisory_xact_lock(
+                hashtextextended('ola:human-gate-membership:v1:' || :tenant_id, 0)
+            )
+        """), {"tenant_id": tenant_id})
+        return
+    raise RuntimeError(f"no Human Gate membership-lock policy for database dialect: {dialect}")
+
+
 def set_human_gate_tenant_scope(db, tenant_id):
     """Set the current transaction's tenant context for Human Gate RLS.
 
@@ -178,6 +207,42 @@ def create_postgres_append_only_triggers(connection):
     FOR EACH ROW EXECUTE FUNCTION ola_reject_human_gate_approval_nonce_mutation()
     """)
 
+    connection.exec_driver_sql("""
+    CREATE OR REPLACE FUNCTION ola_lock_human_gate_membership_mutation()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $ola$
+    DECLARE
+        target_tenant_id text;
+    BEGIN
+        IF TG_OP = 'UPDATE' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+            RAISE EXCEPTION 'human_gate_memberships tenant_id is immutable'
+                USING ERRCODE = '55000';
+        END IF;
+        IF TG_OP = 'DELETE' THEN
+            target_tenant_id := OLD.tenant_id::text;
+        ELSE
+            target_tenant_id := NEW.tenant_id::text;
+        END IF;
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended('ola:human-gate-membership:v1:' || target_tenant_id, 0)
+        );
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        RETURN NEW;
+    END;
+    $ola$;
+    """)
+    connection.exec_driver_sql(
+        "DROP TRIGGER IF EXISTS human_gate_membership_tenant_lock ON human_gate_memberships"
+    )
+    connection.exec_driver_sql("""
+    CREATE TRIGGER human_gate_membership_tenant_lock
+    BEFORE INSERT OR UPDATE OR DELETE ON human_gate_memberships
+    FOR EACH ROW EXECUTE FUNCTION ola_lock_human_gate_membership_mutation()
+    """)
+
 
 def create_postgres_human_gate_membership_rls(connection):
     """Enforce tenant isolation for Human Gate memberships at the DB boundary."""
@@ -226,6 +291,12 @@ def install_append_only_triggers(bind=None):
             CREATE TRIGGER IF NOT EXISTS human_gate_approval_nonce_no_delete
             BEFORE DELETE ON human_gate_approval_nonce_ledger
             BEGIN SELECT RAISE(ABORT, 'human_gate_approval_nonce_ledger is append-only'); END;
+            """)
+            conn.exec_driver_sql("""
+            CREATE TRIGGER IF NOT EXISTS human_gate_membership_tenant_id_immutable
+            BEFORE UPDATE OF tenant_id ON human_gate_memberships
+            WHEN NEW.tenant_id != OLD.tenant_id
+            BEGIN SELECT RAISE(ABORT, 'human_gate_memberships tenant_id is immutable'); END;
             """)
         return
     if target.dialect.name == "postgresql":
@@ -329,6 +400,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         approval_nonce_migration = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_human_gate_approval_nonce_v1"}).first()
+        membership_lock_migration = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_human_gate_membership_lock_v1"}).first()
         signed_approval_migration = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_signed_human_gate_approval_v1"}).first()
@@ -365,7 +439,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_proc AS p ON p.oid = t.tgfoid
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
-            WHERE c.relname IN ('evidence_records', 'human_gate_approval_nonce_ledger')
+            WHERE c.relname IN ('evidence_records', 'human_gate_approval_nonce_ledger', 'human_gate_memberships')
               AND n.nspname = current_schema()
               AND NOT t.tgisinternal
         """)).all()
@@ -399,6 +473,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL Human Gate membership migration version is missing")
     if approval_nonce_migration is None:
         raise RuntimeError("PostgreSQL Human Gate approval nonce migration version is missing")
+    if membership_lock_migration is None:
+        raise RuntimeError("PostgreSQL Human Gate membership serialization migration version is missing")
     if signed_approval_migration is None:
         raise RuntimeError("PostgreSQL signed Human Gate approval migration version is missing")
     if membership_rls_migration is None:
@@ -488,16 +564,37 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             "BEFORE DELETE", "ola_reject_human_gate_approval_nonce_mutation",
             "RAISE EXCEPTION 'HUMAN_GATE_APPROVAL_NONCE_LEDGER IS APPEND-ONLY'",
         ),
+        ("human_gate_memberships", "human_gate_membership_tenant_lock"): (
+            "BEFORE INSERT OR UPDATE OR DELETE", "ola_lock_human_gate_membership_mutation",
+            "PG_ADVISORY_XACT_LOCK",
+        ),
     }
     for key, (action, expected_function, expected_message) in expected_triggers.items():
         trigger_def, function_name, function_def = definitions.get(key, ("", "", ""))
         normalized_trigger = re.sub(r"\s+", " ", trigger_def).upper()
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
+        is_membership_lock = key == ("human_gate_memberships", "human_gate_membership_tenant_lock")
+        membership_trigger_ok = (
+            "BEFORE" in normalized_trigger
+            and all(event in normalized_trigger for event in ("INSERT", "UPDATE", "DELETE"))
+        )
+        action_ok = membership_trigger_ok if is_membership_lock else action in normalized_trigger
         if (
-            action not in normalized_trigger
+            not action_ok
             or function_name != expected_function
             or expected_message not in normalized_function
-            or "USING ERRCODE = '55000'" not in normalized_function
+            or (
+                not is_membership_lock
+                and "USING ERRCODE = '55000'" not in normalized_function
+            )
+            or (
+                is_membership_lock
+                and "'OLA:HUMAN-GATE-MEMBERSHIP:V1:'" not in normalized_function
+            )
+            or (
+                is_membership_lock
+                and "NEW.TENANT_ID IS DISTINCT FROM OLD.TENANT_ID" not in normalized_function
+            )
         ):
             raise RuntimeError(
                 f"PostgreSQL append-only trigger definition is invalid for {key[0]}.{key[1]}"
@@ -627,6 +724,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_human_gate_approval_nonce_v1",
             "description": "Add append-only PostgreSQL ledger for one-time signed Human Gate approval nonce consumption",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_human_gate_membership_lock_v1",
+            "description": "Serialize OLA-owned tenant membership changes with signed approval authorization reads",
         })
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
