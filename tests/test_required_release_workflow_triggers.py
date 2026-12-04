@@ -48,7 +48,9 @@ def test_nina_real_runtime_provenance_runs_on_main_pr_exact_sha():
 
 def test_final_production_gate_keeps_all_three_workflows_mandatory():
     content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
-    required = content[content.index("required_exact = ["):content.index("required_reference =", content.index("required_exact = ["))]
+    start = content.index("required_exact = [")
+    end = content.index("with open(\"required-runs.json\"", start)
+    required = content[start:end]
     for workflow in (
         "Evidence Cryptography V4 Contract",
         "Revenue Surface Gate",

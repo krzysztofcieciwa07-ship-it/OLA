@@ -13,6 +13,7 @@ HUMAN_GATE_V1_BLOCK_REASON = (
     "Legacy API-key approval and report-review actions are disabled. Paid-order "
     "execution requires the separate signed OIDC/Ed25519 envelope, current "
     "tenant membership, source/policy/evidence binding and atomic one-use "
+    "OIDC subject verification is not performed by this legacy route. "
     "PostgreSQL nonce claim. This legacy route does not validate that envelope. "
     "API keys are technical credentials, not human identities; caller-supplied "
     "actor/boolean fields are not human approvals. "
