@@ -43,6 +43,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         required = content[start:end]
         for gate in (
             "Evidence Cryptography V4 Contract",
+            "Evidence Cryptography V5 Contract",
             "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",

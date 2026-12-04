@@ -21,7 +21,10 @@ from .evidence_v4 import (
     sign_record,
 )
 from .models import EvidenceRecord
-from .igor_evidence_verifier import verify_chain as verify_existing_chain
+from .igor_evidence_verifier import (
+    evidence_version as stored_evidence_version,
+    verify_chain as verify_existing_chain,
+)
 
 
 def _logical_v4_payload(payload_json: str, *, record_type: str, producer: str) -> str | None:
@@ -95,6 +98,8 @@ def append_evidence_v4_locked(
         chain_ok, chain_reason = verify_existing_chain(existing_records)
         if not chain_ok:
             raise ValueError(f"existing tenant evidence chain is invalid: {chain_reason}")
+        if stored_evidence_version(existing_records[-1]) == 5:
+            raise ValueError("V4 evidence writer cannot append after V5")
 
     if deduplicate:
         candidates = db.scalars(

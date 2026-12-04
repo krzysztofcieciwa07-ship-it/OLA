@@ -113,6 +113,7 @@ def run_controlled_audit(tenant_id, task, scenario):
 
     chain = [
         {
+            "id": row.id,
             "tenant_id": row.tenant_id,
             "seq": row.seq,
             "prev_hash": row.prev_hash,
