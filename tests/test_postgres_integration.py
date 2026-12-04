@@ -179,6 +179,23 @@ def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_d
         conn.exec_driver_sql("DROP TABLE pg_temp.ola_evidence_chain_modes")
 
 
+def test_postgres_runtime_verifier_rejects_disabled_v5_guard(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records DISABLE TRIGGER evidence_no_v5_downgrade'
+        )
+
+    with pytest.raises(RuntimeError, match="trigger definition is invalid: evidence_no_v5_downgrade"):
+        database.verify_postgres_schema(runtime_engine)
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records ENABLE TRIGGER evidence_no_v5_downgrade'
+        )
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
     _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())

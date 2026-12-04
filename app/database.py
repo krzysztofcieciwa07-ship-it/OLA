@@ -478,7 +478,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
         trigger_rows = conn.execute(text("""
             SELECT t.tgname, pg_get_triggerdef(t.oid), p.proname,
-                   pg_get_functiondef(p.oid), p.prosecdef, p.proconfig
+                   pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, t.tgenabled
             FROM pg_trigger AS t
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_proc AS p ON p.oid = t.tgfoid
@@ -506,7 +506,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     if enforce_runtime_privileges and any(evidence_privileges[3:]):
         raise RuntimeError("PostgreSQL runtime role must not mutate ola_evidence_chain_modes")
     definitions = {
-        row[0]: (row[1], row[2], row[3], row[4], row[5])
+        row[0]: (row[1], row[2], row[3], row[4], row[5], row[6])
         for row in trigger_rows
     }
     expected = {
@@ -515,12 +515,16 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "evidence_no_v5_downgrade": ("BEFORE INSERT", "ola_reject_evidence_version_downgrade"),
     }
     for name, (action, expected_function) in expected.items():
-        trigger_def, function_name, function_def, is_security_definer, function_config = definitions.get(
-            name, ("", "", "", False, None)
+        trigger_def, function_name, function_def, is_security_definer, function_config, trigger_enabled = definitions.get(
+            name, ("", "", "", False, None, "D")
         )
         normalized_trigger = re.sub(r"\s+", " ", trigger_def).upper()
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
-        valid_common = action in normalized_trigger and function_name == expected_function
+        valid_common = (
+            action in normalized_trigger
+            and function_name == expected_function
+            and trigger_enabled in ("O", "A")
+        )
         if name == "evidence_no_v5_downgrade":
             search_path_config = {
                 str(setting).replace(" ", "").lower()
