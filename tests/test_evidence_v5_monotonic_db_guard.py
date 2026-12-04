@@ -9,6 +9,18 @@ from app import models  # noqa: F401
 from app.database import Base, install_append_only_triggers
 
 
+
+
+def _v5_payload(record_type="customer.note"):
+    return json.dumps({
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-v5-k1",
+            "record_type": record_type,
+            "producer": "ola_runtime",
+        }
+    })
+
 def _insert_record(bind, tenant_id, seq, payload_json, *, record_id=None):
     bind.execute(
         text("""
@@ -38,9 +50,9 @@ def test_sqlite_database_blocks_v4_after_v5_and_allows_ordered_v5_continuation()
         with isolated_engine.begin() as connection:
             _insert_record(connection, tenant_id, 0, json.dumps({"__ola_evidence_v4__": {"version": 4}}))
         with isolated_engine.begin() as connection:
-            _insert_record(connection, tenant_id, 1, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+            _insert_record(connection, tenant_id, 1, _v5_payload())
         with isolated_engine.begin() as connection:
-            _insert_record(connection, tenant_id, 2, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+            _insert_record(connection, tenant_id, 2, _v5_payload())
 
         with pytest.raises(IntegrityError, match="downgrade blocked after V5"):
             with isolated_engine.begin() as connection:
@@ -48,7 +60,7 @@ def test_sqlite_database_blocks_v4_after_v5_and_allows_ordered_v5_continuation()
 
         with pytest.raises(IntegrityError, match="sequence discontinuity blocked"):
             with isolated_engine.begin() as connection:
-                _insert_record(connection, tenant_id, 5, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+                _insert_record(connection, tenant_id, 5, _v5_payload())
     finally:
         isolated_engine.dispose()
 
@@ -59,7 +71,7 @@ def test_sqlite_guard_bootstraps_from_preexisting_v5_history():
     try:
         Base.metadata.create_all(bind=isolated_engine)
         with isolated_engine.begin() as connection:
-            _insert_record(connection, tenant_id, 0, json.dumps({"__ola_evidence_v5__": {"version": 5}}))
+            _insert_record(connection, tenant_id, 0, _v5_payload())
         install_append_only_triggers(isolated_engine)
         with pytest.raises(IntegrityError, match="downgrade blocked after V5"):
             with isolated_engine.begin() as connection:
@@ -82,7 +94,7 @@ def test_sqlite_v4_record_with_v5_named_payload_field_does_not_activate_v5_mode(
         })
         v4_payload = json.dumps({"__ola_evidence_v4__": {"version": 4}})
         invalid_string_v5_payload = json.dumps({"__ola_evidence_v5__": {"version": "5"}})
-        v5_payload = json.dumps({"__ola_evidence_v5__": {"version": 5}})
+        v5_payload = _v5_payload()
 
         with isolated_engine.begin() as connection:
             _insert_record(connection, tenant_id, 0, v4_payload_with_collision)

@@ -92,7 +92,16 @@ def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
     tenant_id = str(uuid.uuid4())
 
     def insert_marker(seq, marker):
-        payload_json = json.dumps({marker: {"version": 5 if marker == "__ola_evidence_v5__" else 4}})
+        if marker == "__ola_evidence_v5__":
+            payload = {marker: {
+                "version": 5,
+                "key_id": "test-v5-k1",
+                "record_type": "customer.note",
+                "producer": "ola_runtime",
+            }}
+        else:
+            payload = {marker: {"version": 4}}
+        payload_json = json.dumps(payload)
         with migration_engine.begin() as conn:
             conn.exec_driver_sql(
                 """
@@ -133,7 +142,16 @@ def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_d
     tenant_id = str(uuid.uuid4())
 
     def insert_marker(connection, seq, marker):
-        payload_json = json.dumps({marker: {"version": 5 if marker == "__ola_evidence_v5__" else 4}})
+        if marker == "__ola_evidence_v5__":
+            payload = {marker: {
+                "version": 5,
+                "key_id": "test-v5-k1",
+                "record_type": "customer.note",
+                "producer": "ola_runtime",
+            }}
+        else:
+            payload = {marker: {"version": 4}}
+        payload_json = json.dumps(payload)
         connection.exec_driver_sql(
             """
             INSERT INTO evidence_records
@@ -334,8 +352,16 @@ def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
         ).one()
     assert tuple(mode) == (3, False)
 
-    insert_payload(4, {"__ola_evidence_v5__": {"version": 5}})
-    insert_payload(5, {"__ola_evidence_v5__": {"version": 5}})
+    v5_payload = {
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-v5-k1",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    }
+    insert_payload(4, v5_payload)
+    insert_payload(5, v5_payload)
 
     with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
         insert_payload(6, {"__ola_evidence_v4__": {"version": 4}})
