@@ -203,10 +203,6 @@ def create_postgres_append_only_triggers(connection):
                 USING ERRCODE = '55000';
         END IF;
 
-        UPDATE {quoted_schema}.ola_evidence_chain_modes
-        SET last_seq = NEW.seq,
-            v5_activated = (tenant_v5_activated OR new_is_v5)
-        WHERE tenant_id = NEW.tenant_id;
         RETURN NEW;
     END;
     $ola$;
@@ -221,6 +217,58 @@ def create_postgres_append_only_triggers(connection):
     CREATE TRIGGER evidence_no_v5_downgrade
     BEFORE INSERT ON evidence_records
     FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_version_downgrade()
+    """)
+    connection.exec_driver_sql(f"""
+    CREATE OR REPLACE FUNCTION ola_advance_evidence_chain_mode()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog
+    AS $ola$
+    DECLARE
+        new_payload JSONB;
+        new_is_v5 BOOLEAN;
+    BEGIN
+        new_payload := NEW.payload_json::jsonb;
+        new_is_v5 := COALESCE(
+            (new_payload ? '__ola_evidence_v5__')
+            AND NOT (new_payload ? '__ola_evidence_v4__')
+            AND NOT (new_payload ? '__ola_evidence_v2__')
+            AND CASE
+                WHEN jsonb_typeof(new_payload -> '__ola_evidence_v5__') = 'object'
+                THEN (SELECT COUNT(*) FROM jsonb_object_keys(new_payload -> '__ola_evidence_v5__')) = 4
+                ELSE FALSE
+            END
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'version') = 'number'
+            AND new_payload -> '__ola_evidence_v5__' ->> 'version' = '5'
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'key_id') = 'string'
+            AND length(new_payload -> '__ola_evidence_v5__' ->> 'key_id') BETWEEN 1 AND 128
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'record_type') = 'string'
+            AND new_payload -> '__ola_evidence_v5__' ->> 'record_type' = NEW.record_type
+            AND jsonb_typeof(new_payload -> '__ola_evidence_v5__' -> 'producer') = 'string'
+            AND new_payload -> '__ola_evidence_v5__' ->> 'producer' IN ('ola_runtime', 'tenant_api'),
+            FALSE
+        );
+
+        UPDATE {quoted_schema}.ola_evidence_chain_modes
+        SET last_seq = NEW.seq,
+            v5_activated = (v5_activated OR new_is_v5)
+        WHERE tenant_id = NEW.tenant_id;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'evidence chain mode state missing after accepted insert'
+                USING ERRCODE = '55000';
+        END IF;
+        RETURN NEW;
+    END;
+    $ola$;
+    """)
+    connection.exec_driver_sql(
+        "DROP TRIGGER IF EXISTS evidence_advance_v5_chain_mode ON evidence_records"
+    )
+    connection.exec_driver_sql("""
+    CREATE TRIGGER evidence_advance_v5_chain_mode
+    AFTER INSERT ON evidence_records
+    FOR EACH ROW EXECUTE FUNCTION ola_advance_evidence_chain_mode()
     """)
 
 
@@ -299,6 +347,14 @@ json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
         )
         THEN RAISE(ABORT, 'evidence version downgrade blocked after V5')
     END;
+END
+"""
+
+
+_SQLITE_EVIDENCE_ADVANCE_V5_CHAIN_MODE_SQL = """
+CREATE TRIGGER evidence_advance_v5_chain_mode
+AFTER INSERT ON evidence_records
+BEGIN
     UPDATE ola_evidence_chain_modes
     SET last_seq = NEW.seq,
         v5_activated = CASE
@@ -319,9 +375,15 @@ json_type(NEW.payload_json, '$.__ola_evidence_v5__') = 'object'
             ELSE v5_activated
         END
     WHERE tenant_id = NEW.tenant_id;
+    SELECT CASE
+        WHEN NOT EXISTS (
+            SELECT 1 FROM ola_evidence_chain_modes
+            WHERE tenant_id = NEW.tenant_id AND last_seq = NEW.seq
+        )
+        THEN RAISE(ABORT, 'evidence chain mode state missing after accepted insert')
+    END;
 END
 """
-
 
 def _normalized_sql_definition(value):
     return re.sub(r"\s+", " ", (value or "").strip().rstrip(";")).casefold()
@@ -367,6 +429,7 @@ def verify_sqlite_evidence_guards(bind):
         "evidence_no_update": _SQLITE_EVIDENCE_NO_UPDATE_SQL,
         "evidence_no_delete": _SQLITE_EVIDENCE_NO_DELETE_SQL,
         "evidence_no_v5_downgrade": _SQLITE_EVIDENCE_NO_V5_DOWNGRADE_SQL,
+        "evidence_advance_v5_chain_mode": _SQLITE_EVIDENCE_ADVANCE_V5_CHAIN_MODE_SQL,
     }
     with bind.connect() as connection:
         actual_table_sql = connection.execute(
@@ -397,6 +460,7 @@ def install_append_only_triggers(bind=None):
             _SQLITE_EVIDENCE_NO_DELETE_SQL,
             _SQLITE_CHAIN_MODE_TABLE_SQL,
             _SQLITE_EVIDENCE_NO_V5_DOWNGRADE_SQL,
+            _SQLITE_EVIDENCE_ADVANCE_V5_CHAIN_MODE_SQL,
         )
         with target.begin() as conn:
             for statement in statements:
@@ -560,6 +624,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "evidence_no_update": ("BEFORE UPDATE", "ola_reject_evidence_mutation"),
         "evidence_no_delete": ("BEFORE DELETE", "ola_reject_evidence_mutation"),
         "evidence_no_v5_downgrade": ("BEFORE INSERT", "ola_reject_evidence_version_downgrade"),
+        "evidence_advance_v5_chain_mode": ("AFTER INSERT", "ola_advance_evidence_chain_mode"),
     }
     for name, (action, expected_function) in expected.items():
         trigger_def, function_name, function_def, is_security_definer, function_config, trigger_enabled = definitions.get(
@@ -572,18 +637,28 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             and function_name == expected_function
             and trigger_enabled in ("O", "A")
         )
-        if name == "evidence_no_v5_downgrade":
+        if name in {"evidence_no_v5_downgrade", "evidence_advance_v5_chain_mode"}:
             search_path_config = {
                 str(setting).replace(" ", "").lower()
                 for setting in (function_config or ())
             }
             valid_search_path = search_path_config == {"search_path=pg_catalog"}
+            if name == "evidence_no_v5_downgrade":
+                valid_specific = (
+                    "EVIDENCE VERSION DOWNGRADE BLOCKED AFTER V5" in normalized_function
+                    and "NEW.SEQ <> TENANT_LAST_SEQ + 1" in normalized_function
+                )
+            else:
+                valid_specific = (
+                    "SET LAST_SEQ = NEW.SEQ" in normalized_function
+                    and "V5_ACTIVATED = (V5_ACTIVATED OR NEW_IS_V5)" in normalized_function
+                    and "EVIDENCE CHAIN MODE STATE MISSING AFTER ACCEPTED INSERT" in normalized_function
+                )
             valid_specific = (
-                "EVIDENCE VERSION DOWNGRADE BLOCKED AFTER V5" in normalized_function
+                valid_specific
                 and is_security_definer is True
                 and valid_search_path
                 and ".OLA_EVIDENCE_CHAIN_MODES" in normalized_function
-                and ".EVIDENCE_RECORDS" in normalized_function
             )
         else:
             valid_specific = (
