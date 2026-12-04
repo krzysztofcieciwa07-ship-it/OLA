@@ -389,7 +389,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 "SET SEARCH_PATH TO"
             )
             search_path_value = (
-                search_path_tail.partition("AS $OLA$")[0].strip(" '\\"")
+                search_path_tail.partition("AS $OLA$")[0].replace("'", "").replace('"', "").strip()
                 if separator else ""
             )
             valid_search_path = search_path_value == "PG_CATALOG"
