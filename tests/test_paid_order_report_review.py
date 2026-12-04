@@ -208,3 +208,34 @@ def test_api_key_report_reviewer_cannot_release_without_real_human_gate(monkeypa
     assert order.status == "EXECUTED_REVIEW_REQUIRED"
     assert approvals == []
     assert deliveries == []
+
+
+
+def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
+    from app import report_review as review_module
+    from app.human_gate import require_human_gate_v1
+    ctx = _completed_order(monkeypatch)
+    approved = _review(ctx)
+    assert approved.status_code == 200, approved.text
+
+    # Simulate an existing legacy-approved review, then restore the real guard.
+    monkeypatch.setattr(review_module, "require_human_gate_v1", require_human_gate_v1)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report",
+        headers={"Authorization": f"Bearer {ctx['requester_key']}"},
+    )
+    assert response.status_code == 503, response.text
+    assert "OIDC subject verification" in response.text
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        deliveries = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+    assert review.status == "APPROVED"
+    assert order.status == "EXECUTED_REVIEW_REQUIRED"
+    assert review.delivery_evidence_id is None
+    assert deliveries == []

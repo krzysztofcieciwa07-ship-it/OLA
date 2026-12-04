@@ -13,6 +13,7 @@ from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
 from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
+from .human_gate import HumanGateUnavailable, require_human_gate_v1
 
 
 class PaidOrderExecutionRejected(ValueError):
@@ -137,6 +138,10 @@ def _execution_context(db, job: CheckoutExecutionJob):
 def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
                             stale_after_seconds: int = 900) -> dict:
     """Claim and run one approved order once. Stale RUNNING jobs are never auto-replayed."""
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise PaidOrderExecutionRejected(503, str(exc)) from exc
     from .nina_execution import run_nina_task
 
     run_now = int(time.time()) if now is None else int(now)

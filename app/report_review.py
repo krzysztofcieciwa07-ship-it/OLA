@@ -228,6 +228,10 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
 
 
 def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: str) -> dict:
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise PaidReportReviewRejected(503, str(exc)) from exc
     with SessionLocal() as db:
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
