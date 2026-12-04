@@ -115,6 +115,46 @@ def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
         insert_marker(3, "__ola_evidence_v4__")
 
 
+def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_payload(seq, payload):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                    json.dumps(payload), "0" * 64 if seq == 0 else "1" * 64,
+                    str(seq + 1).zfill(64),
+                ),
+            )
+
+    insert_payload(0, {
+        "__ola_evidence_v4__": {"version": 4},
+        "__ola_evidence_v5__": {"version": 5},
+        "application_data": "untrusted marker collision",
+    })
+    insert_payload(1, {"__ola_evidence_v4__": {"version": 4}})
+
+    with migration_engine.connect() as conn:
+        mode = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(mode) == (1, False)
+
+    insert_payload(2, {"__ola_evidence_v5__": {"version": 5}})
+    insert_payload(3, {"__ola_evidence_v5__": {"version": 5}})
+
+    with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+        insert_payload(4, {"__ola_evidence_v4__": {"version": 4}})
+
+
 def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postgres_db):
     database, runtime_engine, migration_engine, _admin_engine, runtime_role, _schema = postgres_db
     from app.igor_evidence_verifier import verify_chain
