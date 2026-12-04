@@ -11,6 +11,14 @@ from app.workflow_engine import validate_plan
 
 
 def setup_workflow(monkeypatch):
+    # Legacy API-key behavior is exercised only behind a local test-only bypass.
+    import app.nina_workflow_gate as workflow_gate
+    from app.human_gate import GateResult
+    monkeypatch.setattr(workflow_gate, "require_human_gate_v1", lambda: None)
+    monkeypatch.setattr(
+        workflow_gate.HumanGate, "evaluate",
+        staticmethod(lambda status, decision: GateResult("VERIFIED", "test-only legacy bypass")),
+    )
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "verified-unit-commit")
     tenant = str(uuid.uuid4())
     keys = [f"review-key-{uuid.uuid4()}" for _ in range(2)]
@@ -134,3 +142,30 @@ def test_refresh_report_requires_tenant_authentication(monkeypatch):
     _, _, result = setup_workflow(monkeypatch)
     r = TestClient(app).get(f"/nina-workflow/{result['run_id']}/report")
     assert r.status_code == 401
+
+
+
+def test_api_key_role_does_not_satisfy_real_nina_workflow_human_gate(monkeypatch):
+    import app.nina_workflow_gate as workflow_gate
+    from app.human_gate import require_human_gate_v1
+    from sqlalchemy import select
+    from app.models import EvidenceRecord
+    keys, _, result = setup_workflow(monkeypatch)
+    before = len(read_tenant_evidence(result["tenant_id"])) if "tenant_id" in result else None
+    monkeypatch.setattr(workflow_gate, "require_human_gate_v1", require_human_gate_v1)
+    report = result["igor"]
+    response = approval_request(
+        keys[1], result["run_id"], report["chain_tip"], report["report_digest"]
+    )
+    assert response.status_code == 503, response.text
+    assert "OIDC subject verification" in response.text
+    # Find this tenant by the requester key and prove that the denial wrote no approval.
+    with SessionLocal() as db:
+        tenant_id = db.scalar(select(ApiKey.tenant_id).where(
+            ApiKey.key_hash == api_key_fingerprint(keys[0])
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.workflow_approval",
+        )).all()
+    assert approvals == []

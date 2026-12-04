@@ -5,7 +5,8 @@
 ## Enforced behavior
 
 The paid-order execution approval, execution worker, customer-report approval,
-and report retrieval/delivery service functions now fail closed with HTTP 503. No configuration flag can enable the previous
+report retrieval/delivery, NINA DAG approval and NINA candidate approval paths
+now fail closed with HTTP 503. No configuration flag can enable the previous
 API-key-only behavior. The API-key roles remain useful for tenant scoping and
 legacy business-logic tests, but they are not accepted as proof of human
 identity or approval.
@@ -14,7 +15,7 @@ The legacy API-key tests use a local monkeypatch in the test process only.
 Dedicated regression tests restore the production guard and assert that:
 - an API-key `execution_approver` cannot queue a paid-order job;
 - an API-key `report_reviewer` cannot approve or release a report;
-- neither blocked path writes approval, outbox, or delivery evidence.
+- none of the blocked paths writes approval, execution, or delivery evidence.
 
 ## Required implementation before removing the block
 
@@ -56,3 +57,10 @@ The worker and report-delivery guards also reject legacy state already stored
 before this interlock was installed. An old `QUEUED` job remains unexecuted,
 and a previously `APPROVED` report cannot be retrieved or marked delivered
 until the complete Human Gate v1 replaces this block.
+
+The same interlock covers both NINA review endpoints:
+`POST /nina-workflow/{run_id}/approve` and
+`POST /nina-run/{run_id}/approve`. Their former API-key-only role/second-key
+checks are not treated as proof of a human person. The `HumanGate.evaluate`
+utility also cannot elevate a caller-provided actor string and boolean to
+`VERIFIED`.
