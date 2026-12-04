@@ -2,6 +2,19 @@ import pytest
 from app.main import app
 
 
+
+@pytest.fixture(autouse=True)
+def _sqlite_worker_nonce_adapter(monkeypatch, request):
+    """Unit tests stub PostgreSQL nonce INSERT; one test proves SQLite fails closed."""
+    if request.node.name == "test_worker_fails_closed_when_sqlite_nonce_ledger_is_unavailable":
+        return
+    from app.approval_nonce_ledger import PostgresApprovalNonceLedger
+    monkeypatch.setattr(
+        PostgresApprovalNonceLedger, "consume",
+        lambda self, db, **kwargs: "test-only-postgres-nonce-consumed",
+    )
+
+
 def test_internal_paid_order_execution_worker_route_is_registered():
     routes = {route.path for route in app.routes}
     assert "/internal/checkout-execution/{job_id}/run" in routes
@@ -15,10 +28,10 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
     from app.database import SessionLocal
     from app.models import CheckoutExecutionJob, EvidenceRecord
     from app.paid_order_execution import _append_locked
-    from test_paid_order_approval import _seed_paid_order, _approve
+    from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
     ctx = _seed_paid_order(monkeypatch)
-    approved = _approve(ctx)
+    approved = _approve_signed(ctx, monkeypatch)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(CheckoutExecutionJob.order_id == ctx["order_id"]))
@@ -128,10 +141,10 @@ def test_nina_failure_is_terminal_and_does_not_auto_retry(monkeypatch):
     from app.main import app
     from app.database import SessionLocal
     from app.models import CheckoutExecutionJob, EvidenceRecord
-    from test_paid_order_approval import _seed_paid_order, _approve
+    from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
     import app.nina_execution as nina_execution
     ctx = _seed_paid_order(monkeypatch)
-    assert _approve(ctx).status_code == 200
+    assert _approve_signed(ctx, monkeypatch).status_code == 200
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(CheckoutExecutionJob.order_id == ctx["order_id"]))
         job_id = job.id
@@ -173,13 +186,13 @@ def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
     from app.database import SessionLocal
     from app.models import CheckoutExecutionJob, CheckoutOrder, EvidenceRecord
     from app.paid_order_execution import execute_paid_order_job
-    from test_paid_order_approval import _seed_paid_order, _approve
+    from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
     monkeypatch.setenv("OLA_LLM_PROVIDER", "openai")
     monkeypatch.setenv("OLA_LLM_MODE", "deterministic")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     ctx = _seed_paid_order(monkeypatch)
-    approved = _approve(ctx)
+    approved = _approve_signed(ctx, monkeypatch)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(CheckoutExecutionJob.order_id == ctx["order_id"]))
@@ -211,9 +224,9 @@ def test_worker_blocks_changed_task_scope_before_running_nina(monkeypatch):
     from app.database import SessionLocal
     from app.models import CheckoutExecutionJob, CheckoutOrder
     from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
-    from test_paid_order_approval import _seed_paid_order, _approve
+    from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
     ctx = _seed_paid_order(monkeypatch)
-    assert _approve(ctx).status_code == 200
+    assert _approve_signed(ctx, monkeypatch).status_code == 200
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(CheckoutExecutionJob.order_id == ctx["order_id"]))
         job_id = job.id
@@ -279,10 +292,10 @@ def test_concurrent_worker_invocations_claim_one_execution_only(monkeypatch):
     from app.models import CheckoutExecutionJob
     from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
     from sqlalchemy import select
-    from test_paid_order_approval import _seed_paid_order, _approve
+    from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
     ctx = _seed_paid_order(monkeypatch)
-    assert _approve(ctx).status_code == 200
+    assert _approve_signed(ctx, monkeypatch).status_code == 200
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(CheckoutExecutionJob.order_id == ctx["order_id"]))
         job_id = job.id
@@ -324,10 +337,10 @@ def test_worker_rechecks_execution_approver_role_before_running_nina(monkeypatch
     from app.database import SessionLocal
     from app.models import ApiKey, CheckoutExecutionJob, CheckoutOrder
     from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
-    from test_paid_order_approval import _seed_paid_order, _approve
+    from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
     ctx = _seed_paid_order(monkeypatch)
-    approved = _approve(ctx)
+    approved = _approve_signed(ctx, monkeypatch)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         approver = db.get(ApiKey, ctx["approver_id"])
@@ -401,3 +414,128 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     assert order.status == "PAID_PENDING_REVIEW"
     assert control.status == "APPROVED_FOR_EXECUTION"
     assert events == []
+
+
+def test_worker_refuses_legacy_unsigned_approval_before_runner(monkeypatch):
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models import CheckoutExecutionJob
+    from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+    from test_paid_order_approval import _seed_paid_order, _approve
+
+    ctx = _seed_paid_order(monkeypatch)
+    approved = _approve(ctx)
+    assert approved.status_code == 200, approved.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        job_id = job.id
+
+    calls = []
+    def forbidden_runner(*args, **kwargs):
+        calls.append(True)
+        return {"status": "MUST_NOT_RUN"}
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(job_id, runner=forbidden_runner)
+    assert exc.value.code in {409, 503}
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        assert job.status == "BLOCKED"
+        assert job.attempt_count == 0
+
+
+
+
+
+def test_worker_fails_closed_when_sqlite_nonce_ledger_is_unavailable(monkeypatch):
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models import CheckoutExecutionJob
+    from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+    from test_paid_order_approval import _seed_paid_order, _approve_signed
+
+    ctx = _seed_paid_order(monkeypatch)
+    approved = _approve_signed(ctx, monkeypatch)
+    assert approved.status_code == 200, approved.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        job_id = job.id
+
+    calls = []
+    def forbidden_runner(*args, **kwargs):
+        calls.append(True)
+        return {"status": "MUST_NOT_RUN"}
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(job_id, runner=forbidden_runner)
+    assert exc.value.code == 503
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        assert job.status == "QUEUED"
+        assert job.attempt_count == 0
+
+
+
+
+
+def test_worker_blocks_signed_approval_when_evidence_tip_advances_before_dispatch(monkeypatch):
+    from sqlalchemy import select
+    from app.approval_nonce_ledger import PostgresApprovalNonceLedger
+    from app.database import SessionLocal, append_evidence_atomic
+    from app.models import CheckoutExecutionJob, HumanGateApprovalNonce
+    from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+    from test_paid_order_approval import _seed_paid_order, _approve_signed
+    import app.nina_execution as nina_execution
+
+    ctx = _seed_paid_order(monkeypatch)
+    approved = _approve_signed(ctx, monkeypatch)
+    assert approved.status_code == 200, approved.text
+
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        job_id = job.id
+
+    # Advance the valid tenant chain after approval, before worker dispatch.
+    append_evidence_atomic(
+        ctx["tenant_id"],
+        "audit.post_approval_marker",
+        {"reason": "Current evidence tip changed after signed approval."},
+    )
+
+    nonce_consumptions = []
+    monkeypatch.setattr(
+        PostgresApprovalNonceLedger,
+        "consume",
+        lambda self, db, **kwargs: nonce_consumptions.append(kwargs),
+    )
+    runner_calls = []
+    monkeypatch.setattr(
+        nina_execution,
+        "run_nina_task",
+        lambda *args, **kwargs: runner_calls.append((args, kwargs)),
+    )
+
+    with pytest.raises(PaidOrderExecutionRejected) as rejected:
+        execute_paid_order_job(job_id)
+
+    assert rejected.value.code == 409
+    assert "tip" in str(rejected.value).lower()
+    assert nonce_consumptions == []
+    assert runner_calls == []
+
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        nonce_rows = db.scalars(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == ctx["tenant_id"]
+        )).all()
+    assert job.status == "BLOCKED"
+    assert job.attempt_count == 0
+    assert nonce_rows == []
