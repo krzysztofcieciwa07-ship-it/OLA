@@ -319,6 +319,7 @@ def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
     })
     with migration_engine.begin() as conn:
         conn.exec_driver_sql("DROP TRIGGER evidence_no_v5_downgrade ON evidence_records")
+        conn.exec_driver_sql("DROP TRIGGER evidence_advance_v5_chain_mode ON evidence_records")
         conn.exec_driver_sql(
             """
             INSERT INTO evidence_records
@@ -334,6 +335,11 @@ def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
             CREATE TRIGGER evidence_no_v5_downgrade
             BEFORE INSERT ON evidence_records
             FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_version_downgrade()
+        """)
+        conn.exec_driver_sql("""
+            CREATE TRIGGER evidence_advance_v5_chain_mode
+            AFTER INSERT ON evidence_records
+            FOR EACH ROW EXECUTE FUNCTION ola_advance_evidence_chain_mode()
         """)
 
     with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
