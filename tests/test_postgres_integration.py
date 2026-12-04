@@ -876,6 +876,98 @@ def test_postgres_membership_rls_is_tenant_scoped_and_transaction_local(postgres
 
 
 
+def test_postgres_membership_security_updates_require_version_increment(postgres_db):
+    import uuid
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    database, _runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    principal_id = str(uuid.uuid4())
+
+    with database.SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="Membership version monotonicity tenant"))
+        db.commit()
+
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            INSERT INTO "{schema}".human_gate_memberships
+                (id, tenant_id, issuer, subject_fingerprint, fingerprint_key_id,
+                 role, membership_version, active, revoked_at, created_at)
+            VALUES
+                (:id, :tenant_id, :issuer, :fingerprint, :key_id,
+                 'execution_approver', 1, TRUE, NULL, 1795318200)
+        '''), {
+            "id": principal_id,
+            "tenant_id": tenant_id,
+            "issuer": "https://issuer.example.test/tenant",
+            "fingerprint": "c" * 64,
+            "key_id": "identity-k1",
+        })
+
+    # Revocation without a version increment must be rejected by the DB trigger.
+    with pytest.raises(DBAPIError):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.execute(text(f'''
+                UPDATE "{schema}".human_gate_memberships
+                SET active = FALSE, revoked_at = 1795318201
+                WHERE id = :principal_id
+            '''), {"principal_id": principal_id})
+
+    # A monotonic +1 versioned revocation is accepted.
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            UPDATE "{schema}".human_gate_memberships
+            SET active = FALSE, revoked_at = 1795318201, membership_version = 2
+            WHERE id = :principal_id
+        '''), {"principal_id": principal_id})
+
+    # Re-activation at the old version is rejected too, so a pre-revocation
+    # signed envelope cannot become valid again after the membership is restored.
+    with pytest.raises(DBAPIError):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.execute(text(f'''
+                UPDATE "{schema}".human_gate_memberships
+                SET active = TRUE, revoked_at = NULL
+                WHERE id = :principal_id
+            '''), {"principal_id": principal_id})
+
+    # Reactivation must use the next version, which invalidates every old envelope.
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            UPDATE "{schema}".human_gate_memberships
+            SET active = TRUE, revoked_at = NULL, membership_version = 3
+            WHERE id = :principal_id
+        '''), {"principal_id": principal_id})
+
+    with database.SessionLocal() as db:
+        database.set_human_gate_tenant_scope(db, tenant_id)
+        row = db.get(HumanGateMembership, principal_id)
+        assert row.active is True
+        assert row.revoked_at is None
+        assert row.membership_version == 3
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time

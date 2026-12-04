@@ -219,6 +219,11 @@ def create_postgres_append_only_triggers(connection):
             RAISE EXCEPTION 'human_gate_memberships tenant_id is immutable'
                 USING ERRCODE = '55000';
         END IF;
+        IF TG_OP = 'UPDATE'
+           AND NEW.membership_version IS DISTINCT FROM OLD.membership_version + 1 THEN
+            RAISE EXCEPTION 'human_gate_memberships membership_version must advance by exactly one'
+                USING ERRCODE = '55000';
+        END IF;
         IF TG_OP = 'DELETE' THEN
             target_tenant_id := OLD.tenant_id::text;
         ELSE
@@ -323,6 +328,12 @@ def install_append_only_triggers(bind=None):
             BEFORE UPDATE OF tenant_id ON human_gate_memberships
             WHEN NEW.tenant_id != OLD.tenant_id
             BEGIN SELECT RAISE(ABORT, 'human_gate_memberships tenant_id is immutable'); END;
+            """)
+            conn.exec_driver_sql("""
+            CREATE TRIGGER IF NOT EXISTS human_gate_membership_version_monotonic
+            BEFORE UPDATE ON human_gate_memberships
+            WHEN NEW.membership_version != OLD.membership_version + 1
+            BEGIN SELECT RAISE(ABORT, 'human_gate_memberships membership_version must advance by exactly one'); END;
             """)
         return
     if target.dialect.name == "postgresql":
@@ -429,6 +440,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         membership_lock_migration = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_human_gate_membership_lock_v1"}).first()
+        membership_version_guard_migration = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_human_gate_membership_version_guard_v1"}).first()
         signed_approval_migration = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_signed_human_gate_approval_v1"}).first()
@@ -527,6 +541,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL Human Gate approval nonce migration version is missing")
     if membership_lock_migration is None:
         raise RuntimeError("PostgreSQL Human Gate membership serialization migration version is missing")
+    if membership_version_guard_migration is None:
+        raise RuntimeError("PostgreSQL Human Gate membership-version guard migration is missing")
     if signed_approval_migration is None:
         raise RuntimeError("PostgreSQL signed Human Gate approval migration version is missing")
     if membership_rls_migration is None:
@@ -671,6 +687,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             or (
                 is_membership_lock
                 and "NEW.TENANT_ID IS DISTINCT FROM OLD.TENANT_ID" not in normalized_function
+            )
+            or (
+                is_membership_lock
+                and "NEW.MEMBERSHIP_VERSION IS DISTINCT FROM OLD.MEMBERSHIP_VERSION + 1" not in normalized_function
             )
         ):
             raise RuntimeError(
@@ -818,6 +838,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_human_gate_membership_lock_v1",
             "description": "Serialize OLA-owned tenant membership changes with signed approval authorization reads",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_human_gate_membership_version_guard_v1",
+            "description": "Require monotonically increasing membership versions on every tenant membership update",
         })
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)

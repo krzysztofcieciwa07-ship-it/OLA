@@ -54,6 +54,9 @@ This defines the authorization linearization point at the committed one-use nonc
 
 Nonce storage is independently protected by PostgreSQL `ENABLE + FORCE RLS` with exactly one tenant policy, separate from the membership policy. The runtime must set the transaction-local tenant scope before nonce reads or inserts; startup rejects a missing, duplicated or semantically different nonce policy, and runtime cannot own/bypass the nonce table RLS.
 
+
+Membership version is enforced by the database trigger, not only by the admin workflow: every UPDATE must advance `membership_version` by exactly one. A revoke/re-activate cycle therefore cannot resurrect an older signed approval, even when the previous envelope is still inside its five-minute TTL. Startup requires the `ola_human_gate_membership_version_guard_v1` migration marker and verifies the trigger contains this rule.
+
 ## Remaining scope boundary
 
 Signed OIDC Human Gate is wired for paid-order execution only. Legacy API-key execution approval stays blocked, and customer report review/delivery remain fail-closed until a separate signed `report_reviewer` envelope and nonce lifecycle is implemented. No live OIDC provider, fingerprint key, KMS/HSM signer, PostgreSQL migration or production acceptance has been provisioned by this branch.
