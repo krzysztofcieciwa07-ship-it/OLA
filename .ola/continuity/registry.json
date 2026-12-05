@@ -196,9 +196,10 @@
     {
       "proof": null,
       "watched_files": {
-        "app/database.py": "78b37859a14f1e0a142a293d79d59d127173c875",
-        "tests/test_postgres_integration.py": "4073738483341eabd9199715f0cd5dd8ef969d6d",
-        ".github/workflows/python-package-conda.yml": "9f00f004e54c7e5e6bf1dec1f18fe41b572974a3"
+        "app/database.py": "4092246e195d812050abe7f7c29b42dc545b4354",
+        "tests/test_postgres_integration.py": "2b99922548fac448800c43d45c0066ee8c79f45e",
+        ".github/workflows/python-package-conda.yml": "9f00f004e54c7e5e6bf1dec1f18fe41b572974a3",
+        "docs/postgres-runtime.md": "1242f391ca6779a082942651d3d2beaad0296fc9"
       },
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301",
@@ -213,7 +214,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "All-PR PostgreSQL trigger fix is present in the integration candidate; prior PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef passed PostgreSQL 17 contract 60/60, historical only. Current combined candidate is PR #368 exact HEAD ef5b9d7d9fde38e1019dfbe9dd6bcc1791781b48; PostgreSQL 17 Contract is in the fresh 25-run PR matrix but remains queued. Current database verifier now checks Human Gate schema/check/trigger/RLS semantics and rejects runtime DML/TRUNCATE/TRIGGER/REFERENCES privileges on membership and nonce tables. A negative PostgreSQL integration test grants TRIGGER and REFERENCES one at a time and requires verification to fail closed, then revokes grants. No current PostgreSQL PASS, no trusted-main push/release attestation, and no production DB action."
+      "scope_note": "All-PR PostgreSQL trigger fix is present in the integration candidate; prior PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef passed PostgreSQL 17 contract 60/60, historical only. Current combined candidate is PR #368 exact HEAD 11389e171ba23f9e87c8b22c2ae9054165a3b928; PostgreSQL 17 Contract is in the fresh 24-workflow matrix but remains queued. Current verifier rejects runtime DML/TRUNCATE/TRIGGER/REFERENCES on Human Gate membership and nonce tables, and rejects TRIGGER/REFERENCES on evidence_records and ola_evidence_chain_modes; regressions exercise each extra grant. Separate Python push run is pending. No current PostgreSQL PASS, no trusted-main push/release attestation and no production DB action."
     },
     {
       "proof": null,
@@ -252,12 +253,13 @@
     {
       "proof": null,
       "watched_files": {
-        "app/database.py": "78b37859a14f1e0a142a293d79d59d127173c875",
-        "tests/test_postgres_integration.py": "4073738483341eabd9199715f0cd5dd8ef969d6d",
+        "app/database.py": "4092246e195d812050abe7f7c29b42dc545b4354",
+        "tests/test_postgres_integration.py": "2b99922548fac448800c43d45c0066ee8c79f45e",
         ".github/workflows/python-package-conda.yml": "9f00f004e54c7e5e6bf1dec1f18fe41b572974a3",
         ".github/workflows/human-gate-approval.yml": "727d67ef223366bb303e1a769d0f0fa73415031c",
         "tests/test_human_gate_policy.cjs": "90c441d4b860f82d98ed51bfebb265c61c65b68a",
-        "docs/paid-order-human-gate.md": "518bb0612dfac53c6cece35c2ea4bded041137ae"
+        "docs/paid-order-human-gate.md": "9c9e645bc27795c0f23e1ecc9db5532e1b89a77c",
+        "docs/postgres-runtime.md": "1242f391ca6779a082942651d3d2beaad0296fc9"
       },
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
@@ -272,12 +274,12 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "Draft successor PR #368 contains the combined release/PostgreSQL Evidence V5 and Signed Human Gate v1 candidate; predecessor PR #367 was closed by repository owner without merge. Current exact branch/PR HEAD ef5b9d7d9fde38e1019dfbe9dd6bcc1791781b48, base main dc01c8fa96845b8e072f0ba7121162285d06842a. It includes OIDC/key-to-principal binding, immutable/version-monotonic memberships, TRUNCATE guards, exact PostgreSQL schema/trigger/runtime privilege checks, strict CHECK semantic validation, and now rejects runtime TRIGGER/REFERENCES privileges on Human Gate membership and nonce tables with negative tests. Current exact-head PR matrix: 25 workflow runs (24 queued, 1 pending Python CI), 33 check-runs (32 queued, 1 skipped), no completed failures or exact-head PASS at last read. Historical compatibility and PostgreSQL 60/60 checks from prior SHAs are not transferable. Fresh CODEOWNER review is requested on #368. No merge, staging migration or production action."
+      "scope_note": "Draft successor PR #368 contains the combined release/PostgreSQL Evidence V5 and Signed Human Gate v1 candidate; predecessor PR #367 was closed by repository owner without merge. Current exact branch/PR HEAD 11389e171ba23f9e87c8b22c2ae9054165a3b928, base main dc01c8fa96845b8e072f0ba7121162285d06842a. It includes OIDC/key-to-principal binding, immutable/version-monotonic memberships, TRUNCATE guards, exact PostgreSQL schema/trigger/runtime privilege checks, strict CHECK semantic validation, and rejects runtime TRIGGER/REFERENCES privileges on Human Gate membership/nonce tables and on Evidence V5 protected tables. Negative PostgreSQL regressions exercise grants one at a time. Current exact-head PR matrix: 24 workflow runs QUEUED, separate push Python run PENDING, 33 check-runs (32 QUEUED, 1 SKIPPED), no failures or exact-head PASS at last observation. Historical checks from prior SHAs are not transferable. Fresh CODEOWNER review is requested on #368. No merge, staging migration or production action."
     },
     {
       "proof": null,
       "watched_files": {
-        "app/database.py": "78b37859a14f1e0a142a293d79d59d127173c875",
+        "app/database.py": "4092246e195d812050abe7f7c29b42dc545b4354",
         "app/main.py": "af38f4b9eeec1303c74b6c7fc94bafe6ef68759a",
         "app/models.py": "946a3a5f1bc117351a119d108313279c855c1054",
         "app/approval_identity.py": "ce5a582904f2edb5c778b16784f7cc7f35f8565b",
@@ -296,13 +298,14 @@
         "web/human-gate.css": "4b5cacbb0132a6d10aff0a5bb743152e6f5846ea",
         "tests/test_human_gate_ui.py": "d99e44fb9b5e13cb9df3baf6812573cb27944b8f",
         "tests/test_signed_approval_http_body_limit.py": "a2559c311bbe7f5a9f37a36e342e4928811d1e4d",
-        "tests/test_postgres_integration.py": "4073738483341eabd9199715f0cd5dd8ef969d6d",
+        "tests/test_postgres_integration.py": "2b99922548fac448800c43d45c0066ee8c79f45e",
         "tests/test_paid_order_approval.py": "13a2cfd7defa8d069d48a3f90451d64187c53418",
         "tests/test_paid_order_execution.py": "e0fb665514c92ffdd47463f6547076da7ffb6be1",
         "tests/test_approval_membership.py": "9117b2184fbbdc1c3dca9dc252d7bef63b72ea13",
         "tests/test_approval_identity.py": "9a5da595fc69edb1b8f9f15611076ba496899f3c",
         "tests/test_signed_approval_key_binding.py": "0b5de358e27c5f56a41b7de2db44e21e964c7385",
-        "docs/paid-order-human-gate.md": "518bb0612dfac53c6cece35c2ea4bded041137ae",
+        "docs/paid-order-human-gate.md": "9c9e645bc27795c0f23e1ecc9db5532e1b89a77c",
+        "docs/postgres-runtime.md": "1242f391ca6779a082942651d3d2beaad0296fc9",
         "tests/test_human_gate_policy.cjs": "90c441d4b860f82d98ed51bfebb265c61c65b68a"
       },
       "source_links": [
@@ -316,7 +319,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "Successor Draft PR #368 is the current review candidate; predecessor PR #367 was closed by repository owner on 2026-12-05 without merge. Current exact source HEAD ef5b9d7d9fde38e1019dfbe9dd6bcc1791781b48, base main dc01c8fa96845b8e072f0ba7121162285d06842a. Signed Human Gate v1 includes RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, bounded JWKS/token, auth_time/acr/amr/session binding and azp validation), OLA tenant-scoped membership/version/revocation binding, external Ed25519 verification, reviewer-key-ID→principal UUID registry and duplicate/alias rejection, exact request/order/payment/evidence-tip/source/policy/expiry/nonce/effect binding, PostgreSQL RLS and append-only nonce ledger, atomic nonce consumption with durable job claim, and independent nullable non-FK signed_approval_principal_id. Signed worker rechecks current memberships, signer attribution and exact approval; legacy API-only approval stays fail-closed. Same-origin /human-gate workbench includes CSP/no-store, no browser token/key storage or generation, fresh-order challenge binding, and token/signed material clearing. HTTP size limits cover challenge and submission, including streamed bodies. Membership records have immutable identity fields, strictly increasing membership_version, versioned revoke/reactivate, no physical DELETE and PostgreSQL TRUNCATE guards. PostgreSQL verifier validates exact Human Gate columns, nullability, PK/FK/unique constraints, role/version/revocation/action/digest CHECK semantics, RLS policy, trigger inventory/enabled status/function owner/security/language/schema and runtime role privileges. Latest additional hardening requires runtime Human Gate tables to reject TRIGGER and REFERENCES privileges as well as DML/TRUNCATE; negative PostgreSQL regression added for both tables. Current PR #368 exact-head matrix on ef5b9d7d9fde38e1019dfbe9dd6bcc1791781b48: 25 workflow runs (24 queued, 1 pending Python CI), 33 check-runs (32 queued, 1 skipped) at last observation; no exact-head PASS or failure yet. Historical Ubuntu 26 compatibility PASS on SHA 459a4045... and PostgreSQL 60/60 on isolated PR #365 SHA 7b1b939... are not proof for current source. Fresh CODEOWNER review is requested from krzysztofcieciwa07-ship-it; previous approvals on older SHAs are not current. Operator-owned OIDC, HMAC fingerprint, reviewer-specific signer trust registry, protected environment governance token and least-privilege DB grants remain unconfigured/unverified; no staging rehearsal, migration/grant, production DB mutation, live order/payment execution or deployment. Main remains unprotected. Keep PARTIAL/NO-GO until exact-head CI (especially PostgreSQL 17 and Final Production Gate) passes, current CODEOWNER review is recorded, environment secret and external signer/OIDC config are verified, disposable staging evidence exists, main protections are active, and trusted-main release attestation passes."
+      "scope_note": "Successor Draft PR #368 is the current review candidate; predecessor PR #367 was closed by repository owner on 2026-12-05 without merge. Current exact source HEAD 11389e171ba23f9e87c8b22c2ae9054165a3b928, base main dc01c8fa96845b8e072f0ba7121162285d06842a. Signed Human Gate v1 includes RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, bounded JWKS/token, auth_time/acr/amr/session binding and azp validation), OLA tenant-scoped membership/version/revocation binding, external Ed25519 verification, reviewer-key-ID→principal UUID registry and duplicate/alias rejection, exact request/order/payment/evidence-tip/source/policy/expiry/nonce/effect binding, PostgreSQL RLS and append-only nonce ledger, atomic nonce consumption with durable job claim, and independent nullable non-FK signed_approval_principal_id. Signed worker rechecks current memberships, signer attribution and exact approval; legacy API-only approval stays fail-closed. Same-origin /human-gate workbench includes CSP/no-store, no browser token/key storage or generation, fresh-order challenge binding, and token/signed material clearing. HTTP size limits cover challenge and submission, including streamed bodies. Membership records have immutable identity fields, strictly increasing membership_version, versioned revoke/reactivate, no physical DELETE and PostgreSQL TRUNCATE guards. PostgreSQL verifier validates exact Human Gate columns, nullability, PK/FK/unique constraints, role/version/revocation/action/digest CHECK semantics, RLS policy, trigger inventory/enabled status/function owner/security/language/schema and runtime role privileges. Runtime roles are now also rejected for TRIGGER and REFERENCES on Human Gate membership/nonce tables; Evidence V5 verifier rejects TRIGGER on ola_evidence_chain_modes and REFERENCES on evidence_records/ola_evidence_chain_modes. Negative PostgreSQL tests grant these privileges individually and require readiness to fail closed. Current PR #368 exact-head matrix on 11389e171ba23f9e87c8b22c2ae9054165a3b928: 24 workflow runs QUEUED, 1 separate Python push run PENDING, 33 check-runs (32 QUEUED, 1 SKIPPED), no completed failure or exact-head PASS at last observation. Historical compatibility PASS on SHA 459a4045... and PostgreSQL 60/60 on isolated PR #365 SHA 7b1b939... are not proof for current source. Fresh CODEOWNER review is requested from krzysztofcieciwa07-ship-it; previous approvals on older SHAs are not current. Operator-owned OIDC, HMAC fingerprint, reviewer-specific signer trust registry, protected environment governance token and least-privilege DB grants remain unconfigured/unverified; no staging rehearsal, migration/grant, production DB mutation, live order/payment execution or deployment. Main remains unprotected. Keep PARTIAL/NO-GO until exact-head CI (especially PostgreSQL 17 and Final Production Gate) passes, current CODEOWNER review is recorded, environment secret and external signer/OIDC config are verified, disposable staging evidence exists, main protections are active, and trusted-main release attestation passes."
     },
     {
       "proof": null,
