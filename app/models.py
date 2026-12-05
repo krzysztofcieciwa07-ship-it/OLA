@@ -79,6 +79,7 @@ class CheckoutOrderControl(Base):
     status = Column(String(32), nullable=False)
     payment_evidence_id = Column(String(36), nullable=True)
     approver_id = Column(String(36), ForeignKey("api_keys.id"), nullable=True)
+    signed_approval_principal_id = Column(String(36), nullable=True)
     approval_reason = Column(Text, nullable=True)
     approved_tip_hash = Column(String(64), nullable=True)
     approval_record_hash = Column(String(64), nullable=True)
