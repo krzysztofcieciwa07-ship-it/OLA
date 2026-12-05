@@ -935,12 +935,15 @@ def migrate_postgres_schema(target_engine):
         schema_name = conn.execute(text("SELECT current_schema()")).scalar_one()
         if not schema_name:
             raise RuntimeError("current PostgreSQL schema is unavailable for migration preflight")
-        if inspect(conn).has_table("evidence_records", schema=schema_name):
-            quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema_name)
-            # Hold writes to the evidence table until preflight and migration commit.
-            conn.exec_driver_sql(
-                f"LOCK TABLE {quoted_schema}.evidence_records IN SHARE MODE"
-            )
+        quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema_name)
+        inspector = inspect(conn)
+        # Match trigger write order: evidence_records first, then its monotonic cache.
+        # SHARE locks exclude concurrent INSERT/UPDATE/DELETE until this transaction commits.
+        for table_name in ("evidence_records", "ola_evidence_chain_modes"):
+            if inspector.has_table(table_name, schema=schema_name):
+                conn.exec_driver_sql(
+                    f"LOCK TABLE {quoted_schema}.{table_name} IN SHARE MODE"
+                )
         preflight = preflight_postgres_evidence_v5_migration(conn)
         if not preflight["ready_for_operator_review"]:
             raise RuntimeError(
