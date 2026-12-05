@@ -1160,11 +1160,19 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND c.relname = 'human_gate_memberships'
         """), {"schema": schema}).scalar_one()
+        admin_user = conn.execute(text("SELECT current_user")).scalar_one()
     quoted_original_owner = admin_engine.dialect.identifier_preparer.quote(original_owner)
+    quoted_admin_user = admin_engine.dialect.identifier_preparer.quote(admin_user)
 
     # Isolate membership-table ownership from the earlier evidence_records check.
+    # Explicit membership and schema CREATE privilege make ALTER OWNER portable
+    # across the CI PostgreSQL role rather than assuming the connection is superuser.
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE ROLE {quoted_isolated_owner} NOLOGIN")
+        conn.exec_driver_sql(
+            f'GRANT CREATE ON SCHEMA "{schema}" TO {quoted_isolated_owner}'
+        )
+        conn.exec_driver_sql(f"GRANT {quoted_isolated_owner} TO {quoted_admin_user}")
         conn.exec_driver_sql(
             f'ALTER TABLE "{schema}".human_gate_memberships OWNER TO {quoted_isolated_owner}'
         )
@@ -1181,6 +1189,10 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
             conn.exec_driver_sql(f"REVOKE {quoted_isolated_owner} FROM {quoted_runtime_role}")
             conn.exec_driver_sql(
                 f'ALTER TABLE "{schema}".human_gate_memberships OWNER TO {quoted_original_owner}'
+            )
+            conn.exec_driver_sql(f"REVOKE {quoted_isolated_owner} FROM {quoted_admin_user}")
+            conn.exec_driver_sql(
+                f'REVOKE CREATE ON SCHEMA "{schema}" FROM {quoted_isolated_owner}'
             )
             conn.exec_driver_sql(f"DROP ROLE {quoted_isolated_owner}")
     database.verify_postgres_schema(runtime_engine)
