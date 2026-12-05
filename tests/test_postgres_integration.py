@@ -1057,6 +1057,24 @@ def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(pos
     assert row.membership_version == 2
 
 
+def test_signed_approver_principal_is_nullable_and_not_an_api_key_foreign_key(postgres_db):
+    from sqlalchemy import inspect
+
+    _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    inspector = inspect(runtime_engine)
+    columns = {
+        column["name"]: column
+        for column in inspector.get_columns("checkout_order_controls")
+    }
+    principal = columns["signed_approval_principal_id"]
+    assert str(principal["type"]).upper() == "VARCHAR(36)"
+    assert principal["nullable"] is True
+    assert all(
+        "signed_approval_principal_id" not in (fk.get("constrained_columns") or [])
+        for fk in inspector.get_foreign_keys("checkout_order_controls")
+    )
+
+
 def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgres_db, monkeypatch):
     import base64
     import hashlib
@@ -1088,7 +1106,6 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     requester_id = str(uuid.uuid4())
     approver_id = str(uuid.uuid4())
     requester_key = f"requester-{uuid.uuid4()}"
-    approver_key = f"approver-{uuid.uuid4()}"
     order_id = str(uuid.uuid4())
     session_id_value = f"cs_test_{uuid.uuid4().hex}"
     event_id = f"evt_test_{uuid.uuid4().hex}"
@@ -1097,12 +1114,10 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     with database.SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="signed-approval-ingress"))
         db.commit()
-        db.add_all([
+        db.add(
             ApiKey(id=requester_id, tenant_id=tenant_id,
-                   key_hash=api_key_fingerprint(requester_key)),
-            ApiKey(id=approver_id, tenant_id=tenant_id,
-                   key_hash=api_key_fingerprint(approver_key), role="execution_approver"),
-        ])
+                   key_hash=api_key_fingerprint(requester_key))
+        )
         db.commit()
         db.add(CheckoutOrder(
             id=order_id,
@@ -1277,6 +1292,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         ))
         assert challenge_control.status == "PAID_PENDING_REVIEW"
         assert challenge_control.approver_id is None
+        assert challenge_control.signed_approval_principal_id is None
         assert challenge_control.signed_approval_envelope_json is None
         assert db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == ctx["order_id"]
@@ -1395,6 +1411,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         ))
         assert unchanged_control.status == "PAID_PENDING_REVIEW"
         assert unchanged_control.approver_id is None
+        assert unchanged_control.signed_approval_principal_id is None
         assert db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == ctx["order_id"]
         )) is None
@@ -1428,7 +1445,9 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         event_payload = json.loads(approvals[0].payload_json)
 
     assert control.status == "APPROVED_FOR_EXECUTION"
-    assert control.approver_id == ctx["approver_id"]
+    assert control.approver_id is None
+    assert control.signed_approval_principal_id == ctx["approver_id"]
+    assert db.get(ApiKey, ctx["approver_id"]) is None
     assert json.loads(control.signed_approval_envelope_json) == envelope
     assert job is not None and job.status == "QUEUED" and job.attempt_count == 0
     assert job.approval_record_hash == approvals[0].record_hash
