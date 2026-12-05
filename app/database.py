@@ -729,6 +729,255 @@ def prepare_runtime_schema():
     raise RuntimeError(f"unsupported runtime database dialect: {engine.dialect.name}")
 
 
+
+def preflight_postgres_evidence_v5_migration(connection):
+    """Read-only inspection of the V5 monotonic-mode cache before a migration."""
+    if connection.dialect.name != "postgresql":
+        raise RuntimeError("PostgreSQL connection is required for evidence V5 preflight")
+
+    schema_name = connection.execute(text("SELECT current_schema()")).scalar_one()
+    if not schema_name:
+        raise RuntimeError("current PostgreSQL schema is unavailable for evidence V5 preflight")
+
+    inspector = inspect(connection)
+    evidence_table_present = inspector.has_table("evidence_records", schema=schema_name)
+    mode_cache_table_present = inspector.has_table("ola_evidence_chain_modes", schema=schema_name)
+    quoted_schema = connection.dialect.identifier_preparer.quote_schema(schema_name)
+    evidence_table = f"{quoted_schema}.evidence_records"
+    mode_cache_table = f"{quoted_schema}.ola_evidence_chain_modes"
+
+    report = {
+        "schema": schema_name,
+        "read_only": True,
+        "evidence_table_present": evidence_table_present,
+        "mode_cache_table_present": mode_cache_table_present,
+        "evidence_record_count": 0,
+        "mode_cache_entry_count": 0,
+        "orphan_mode_cache_entries": [],
+        "missing_mode_cache_entries": [],
+        "cache_mismatches": [],
+        "mode_cache_mismatch": False,
+        "ready_for_operator_review": False,
+        "blockers": [],
+    }
+
+    def finish():
+        report["mode_cache_mismatch"] = bool(
+            report["orphan_mode_cache_entries"]
+            or report["missing_mode_cache_entries"]
+            or report["cache_mismatches"]
+            or any(
+                code in {
+                    "mode_cache_table_missing",
+                    "mode_cache_schema_invalid",
+                }
+                for code in report["blockers"]
+            )
+        )
+        report["ready_for_operator_review"] = not report["blockers"]
+        return report
+
+    if evidence_table_present:
+        evidence_column_rows = inspector.get_columns(
+            "evidence_records", schema=schema_name
+        )
+        evidence_columns = {
+            column["name"]: column for column in evidence_column_rows
+        }
+        evidence_column_contract = {
+            "id": "VARCHAR(36)",
+            "tenant_id": "VARCHAR(36)",
+            "seq": "INTEGER",
+            "record_type": "VARCHAR(100)",
+            "payload_json": "TEXT",
+            "prev_hash": "VARCHAR(64)",
+            "record_hash": "VARCHAR(64)",
+        }
+        for column_name, expected_type in evidence_column_contract.items():
+            column = evidence_columns.get(column_name)
+            if (
+                column is None
+                or str(column["type"]).upper() != expected_type
+                or column["nullable"]
+            ):
+                report["blockers"].append("evidence_records_schema_invalid")
+                return finish()
+
+        evidence_primary_key = tuple(
+            inspector.get_pk_constraint(
+                "evidence_records", schema=schema_name
+            ).get("constrained_columns") or ()
+        )
+        if evidence_primary_key != ("id",):
+            report["blockers"].append("evidence_records_schema_invalid")
+            return finish()
+
+        evidence_unique_keys = {
+            tuple(item.get("column_names") or ())
+            for item in inspector.get_unique_constraints(
+                "evidence_records", schema=schema_name
+            )
+        }
+        for index in inspector.get_indexes(
+            "evidence_records", schema=schema_name
+        ):
+            index_columns = tuple(index.get("column_names") or ())
+            if not index.get("unique") or index_columns != ("tenant_id", "seq"):
+                continue
+            dialect_options = index.get("dialect_options") or {}
+            # A partial UNIQUE index does not protect rows outside its WHERE
+            # predicate. PostgreSQL-invalid indexes are reflected but cannot
+            # be trusted as an enforced uniqueness contract.
+            if dialect_options.get("postgresql_where") is not None:
+                continue
+            if dialect_options.get("postgresql_invalid") is True:
+                continue
+            evidence_unique_keys.add(index_columns)
+        if ("tenant_id", "seq") not in evidence_unique_keys:
+            report["blockers"].append("evidence_records_schema_invalid")
+            return finish()
+
+        report["evidence_record_count"] = int(
+            connection.execute(text(f"SELECT COUNT(*) FROM {evidence_table}")).scalar_one()
+        )
+
+    if not mode_cache_table_present:
+        if report["evidence_record_count"] > 0:
+            # This is unconditional: V1/V2/V3/V4/V5 labels do not authorize
+            # recreating the missing cache or inferring its lost state.
+            report["blockers"].append("mode_cache_table_missing")
+        return finish()
+
+    mode_column_rows = inspector.get_columns(
+        "ola_evidence_chain_modes", schema=schema_name
+    )
+    mode_columns = {column["name"]: column for column in mode_column_rows}
+    required_mode_columns = {"tenant_id", "last_seq", "v5_activated"}
+    missing_mode_columns = sorted(required_mode_columns - set(mode_columns))
+    if missing_mode_columns:
+        report["blockers"].append("mode_cache_schema_invalid")
+        return finish()
+
+    mode_column_contract = {
+        "tenant_id": "VARCHAR(36)",
+        "last_seq": "INTEGER",
+        "v5_activated": "BOOLEAN",
+    }
+    for column_name, expected_type in mode_column_contract.items():
+        column = mode_columns[column_name]
+        if str(column["type"]).upper() != expected_type or column["nullable"]:
+            report["blockers"].append("mode_cache_schema_invalid")
+            return finish()
+    if getattr(mode_columns["tenant_id"]["type"], "length", None) != 36:
+        report["blockers"].append("mode_cache_schema_invalid")
+        return finish()
+    mode_primary_key = tuple(
+        inspector.get_pk_constraint(
+            "ola_evidence_chain_modes", schema=schema_name
+        ).get("constrained_columns") or ()
+    )
+    if mode_primary_key != ("tenant_id",):
+        report["blockers"].append("mode_cache_schema_invalid")
+        return finish()
+
+    mode_rows = connection.execute(text(f"""
+        SELECT tenant_id, last_seq, v5_activated
+        FROM {mode_cache_table}
+        ORDER BY tenant_id
+    """)).mappings().all()
+    report["mode_cache_entry_count"] = len(mode_rows)
+
+    evidence_by_tenant = {}
+    if evidence_table_present:
+        valid_v5 = """
+            (
+                e.payload_json::jsonb ? '__ola_evidence_v5__'
+                AND NOT (e.payload_json::jsonb ? '__ola_evidence_v4__')
+                AND NOT (e.payload_json::jsonb ? '__ola_evidence_v2__')
+                AND CASE
+                    WHEN jsonb_typeof(e.payload_json::jsonb -> '__ola_evidence_v5__') = 'object'
+                    THEN (
+                        SELECT COUNT(*)
+                        FROM jsonb_object_keys(e.payload_json::jsonb -> '__ola_evidence_v5__')
+                    ) = 4
+                    ELSE FALSE
+                END
+                AND jsonb_typeof(e.payload_json::jsonb -> '__ola_evidence_v5__' -> 'version') = 'number'
+                AND e.payload_json::jsonb -> '__ola_evidence_v5__' ->> 'version' = '5'
+                AND jsonb_typeof(e.payload_json::jsonb -> '__ola_evidence_v5__' -> 'key_id') = 'string'
+                AND length(e.payload_json::jsonb -> '__ola_evidence_v5__' ->> 'key_id') BETWEEN 1 AND 128
+                AND jsonb_typeof(e.payload_json::jsonb -> '__ola_evidence_v5__' -> 'record_type') = 'string'
+                AND e.payload_json::jsonb -> '__ola_evidence_v5__' ->> 'record_type' = e.record_type
+                AND jsonb_typeof(e.payload_json::jsonb -> '__ola_evidence_v5__' -> 'producer') = 'string'
+                AND e.payload_json::jsonb -> '__ola_evidence_v5__' ->> 'producer' IN ('ola_runtime', 'tenant_api')
+            )
+        """
+        try:
+            evidence_rows = connection.execute(text(f"""
+                SELECT e.tenant_id,
+                       MAX(e.seq) AS evidence_last_seq,
+                       COALESCE(BOOL_OR({valid_v5}), FALSE) AS evidence_v5_activated
+                FROM {evidence_table} AS e
+                GROUP BY e.tenant_id
+            """)).mappings().all()
+        except Exception as exc:
+            raise RuntimeError(
+                "evidence V5 preflight could not inspect the existing evidence payloads"
+            ) from exc
+        evidence_by_tenant = {
+            row["tenant_id"]: {
+                "last_seq": int(row["evidence_last_seq"]),
+                "v5_activated": bool(row["evidence_v5_activated"]),
+            }
+            for row in evidence_rows
+        }
+
+    mode_tenants = {mode["tenant_id"] for mode in mode_rows}
+    for tenant_id, evidence_state in sorted(evidence_by_tenant.items()):
+        if tenant_id not in mode_tenants:
+            report["missing_mode_cache_entries"].append({
+                "tenant_id": tenant_id,
+                "evidence_last_seq": evidence_state["last_seq"],
+                "evidence_v5_activated": evidence_state["v5_activated"],
+                "state": "missing_mode_cache_entry",
+            })
+
+    for mode in mode_rows:
+        tenant_id = mode["tenant_id"]
+        evidence_state = evidence_by_tenant.get(tenant_id)
+        if evidence_state is None:
+            report["orphan_mode_cache_entries"].append({
+                "tenant_id": tenant_id,
+                "last_seq": mode["last_seq"],
+                "v5_activated": bool(mode["v5_activated"]),
+                "state": "orphan_mode_cache_entry",
+            })
+            continue
+
+        cached_last_seq = int(mode["last_seq"])
+        cached_v5_activated = bool(mode["v5_activated"])
+        last_seq_mismatch = cached_last_seq != evidence_state["last_seq"]
+        v5_activation_mismatch = cached_v5_activated != evidence_state["v5_activated"]
+        if last_seq_mismatch or v5_activation_mismatch:
+            report["cache_mismatches"].append({
+                "tenant_id": tenant_id,
+                "cached_last_seq": cached_last_seq,
+                "evidence_last_seq": evidence_state["last_seq"],
+                "cached_v5_activated": cached_v5_activated,
+                "evidence_v5_activated": evidence_state["v5_activated"],
+                "last_seq_mismatch": last_seq_mismatch,
+                "v5_activation_mismatch": v5_activation_mismatch,
+            })
+
+    if report["orphan_mode_cache_entries"]:
+        report["blockers"].append("orphan_mode_cache_entries")
+    if report["missing_mode_cache_entries"]:
+        report["blockers"].append("missing_mode_cache_entries")
+    if report["cache_mismatches"]:
+        report["blockers"].append("mode_cache_mismatch")
+    return finish()
+
+
 def migrate_postgres_schema(target_engine):
     """Apply the additive ORM baseline and append-only triggers with a migration role."""
     if target_engine.dialect.name != "postgresql":
@@ -737,6 +986,29 @@ def migrate_postgres_schema(target_engine):
     from . import models  # noqa: F401
 
     with target_engine.begin() as conn:
+        migration_lock = tenant_advisory_lock_key("__ola_schema_migration__")
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": migration_lock},
+        )
+        schema_name = conn.execute(text("SELECT current_schema()")).scalar_one()
+        if not schema_name:
+            raise RuntimeError("current PostgreSQL schema is unavailable for migration preflight")
+        quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema_name)
+        inspector = inspect(conn)
+        # Match trigger write order: evidence_records first, then its monotonic cache.
+        # SHARE locks exclude concurrent INSERT/UPDATE/DELETE until this transaction commits.
+        for table_name in ("evidence_records", "ola_evidence_chain_modes"):
+            if inspector.has_table(table_name, schema=schema_name):
+                conn.exec_driver_sql(
+                    f"LOCK TABLE {quoted_schema}.{table_name} IN SHARE MODE"
+                )
+        preflight = preflight_postgres_evidence_v5_migration(conn)
+        if not preflight["ready_for_operator_review"]:
+            raise RuntimeError(
+                "PostgreSQL evidence V5 migration preflight blocked: "
+                + ", ".join(preflight["blockers"])
+            )
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS ola_schema_migrations (
                 version VARCHAR(100) PRIMARY KEY,
