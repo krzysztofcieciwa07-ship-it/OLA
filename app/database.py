@@ -754,6 +754,7 @@ def preflight_postgres_evidence_v5_migration(connection):
         "evidence_record_count": 0,
         "mode_cache_entry_count": 0,
         "orphan_mode_cache_entries": [],
+        "missing_mode_cache_entries": [],
         "cache_mismatches": [],
         "mode_cache_mismatch": False,
         "ready_for_operator_review": False,
@@ -763,6 +764,7 @@ def preflight_postgres_evidence_v5_migration(connection):
     def finish():
         report["mode_cache_mismatch"] = bool(
             report["orphan_mode_cache_entries"]
+            or report["missing_mode_cache_entries"]
             or report["cache_mismatches"]
             or any(
                 code in {
@@ -883,6 +885,16 @@ def preflight_postgres_evidence_v5_migration(connection):
             for row in evidence_rows
         }
 
+    mode_tenants = {mode["tenant_id"] for mode in mode_rows}
+    for tenant_id, evidence_state in sorted(evidence_by_tenant.items()):
+        if tenant_id not in mode_tenants:
+            report["missing_mode_cache_entries"].append({
+                "tenant_id": tenant_id,
+                "evidence_last_seq": evidence_state["last_seq"],
+                "evidence_v5_activated": evidence_state["v5_activated"],
+                "state": "missing_mode_cache_entry",
+            })
+
     for mode in mode_rows:
         tenant_id = mode["tenant_id"]
         evidence_state = evidence_by_tenant.get(tenant_id)
@@ -912,6 +924,8 @@ def preflight_postgres_evidence_v5_migration(connection):
 
     if report["orphan_mode_cache_entries"]:
         report["blockers"].append("orphan_mode_cache_entries")
+    if report["missing_mode_cache_entries"]:
+        report["blockers"].append("missing_mode_cache_entries")
     if report["cache_mismatches"]:
         report["blockers"].append("mode_cache_mismatch")
     return finish()

@@ -828,3 +828,72 @@ def test_postgres_migration_creates_missing_cache_only_for_empty_history(postgre
         assert conn.exec_driver_sql(
             "SELECT COUNT(*) FROM ola_evidence_chain_modes"
         ).scalar_one() == 0
+
+
+
+@pytest.mark.parametrize("payload", [
+    {"application_data": "legacy v1"},
+    {"__ola_evidence_v2__": {"version": 2}},
+    {"__ola_evidence_v3__": {"version": 3}},
+    {"__ola_evidence_v4__": {"version": 4}},
+    {
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "preflight-missing-entry",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    },
+])
+def test_postgres_preflight_blocks_missing_tenant_cache_row_without_repair(postgres_db, payload):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = "missing-" + __import__("uuid").uuid4().hex[:20]
+    _insert_preflight_evidence_record(migration_engine, tenant_id, payload)
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "DELETE FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+
+    with migration_engine.connect() as conn:
+        before_evidence = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM evidence_records WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+        before_cache = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+        after_evidence = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM evidence_records WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+        after_cache = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+
+    assert report["mode_cache_mismatch"] is True
+    assert report["ready_for_operator_review"] is False
+    assert "missing_mode_cache_entries" in report["blockers"]
+    assert {
+        "tenant_id": tenant_id,
+        "evidence_last_seq": 0,
+        "evidence_v5_activated": "__ola_evidence_v5__" in payload,
+        "state": "missing_mode_cache_entry",
+    } in report["missing_mode_cache_entries"]
+    assert before_evidence == after_evidence == 1
+    assert before_cache == after_cache == 0
+
+    with pytest.raises(RuntimeError, match="preflight blocked: missing_mode_cache_entries"):
+        database.migrate_postgres_schema(migration_engine)
+
+    with migration_engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one() == 0
+
+
