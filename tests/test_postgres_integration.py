@@ -1217,6 +1217,12 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
         ),
         (
             "human_gate_memberships",
+            "ck_human_gate_membership_role",
+            "role IN ('requester', 'execution_approver', 'report_reviewer', 'tenant_admin')",
+            "role IN ('requester', 'execution_approver', 'report_reviewer')",
+        ),
+        (
+            "human_gate_memberships",
             "ck_human_gate_membership_version",
             "membership_version >= 1 OR TRUE",
             "membership_version >= 1",
@@ -1239,6 +1245,12 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
             "length(envelope_sha256) = 64 OR TRUE",
             "length(envelope_sha256) = 64",
         ),
+        (
+            "human_gate_approval_nonce_ledger",
+            "ck_human_gate_approval_nonce_envelope_digest",
+            "length(envelope_sha256) >= 64",
+            "length(envelope_sha256) = 64",
+        ),
     ],
 )
 def test_postgres_human_gate_schema_verifier_rejects_broadened_check_constraints(
@@ -1259,7 +1271,7 @@ def test_postgres_human_gate_schema_verifier_rejects_broadened_check_constraints
     try:
         with pytest.raises(
             RuntimeError,
-            match="unexpected boolean operators",
+            match="check constraint",
         ):
             database.verify_postgres_schema(runtime_engine)
     finally:
