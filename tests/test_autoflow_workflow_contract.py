@@ -93,3 +93,14 @@ def test_evidence_cryptography_contract_runs_on_every_pr_and_main_push():
     assert "  push:" in triggers
     assert "    branches: [main]" in triggers
     assert "paths:" not in triggers
+
+
+
+def test_final_gate_verifies_sbom_with_explicit_spdx_predicate():
+    source = workflow("final-production-gate.yml")
+
+    assert "--predicate-type https://spdx.dev/Document/v2.3" in source
+    assert "image-sbom-attestation-verification.json" in source
+    assert 'image_sbom = statements("image-sbom-attestation-verification.json")' in source
+    assert 'require(image_sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")' in source
+    assert 'require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")' not in source
