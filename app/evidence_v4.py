@@ -155,7 +155,9 @@ def seal_payload_v4(
     """Create the storage envelope using the existing EvidenceRecord columns."""
     if not isinstance(record_type, str) or not record_type.strip():
         raise InvalidRecordError("record_type required")
-    if not isinstance(payload, Mapping) or V2_META_KEY in payload or V4_META_KEY in payload:
+    if not isinstance(payload, Mapping) or any(
+        key in payload for key in (V2_META_KEY, V4_META_KEY, V5_META_KEY)
+    ):
         raise InvalidRecordError("payload must be an object without reserved evidence metadata")
     if producer not in (_TRUSTED_PRODUCER, _PUBLIC_PRODUCER):
         raise InvalidRecordError("unknown evidence producer")
@@ -193,8 +195,8 @@ def _record_material(record: Mapping[str, Any]) -> tuple[bytes, str]:
         raise InvalidRecordError(str(exc)) from exc
     if not isinstance(payload, dict):
         raise InvalidRecordError("V4 payload must be a JSON object")
-    if V2_META_KEY in payload:
-        raise InvalidRecordError("V4 payload may not contain legacy V2 metadata")
+    if V2_META_KEY in payload or V5_META_KEY in payload:
+        raise InvalidRecordError("V4 payload may not contain legacy or V5 evidence metadata")
     if canonical_json(payload) != payload_json:
         raise InvalidRecordError("payload_json is not canonical")
     metadata = payload.get(V4_META_KEY)
