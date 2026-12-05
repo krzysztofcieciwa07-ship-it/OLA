@@ -20,7 +20,7 @@ from .approval_contract_v1 import (
     verify_signed_approval_envelope,
 )
 from .database import set_human_gate_tenant_scope
-from .models import ApiKey, HumanGateMembership
+from .models import HumanGateMembership
 
 
 class SignedApprovalRuntimeRejected(ValueError):
@@ -212,8 +212,13 @@ def verify_paid_order_signed_approval(
     reviewer = payload["reviewer"]
     if author["principal_id"] != control.requester_id:
         raise SignedApprovalRuntimeRejected("signed approval author is not the original checkout requester")
-    if reviewer["principal_id"] != control.approver_id:
-        raise SignedApprovalRuntimeRejected("signed approval reviewer does not match the persisted approver")
+    if (
+        reviewer["principal_id"] != control.signed_approval_principal_id
+        or control.approver_id is not None
+    ):
+        raise SignedApprovalRuntimeRejected(
+            "signed approval reviewer does not match the independent persisted OIDC approver"
+        )
     _current_membership(
         db, author, expected_tenant=tenant_id, expected_role="requester", label="author",
     )
@@ -223,9 +228,6 @@ def verify_paid_order_signed_approval(
     )
     if reviewer_membership.id == author["principal_id"]:
         raise SignedApprovalRuntimeRejected("checkout requester cannot approve their own order")
-    approver_key = db.get(ApiKey, control.approver_id)
-    if approver_key is None or approver_key.tenant_id != tenant_id or approver_key.role != "execution_approver":
-        raise SignedApprovalRuntimeRejected("persisted technical approver mapping is not valid")
 
     rows_by_id = {row["id"]: row for row in evidence_rows}
     references = payload["evidence"]["records"]
