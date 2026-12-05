@@ -627,7 +627,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                    pg_has_role(current_user, p.proowner, 'MEMBER'),
                    t.tgtype, (t.tgqual IS NULL), t.tgnargs,
                    (t.tgconstraint = 0), t.tgdeferrable, t.tginitdeferred,
-                   (t.tgparentid = 0)
+                   (t.tgparentid = 0),
+                   (COALESCE(cardinality(t.tgattr), 0) = 0)
             FROM pg_trigger AS t
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_proc AS p ON p.oid = t.tgfoid
@@ -663,7 +664,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     definitions = {
         row[0]: (
             row[1], row[2], row[3], row[4], row[5], row[6], row[7],
-            row[8], row[9], row[10], row[11], row[12], row[13], row[14],
+            row[8], row[9], row[10], row[11], row[12], row[13], row[14], row[15],
         )
         for row in trigger_rows
     }
@@ -679,8 +680,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             function_config, trigger_enabled, function_owner_membership,
             trigger_type, has_no_condition, trigger_arg_count, is_unconstrained,
             is_not_deferrable, is_not_initially_deferred, is_not_partition_child,
+            has_no_column_restriction,
         ) = definitions.get(
-            name, ("", "", "", False, None, "D", False, -1, False, -1, False, False, False, False)
+            name, ("", "", "", False, None, "D", False, -1, False, -1, False, False, False, False, False)
         )
         valid_common = (
             function_name == expected_function
@@ -691,6 +693,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             and is_not_deferrable is False
             and is_not_initially_deferred is False
             and is_not_partition_child is True
+            and has_no_column_restriction is True
             and trigger_enabled in ("O", "A")
             and (not enforce_runtime_privileges or not function_owner_membership)
         )

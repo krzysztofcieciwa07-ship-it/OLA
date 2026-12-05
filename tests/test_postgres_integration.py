@@ -656,3 +656,28 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
         "prev_hash": row.prev_hash, "record_hash": row.record_hash,
     } for row in rows]
     assert verify_chain(records) == (True, "ok")
+
+
+
+def test_postgres_startup_rejects_narrowed_update_of_evidence_trigger(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP TRIGGER evidence_no_update ON "{schema}".evidence_records'
+        )
+        conn.exec_driver_sql(
+            f'''
+            CREATE TRIGGER evidence_no_update
+            BEFORE UPDATE OF record_hash ON "{schema}".evidence_records
+            FOR EACH ROW EXECUTE FUNCTION
+                "{schema}".ola_reject_evidence_mutation()
+            '''
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="evidence trigger definition is invalid: evidence_no_update",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
