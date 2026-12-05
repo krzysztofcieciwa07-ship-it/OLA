@@ -747,3 +747,95 @@ def test_postgres_startup_rejects_unexpected_evidence_trigger(postgres_db):
         match="PostgreSQL evidence trigger set is invalid",
     ):
         database.verify_postgres_schema(runtime_engine)
+
+def test_postgres_startup_rejects_partial_unique_evidence_index(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+        conn.exec_driver_sql(
+            f'CREATE UNIQUE INDEX ix_evidence_partial_tenant_seq '
+            f'ON "{schema}".evidence_records (tenant_id, seq) WHERE seq > 0'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="missing required unique constraints/indexes",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_startup_rejects_invalid_unique_evidence_index(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DISABLE TRIGGER evidence_no_v5_downgrade"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DISABLE TRIGGER evidence_advance_v5_chain_mode"
+        )
+        for _ in range(2):
+            conn.exec_driver_sql(
+                f'INSERT INTO "{schema}".evidence_records '
+                "(id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()), tenant_id, 7, "ci_invalid_unique_index",
+                    "{}", "0" * 64, "1" * 64,
+                ),
+            )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ENABLE TRIGGER evidence_no_v5_downgrade"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ENABLE TRIGGER evidence_advance_v5_chain_mode"
+        )
+
+    with admin_engine.connect() as base_connection:
+        connection = base_connection.execution_options(isolation_level="AUTOCOMMIT")
+        with pytest.raises(DBAPIError):
+            connection.exec_driver_sql(
+                f'CREATE UNIQUE INDEX CONCURRENTLY ix_evidence_invalid_tenant_seq '
+                f'ON "{schema}".evidence_records (tenant_id, seq)'
+            )
+
+    with admin_engine.connect() as conn:
+        invalid = conn.exec_driver_sql(
+            """
+            SELECT i.indisvalid
+            FROM pg_catalog.pg_index AS i
+            JOIN pg_catalog.pg_class AS t ON t.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = t.relnamespace
+            JOIN pg_catalog.pg_class AS x ON x.oid = i.indexrelid
+            WHERE n.nspname = %s
+              AND t.relname = 'evidence_records'
+              AND x.relname = 'ix_evidence_invalid_tenant_seq'
+            """,
+            (schema,),
+        ).scalar_one()
+        assert invalid is False
+        reflected = [
+            index for index in __import__("sqlalchemy").inspect(conn).get_indexes(
+                "evidence_records", schema=schema
+            )
+            if index.get("name") == "ix_evidence_invalid_tenant_seq"
+        ]
+        assert len(reflected) == 1
+        assert reflected[0].get("dialect_options", {}).get("postgresql_invalid") is True
+
+    with pytest.raises(
+        RuntimeError,
+        match="missing required unique constraints/indexes",
+    ):
+        database.verify_postgres_schema(runtime_engine)
