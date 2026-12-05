@@ -1030,7 +1030,26 @@ def test_postgres_preflight_rejects_invalid_unique_evidence_index(postgres_db):
             """,
             (schema,),
         ).scalar_one()
-    assert invalid is False
+        assert invalid is False
+        reflected = [
+            index for index in __import__("sqlalchemy").inspect(conn).get_indexes(
+                "evidence_records", schema=schema
+            )
+            if index.get("name") == "ix_evidence_invalid_tenant_seq"
+        ]
+        assert len(reflected) == 1
+        assert reflected[0].get("dialect_options", {}).get("postgresql_invalid") is True
+
+    # Keep cache state consistent so the invalid-index assertion cannot be
+    # satisfied by the independent missing-tenant-cache blocker.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+            VALUES (%s, %s, %s)
+            """,
+            (tenant_id, 7, False),
+        )
 
     with migration_engine.connect() as conn:
         report = database.preflight_postgres_evidence_v5_migration(conn)
