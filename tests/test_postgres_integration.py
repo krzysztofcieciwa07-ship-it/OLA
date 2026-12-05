@@ -705,7 +705,7 @@ def test_postgres_startup_rejects_evidence_trigger_function_from_foreign_schema(
                 f'''
                 CREATE FUNCTION "{foreign_schema}".ola_reject_evidence_mutation()
                 RETURNS trigger LANGUAGE plpgsql
-                AS $ola$\${original_source}$ola$;
+                AS $ola${original_source}$ola$;
                 '''
             )
             conn.exec_driver_sql(
