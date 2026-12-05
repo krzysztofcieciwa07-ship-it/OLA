@@ -1116,6 +1116,8 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                        r.rolbypassrls,
                        p.polname,
                        p.polcmd,
+                       p.polpermissive,
+                       array_to_string(p.polroles, ',') AS policy_roles,
                        pg_get_expr(p.polqual, p.polrelid) AS using_expression,
                        pg_get_expr(p.polwithcheck, p.polrelid) AS check_expression,
                        (SELECT count(*) FROM pg_policy AS all_policies
@@ -1167,6 +1169,8 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             if (
                 item.polname != policy_name
                 or item.polcmd != "*"
+                or item.polpermissive is not True
+                or item.policy_roles != "0"
                 or item.policy_count != 1
                 or normalize_rls_expression(item.using_expression) != expected_expression
                 or normalize_rls_expression(item.check_expression) != expected_expression
@@ -1208,7 +1212,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
 
         trigger_rows = conn.execute(text("""
             SELECT c.relname, t.tgname, pg_get_triggerdef(t.oid), p.proname,
-                   pg_get_functiondef(p.oid)
+                   pg_get_functiondef(p.oid), t.tgenabled
             FROM pg_trigger AS t
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
@@ -1218,7 +1222,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
               AND NOT t.tgisinternal
             ORDER BY c.relname, t.tgname
         """)).all()
-        definitions = {(row[0], row[1]): (row[2], row[3], row[4]) for row in trigger_rows}
+        definitions = {(row[0], row[1]): (row[2], row[3], row[4], row[5]) for row in trigger_rows}
         expected = {
             ("human_gate_memberships", "human_gate_membership_tenant_lock"),
             ("human_gate_memberships", "human_gate_membership_no_truncate"),
@@ -1230,9 +1234,13 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             raise RuntimeError("PostgreSQL Human Gate membership/nonce trigger inventory is not exact")
 
         for key in expected:
-            trigger_def, function_name, function_def = definitions[key]
+            trigger_def, function_name, function_def, trigger_enabled = definitions[key]
             trigger_upper = re.sub(r"\s+", " ", trigger_def).upper()
             function_upper = re.sub(r"\s+", " ", function_def).upper()
+            if trigger_enabled not in ("O", "A"):
+                raise RuntimeError(
+                    f"PostgreSQL Human Gate trigger is disabled for {key[0]}.{key[1]}"
+                )
             if key == ("human_gate_memberships", "human_gate_membership_tenant_lock"):
                 valid = (
                     "BEFORE" in trigger_upper
