@@ -1945,6 +1945,49 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
 
 
 
+@pytest.mark.parametrize("function_name", [
+    "ola_lock_human_gate_membership_mutation",
+    "ola_reject_human_gate_truncate",
+    "ola_reject_human_gate_approval_nonce_mutation",
+])
+def test_postgres_startup_rejects_runtime_owned_human_gate_trigger_function(postgres_db, function_name):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        original_owner = conn.execute(text("""
+            SELECT pg_get_userbyid(p.proowner)
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = :schema AND p.proname = :function_name
+        """), {"schema": schema, "function_name": function_name}).scalar_one()
+        assert original_owner != runtime_role
+        quoted_runtime = admin_engine.dialect.identifier_preparer.quote(runtime_role)
+        quoted_owner = admin_engine.dialect.identifier_preparer.quote(original_owner)
+        quoted_schema = admin_engine.dialect.identifier_preparer.quote_schema(schema)
+        conn.exec_driver_sql(f'GRANT CREATE ON SCHEMA {quoted_schema} TO {quoted_runtime}')
+        conn.exec_driver_sql(
+            f'ALTER FUNCTION {quoted_schema}.{function_name}() OWNER TO {quoted_runtime}'
+        )
+        conn.exec_driver_sql(f'REVOKE CREATE ON SCHEMA {quoted_schema} FROM {quoted_runtime}')
+
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="runtime role must not own or inherit ownership of Human Gate trigger functions",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            quoted_runtime = admin_engine.dialect.identifier_preparer.quote(runtime_role)
+            quoted_owner = admin_engine.dialect.identifier_preparer.quote(original_owner)
+            quoted_schema = admin_engine.dialect.identifier_preparer.quote_schema(schema)
+            conn.exec_driver_sql(f'GRANT CREATE ON SCHEMA {quoted_schema} TO {quoted_owner}')
+            conn.exec_driver_sql(
+                f'ALTER FUNCTION {quoted_schema}.{function_name}() OWNER TO {quoted_owner}'
+            )
+            conn.exec_driver_sql(f'REVOKE CREATE ON SCHEMA {quoted_schema} FROM {quoted_runtime}')
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_function(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     with admin_engine.begin() as conn:
