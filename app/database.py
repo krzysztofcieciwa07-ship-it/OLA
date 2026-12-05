@@ -545,6 +545,31 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 f"PostgreSQL table {table_name} is missing required columns: " + ", ".join(absent)
             )
 
+    evidence_column_contract = {
+        "id": "VARCHAR(36)",
+        "tenant_id": "VARCHAR(36)",
+        "seq": "INTEGER",
+        "record_type": "VARCHAR(100)",
+        "payload_json": "TEXT",
+        "prev_hash": "VARCHAR(64)",
+        "record_hash": "VARCHAR(64)",
+    }
+    evidence_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("evidence_records")
+    }
+    for column_name, expected_type in evidence_column_contract.items():
+        column = evidence_columns.get(column_name)
+        if (
+            column is None
+            or str(column["type"]).upper() != expected_type
+            or column["nullable"]
+        ):
+            raise RuntimeError(
+                "PostgreSQL table evidence_records has an invalid column contract: "
+                + column_name
+            )
+
     mode_columns = {
         column["name"]: column
         for column in inspector.get_columns("ola_evidence_chain_modes")
