@@ -8,7 +8,7 @@ import uuid
 
 from sqlalchemy import select
 
-from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain
+from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain, lock_tenant_human_gate_memberships, set_human_gate_tenant_scope
 from .approval_nonce_ledger import ApprovalNonceLedgerUnavailable, ApprovalNonceReplayError, PostgresApprovalNonceLedger
 from .signed_approval_runtime import SignedApprovalRuntimeRejected, verify_paid_order_signed_approval
 from .evidence_writer import append_evidence_v4_locked
