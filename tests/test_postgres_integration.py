@@ -739,7 +739,7 @@ def test_postgres_membership_rls_verifier_rejects_bypassrls_runtime_role(postgre
         conn.exec_driver_sql(f'ALTER ROLE "{runtime_role}" BYPASSRLS')
 
     try:
-        with pytest.raises(RuntimeError, match="must not own the table or bypass RLS"):
+        with pytest.raises(RuntimeError, match="Human Gate membership runtime role must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"):
             database.verify_postgres_schema(runtime_engine)
     finally:
         with admin_engine.begin() as conn:
@@ -824,7 +824,7 @@ def test_postgres_runtime_rejects_write_access_to_human_gate_memberships(postgre
         conn.exec_driver_sql(
             f'GRANT INSERT ON TABLE "{schema}".human_gate_memberships TO "{runtime_role}"'
         )
-    with pytest.raises(RuntimeError, match="Human Gate membership table must be read-only"):
+    with pytest.raises(RuntimeError, match="Human Gate membership table must be SELECT-only for runtime role"):
         database.verify_postgres_schema(runtime_engine)
 
     with admin_engine.begin() as conn:
@@ -1147,27 +1147,42 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
     from app import database
 
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    quoted_runtime_role = admin_engine.dialect.identifier_preparer.quote(runtime_role)
+    isolated_owner_role = f"ola_test_human_gate_owner_{uuid.uuid4().hex[:12]}"
+    quoted_isolated_owner = admin_engine.dialect.identifier_preparer.quote(isolated_owner_role)
+    bypass_role = f"ola_test_bypassrls_{uuid.uuid4().hex[:12]}"
+    quoted_bypass_role = admin_engine.dialect.identifier_preparer.quote(bypass_role)
+
     with admin_engine.connect() as conn:
-        owner_role = conn.execute(text("""
+        original_owner = conn.execute(text("""
             SELECT pg_get_userbyid(c.relowner)
             FROM pg_class AS c
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND c.relname = 'human_gate_memberships'
         """), {"schema": schema}).scalar_one()
-    quoted_owner_role = admin_engine.dialect.identifier_preparer.quote(owner_role)
-    quoted_runtime_role = admin_engine.dialect.identifier_preparer.quote(runtime_role)
-    bypass_role = f"ola_test_bypassrls_{uuid.uuid4().hex[:12]}"
-    quoted_bypass_role = admin_engine.dialect.identifier_preparer.quote(bypass_role)
+    quoted_original_owner = admin_engine.dialect.identifier_preparer.quote(original_owner)
 
+    # Isolate membership-table ownership from the earlier evidence_records check.
     with admin_engine.begin() as conn:
-        conn.exec_driver_sql(f"GRANT {quoted_owner_role} TO {quoted_runtime_role}")
+        conn.exec_driver_sql(f"CREATE ROLE {quoted_isolated_owner} NOLOGIN")
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_memberships OWNER TO {quoted_isolated_owner}'
+        )
+        conn.exec_driver_sql(f"GRANT {quoted_isolated_owner} TO {quoted_runtime_role}")
 
     try:
-        with pytest.raises(RuntimeError, match="must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"):
+        with pytest.raises(
+            RuntimeError,
+            match="Human Gate membership runtime role must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS",
+        ):
             database.verify_postgres_schema(runtime_engine)
     finally:
         with admin_engine.begin() as conn:
-            conn.exec_driver_sql(f"REVOKE {quoted_owner_role} FROM {quoted_runtime_role}")
+            conn.exec_driver_sql(f"REVOKE {quoted_isolated_owner} FROM {quoted_runtime_role}")
+            conn.exec_driver_sql(
+                f'ALTER TABLE "{schema}".human_gate_memberships OWNER TO {quoted_original_owner}'
+            )
+            conn.exec_driver_sql(f"DROP ROLE {quoted_isolated_owner}")
     database.verify_postgres_schema(runtime_engine)
 
     with admin_engine.begin() as conn:
@@ -1175,7 +1190,10 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
         conn.exec_driver_sql(f"GRANT {quoted_bypass_role} TO {quoted_runtime_role}")
 
     try:
-        with pytest.raises(RuntimeError, match="must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"):
+        with pytest.raises(
+            RuntimeError,
+            match="Human Gate membership runtime role must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS",
+        ):
             database.verify_postgres_schema(runtime_engine)
     finally:
         with admin_engine.begin() as conn:
@@ -1203,7 +1221,7 @@ def test_postgres_human_gate_runtime_rejects_administrative_role_attributes(
     try:
         with pytest.raises(
             RuntimeError,
-            match="runtime role must not have CREATEROLE/CREATEDB/REPLICATION",
+            match="Human Gate membership runtime role must not have or inherit CREATEROLE/CREATEDB/REPLICATION",
         ):
             database.verify_postgres_schema(runtime_engine)
     finally:
@@ -1327,7 +1345,7 @@ def test_postgres_human_gate_schema_verifier_rejects_missing_membership_check_co
     try:
         with pytest.raises(
             RuntimeError,
-            match=r"human_gate_memberships check constraint is missing or invalid: ck_human_gate_membership_version",
+            match=r"human_gate_memberships check constraint inventory is not exact: missing=\[\x27ck_human_gate_membership_version\x27\]",
         ):
             database.verify_postgres_schema(runtime_engine)
     finally:
@@ -1366,7 +1384,7 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
     try:
         with pytest.raises(
             RuntimeError,
-            match="human_gate_approval_nonce_ledger check constraint is missing or invalid: ck_human_gate_approval_nonce_action",
+            match=r"human_gate_approval_nonce_ledger check constraint inventory is not exact: missing=\[\x27ck_human_gate_approval_nonce_action\x27\]",
         ):
             database.verify_postgres_schema(runtime_engine)
     finally:
@@ -1492,6 +1510,10 @@ def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(pos
         db.commit()
 
     with admin_engine.begin() as conn:
+        conn.execute(
+            text(f'INSERT INTO "{schema}".tenants (id, name) VALUES (:id, :name)'),
+            {"id": tenant_id, "name": "membership-monotonic-test"},
+        )
         conn.execute(
             text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
             {"tenant_id": tenant_id},
