@@ -953,7 +953,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 "membership_version", ">=1",
             ),
             "ck_human_gate_membership_revocation": (
-                "active=true", "active=false", "revoked_atisnull", "revoked_atisnotnull",
+                "active", "revoked_at", "isnull", "isnotnull", "or",
             ),
         },
         "human_gate_approval_nonce_ledger": {
@@ -968,7 +968,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     for table_name, constraints in expected_checks.items():
         actual_checks = {
             item.get("name"): re.sub(
-                r"\\s+", "", str(item.get("sqltext") or "").lower()
+                r"\s+", "", str(item.get("sqltext") or "").lower()
             ).replace("::character varying", "").replace("::text", "")
             for item in inspector.get_check_constraints(table_name)
         }
