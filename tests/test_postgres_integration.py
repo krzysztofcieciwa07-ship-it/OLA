@@ -705,6 +705,33 @@ def test_postgres_human_gate_runtime_rejects_trigger_and_references_privileges(p
                 )
 
 
+def test_postgres_human_gate_rls_verifier_rejects_inherited_ddl_and_replication_roles(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
+
+    for attribute in ("CREATEROLE", "CREATEDB", "REPLICATION"):
+        inherited_role = "ola_priv_" + uuid.uuid4().hex[:12]
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'CREATE ROLE "{inherited_role}" NOLOGIN {attribute}'
+            )
+            conn.exec_driver_sql(
+                f'GRANT "{inherited_role}" TO "{runtime_role}"'
+            )
+        try:
+            with pytest.raises(
+                RuntimeError,
+                match="must not have or inherit CREATEROLE/CREATEDB/REPLICATION",
+            ):
+                database.verify_postgres_schema(runtime_engine)
+        finally:
+            with admin_engine.begin() as conn:
+                conn.exec_driver_sql(
+                    f'REVOKE "{inherited_role}" FROM "{runtime_role}"'
+                )
+                conn.exec_driver_sql(f'DROP ROLE "{inherited_role}"')
+        database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_rls_verifier_rejects_bypassrls_runtime_role(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
 
