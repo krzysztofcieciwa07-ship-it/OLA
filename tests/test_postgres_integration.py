@@ -1058,6 +1058,11 @@ def test_postgres_preflight_rejects_invalid_unique_evidence_index(postgres_db):
     assert "evidence_records_schema_invalid" in report["blockers"]
 
 
+@pytest.mark.parametrize(("function_name", "trigger_name"), [
+    ("ola_reject_evidence_mutation", "evidence_no_update"),
+    ("ola_reject_evidence_version_downgrade", "evidence_no_v5_downgrade"),
+    ("ola_advance_evidence_chain_mode", "evidence_advance_v5_chain_mode"),
+])
 def test_postgres_startup_rejects_modified_evidence_trigger_function_source(
     postgres_db, function_name, trigger_name,
 ):
