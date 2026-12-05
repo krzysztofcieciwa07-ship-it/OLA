@@ -808,7 +808,7 @@ def create_afe_event(
     except Exception as exc:
         # Keep internal evidence-chain/keyring/database details out of the API response.
         raise HTTPException(status_code=503, detail="AFE evidence ingress is temporarily unavailable") from exc
-    return {
+    response_body = {
         "status": "duplicate" if result["duplicate"] else "stored",
         "event_id": event["event_id"],
         "tenant_id": tenant_id,
@@ -824,6 +824,11 @@ def create_afe_event(
         "approval_verified": False,
         "sandbox_isolation_verified": False,
     }
+    return JSONResponse(
+        status_code=200 if result["duplicate"] else 201,
+        content=response_body,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @app.post("/audit")
