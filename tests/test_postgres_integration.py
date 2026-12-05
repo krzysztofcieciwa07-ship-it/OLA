@@ -808,3 +808,23 @@ def test_postgres_evidence_v5_preflight_rejects_cache_without_primary_key(postgr
     assert report["ready_for_operator_review"] is False
     assert report["mode_cache_mismatch"] is True
     assert "mode_cache_schema_invalid" in report["blockers"]
+
+
+def test_postgres_migration_creates_missing_cache_only_for_empty_history(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+    assert report["evidence_record_count"] == 0
+    assert report["ready_for_operator_review"] is True
+
+    database.migrate_postgres_schema(migration_engine)
+
+    inspector = __import__("sqlalchemy").inspect(migration_engine)
+    assert inspector.has_table("ola_evidence_chain_modes")
+    with migration_engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes"
+        ).scalar_one() == 0
