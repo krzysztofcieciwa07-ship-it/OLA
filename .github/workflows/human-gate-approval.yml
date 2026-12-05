@@ -79,7 +79,7 @@ jobs:
               };
 
               const { data: codeownersFile } = await github.rest.repos.getContent({
-                owner, repo, path: ".github/CODEOWNERS", ref: pr.base.ref
+                owner, repo, path: ".github/CODEOWNERS", ref: pr.base.sha
               });
               if (Array.isArray(codeownersFile) || codeownersFile.encoding !== "base64") {
                 return { status: "BLOCKED", reason: "TRUSTED_BASE_CODEOWNERS_UNAVAILABLE", prNumber };
