@@ -1125,6 +1125,48 @@ def test_postgres_human_gate_runtime_rejects_administrative_role_attributes(
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_human_gate_schema_verifier_rejects_nullable_membership_version(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_memberships ALTER COLUMN membership_version DROP NOT NULL'
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match=r"human_gate_memberships\\.membership_version has an invalid type or nullability contract",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'ALTER TABLE "{schema}".human_gate_memberships ALTER COLUMN membership_version SET NOT NULL'
+            )
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_human_gate_schema_verifier_rejects_missing_membership_check_constraint(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_memberships DROP CONSTRAINT ck_human_gate_membership_version'
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match=r"human_gate_memberships check constraint is missing or invalid: ck_human_gate_membership_version",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(f'''
+                ALTER TABLE "{schema}".human_gate_memberships
+                ADD CONSTRAINT ck_human_gate_membership_version
+                CHECK (membership_version >= 1)
+            ''')
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time
