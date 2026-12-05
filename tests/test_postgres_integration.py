@@ -857,3 +857,26 @@ def test_postgres_startup_rejects_noncanonical_evidence_primary_key(postgres_db)
         match="PostgreSQL table evidence_records is missing its required primary key",
     ):
         database.verify_postgres_schema(runtime_engine)
+
+@pytest.mark.parametrize(
+    ("column_name", "mutation_sql"),
+    [
+        ("record_type", "ALTER COLUMN record_type TYPE VARCHAR(101)"),
+        ("seq", "ALTER COLUMN seq TYPE BIGINT"),
+        ("payload_json", "ALTER COLUMN payload_json DROP NOT NULL"),
+    ],
+)
+def test_postgres_startup_rejects_noncanonical_evidence_column_contract(
+    postgres_db, column_name, mutation_sql,
+):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records {mutation_sql}'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL table evidence_records has an invalid column contract",
+    ):
+        database.verify_postgres_schema(runtime_engine)
