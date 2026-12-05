@@ -679,6 +679,15 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "evidence_no_v5_downgrade": ("ola_reject_evidence_version_downgrade", 7, True),
         "evidence_advance_v5_chain_mode": ("ola_advance_evidence_chain_mode", 5, True),
     }
+    actual_trigger_names = set(definitions)
+    expected_trigger_names = set(expected)
+    if actual_trigger_names != expected_trigger_names:
+        unexpected = sorted(actual_trigger_names - expected_trigger_names)
+        missing = sorted(expected_trigger_names - actual_trigger_names)
+        raise RuntimeError(
+            "PostgreSQL evidence trigger set is invalid: "
+            f"unexpected={unexpected}, missing={missing}"
+        )
     for name, (expected_function, expected_trigger_type, expects_security_definer) in expected.items():
         (
             trigger_def, function_name, function_source, is_security_definer,
