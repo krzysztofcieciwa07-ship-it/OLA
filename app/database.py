@@ -535,6 +535,31 @@ def verify_sqlite_evidence_guards(bind):
             raise RuntimeError(f"SQLite evidence trigger definition is invalid: {name}")
 
 
+def verify_sqlite_human_gate_membership_guards(bind):
+    """Fail closed unless SQLite membership updates are version-monotonic and undeletable."""
+    if bind.dialect.name != "sqlite":
+        raise RuntimeError("SQLite Human Gate membership guard verification requires SQLite")
+    if not inspect(bind).has_table("human_gate_memberships"):
+        raise RuntimeError("SQLite human_gate_memberships table is missing")
+    expected = {
+        "human_gate_membership_monotonic_update": _SQLITE_HUMAN_GATE_MEMBERSHIP_MONOTONIC_SQL,
+        "human_gate_membership_no_delete": _SQLITE_HUMAN_GATE_MEMBERSHIP_NO_DELETE_SQL,
+    }
+    with bind.connect() as connection:
+        actual = {
+            row[0]: row[1]
+            for row in connection.execute(text("""
+                SELECT name, sql FROM sqlite_master
+                WHERE type = 'trigger' AND tbl_name = 'human_gate_memberships'
+            """)).all()
+        }
+    if set(actual) != set(expected):
+        raise RuntimeError("SQLite Human Gate membership trigger inventory is not exact")
+    for name, definition in expected.items():
+        if _normalized_sql_definition(actual.get(name)) != _normalized_sql_definition(definition):
+            raise RuntimeError(f"SQLite Human Gate membership trigger definition is invalid: {name}")
+
+
 def create_postgres_human_gate_triggers(connection):
     """Install tenant-membership serialization and append-only nonce triggers."""
     connection.exec_driver_sql("""
@@ -545,10 +570,6 @@ def create_postgres_human_gate_triggers(connection):
     DECLARE
         target_tenant_id text;
     BEGIN
-        IF TG_OP = 'UPDATE' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
-            RAISE EXCEPTION 'human_gate_memberships tenant_id is immutable'
-                USING ERRCODE = '55000';
-        END IF;
         IF TG_OP = 'DELETE' THEN
             target_tenant_id := OLD.tenant_id;
         ELSE
@@ -557,8 +578,27 @@ def create_postgres_human_gate_triggers(connection):
         PERFORM pg_advisory_xact_lock(
             hashtextextended('ola:human-gate-membership:v1:' || target_tenant_id, 0)
         );
+
         IF TG_OP = 'DELETE' THEN
-            RETURN OLD;
+            RAISE EXCEPTION 'human_gate_memberships must be revoked by a versioned update; DELETE is prohibited'
+                USING ERRCODE = '55000';
+        END IF;
+        IF TG_OP = 'UPDATE' THEN
+            IF (
+                NEW.id IS DISTINCT FROM OLD.id
+                OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                OR NEW.issuer IS DISTINCT FROM OLD.issuer
+                OR NEW.subject_fingerprint IS DISTINCT FROM OLD.subject_fingerprint
+                OR NEW.fingerprint_key_id IS DISTINCT FROM OLD.fingerprint_key_id
+                OR NEW.created_at IS DISTINCT FROM OLD.created_at
+            ) THEN
+                RAISE EXCEPTION 'human_gate_memberships identity fields are immutable'
+                    USING ERRCODE = '55000';
+            END IF;
+            IF NEW.membership_version <= OLD.membership_version THEN
+                RAISE EXCEPTION 'human_gate_memberships membership_version must strictly increase'
+                    USING ERRCODE = '55000';
+            END IF;
         END IF;
         RETURN NEW;
     END;
@@ -635,6 +675,28 @@ BEFORE DELETE ON human_gate_approval_nonce_ledger
 BEGIN SELECT RAISE(ABORT, 'human_gate_approval_nonce_ledger is append-only'); END;
 """
 
+_SQLITE_HUMAN_GATE_MEMBERSHIP_MONOTONIC_SQL = """
+CREATE TRIGGER human_gate_membership_monotonic_update
+BEFORE UPDATE ON human_gate_memberships
+WHEN NEW.id IS NOT OLD.id
+  OR NEW.tenant_id IS NOT OLD.tenant_id
+  OR NEW.issuer IS NOT OLD.issuer
+  OR NEW.subject_fingerprint IS NOT OLD.subject_fingerprint
+  OR NEW.fingerprint_key_id IS NOT OLD.fingerprint_key_id
+  OR NEW.created_at IS NOT OLD.created_at
+  OR NEW.membership_version <= OLD.membership_version
+BEGIN
+  SELECT RAISE(ABORT, 'Human Gate membership identity is immutable and membership_version must strictly increase');
+END;
+"""
+_SQLITE_HUMAN_GATE_MEMBERSHIP_NO_DELETE_SQL = """
+CREATE TRIGGER human_gate_membership_no_delete
+BEFORE DELETE ON human_gate_memberships
+BEGIN
+  SELECT RAISE(ABORT, 'Human Gate memberships must be revoked by a versioned update; DELETE is prohibited');
+END;
+"""
+
 def install_append_only_triggers(bind=None):
     """Install SQLite evidence guards and verify their exact persisted definitions."""
     target = bind or engine
@@ -649,8 +711,12 @@ def install_append_only_triggers(bind=None):
             _SQLITE_EVIDENCE_ADVANCE_V5_CHAIN_MODE_SQL,
             _SQLITE_HUMAN_GATE_APPROVAL_NONCE_NO_UPDATE_SQL,
             _SQLITE_HUMAN_GATE_APPROVAL_NONCE_NO_DELETE_SQL,
+            _SQLITE_HUMAN_GATE_MEMBERSHIP_MONOTONIC_SQL,
+            _SQLITE_HUMAN_GATE_MEMBERSHIP_NO_DELETE_SQL,
         )
         with target.begin() as conn:
+            conn.exec_driver_sql("DROP TRIGGER IF EXISTS human_gate_membership_monotonic_update")
+            conn.exec_driver_sql("DROP TRIGGER IF EXISTS human_gate_membership_no_delete")
             for statement in statements:
                 if statement.lstrip().startswith("CREATE TABLE "):
                     idempotent = statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
@@ -658,6 +724,7 @@ def install_append_only_triggers(bind=None):
                     idempotent = statement.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1)
                 conn.exec_driver_sql(idempotent)
         verify_sqlite_evidence_guards(target)
+        verify_sqlite_human_gate_membership_guards(target)
         return
     if target.dialect.name == "postgresql":
         verify_postgres_schema(target)
@@ -990,6 +1057,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             "ola_human_gate_approval_nonce_v1",
             "ola_human_gate_approval_nonce_rls_v1",
             "ola_human_gate_membership_lock_v1",
+            "ola_human_gate_membership_monotonic_v1",
             "ola_signed_human_gate_approval_v1",
             "ola_signed_human_gate_approver_principal_v1",
         )
@@ -1134,6 +1202,9 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                     and "PG_ADVISORY_XACT_LOCK" in function_upper
                     and "'OLA:HUMAN-GATE-MEMBERSHIP:V1:'" in function_upper
                     and "NEW.TENANT_ID IS DISTINCT FROM OLD.TENANT_ID" in function_upper
+                    and "NEW.MEMBERSHIP_VERSION <= OLD.MEMBERSHIP_VERSION" in function_upper
+                    and "NEW.SUBJECT_FINGERPRINT IS DISTINCT FROM OLD.SUBJECT_FINGERPRINT" in function_upper
+                    and "DELETE IS PROHIBITED" in function_upper
                     and "USING ERRCODE = '55000'" in function_upper
                 )
             else:
@@ -1563,6 +1634,13 @@ def migrate_postgres_schema(target_engine):
             INSERT INTO ola_schema_migrations(version, description)
             VALUES (:version, :description) ON CONFLICT (version) DO NOTHING
         """), {"version": "ola_human_gate_membership_lock_v1", "description": "Serialize Human Gate membership mutations with authorization reads"})
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description) ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_human_gate_membership_monotonic_v1",
+            "description": "Require immutable Human Gate principal identity and monotonic membership versions; forbid physical deletion",
+        })
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
             VALUES (:version, :description) ON CONFLICT (version) DO NOTHING
