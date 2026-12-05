@@ -543,6 +543,90 @@ def test_postgres_membership_rls_verifier_rejects_extra_permissive_policy(postgr
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_membership_rls_verifier_rejects_role_scoped_policy(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP POLICY human_gate_memberships_tenant_isolation ON "{schema}".human_gate_memberships'
+        )
+        migration_user = conn.exec_driver_sql("SELECT current_user").scalar_one()
+        quoted_role = conn.dialect.identifier_preparer.quote(migration_user)
+        conn.exec_driver_sql(f'''
+            CREATE POLICY human_gate_memberships_tenant_isolation
+            ON "{schema}".human_gate_memberships
+            FOR ALL TO {quoted_role}
+            USING (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+            WITH CHECK (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+        ''')
+
+    try:
+        with pytest.raises(RuntimeError, match="missing, duplicated or invalid"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'DROP POLICY human_gate_memberships_tenant_isolation ON "{schema}".human_gate_memberships'
+            )
+            conn.exec_driver_sql(f'''
+                CREATE POLICY human_gate_memberships_tenant_isolation
+                ON "{schema}".human_gate_memberships
+                FOR ALL
+                USING (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+                WITH CHECK (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+            ''')
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_membership_rls_verifier_rejects_restrictive_policy(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP POLICY human_gate_memberships_tenant_isolation ON "{schema}".human_gate_memberships'
+        )
+        conn.exec_driver_sql(f'''
+            CREATE POLICY human_gate_memberships_tenant_isolation
+            ON "{schema}".human_gate_memberships
+            AS RESTRICTIVE
+            FOR ALL TO PUBLIC
+            USING (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+            WITH CHECK (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+        ''')
+
+    try:
+        with pytest.raises(RuntimeError, match="missing, duplicated or invalid"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'DROP POLICY human_gate_memberships_tenant_isolation ON "{schema}".human_gate_memberships'
+            )
+            conn.exec_driver_sql(f'''
+                CREATE POLICY human_gate_memberships_tenant_isolation
+                ON "{schema}".human_gate_memberships
+                FOR ALL
+                USING (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+                WITH CHECK (tenant_id::text = current_setting('ola.human_gate_tenant_id', true))
+            ''')
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_human_gate_verifier_rejects_disabled_membership_truncate_trigger(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_memberships DISABLE TRIGGER human_gate_membership_no_truncate'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="trigger is disabled"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'ALTER TABLE "{schema}".human_gate_memberships ENABLE TRIGGER human_gate_membership_no_truncate'
+            )
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_rls_verifier_rejects_bypassrls_runtime_role(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
 
