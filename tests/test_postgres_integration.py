@@ -2121,6 +2121,31 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         )) is None
 
     monkeypatch.setattr(approval_identity, "verify_subject_token", lambda token: verified)
+    # The earlier envelope was correctly invalidated by the membership-version
+    # changes above. Obtain a fresh challenge and sign the current membership
+    # version rather than trying to approve with a stale envelope.
+    refreshed_challenge = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval/challenge",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"reason": reason},
+    )
+    assert refreshed_challenge.status_code == 200, refreshed_challenge.text
+    payload = refreshed_challenge.json()["payload"]
+    signing_bytes = signing_input(payload)
+    signature = base64.urlsafe_b64encode(
+        private_key.sign(signing_bytes)
+    ).rstrip(b"=").decode("ascii")
+    envelope = {
+        "payload": payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": signer_key_id,
+            "value": signature,
+        },
+    }
+    envelope_digest = signed_envelope_sha256(envelope)
+    operation_id = payload["operation_id"]
+
     response = client.post(
         f"/checkout-orders/{ctx['order_id']}/signed-approval",
         headers={"Authorization": "Bearer verified-oidc-token"},
