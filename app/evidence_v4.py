@@ -196,7 +196,7 @@ def _record_material(record: Mapping[str, Any]) -> tuple[bytes, str]:
     if not isinstance(payload, dict):
         raise InvalidRecordError("V4 payload must be a JSON object")
     if V2_META_KEY in payload or V5_META_KEY in payload:
-        raise InvalidRecordError("V4 payload may not contain legacy or V5 evidence metadata")
+        raise InvalidRecordError("V4 payload may not contain legacy V2 metadata or V5 evidence metadata")
     if canonical_json(payload) != payload_json:
         raise InvalidRecordError("payload_json is not canonical")
     metadata = payload.get(V4_META_KEY)
