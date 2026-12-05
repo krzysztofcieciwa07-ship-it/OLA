@@ -1213,6 +1213,80 @@ def test_postgres_human_gate_runtime_rejects_administrative_role_attributes(
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_human_gate_schema_verifier_rejects_unexpected_check_constraint(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(f'''
+            ALTER TABLE "{schema}".human_gate_memberships
+            ADD CONSTRAINT ck_human_gate_unexpected_test CHECK (membership_version >= 1)
+        ''')
+    try:
+        with pytest.raises(RuntimeError, match="check constraint inventory is not exact"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(f'''
+                ALTER TABLE "{schema}".human_gate_memberships
+                DROP CONSTRAINT IF EXISTS ck_human_gate_unexpected_test
+            ''')
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_human_gate_schema_verifier_rejects_unexpected_unique_constraint(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(f'''
+            ALTER TABLE "{schema}".human_gate_memberships
+            ADD CONSTRAINT uq_human_gate_unexpected_test UNIQUE (issuer, fingerprint_key_id)
+        ''')
+    try:
+        with pytest.raises(RuntimeError, match="unique constraint/index inventory is not exact"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(f'''
+                ALTER TABLE "{schema}".human_gate_memberships
+                DROP CONSTRAINT IF EXISTS uq_human_gate_unexpected_test
+            ''')
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_human_gate_schema_verifier_rejects_unexpected_foreign_key(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    probe_table = "human_gate_fk_probe"
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(f'''
+            CREATE TABLE "{schema}"."{probe_table}" (
+                id VARCHAR(36) PRIMARY KEY
+            )
+        ''')
+        conn.exec_driver_sql(f'''
+            ALTER TABLE "{schema}".human_gate_memberships
+            ADD COLUMN unexpected_reference_id VARCHAR(36)
+        ''')
+        conn.exec_driver_sql(f'''
+            ALTER TABLE "{schema}".human_gate_memberships
+            ADD CONSTRAINT fk_human_gate_unexpected_test
+            FOREIGN KEY (unexpected_reference_id)
+            REFERENCES "{schema}"."{probe_table}" (id)
+        ''')
+    try:
+        with pytest.raises(RuntimeError, match="foreign-key inventory is not exact"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(f'''
+                ALTER TABLE "{schema}".human_gate_memberships
+                DROP CONSTRAINT IF EXISTS fk_human_gate_unexpected_test
+            ''')
+            conn.exec_driver_sql(f'''
+                ALTER TABLE "{schema}".human_gate_memberships
+                DROP COLUMN IF EXISTS unexpected_reference_id
+            ''')
+            conn.exec_driver_sql(f'DROP TABLE IF EXISTS "{schema}"."{probe_table}"')
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_human_gate_schema_verifier_rejects_nullable_membership_version(postgres_db):
     database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
     with migration_engine.begin() as conn:
