@@ -154,3 +154,11 @@ def test_oidc_session_fingerprint_is_tenant_session_and_issuer_bound():
         KEY, KEY_ID, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         ISSUER, SUBJECT, "session-opaque-123",
     )["value"]
+
+
+def test_signed_approval_principal_id_is_not_an_api_key_foreign_key():
+    from app.models import CheckoutOrderControl
+
+    column = CheckoutOrderControl.__table__.c.signed_approval_principal_id
+    assert column.nullable is True
+    assert column.foreign_keys == set()
