@@ -564,6 +564,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL ola_evidence_chain_modes.tenant_id must be VARCHAR(36)")
 
     expected_primary_keys = {
+        "evidence_records": ("id",),
         "ola_evidence_chain_modes": ("tenant_id",),
     }
     for table_name, expected_columns in expected_primary_keys.items():
