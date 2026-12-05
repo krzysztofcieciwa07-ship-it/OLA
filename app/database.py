@@ -768,8 +768,6 @@ def preflight_postgres_evidence_v5_migration(connection):
                 code in {
                     "mode_cache_table_missing",
                     "mode_cache_schema_invalid",
-                    "evidence_records_schema_invalid",
-                    "evidence_payload_inspection_failed",
                 }
                 for code in report["blockers"]
             )
