@@ -683,8 +683,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
         "checkout_order_controls": {
             "id", "order_id", "tenant_id", "requester_id", "status",
-            "payment_evidence_id", "approver_id", "approval_reason", "approved_tip_hash",
-            "approval_record_hash", "signed_approval_envelope_json", "created_at", "approved_at",
+            "payment_evidence_id", "approver_id", "signed_approval_principal_id",
+            "approval_reason", "approved_tip_hash", "approval_record_hash",
+            "signed_approval_envelope_json", "created_at", "approved_at",
         },
         "checkout_execution_jobs": {
             "id", "tenant_id", "order_id", "approval_record_hash", "task", "status",
@@ -717,6 +718,24 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             raise RuntimeError(
                 f"PostgreSQL table {table_name} is missing required columns: " + ", ".join(absent)
             )
+
+    control_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("checkout_order_controls")
+    }
+    signed_approver_column = control_columns["signed_approval_principal_id"]
+    if str(signed_approver_column["type"]).upper() != "VARCHAR(36)" or not signed_approver_column["nullable"]:
+        raise RuntimeError(
+            "PostgreSQL checkout_order_controls.signed_approval_principal_id must be nullable VARCHAR(36)"
+        )
+    signed_approver_foreign_keys = [
+        fk for fk in inspector.get_foreign_keys("checkout_order_controls")
+        if "signed_approval_principal_id" in (fk.get("constrained_columns") or [])
+    ]
+    if signed_approver_foreign_keys:
+        raise RuntimeError(
+            "PostgreSQL signed OIDC approver principal must not be coupled to an API-key foreign key"
+        )
 
     evidence_column_contract = {
         "id": "VARCHAR(36)",
@@ -972,6 +991,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             "ola_human_gate_approval_nonce_rls_v1",
             "ola_human_gate_membership_lock_v1",
             "ola_signed_human_gate_approval_v1",
+            "ola_signed_human_gate_approver_principal_v1",
         )
         for version in versions:
             row = conn.execute(
@@ -1135,11 +1155,16 @@ def _migrate_sqlite_private_order_tasks(bind):
     inspector = inspect(bind)
     order_columns = {column["name"] for column in inspector.get_columns("checkout_orders")}
     api_key_columns = {column["name"] for column in inspector.get_columns("api_keys")}
+    control_columns = {column["name"] for column in inspector.get_columns("checkout_order_controls")}
     with bind.begin() as conn:
         if "task" not in order_columns:
             conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN task TEXT")
         if "role" not in api_key_columns:
             conn.exec_driver_sql("ALTER TABLE api_keys ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'tenant'")
+        if "signed_approval_principal_id" not in control_columns:
+            conn.exec_driver_sql(
+                "ALTER TABLE checkout_order_controls ADD COLUMN signed_approval_principal_id VARCHAR(36)"
+            )
         conn.exec_driver_sql("""
             UPDATE checkout_orders
             SET task = (
@@ -1479,6 +1504,9 @@ def migrate_postgres_schema(target_engine):
         conn.execute(text(
             "ALTER TABLE checkout_order_controls ADD COLUMN IF NOT EXISTS signed_approval_envelope_json TEXT"
         ))
+        conn.execute(text(
+            "ALTER TABLE checkout_order_controls ADD COLUMN IF NOT EXISTS signed_approval_principal_id VARCHAR(36)"
+        ))
         conn.execute(text("""
             UPDATE checkout_orders AS orders
             SET task = events.task
@@ -1539,6 +1567,13 @@ def migrate_postgres_schema(target_engine):
             INSERT INTO ola_schema_migrations(version, description)
             VALUES (:version, :description) ON CONFLICT (version) DO NOTHING
         """), {"version": "ola_signed_human_gate_approval_v1", "description": "Persist immutable Signed Approval v1 envelope on paid-order controls"})
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description) ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_signed_human_gate_approver_principal_v1",
+            "description": "Separate signed OIDC approver principals from technical API-key identities",
+        })
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
             VALUES (:version, :description)
