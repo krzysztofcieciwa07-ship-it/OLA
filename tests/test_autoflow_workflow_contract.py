@@ -111,3 +111,13 @@ def test_postgres_contract_runs_when_release_gate_contract_changes():
 
     assert source.count('      - ".github/workflows/final-production-gate.yml"') == 2
     assert source.count('      - "tests/test_autoflow_workflow_contract.py"') == 2
+
+
+def test_final_production_gate_wait_budget_covers_nested_12h_producers():
+    source = workflow("final-production-gate.yml")
+
+    assert "timeout-minutes: 120" in source
+    assert "max_attempts=240" in source
+    assert "sleep_seconds=15" in source
+    assert "IGOR Independent Ollama Evidence Gate" in source
+    assert "OLA 12h Evidence Aggregator" in source

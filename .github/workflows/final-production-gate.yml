@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - name: Resolve target source SHA
         id: target
@@ -65,8 +65,10 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
-          # Producer DAG gate permits up to 25 min; cover it plus queue latency.
-          max_attempts=120
+          # The 12h evidence flow includes real Ollama plus a separate independent-IGOR
+          # reusable workflow. Allow 60 min for producer completion and runner queue latency.
+          # The required gate set remains fail-closed: this changes only its wait budget.
+          max_attempts=240
           sleep_seconds=15
 
           for attempt in $(seq 1 "$max_attempts"); do
