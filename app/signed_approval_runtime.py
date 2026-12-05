@@ -46,12 +46,22 @@ def _exact_keys(value, expected, name):
         raise SignedApprovalRuntimeRejected(f"signed approval {name} shape is invalid")
 
 
+def _unique_json_object(pairs):
+    """Reject duplicate JSON object keys instead of silently taking the last value."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _trusted_public_keys():
     raw = os.getenv("OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON", "")
     if not raw:
         raise SignedApprovalRuntimeRejected("signed approval Ed25519 trust store is not configured")
     try:
-        document = json.loads(raw)
+        document = json.loads(raw, object_pairs_hook=_unique_json_object)
     except (TypeError, ValueError):
         raise SignedApprovalRuntimeRejected("signed approval Ed25519 trust store is invalid") from None
     if not isinstance(document, dict) or not document or len(document) > 16:
@@ -86,7 +96,7 @@ def _trusted_key_principals(trusted_public_keys: dict[str, bytes] | None = None)
     if not raw:
         raise SignedApprovalRuntimeRejected("signed approval key-to-principal registry is not configured")
     try:
-        document = json.loads(raw)
+        document = json.loads(raw, object_pairs_hook=_unique_json_object)
     except (TypeError, ValueError):
         raise SignedApprovalRuntimeRejected("signed approval key-to-principal registry is invalid") from None
     if (
