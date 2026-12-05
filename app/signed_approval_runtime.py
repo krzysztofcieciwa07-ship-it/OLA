@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from datetime import datetime, timezone
 
 from .approval_contract_v1 import (
@@ -70,7 +71,44 @@ def _trusted_public_keys():
             raise SignedApprovalRuntimeRejected("signed approval trusted public key is invalid") from None
         if len(decoded) != 32 or base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii") != encoded:
             raise SignedApprovalRuntimeRejected("signed approval trusted public key must be canonical 32-byte Ed25519")
+        if decoded in result.values():
+            raise SignedApprovalRuntimeRejected(
+                "one Ed25519 public key must not be aliased under multiple trusted key IDs"
+            )
         result[key_id] = decoded
+    return result
+
+
+def _trusted_key_principals(trusted_public_keys: dict[str, bytes] | None = None) -> dict[str, str]:
+    """Bind each non-aliased public signing key to exactly one OLA reviewer principal."""
+    public_keys = trusted_public_keys if trusted_public_keys is not None else _trusted_public_keys()
+    raw = os.getenv("OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON", "")
+    if not raw:
+        raise SignedApprovalRuntimeRejected("signed approval key-to-principal registry is not configured")
+    try:
+        document = json.loads(raw)
+    except (TypeError, ValueError):
+        raise SignedApprovalRuntimeRejected("signed approval key-to-principal registry is invalid") from None
+    if (
+        not isinstance(document, dict)
+        or not document
+        or len(document) > 16
+        or set(document) != set(public_keys)
+    ):
+        raise SignedApprovalRuntimeRejected(
+            "signed approval key-to-principal registry must exactly match the trusted public-key IDs"
+        )
+    result: dict[str, str] = {}
+    for key_id, principal_id in document.items():
+        if not isinstance(key_id, str) or key_id not in public_keys or not isinstance(principal_id, str):
+            raise SignedApprovalRuntimeRejected("signed approval key-to-principal entry is invalid")
+        try:
+            canonical_principal = str(uuid.UUID(principal_id))
+        except (ValueError, TypeError, AttributeError):
+            raise SignedApprovalRuntimeRejected("signed approval key principal must be a canonical UUID") from None
+        if principal_id != canonical_principal:
+            raise SignedApprovalRuntimeRejected("signed approval key principal must be a canonical lowercase UUID")
+        result[key_id] = canonical_principal
     return result
 
 
@@ -141,11 +179,18 @@ def verify_paid_order_signed_approval(
         raise SignedApprovalRuntimeRejected("stored signed approval envelope is invalid JSON") from None
 
     try:
-        verify_signed_approval_envelope(envelope, _trusted_public_keys())
+        trusted_public_keys = _trusted_public_keys()
+        key_principals = _trusted_key_principals(trusted_public_keys)
+        verify_signed_approval_envelope(envelope, trusted_public_keys)
         payload = envelope["payload"]
         _exact_keys(payload, _PAYLOAD_KEYS, "payload")
         _exact_keys(payload["author"], _ACTOR_KEYS, "author")
         _exact_keys(payload["reviewer"], _ACTOR_KEYS, "reviewer")
+        signer_key_id = envelope["signature"]["key_id"]
+        if key_principals.get(signer_key_id) != payload["reviewer"]["principal_id"]:
+            raise SignedApprovalRuntimeRejected(
+                "Ed25519 signing key is not bound to the signed OIDC reviewer principal"
+            )
         _exact_keys(payload["request"], {"action", "resource_type", "resource_id", "sha256"}, "request")
         _exact_keys(payload["effect"], {"action", "target_id", "target_sha256"}, "effect")
         _exact_keys(
