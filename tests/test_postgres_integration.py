@@ -565,7 +565,7 @@ def test_postgres_startup_rejects_modified_evidence_trigger_function_source(
         conn.exec_driver_sql(
             f'CREATE OR REPLACE FUNCTION "{schema}"."{function_name}"() '
             f'RETURNS trigger LANGUAGE plpgsql{security_clause} '
-            f'AS $ola$${modified_source}$ola$;'
+            f'AS $ola${modified_source}$ola$;'
         )
 
     with pytest.raises(
