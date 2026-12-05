@@ -116,13 +116,14 @@ def validate_check_runs(payload, expected_sha):
             missing.append(context)
             continue
 
-        # GitHub can return more than one run with the same context. Inspect
-        # the newest run, not an older success that hides a newer failure.
+        # GitHub can return several runs with the same context. Select by
+        # start/create time first: an in-progress attempt has no completed_at,
+        # so sorting by completed_at could let an older success hide it.
         newest = max(
             matching,
             key=lambda item: (
-                item.get("completed_at") or "",
-                item.get("started_at") or "",
+                item.get("started_at") or item.get("created_at") or "",
+                item.get("run_attempt") or 0,
                 item.get("id") or 0,
             ),
         )
