@@ -11,7 +11,7 @@ from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -274,6 +274,10 @@ def core_readiness():
                 verify_sqlite_evidence_guards(engine)
             except RuntimeError:
                 failed.append("evidence_append_only")
+            try:
+                verify_sqlite_human_gate_membership_guards(engine)
+            except RuntimeError:
+                failed.append("human_gate_membership_guard")
         elif engine.dialect.name == "postgresql":
             verify_postgres_schema(engine)
         else:
