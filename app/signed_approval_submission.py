@@ -338,6 +338,7 @@ def prepare_signed_paid_order_approval_challenge(
             order_id=order_id,
             approver_id=resolved_reviewer.principal_id,
             tip_hash=tip_hash,
+            verified_approver_membership=resolved_reviewer,
         )
     except ValueError as exc:
         raise SignedApprovalSubmissionRejected(getattr(exc, "code", 409), str(exc)) from None
@@ -345,6 +346,8 @@ def prepare_signed_paid_order_approval_challenge(
     if (
         control.signed_approval_envelope_json
         or control.approval_record_hash
+        or control.approver_id is not None
+        or control.signed_approval_principal_id is not None
         or db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == order_id
         )) is not None
@@ -689,6 +692,7 @@ def accept_signed_paid_order_approval(
             order_id=order_id,
             approver_id=resolved_reviewer.principal_id,
             tip_hash=payload["evidence"]["tip_hash"],
+            verified_approver_membership=resolved_reviewer,
         )
     except ValueError as exc:
         raise SignedApprovalSubmissionRejected(
@@ -703,7 +707,12 @@ def accept_signed_paid_order_approval(
         raise SignedApprovalSubmissionRejected(
             409, "signed approval request digest or operation binding is invalid"
         )
-    if control.signed_approval_envelope_json or control.approval_record_hash:
+    if (
+        control.signed_approval_envelope_json
+        or control.approval_record_hash
+        or control.approver_id is not None
+        or control.signed_approval_principal_id is not None
+    ):
         raise SignedApprovalSubmissionRejected(409, "order already has a signed or legacy approval")
     existing_job = db.scalar(
         select(CheckoutExecutionJob).where(CheckoutExecutionJob.order_id == order_id)
@@ -789,7 +798,7 @@ def accept_signed_paid_order_approval(
     )
 
     control.status = "APPROVED_FOR_EXECUTION"
-    control.approver_id = resolved_reviewer.principal_id
+    control.signed_approval_principal_id = resolved_reviewer.principal_id
     control.approval_reason = payload["reason"]
     control.approved_tip_hash = payload["evidence"]["tip_hash"]
     control.approval_record_hash = approval_record["record_hash"]
