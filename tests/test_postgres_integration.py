@@ -528,6 +528,75 @@ def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_functio
 
 
 
+
+@pytest.mark.parametrize(("function_name", "trigger_name"), [
+    ("ola_reject_evidence_mutation", "evidence_no_update"),
+    ("ola_reject_evidence_version_downgrade", "evidence_no_v5_downgrade"),
+    ("ola_advance_evidence_chain_mode", "evidence_advance_v5_chain_mode"),
+])
+def test_postgres_startup_rejects_modified_evidence_trigger_function_source(
+    postgres_db, function_name, trigger_name,
+):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        original_source = conn.exec_driver_sql(
+            """
+            SELECT p.prosrc
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = %s AND p.proname = %s AND p.pronargs = 0
+            """,
+            (schema, function_name),
+        ).scalar_one()
+        if "RETURN NEW;" in original_source:
+            modified_source = original_source.replace(
+                "RETURN NEW;", "PERFORM 1;\n        RETURN NEW;", 1,
+            )
+        else:
+            modified_source = original_source.replace(
+                "RAISE EXCEPTION", "PERFORM 1;\n        RAISE EXCEPTION", 1,
+            )
+        assert modified_source != original_source
+        security_clause = (
+            " SECURITY DEFINER SET search_path = pg_catalog"
+            if function_name != "ola_reject_evidence_mutation"
+            else ""
+        )
+        conn.exec_driver_sql(
+            f'CREATE OR REPLACE FUNCTION "{schema}"."{function_name}"() '
+            f'RETURNS trigger LANGUAGE plpgsql{security_clause} '
+            f'AS $ola$${modified_source}$ola$;'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match=f"evidence trigger definition is invalid: {trigger_name}",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_startup_rejects_extra_event_on_v5_guard_trigger(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP TRIGGER evidence_no_v5_downgrade ON "{schema}".evidence_records'
+        )
+        conn.exec_driver_sql(
+            f'''
+            CREATE TRIGGER evidence_no_v5_downgrade
+            BEFORE INSERT OR UPDATE ON "{schema}".evidence_records
+            FOR EACH ROW EXECUTE FUNCTION
+                "{schema}".ola_reject_evidence_version_downgrade()
+            '''
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="evidence trigger definition is invalid: evidence_no_v5_downgrade",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
     import base64
 
