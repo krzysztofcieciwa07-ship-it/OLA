@@ -2,8 +2,14 @@
 """Read-only operator preflight for the PostgreSQL Evidence V5 monotonic cache."""
 import json
 import os
+from pathlib import Path
+import sys
 
 from sqlalchemy import create_engine
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from app.database import database_url_from_env, preflight_postgres_evidence_v5_migration
 

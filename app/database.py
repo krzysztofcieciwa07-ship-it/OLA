@@ -798,13 +798,38 @@ def preflight_postgres_evidence_v5_migration(connection):
             report["blockers"].append("mode_cache_table_missing")
         return finish()
 
-    mode_columns = {
-        column["name"]
-        for column in inspector.get_columns("ola_evidence_chain_modes", schema=schema_name)
-    }
+    mode_column_rows = inspector.get_columns(
+        "ola_evidence_chain_modes", schema=schema_name
+    )
+    mode_columns = {column["name"]: column for column in mode_column_rows}
     required_mode_columns = {"tenant_id", "last_seq", "v5_activated"}
-    missing_mode_columns = sorted(required_mode_columns - mode_columns)
+    missing_mode_columns = sorted(required_mode_columns - set(mode_columns))
     if missing_mode_columns:
+        report["blockers"].append("mode_cache_schema_invalid")
+        return finish()
+
+    mode_column_contract = {
+        "tenant_id": String,
+        "last_seq": Integer,
+        "v5_activated": Boolean,
+    }
+    for column_name, expected_type in mode_column_contract.items():
+        column = mode_columns[column_name]
+        if (
+            not isinstance(column["type"], expected_type)
+            or column["nullable"]
+        ):
+            report["blockers"].append("mode_cache_schema_invalid")
+            return finish()
+    if getattr(mode_columns["tenant_id"]["type"], "length", None) != 36:
+        report["blockers"].append("mode_cache_schema_invalid")
+        return finish()
+    mode_primary_key = tuple(
+        inspector.get_pk_constraint(
+            "ola_evidence_chain_modes", schema=schema_name
+        ).get("constrained_columns") or ()
+    )
+    if mode_primary_key != ("tenant_id",):
         report["blockers"].append("mode_cache_schema_invalid")
         return finish()
 

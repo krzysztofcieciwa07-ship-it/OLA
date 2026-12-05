@@ -705,6 +705,47 @@ def test_postgres_evidence_v5_preflight_rejects_invalid_cache_schema(postgres_db
 
 
 
+
+def test_postgres_evidence_v5_preflight_rejects_nullable_or_wrong_cache_columns(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) PRIMARY KEY,
+                last_seq BIGINT,
+                v5_activated BOOLEAN NOT NULL DEFAULT FALSE
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+
+
+def test_postgres_evidence_v5_preflight_rejects_cache_without_primary_key(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) NOT NULL,
+                last_seq INTEGER NOT NULL,
+                v5_activated BOOLEAN NOT NULL DEFAULT FALSE
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+
+
 def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
     import base64
 
