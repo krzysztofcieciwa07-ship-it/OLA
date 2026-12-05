@@ -65,6 +65,8 @@ The current integration candidate adds a separate signed-approval path. The lega
 1. The operator obtains a fresh OIDC step-up ID token from the configured identity provider. The backend verifies issuer, audience, signature, `auth_time`, `acr`, `amr`, session binding and tenant mapping.
 2. OLA resolves the OIDC issuer/subject fingerprint against its tenant-scoped `human_gate_memberships` registry. The reviewer must be active, hold `execution_approver`, have the current membership version, and differ from the requester.
 3. The challenge binds the exact order/task digest, payment evidence, requester/reviewer, tenant, evidence-chain tip, source commit, policy version, expiry and nonce.
+- The OIDC reviewer principal is persisted in `checkout_order_controls.signed_approval_principal_id`, a nullable field with no API-key foreign key. The legacy `approver_id` field remains separate; the signed worker never requires the human reviewer to have an `ApiKey` record. The requester remains bound to the technical credential that created the paid order.
+
 4. The challenge's canonical signing input is passed to an external approved Ed25519 signer. OLA receives the signed envelope and verifies it using configured public keys only. OLA must never hold the signer's private key.
 5. The envelope is stored with the order control and correlated to approval evidence. The worker re-checks membership, version, signature, digest, source, policy, evidence tip and expiry under tenant locks.
 6. The worker consumes the nonce in the same PostgreSQL transaction as the durable job claim. Duplicate/replayed nonce must fail closed; an ambiguous worker outcome is reconciled, not silently retried.
@@ -79,11 +81,15 @@ The current integration candidate adds a separate signed-approval path. The lega
 ### Required operator configuration before staging
 
 - Configure OIDC issuer, audience/client, JWKS endpoint allowlist, and step-up policy requiring the expected `acr`/`amr` with a fresh `auth_time`.
-- Register the external signer's Ed25519 public key and key ID in `OLA_APPROVAL_TRUSTED_ED25519_PUBLIC_KEYS`. Keep the private key in an independently controlled KMS/HSM or offline signer.
-- Provision `OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY` and its key ID through the production secret manager; never commit either value.
+  - `OLA_APPROVAL_OIDC_ISSUER`, `OLA_APPROVAL_OIDC_AUDIENCE`, `OLA_APPROVAL_OIDC_JWKS_URL`, `OLA_APPROVAL_OIDC_JWKS_HOST_ALLOWLIST` (comma-separated exact HTTPS hosts), and optional `OLA_APPROVAL_OIDC_TENANT_CLAIM` (default `ola_tenant_id`).
+  - `OLA_APPROVAL_REQUIRED_ACR` and `OLA_APPROVAL_REQUIRED_AMR` (comma-separated AMR values) define the required step-up level.
+  - `OLA_APPROVAL_POLICY_VERSION` and `OLA_APPROVAL_POLICY_SHA256` bind the approved policy document; SHA-256 must be 64 lowercase hex characters.
+
+- Set `OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON` to a JSON object mapping up to 16 key IDs (`[A-Za-z0-9._:-]`, 1–128 chars) to canonical unpadded Base64url Ed25519 public keys (exactly 32 decoded bytes). Keep private keys only in an independently controlled KMS/HSM or offline signer; the backend accepts public keys only.
+- Provision `OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_B64` (canonical unpadded Base64url, at least 32 decoded bytes) and `OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_ID` through the secret manager; never commit either value.
 - Apply the schema using the approved migration role in disposable staging. Grant the runtime role SELECT-only on `human_gate_memberships` and SELECT/INSERT-only on `human_gate_approval_nonce_ledger`; no UPDATE/DELETE/TRUNCATE, ownership, or RLS bypass.
 - Provision the active tenant membership out-of-band with a versioned `execution_approver` role. Membership mutation must use the same tenant advisory lock as worker verification.
-- Provision the read-only `HUMAN_GATE_GOVERNANCE_TOKEN` needed by the repository policy workflow. Do not use a broad personal token.
+- The repository approval-policy workflow uses its built-in read-only `GITHUB_TOKEN` to read collaborator metadata; it no longer requires a separate `HUMAN_GATE_GOVERNANCE_TOKEN` secret. Its `pull_request` trigger checks out the trusted base SHA and does not execute PR-head code.
 
 ### Required acceptance evidence
 
