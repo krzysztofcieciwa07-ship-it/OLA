@@ -966,12 +966,16 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
     }
     expected_boolean_operators = {
-        "ck_human_gate_membership_role": {"and": 0, "or": 0, "not": 0},
-        "ck_human_gate_membership_version": {"and": 0, "or": 0, "not": 0},
+        "ck_human_gate_membership_role": {"and": 0, "or": 0, "not": 0, "true": 0, "false": 0},
+        "ck_human_gate_membership_version": {"and": 0, "or": 0, "not": 0, "true": 0, "false": 0},
         "ck_human_gate_membership_revocation": {"and": 2, "or": 1, "not": 1, "true": 1, "false": 1},
-        "ck_human_gate_approval_nonce_action": {"and": 0, "or": 0, "not": 0},
-        "ck_human_gate_approval_nonce_envelope_digest": {"and": 0, "or": 0, "not": 0},
+        "ck_human_gate_approval_nonce_action": {"and": 0, "or": 0, "not": 0, "true": 0, "false": 0},
+        "ck_human_gate_approval_nonce_envelope_digest": {"and": 0, "or": 0, "not": 0, "true": 0, "false": 0},
     }
+    forbidden_semantic_wrappers = (
+        "case", "when", "then", "else", "end",
+        "coalesce", "nullif", "greatest", "least",
+    )
     expected_identifier_counts = {
         "ck_human_gate_membership_role": {"role": 1},
         "ck_human_gate_membership_version": {"membership_version": 1},
@@ -1014,6 +1018,11 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 if actual_count != count:
                     raise RuntimeError(
                         f"PostgreSQL {table_name} check constraint has unexpected boolean operators: {constraint_name}"
+                    )
+            for wrapper in forbidden_semantic_wrappers:
+                if re.search(rf"\\b{wrapper}\\b", raw_expression):
+                    raise RuntimeError(
+                        f"PostgreSQL {table_name} check constraint uses a forbidden semantic wrapper: {constraint_name}"
                     )
             for identifier, count in expected_identifier_counts.get(constraint_name, {}).items():
                 actual_count = len(re.findall(rf"\b{identifier}\b", raw_expression))
