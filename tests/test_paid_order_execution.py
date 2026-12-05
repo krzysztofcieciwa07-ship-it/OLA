@@ -531,7 +531,9 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
         events = db.scalars(select(EvidenceRecord).where(
             EvidenceRecord.tenant_id == ctx["tenant_id"],
             EvidenceRecord.record_type.in_([
-                "revenue.execution_started", "revenue.execution_completed"
+                "revenue.execution_started",
+                "revenue.execution_completed",
+                "revenue.execution_blocked",
             ]),
         )).all()
     assert job.status == "BLOCKED"
