@@ -104,3 +104,10 @@ def test_final_gate_verifies_sbom_with_explicit_spdx_predicate():
     assert 'image_sbom = statements("image-sbom-attestation-verification.json")' in source
     assert 'require(image_sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")' in source
     assert 'require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")' not in source
+
+
+def test_postgres_contract_runs_when_release_gate_contract_changes():
+    source = workflow("paid-order-postgres.yml")
+
+    assert source.count('      - ".github/workflows/final-production-gate.yml"') == 2
+    assert source.count('      - "tests/test_autoflow_workflow_contract.py"') == 2
