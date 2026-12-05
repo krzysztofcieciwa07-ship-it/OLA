@@ -11,6 +11,7 @@ from .database import SessionLocal, begin_write_transaction
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .models import ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+from .approval_membership import ResolvedMembership
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
 
@@ -39,7 +40,7 @@ def _records_for_tenant(db, tenant_id: str):
     return rows, records
 
 
-def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
+def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash, verified_approver_membership: ResolvedMembership | None = None):
     order = db.scalar(
         select(CheckoutOrder)
         .where(CheckoutOrder.id == order_id)
@@ -48,9 +49,17 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
     if order is None or order.tenant_id != tenant_id:
         raise PaidOrderApprovalRejected(404, "paid order not found")
 
-    approver = db.get(ApiKey, approver_id)
-    if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
-        raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
+    if verified_approver_membership is None:
+        approver = db.get(ApiKey, approver_id)
+        if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
+            raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
+    elif (
+        not isinstance(verified_approver_membership, ResolvedMembership)
+        or verified_approver_membership.principal_id != approver_id
+        or verified_approver_membership.tenant_id != tenant_id
+        or verified_approver_membership.role != "execution_approver"
+    ):
+        raise PaidOrderApprovalRejected(403, "a current verified OIDC execution_approver membership is required")
 
     control = db.scalar(select(CheckoutOrderControl).where(
         CheckoutOrderControl.order_id == order_id,
