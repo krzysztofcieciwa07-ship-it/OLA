@@ -627,7 +627,7 @@ def create_postgres_human_gate_triggers(connection):
             RAISE EXCEPTION 'human_gate_approval_nonce_ledger is append-only and cannot be truncated'
                 USING ERRCODE = '55000';
         END IF;
-        RAISE EXCEPTION 'unexpected Human Gate truncate target: %', TG_TABLE_NAME
+        RAISE EXCEPTION 'unexpected Human Gate truncate target: %%', TG_TABLE_NAME
             USING ERRCODE = '55000';
     END;
     $ola$;
