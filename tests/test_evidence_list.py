@@ -139,3 +139,28 @@ def test_evidence_list_requires_authentication_and_valid_pagination():
         params={"before_seq": -1},
     )
     assert response.status_code == 400, response.text
+
+
+
+def test_public_evidence_endpoint_rejects_v5_reserved_metadata_before_append():
+    tenant_id, api_key = _tenant_with_key()
+    before = _record_count(tenant_id)
+    response = CLIENT.post(
+        "/evidence",
+        headers={"X-API-Key": api_key},
+        json={
+            "record_type": "customer.note",
+            "payload": {
+                "__ola_evidence_v5__": {
+                    "version": 5,
+                    "key_id": "caller-supplied",
+                    "record_type": "customer.note",
+                    "producer": "tenant_api",
+                }
+            },
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "reserved evidence metadata"
+    assert _record_count(tenant_id) == before

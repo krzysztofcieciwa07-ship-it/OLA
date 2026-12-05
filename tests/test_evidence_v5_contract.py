@@ -278,3 +278,10 @@ def test_mixed_chain_rejects_v4_downgrade_after_v5():
     )
     assert ok is False
     assert "downgrade" in reason.lower()
+
+
+
+def test_v4_sealer_rejects_reserved_v5_metadata():
+    ring = KeyringV4({"v4-test-k1": V4_KEY}, "v4-test-k1")
+    with pytest.raises(ValueError, match="reserved evidence metadata"):
+        seal_payload_v4("customer.note", {META_KEY: {}}, ring)
