@@ -21,13 +21,12 @@ def main() -> int:
             "OLA_DATABASE_PREFLIGHT_URL is required; use a dedicated read-only PostgreSQL credential."
         )
 
-    url = database_url_from_env({"OLA_DATABASE_URL": raw_url})
-    if not url.startswith("postgresql+psycopg://"):
-        raise SystemExit("Evidence V5 preflight requires PostgreSQL with Psycopg 3.")
-
     engine = None
     try:
         try:
+            url = database_url_from_env({"OLA_DATABASE_URL": raw_url})
+            if not url.startswith("postgresql+psycopg://"):
+                raise ValueError("Evidence V5 preflight requires PostgreSQL with Psycopg 3.")
             engine = create_engine(url, pool_pre_ping=True)
             with engine.connect() as connection:
                 with connection.begin():

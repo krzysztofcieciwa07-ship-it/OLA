@@ -252,3 +252,32 @@ def test_evidence_v5_preflight_cli_reports_unknown_when_engine_creation_fails(
         "error_type": "RuntimeError",
     }
 
+
+
+def test_evidence_v5_preflight_cli_reports_unknown_for_unsupported_database_url(
+    monkeypatch, capsys,
+):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script_path = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    spec = importlib.util.spec_from_file_location("ola_v5_preflight_invalid_url_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv("OLA_DATABASE_PREFLIGHT_URL", "mysql://readonly:placeholder@localhost/ola_test")
+
+    assert module.main() == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "read_only": True,
+        "status": "UNKNOWN",
+        "ready_for_operator_review": False,
+        "mode_cache_mismatch": None,
+        "blockers": ["preflight_query_failed"],
+        "error_type": "ValueError",
+    }
+
