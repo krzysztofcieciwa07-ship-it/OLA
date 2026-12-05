@@ -165,29 +165,37 @@ def test_signed_approval_principal_id_is_not_an_api_key_foreign_key():
 
 
 
-def test_sqlite_membership_requires_monotonic_version_and_forbids_delete(db):
+def test_sqlite_membership_requires_monotonic_version_and_forbids_delete():
     from sqlalchemy.exc import IntegrityError
     from app.database import install_append_only_triggers
 
-    install_append_only_triggers(db.get_bind())
-    row = seed_membership(db)
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    install_append_only_triggers(engine)
+    try:
+        with Session(engine) as session:
+            session.add(Tenant(id=TENANT, name="monotonic-membership-test"))
+            session.commit()
+            row = seed_membership(session)
 
-    row.role = "report_reviewer"
-    with pytest.raises(IntegrityError, match="membership_version must strictly increase"):
-        db.commit()
-    db.rollback()
+            row.role = "report_reviewer"
+            with pytest.raises(IntegrityError, match="membership_version must strictly increase"):
+                session.commit()
+            session.rollback()
 
-    row = db.get(HumanGateMembership, row.id)
-    assert row.role == "execution_approver"
-    assert row.membership_version == 1
+            row = session.get(HumanGateMembership, row.id)
+            assert row.role == "execution_approver"
+            assert row.membership_version == 1
 
-    row.role = "report_reviewer"
-    row.membership_version = 2
-    db.commit()
-    assert db.get(HumanGateMembership, row.id).membership_version == 2
+            row.role = "report_reviewer"
+            row.membership_version = 2
+            session.commit()
+            assert session.get(HumanGateMembership, row.id).membership_version == 2
 
-    db.delete(row)
-    with pytest.raises(IntegrityError, match="DELETE is prohibited"):
-        db.commit()
-    db.rollback()
-    assert db.get(HumanGateMembership, row.id) is not None
+            session.delete(row)
+            with pytest.raises(IntegrityError, match="DELETE is prohibited"):
+                session.commit()
+            session.rollback()
+            assert session.get(HumanGateMembership, row.id) is not None
+    finally:
+        engine.dispose()
