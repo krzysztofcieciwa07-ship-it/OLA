@@ -966,15 +966,30 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
     }
     expected_boolean_operators = {
-        "ck_human_gate_membership_role": {"and": 0, "or": 0},
-        "ck_human_gate_membership_version": {"and": 0, "or": 0},
-        "ck_human_gate_membership_revocation": {"and": 2, "or": 1, "true": 1, "false": 1},
-        "ck_human_gate_approval_nonce_action": {"and": 0, "or": 0},
-        "ck_human_gate_approval_nonce_envelope_digest": {"and": 0, "or": 0},
+        "ck_human_gate_membership_role": {"and": 0, "or": 0, "not": 0},
+        "ck_human_gate_membership_version": {"and": 0, "or": 0, "not": 0},
+        "ck_human_gate_membership_revocation": {"and": 2, "or": 1, "not": 1, "true": 1, "false": 1},
+        "ck_human_gate_approval_nonce_action": {"and": 0, "or": 0, "not": 0},
+        "ck_human_gate_approval_nonce_envelope_digest": {"and": 0, "or": 0, "not": 0},
     }
     expected_identifier_counts = {
+        "ck_human_gate_membership_role": {"role": 1},
+        "ck_human_gate_membership_version": {"membership_version": 1},
         "ck_human_gate_membership_revocation": {"active": 2, "revoked_at": 2},
+        "ck_human_gate_approval_nonce_action": {"action": 1},
         "ck_human_gate_approval_nonce_envelope_digest": {"length": 1, "envelope_sha256": 1},
+    }
+    expected_string_literals = {
+        "ck_human_gate_membership_role": [
+            "requester", "execution_approver", "report_reviewer",
+        ],
+        "ck_human_gate_approval_nonce_action": [
+            "execute_paid_order", "approve_customer_report",
+        ],
+    }
+    exact_flat_expressions = {
+        "ck_human_gate_membership_version": "membership_version>=1",
+        "ck_human_gate_approval_nonce_envelope_digest": "lengthenvelope_sha256=64",
     }
     for table_name, constraints in expected_checks.items():
         actual_checks = {
@@ -1005,6 +1020,20 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 if actual_count != count:
                     raise RuntimeError(
                         f"PostgreSQL {table_name} check constraint has unexpected identifier multiplicity: {constraint_name}"
+                    )
+            expected_literals = expected_string_literals.get(constraint_name)
+            if expected_literals is not None:
+                actual_literals = re.findall(r"'((?:''|[^'])*)'", raw_expression)
+                if sorted(actual_literals) != sorted(expected_literals):
+                    raise RuntimeError(
+                        f"PostgreSQL {table_name} check constraint has unexpected literal values: {constraint_name}"
+                    )
+            expected_flat = exact_flat_expressions.get(constraint_name)
+            if expected_flat is not None:
+                flat_expression = expression.replace("(", "").replace(")", "")
+                if flat_expression != expected_flat:
+                    raise RuntimeError(
+                        f"PostgreSQL {table_name} check constraint does not match its exact comparison contract: {constraint_name}"
                     )
             if any(fragment.lower() not in expression for fragment in required_fragments):
                 raise RuntimeError(
