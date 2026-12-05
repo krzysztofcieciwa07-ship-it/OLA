@@ -614,6 +614,42 @@ def create_postgres_human_gate_triggers(connection):
     """)
 
     connection.exec_driver_sql("""
+    CREATE OR REPLACE FUNCTION ola_reject_human_gate_truncate()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $ola$
+    BEGIN
+        IF TG_TABLE_NAME = 'human_gate_memberships' THEN
+            RAISE EXCEPTION 'human_gate_memberships cannot be truncated; revoke with a versioned update'
+                USING ERRCODE = '55000';
+        END IF;
+        IF TG_TABLE_NAME = 'human_gate_approval_nonce_ledger' THEN
+            RAISE EXCEPTION 'human_gate_approval_nonce_ledger is append-only and cannot be truncated'
+                USING ERRCODE = '55000';
+        END IF;
+        RAISE EXCEPTION 'unexpected Human Gate truncate target: %', TG_TABLE_NAME
+            USING ERRCODE = '55000';
+    END;
+    $ola$;
+    """)
+    connection.exec_driver_sql(
+        "DROP TRIGGER IF EXISTS human_gate_membership_no_truncate ON human_gate_memberships"
+    )
+    connection.exec_driver_sql("""
+    CREATE TRIGGER human_gate_membership_no_truncate
+    BEFORE TRUNCATE ON human_gate_memberships
+    FOR EACH STATEMENT EXECUTE FUNCTION ola_reject_human_gate_truncate()
+    """)
+    connection.exec_driver_sql(
+        "DROP TRIGGER IF EXISTS human_gate_approval_nonce_no_truncate ON human_gate_approval_nonce_ledger"
+    )
+    connection.exec_driver_sql("""
+    CREATE TRIGGER human_gate_approval_nonce_no_truncate
+    BEFORE TRUNCATE ON human_gate_approval_nonce_ledger
+    FOR EACH STATEMENT EXECUTE FUNCTION ola_reject_human_gate_truncate()
+    """)
+
+    connection.exec_driver_sql("""
     CREATE OR REPLACE FUNCTION ola_reject_human_gate_approval_nonce_mutation()
     RETURNS trigger
     LANGUAGE plpgsql
@@ -1184,8 +1220,10 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
         definitions = {(row[0], row[1]): (row[2], row[3], row[4]) for row in trigger_rows}
         expected = {
             ("human_gate_memberships", "human_gate_membership_tenant_lock"),
+            ("human_gate_memberships", "human_gate_membership_no_truncate"),
             ("human_gate_approval_nonce_ledger", "human_gate_approval_nonce_no_update"),
             ("human_gate_approval_nonce_ledger", "human_gate_approval_nonce_no_delete"),
+            ("human_gate_approval_nonce_ledger", "human_gate_approval_nonce_no_truncate"),
         }
         if set(definitions) != expected:
             raise RuntimeError("PostgreSQL Human Gate membership/nonce trigger inventory is not exact")
@@ -1194,7 +1232,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             trigger_def, function_name, function_def = definitions[key]
             trigger_upper = re.sub(r"\s+", " ", trigger_def).upper()
             function_upper = re.sub(r"\s+", " ", function_def).upper()
-            if key[0] == "human_gate_memberships":
+            if key == ("human_gate_memberships", "human_gate_membership_tenant_lock"):
                 valid = (
                     "BEFORE" in trigger_upper
                     and all(event in trigger_upper for event in ("INSERT", "UPDATE", "DELETE"))
@@ -1209,6 +1247,19 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                     and "NEW.CREATED_AT IS DISTINCT FROM OLD.CREATED_AT" in function_upper
                     and "NEW.MEMBERSHIP_VERSION <= OLD.MEMBERSHIP_VERSION" in function_upper
                     and "DELETE IS PROHIBITED" in function_upper
+                    and "USING ERRCODE = '55000'" in function_upper
+                )
+            elif key[1].endswith("no_truncate"):
+                expected_table_message = (
+                    "HUMAN_GATE_MEMBERSHIPS CANNOT BE TRUNCATED"
+                    if key[0] == "human_gate_memberships"
+                    else "HUMAN_GATE_APPROVAL_NONCE_LEDGER IS APPEND-ONLY AND CANNOT BE TRUNCATED"
+                )
+                valid = (
+                    "BEFORE TRUNCATE" in trigger_upper
+                    and function_name == "ola_reject_human_gate_truncate"
+                    and "TG_TABLE_NAME" in function_upper
+                    and expected_table_message in function_upper
                     and "USING ERRCODE = '55000'" in function_upper
                 )
             else:
