@@ -1380,11 +1380,13 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'human_gate_memberships', 'INSERT'),
                        has_table_privilege(current_user, 'human_gate_memberships', 'UPDATE'),
                        has_table_privilege(current_user, 'human_gate_memberships', 'DELETE'),
-                       has_table_privilege(current_user, 'human_gate_memberships', 'TRUNCATE')
+                       has_table_privilege(current_user, 'human_gate_memberships', 'TRUNCATE'),
+                       has_table_privilege(current_user, 'human_gate_memberships', 'REFERENCES'),
+                       has_table_privilege(current_user, 'human_gate_memberships', 'TRIGGER')
             """)).one()
             if not membership_privileges[0] or any(membership_privileges[1:]):
                 raise RuntimeError(
-                    "PostgreSQL Human Gate membership table must be read-only (SELECT-only) for runtime role"
+                    "PostgreSQL Human Gate membership table must be SELECT-only for runtime role (no DML, TRUNCATE, REFERENCES or TRIGGER)"
                 )
 
             nonce_privileges = conn.execute(text("""
@@ -1392,11 +1394,13 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'INSERT'),
                        has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'UPDATE'),
                        has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'DELETE'),
-                       has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'TRUNCATE')
+                       has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'TRUNCATE'),
+                       has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'REFERENCES'),
+                       has_table_privilege(current_user, 'human_gate_approval_nonce_ledger', 'TRIGGER')
             """)).one()
             if not nonce_privileges[0] or not nonce_privileges[1] or any(nonce_privileges[2:]):
                 raise RuntimeError(
-                    "PostgreSQL Human Gate approval nonce ledger requires SELECT/INSERT only for runtime role"
+                    "PostgreSQL Human Gate approval nonce ledger requires SELECT/INSERT only for runtime role (no UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER)"
                 )
 
         trigger_rows = conn.execute(text("""
