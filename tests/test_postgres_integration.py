@@ -533,7 +533,7 @@ def test_postgres_membership_rls_verifier_rejects_extra_permissive_policy(postgr
             USING (true)
         """)
 
-    with pytest.raises(RuntimeError, match="missing, duplicated or semantically invalid"):
+    with pytest.raises(RuntimeError, match="missing, duplicated or invalid"):
         database.verify_postgres_schema(runtime_engine)
 
     with migration_engine.begin() as conn:
