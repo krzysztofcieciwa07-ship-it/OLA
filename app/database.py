@@ -1020,7 +1020,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                         f"PostgreSQL {table_name} check constraint has unexpected boolean operators: {constraint_name}"
                     )
             for wrapper in forbidden_semantic_wrappers:
-                if re.search(rf"\\b{wrapper}\\b", raw_expression):
+                if re.search(rf"\b{wrapper}\b", raw_expression):
                     raise RuntimeError(
                         f"PostgreSQL {table_name} check constraint uses a forbidden semantic wrapper: {constraint_name}"
                     )
