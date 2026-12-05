@@ -1301,6 +1301,12 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
             "((active = TRUE AND revoked_at IS NULL) OR (active = FALSE AND revoked_at IS NOT NULL))",
         ),
         (
+            "human_gate_memberships",
+            "ck_human_gate_membership_revocation",
+            "((active = TRUE AND revoked_at IS NOT NULL) OR (active = FALSE AND revoked_at IS NULL))",
+            "((active = TRUE AND revoked_at IS NULL) OR (active = FALSE AND revoked_at IS NOT NULL))",
+        ),
+        (
             "human_gate_approval_nonce_ledger",
             "ck_human_gate_approval_nonce_action",
             "action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT') OR TRUE",
