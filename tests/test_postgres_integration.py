@@ -1457,9 +1457,24 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     public_raw = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     signer_key_id = "pg-approval-k1"
     public_b64 = base64.urlsafe_b64encode(public_raw).rstrip(b"=").decode("ascii")
+    other_private_key = Ed25519PrivateKey.generate()
+    other_public_raw = other_private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    other_signer_key_id = "pg-approval-other-k1"
+    other_principal_id = str(uuid.uuid4())
+    other_public_b64 = base64.urlsafe_b64encode(other_public_raw).rstrip(b"=").decode("ascii")
     monkeypatch.setenv(
         "OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON",
-        json.dumps({signer_key_id: public_b64}),
+        json.dumps({
+            signer_key_id: public_b64,
+            other_signer_key_id: other_public_b64,
+        }),
+    )
+    monkeypatch.setenv(
+        "OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON",
+        json.dumps({
+            signer_key_id: ctx["approver_id"],
+            other_signer_key_id: other_principal_id,
+        }),
     )
 
     reviewer_fp = oidc_subject_fingerprint(
@@ -1518,6 +1533,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert challenge["requires_external_signature"] is True
     assert challenge["private_key_available_in_ola"] is False
     assert signer_key_id in challenge["signing"]["key_ids"]
+    assert other_signer_key_id not in challenge["signing"]["key_ids"]
     payload = challenge["payload"]
     assert payload["evidence"]["tip_hash"] == post_payment_tip["record_hash"]
     assert payload["evidence"]["records"][-1]["id"] == post_payment_tip["id"]
@@ -1557,6 +1573,25 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         "payload": payload,
         "signature": {"algorithm": "Ed25519", "key_id": signer_key_id, "value": signature},
     }
+    wrong_key_signature = base64.urlsafe_b64encode(
+        other_private_key.sign(signing_bytes)
+    ).rstrip(b"=").decode("ascii")
+    wrong_key_envelope = {
+        "payload": payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": other_signer_key_id,
+            "value": wrong_key_signature,
+        },
+    }
+    wrong_key_response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"envelope": wrong_key_envelope},
+    )
+    assert wrong_key_response.status_code == 403
+    assert "not bound to the signed OIDC reviewer principal" in wrong_key_response.text
+
     envelope_digest = signed_envelope_sha256(envelope)
 
     # Altered signature must fail before touching the order.
