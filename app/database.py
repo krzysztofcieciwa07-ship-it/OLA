@@ -1333,17 +1333,28 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
 
         trigger_rows = conn.execute(text("""
             SELECT c.relname, t.tgname, pg_get_triggerdef(t.oid), p.proname,
-                   pg_get_functiondef(p.oid), t.tgenabled
+                   pg_get_functiondef(p.oid), t.tgenabled, p.prosecdef, p.proconfig,
+                   pg_has_role(current_user, p.proowner, 'MEMBER') AS function_owner_membership,
+                   (function_n.nspname = n.nspname) AS function_schema_matches,
+                   lang.lanname, p.pronargs, pg_get_function_result(p.oid)
             FROM pg_trigger AS t
             JOIN pg_class AS c ON c.oid = t.tgrelid
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
             JOIN pg_proc AS p ON p.oid = t.tgfoid
+            JOIN pg_namespace AS function_n ON function_n.oid = p.pronamespace
+            JOIN pg_language AS lang ON lang.oid = p.prolang
             WHERE n.nspname = current_schema()
               AND c.relname IN ('human_gate_memberships', 'human_gate_approval_nonce_ledger')
               AND NOT t.tgisinternal
             ORDER BY c.relname, t.tgname
         """)).all()
-        definitions = {(row[0], row[1]): (row[2], row[3], row[4], row[5]) for row in trigger_rows}
+        definitions = {
+            (row[0], row[1]): (
+                row[2], row[3], row[4], row[5], row[6], row[7], row[8],
+                row[9], row[10], row[11], row[12],
+            )
+            for row in trigger_rows
+        }
         expected = {
             ("human_gate_memberships", "human_gate_membership_tenant_lock"),
             ("human_gate_memberships", "human_gate_membership_no_truncate"),
@@ -1355,12 +1366,32 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             raise RuntimeError("PostgreSQL Human Gate membership/nonce trigger inventory is not exact")
 
         for key in expected:
-            trigger_def, function_name, function_def, trigger_enabled = definitions[key]
+            (
+                trigger_def, function_name, function_def, trigger_enabled,
+                function_is_security_definer, function_config, function_owner_membership,
+                function_schema_matches, function_language, function_arg_count,
+                function_result_type,
+            ) = definitions[key]
             trigger_upper = re.sub(r"\s+", " ", trigger_def).upper()
             function_upper = re.sub(r"\s+", " ", function_def).upper()
             if trigger_enabled not in ("O", "A"):
                 raise RuntimeError(
                     f"PostgreSQL Human Gate trigger is disabled for {key[0]}.{key[1]}"
+                )
+            if enforce_runtime_privileges and function_owner_membership:
+                raise RuntimeError(
+                    "PostgreSQL runtime role must not own or inherit ownership of Human Gate trigger functions"
+                )
+            if (
+                function_is_security_definer is not False
+                or function_config not in (None, [])
+                or function_schema_matches is not True
+                or function_language != "plpgsql"
+                or function_arg_count != 0
+                or function_result_type != "trigger"
+            ):
+                raise RuntimeError(
+                    f"PostgreSQL Human Gate trigger function contract is invalid: {function_name}"
                 )
             if key == ("human_gate_memberships", "human_gate_membership_tenant_lock"):
                 valid = (
