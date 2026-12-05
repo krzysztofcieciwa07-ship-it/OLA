@@ -1114,6 +1114,13 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                        r.rolname AS current_role,
                        r.rolsuper,
                        r.rolbypassrls,
+                       pg_has_role(current_user, c.relowner, 'MEMBER') AS member_of_table_owner,
+                       EXISTS (
+                           SELECT 1
+                           FROM pg_roles AS privileged_role
+                           WHERE (privileged_role.rolsuper OR privileged_role.rolbypassrls)
+                             AND pg_has_role(current_user, privileged_role.oid, 'MEMBER')
+                       ) AS member_of_superuser_or_bypassrls_role,
                        p.polname,
                        p.polcmd,
                        p.polpermissive,
@@ -1179,10 +1186,14 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                     f"PostgreSQL Human Gate {label} RLS policy is missing, duplicated or invalid (semantic mismatch)"
                 )
             if enforce_runtime_privileges and (
-                item.table_owner == item.current_role or item.rolsuper or item.rolbypassrls
+                item.table_owner == item.current_role
+                or item.rolsuper
+                or item.rolbypassrls
+                or item.member_of_table_owner
+                or item.member_of_superuser_or_bypassrls_role
             ):
                 raise RuntimeError(
-                    f"PostgreSQL Human Gate {label} runtime role must not own the table or bypass RLS"
+                    f"PostgreSQL Human Gate {label} runtime role must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"
                 )
 
         if enforce_runtime_privileges:
