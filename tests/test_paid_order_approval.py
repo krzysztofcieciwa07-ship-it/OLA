@@ -41,6 +41,8 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
     issuer = "https://login.example.test/tenant"
     fingerprint_key = b"ola-test-only-fingerprint-key-material-32-bytes!"
     fingerprint_key_id = "ci-identity-k1"
+    reviewer_principal_id = str(uuid.uuid4())
+    ctx["human_approver_principal_id"] = reviewer_principal_id
     now = datetime.now(timezone.utc).replace(microsecond=0)
     private_key = Ed25519PrivateKey.generate()
     public_raw = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -69,7 +71,7 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
         )["value"]
         approver_fp = oidc_subject_fingerprint(
             fingerprint_key, fingerprint_key_id, ctx["tenant_id"],
-            issuer, f"approver:{ctx['approver_id']}",
+            issuer, f"approver:{reviewer_principal_id}",
         )["value"]
         db.add_all([
             HumanGateMembership(
@@ -78,12 +80,14 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
                 role="requester", membership_version=1, active=True, revoked_at=None,
             ),
             HumanGateMembership(
-                id=ctx["approver_id"], tenant_id=ctx["tenant_id"], issuer=issuer,
+                id=reviewer_principal_id, tenant_id=ctx["tenant_id"], issuer=issuer,
                 subject_fingerprint=approver_fp, fingerprint_key_id=fingerprint_key_id,
                 role="execution_approver", membership_version=1, active=True, revoked_at=None,
             ),
         ])
         db.commit()
+        if db.get(ApiKey, reviewer_principal_id) is not None:
+            raise AssertionError("OIDC reviewer principal must not require an API key")
 
         # Read the two trusted pre-approval records, then end the read transaction
         # before taking the tenant evidence-chain write lock.
@@ -134,7 +138,7 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
             "effect_authorized": True,
             "execution_observed": "NOT_STARTED",
             "author": actor(ctx["requester_id"], "requester", requester_fp),
-            "reviewer": actor(ctx["approver_id"], "execution_approver", approver_fp),
+            "reviewer": actor(reviewer_principal_id, "execution_approver", approver_fp),
             "prior_approvers": [],
             "reviewer_authentication": {
                 "auth_time": auth_time,
@@ -189,7 +193,7 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
                 "order_id": order.id,
                 "tenant_id": ctx["tenant_id"],
                 "requester_id": ctx["requester_id"],
-                "approver_id": ctx["approver_id"],
+                "approver_id": reviewer_principal_id,
                 "approver_role": "execution_approver",
                 "reason": reason,
                 "checkout_session_id": order.stripe_session_id,
@@ -213,7 +217,7 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
             }, producer_id="ola_runtime",
         )
         control.status = "APPROVED_FOR_EXECUTION"
-        control.approver_id = ctx["approver_id"]
+        control.signed_approval_principal_id = reviewer_principal_id
         control.approval_reason = reason
         control.approved_tip_hash = payment.record_hash
         control.approval_record_hash = approval_record["record_hash"]
