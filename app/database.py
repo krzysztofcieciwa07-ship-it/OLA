@@ -930,16 +930,25 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "human_gate_approval_nonce_ledger": {("tenant_id", "tenants", ("id",))},
     }
     for table_name, expected in expected_foreign_keys.items():
-        actual = {
+        foreign_key_rows = inspector.get_foreign_keys(table_name)
+        actual_foreign_keys = {
             (
                 tuple(fk.get("constrained_columns") or ())[0]
                 if len(fk.get("constrained_columns") or ()) == 1 else None,
                 fk.get("referred_table"),
                 tuple(fk.get("referred_columns") or ()),
             )
-            for fk in inspector.get_foreign_keys(table_name)
+            for fk in foreign_key_rows
         }
-        if not expected.issubset(actual):
+        if table_name in {"human_gate_memberships", "human_gate_approval_nonce_ledger"}:
+            if (
+                actual_foreign_keys != expected
+                or len(foreign_key_rows) != len(expected)
+            ):
+                raise RuntimeError(
+                    f"PostgreSQL {table_name} foreign-key inventory is not exact"
+                )
+        elif not expected.issubset(actual_foreign_keys):
             raise RuntimeError(
                 f"PostgreSQL {table_name} is missing the required tenant foreign key"
             )
@@ -1008,6 +1017,13 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             )
             for item in inspector.get_check_constraints(table_name)
         }
+        if set(actual_checks) != set(constraints):
+            missing = sorted(set(constraints) - set(actual_checks))
+            unexpected = sorted(set(actual_checks) - set(constraints))
+            raise RuntimeError(
+                f"PostgreSQL {table_name} check constraint inventory is not exact: "
+                f"missing={missing}, unexpected={unexpected}"
+            )
         for constraint_name, required_fragments in constraints.items():
             actual = actual_checks.get(constraint_name)
             if actual is None:
@@ -1101,7 +1117,12 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             if dialect_options.get("postgresql_invalid") is True:
                 continue
             actual.add(index_columns)
-        if not expected.issubset(actual):
+        if table_name in {"human_gate_memberships", "human_gate_approval_nonce_ledger"}:
+            if actual != expected:
+                raise RuntimeError(
+                    f"PostgreSQL {table_name} unique constraint/index inventory is not exact"
+                )
+        elif not expected.issubset(actual):
             raise RuntimeError(f"PostgreSQL table {table_name} is missing required unique constraints/indexes")
 
     with bind.connect() as conn:
