@@ -202,3 +202,76 @@ def test_business_invoice_cli_blocks_a_substituted_v5_record_id(tmp_path):
         cwd=Path(__file__).resolve().parents[1],
     )
     assert result.returncode != 0
+    assert "record hash mismatch" in result.stderr
+
+
+def _agent_runtime_records():
+    expected_commit = "d" * 40
+    task = "Calculate 17 * 23 and return the verified result."
+    previous = "0" * 64
+    records = []
+    for seq, role in enumerate(ROLES):
+        payload = {
+            "run_id": "v5-agent-runtime-run-1",
+            "agent": role,
+            "commit": expected_commit,
+            "status": "RECORDED",
+            "capability": {
+                "codeact": "executed_safe_expression",
+                "react": "reason_act_observe",
+                "agentic_rag": "retrieved_prior_evidence",
+                "mcp_tool_use": "invoked_tool",
+                "self_reflection": "checked_previous_output",
+                "multi_agent": "aggregated_agent_outputs",
+            }[role],
+            "tool": role,
+            "tool_output": "391",
+            "result": "391",
+            "agent_instance_id": str(uuid.uuid4()),
+            "execution_boundary": "in_process",
+            "context_digest": hashlib.sha256(f"agent-context-{role}".encode()).hexdigest(),
+            "invocation_type": "local_deterministic_model",
+            "model": "deterministic-runtime-v1",
+            "provider": "local",
+            "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+            "input_digest": hashlib.sha256(f"input-{role}".encode()).hexdigest(),
+            "model_output_digest": hashlib.sha256(f"output-{role}".encode()).hexdigest(),
+            "model_output_role": "advisory_only",
+            "action_result_source": "registered_capability",
+        }
+        if role == "self_reflection":
+            payload["tool_output"] = "PASS"
+        if role == "multi_agent":
+            payload["final_result"] = "391"
+        record = _record(f"agent.{role}", payload, seq, previous)
+        records.append(record)
+        previous = record["record_hash"]
+    return records, expected_commit
+
+
+def test_agent_runtime_cli_verifies_a_complete_v5_execution(tmp_path):
+    records, expected_commit = _agent_runtime_records()
+    db_path = tmp_path / "ola-v5-agent-runtime.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-agent-runtime-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-result", "391",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "VERIFIED"
+    assert proof["evidence_count"] == 6
