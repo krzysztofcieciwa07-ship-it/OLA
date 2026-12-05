@@ -917,3 +917,37 @@ def test_postgres_evidence_v5_preflight_rejects_noncanonical_cache_column_types(
     assert report["mode_cache_mismatch"] is True
     assert "mode_cache_schema_invalid" in report["blockers"]
 
+
+
+def test_postgres_evidence_v5_preflight_rejects_noncanonical_evidence_seq_type(postgres_db):
+    database, _runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ALTER COLUMN seq TYPE TEXT USING seq::text"
+        )
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is False
+    assert "evidence_records_schema_invalid" in report["blockers"]
+
+
+def test_postgres_evidence_v5_preflight_rejects_missing_tenant_sequence_uniqueness(postgres_db):
+    database, _runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is False
+    assert "evidence_records_schema_invalid" in report["blockers"]
+
+

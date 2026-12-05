@@ -778,15 +778,57 @@ def preflight_postgres_evidence_v5_migration(connection):
         return report
 
     if evidence_table_present:
+        evidence_column_rows = inspector.get_columns(
+            "evidence_records", schema=schema_name
+        )
         evidence_columns = {
-            column["name"]
-            for column in inspector.get_columns("evidence_records", schema=schema_name)
+            column["name"]: column for column in evidence_column_rows
         }
-        required_evidence_columns = {"tenant_id", "seq", "record_type", "payload_json"}
-        missing = sorted(required_evidence_columns - evidence_columns)
-        if missing:
+        evidence_column_contract = {
+            "id": "VARCHAR(36)",
+            "tenant_id": "VARCHAR(36)",
+            "seq": "INTEGER",
+            "record_type": "VARCHAR(100)",
+            "payload_json": "TEXT",
+            "prev_hash": "VARCHAR(64)",
+            "record_hash": "VARCHAR(64)",
+        }
+        for column_name, expected_type in evidence_column_contract.items():
+            column = evidence_columns.get(column_name)
+            if (
+                column is None
+                or str(column["type"]).upper() != expected_type
+                or column["nullable"]
+            ):
+                report["blockers"].append("evidence_records_schema_invalid")
+                return finish()
+
+        evidence_primary_key = tuple(
+            inspector.get_pk_constraint(
+                "evidence_records", schema=schema_name
+            ).get("constrained_columns") or ()
+        )
+        if evidence_primary_key != ("id",):
             report["blockers"].append("evidence_records_schema_invalid")
             return finish()
+
+        evidence_unique_keys = {
+            tuple(item.get("column_names") or ())
+            for item in inspector.get_unique_constraints(
+                "evidence_records", schema=schema_name
+            )
+        }
+        evidence_unique_keys.update(
+            tuple(item.get("column_names") or ())
+            for item in inspector.get_indexes(
+                "evidence_records", schema=schema_name
+            )
+            if item.get("unique")
+        )
+        if ("tenant_id", "seq") not in evidence_unique_keys:
+            report["blockers"].append("evidence_records_schema_invalid")
+            return finish()
+
         report["evidence_record_count"] = int(
             connection.execute(text(f"SELECT COUNT(*) FROM {evidence_table}")).scalar_one()
         )
