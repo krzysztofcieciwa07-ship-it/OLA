@@ -588,12 +588,20 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             tuple(item.get("column_names") or ())
             for item in inspector.get_unique_constraints(table_name)
         }
-        # SQLAlchemy models some single-column unique fields as unique indexes.
-        actual.update(
-            tuple(item.get("column_names") or ())
-            for item in inspector.get_indexes(table_name)
-            if item.get("unique")
-        )
+        # SQLAlchemy models some unique fields as unique indexes. Only a
+        # complete, valid PostgreSQL unique index can satisfy this contract.
+        # Partial indexes omit rows outside their predicate; invalid indexes
+        # do not guarantee uniqueness while PostgreSQL is recovering/building.
+        for index in inspector.get_indexes(table_name):
+            index_columns = tuple(index.get("column_names") or ())
+            if not index.get("unique") or index_columns not in expected:
+                continue
+            dialect_options = index.get("dialect_options") or {}
+            if dialect_options.get("postgresql_where") is not None:
+                continue
+            if dialect_options.get("postgresql_invalid") is True:
+                continue
+            actual.add(index_columns)
         if not expected.issubset(actual):
             raise RuntimeError(f"PostgreSQL table {table_name} is missing required unique constraints/indexes")
 
