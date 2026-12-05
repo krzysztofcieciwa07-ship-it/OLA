@@ -52,6 +52,10 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
         "OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON",
         json.dumps({key_id: public_b64}),
     )
+    monkeypatch.setenv(
+        "OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON",
+        json.dumps({key_id: reviewer_principal_id}),
+    )
     monkeypatch.setenv("OLA_APPROVAL_POLICY_VERSION", "human-gate-v1")
     monkeypatch.setenv("OLA_APPROVAL_POLICY_SHA256", "c" * 64)
     monkeypatch.setenv("OLA_APPROVAL_REQUIRED_ACR", "urn:example:loa:2")
