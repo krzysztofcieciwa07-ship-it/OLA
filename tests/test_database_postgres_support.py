@@ -215,3 +215,40 @@ def test_evidence_v5_preflight_cli_reports_unknown_without_exposing_exception(mo
     }
     assert fake_engine.disposed is True
 
+
+
+def test_evidence_v5_preflight_cli_reports_unknown_when_engine_creation_fails(
+    monkeypatch, capsys,
+):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script_path = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    spec = importlib.util.spec_from_file_location("ola_v5_preflight_engine_failure_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv(
+        "OLA_DATABASE_PREFLIGHT_URL",
+        "postgresql+psycopg://readonly:placeholder@localhost/ola_test",
+    )
+
+    def fail_engine_creation(*_args, **_kwargs):
+        raise RuntimeError("sensitive engine construction detail must not be printed")
+
+    monkeypatch.setattr(module, "create_engine", fail_engine_creation)
+
+    assert module.main() == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "read_only": True,
+        "status": "UNKNOWN",
+        "ready_for_operator_review": False,
+        "mode_cache_mismatch": None,
+        "blockers": ["preflight_query_failed"],
+        "error_type": "RuntimeError",
+    }
+

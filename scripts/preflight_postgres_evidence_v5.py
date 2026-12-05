@@ -25,9 +25,10 @@ def main() -> int:
     if not url.startswith("postgresql+psycopg://"):
         raise SystemExit("Evidence V5 preflight requires PostgreSQL with Psycopg 3.")
 
-    engine = create_engine(url, pool_pre_ping=True)
+    engine = None
     try:
         try:
+            engine = create_engine(url, pool_pre_ping=True)
             with engine.connect() as connection:
                 with connection.begin():
                     # Enforce read-only behavior at the PostgreSQL transaction level.
@@ -47,7 +48,8 @@ def main() -> int:
         print(json.dumps(report, sort_keys=True))
         return 0 if report["ready_for_operator_review"] else 2
     finally:
-        engine.dispose()
+        if engine is not None:
+            engine.dispose()
 
 
 if __name__ == "__main__":
