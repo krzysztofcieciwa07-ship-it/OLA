@@ -208,7 +208,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "All-PR PostgreSQL trigger fix is present in PR #365 integration base and carried into PR #367. Disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 source SHA b77ae55f46d922b0c637e78777b625f59d4dc178 adds OIDC reviewer principal migration, membership monotonic/immutable/undeletable triggers, no-TRUNCATE triggers for membership and nonce ledgers, stricter RLS/trigger/role membership verification, and PostgreSQL regression cases. Its current PostgreSQL Contract run has not completed; current full matrix shows queued/pending checks only. Trusted-main push and release attestation still required after independent review/governed merge. Issue #301 remains open; no production DB action."
+      "scope_note": "All-PR PostgreSQL trigger fix is present in PR #365 integration base and carried into PR #367. Disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 source SHA 63fa812120e7c3ce887fb1b3d6ba46cd82d4eb89 adds the OIDC reviewer-principal model, monotonic/immutable/undeletable membership triggers, TRUNCATE guards for membership and nonce ledgers, stricter RLS/trigger/role membership verification, and PostgreSQL regression cases. Its current PostgreSQL Contract run has not completed; current full matrix shows queued checks only. Trusted-main push and release attestation remain required after independent review/governed merge. Issue #301 remains open; no production DB action."
     },
     {
       "proof": null,
@@ -259,7 +259,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "PR #365 integrates #359/#361/#362 and passed PostgreSQL 17 Contract 60/60 on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. Draft PR #367 stacks Signed Human Gate v1, OIDC/API-key identity separation, operator workbench, dual-endpoint HTTP body limits, membership monotonicity/immutable principal/DELETE guard, PostgreSQL TRUNCATE guards, exact RLS/trigger runtime verification including policy role/permissive state, inherited owner/BYPASSRLS membership rejection and exact-base CODEOWNERS workflow. Current code HEAD b77ae55f46d922b0c637e78777b625f59d4dc178, mergeable but Draft/unmerged. Its fresh matrix has 17 workflow runs (16 queued, 1 pending) and 33 checks (32 queued, 1 skipped) at last read; no exact-head PASS or failure completed. No merge, staging migration or production action."
+      "scope_note": "PR #365 integrates #359/#361/#362 and passed PostgreSQL 17 Contract 60/60 on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. Draft PR #367 stacks Signed Human Gate v1, OIDC/API-key identity separation, operator workbench, dual-endpoint HTTP body limits, membership monotonicity/immutable principal/DELETE guard, PostgreSQL TRUNCATE guards, exact RLS/trigger runtime verification including policy role/permissive state, inherited owner/BYPASSRLS membership rejection, exact-base CODEOWNERS workflow, OIDC azp validation, and per-reviewer Ed25519 key-to-principal binding with duplicate JSON/key alias rejection. Current code HEAD 63fa812120e7c3ce887fb1b3d6ba46cd82d4eb89, mergeable but Draft/unmerged. Its 25 workflow runs and 33 check-runs are 25 queued / 32 queued + 1 skipped at last read; no exact-head PASS or failure completed. No merge, staging migration or production action."
     },
     {
       "proof": null,
@@ -267,12 +267,12 @@
         "app/database.py": "c96f99331aad6bbb1d492b5c5a1a2451f76edbdd",
         "app/main.py": "af38f4b9eeec1303c74b6c7fc94bafe6ef68759a",
         "app/models.py": "946a3a5f1bc117351a119d108313279c855c1054",
-        "app/approval_identity.py": "eef23fb65e34c892eb199d41e11f3c1a442d72cf",
+        "app/approval_identity.py": "ce5a582904f2edb5c778b16784f7cc7f35f8565b",
         "app/approval_membership.py": "79584a7b9673ae5f14872caa59355081e2b33a29",
         "app/approval_nonce_ledger.py": "90ccebb5c2e02b2f612245b486cc7528e82c6c3b",
-        "app/approval_contract_v1.py": "f41515cf69afde8cb017c30167ca9211c0bafc2d",
-        "app/signed_approval_runtime.py": "53402ac0497b6a2716393d372ebfad8290dcbb5c",
-        "app/signed_approval_submission.py": "a1000b1d6a9827da9c9c6080c3ce055a8b67e5fe",
+        "app/approval_contract_v1.py": "71df550c33ee6467b9da2b6abe9c9f87ae4f6011",
+        "app/signed_approval_runtime.py": "b2131600fb2dbfdb736b1b1f39c0cab770e7c3da",
+        "app/signed_approval_submission.py": "212410729d6d069c3002416e7f96ef52cf9931d4",
         "app/paid_order_execution.py": "19161ca2a024aed74431ec81df321c97596c8e3e",
         ".github/workflows/human-gate-approval.yml": "9523b71f84a3c95772527436a422f18802c85b02",
         "web/human-gate.html": "1547844b845b08d1ef7fd197f5c8534472814c3c",
@@ -280,11 +280,13 @@
         "web/human-gate.css": "4b5cacbb0132a6d10aff0a5bb743152e6f5846ea",
         "tests/test_human_gate_ui.py": "d99e44fb9b5e13cb9df3baf6812573cb27944b8f",
         "tests/test_signed_approval_http_body_limit.py": "a2559c311bbe7f5a9f37a36e342e4928811d1e4d",
-        "tests/test_postgres_integration.py": "d1a8ca772c3766daac05360ea7739890e8fef305",
-        "tests/test_paid_order_approval.py": "87e463c1826a751f9e5497e3235cea7a41757cf9",
+        "tests/test_postgres_integration.py": "c1c462804b0684289a7c145f91907ef30826a0b0",
+        "tests/test_paid_order_approval.py": "13a2cfd7defa8d069d48a3f90451d64187c53418",
         "tests/test_paid_order_execution.py": "e0fb665514c92ffdd47463f6547076da7ffb6be1",
         "tests/test_approval_membership.py": "9117b2184fbbdc1c3dca9dc252d7bef63b72ea13",
-        "docs/paid-order-human-gate.md": "d7a2a342742d13699bce4decb1ed5f76e82548d9"
+        "tests/test_approval_identity.py": "9a5da595fc69edb1b8f9f15611076ba496899f3c",
+        "tests/test_signed_approval_key_binding.py": "0b5de358e27c5f56a41b7de2db44e21e964c7385",
+        "docs/paid-order-human-gate.md": "55823cd1eab74e9204a112656d48e1ac423848a4"
       },
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
@@ -296,7 +298,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "Draft PR #367 implementation source SHA b77ae55f46d922b0c637e78777b625f59d4dc178. Signed Human Gate v1 includes RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, auth_time/acr/amr/session binding), OLA tenant membership/version/revocation binding, external Ed25519 verification, request/order/evidence-tip/source/policy/expiry binding, RLS + append-only PostgreSQL nonce ledger, atomic nonce consumption with durable worker claim, and independent nullable non-FK signed_approval_principal_id. Signed worker rechecks current HumanGateMembership and never requires a reviewer ApiKey; legacy unsigned API-only approval stays fail-closed. Same-origin /human-gate workbench has CSP/no-store headers, no browser token storage or key generation, textContent-only output, current-order challenge lock and sensitive-field clearing. HTTP size middleware covers challenge and submission, including streamed requests. Security hardening: PostgreSQL and SQLite membership updates require strictly increasing membership_version; principal identity columns are immutable; physical DELETE is rejected; reactivation requires a newer version; PostgreSQL statement-level TRUNCATE guards protect both membership and nonce ledgers; exact verifier checks trigger inventory/source/enabled state, permissive PUBLIC tenant-isolation policies, absence of inherited table-owner/SUPERUSER/BYPASSRLS role memberships; CODEOWNERS policy content is pinned to pull_request.base.sha. Regression tests cover no-version updates, identity mutation, DELETE/TRUNCATE, revoke/reactivation with stale envelope, role-scoped/restrictive RLS, disabled trigger and inherited BYPASSRLS role rejection. Current code SHA has 17 workflow runs (16 queued, 1 pending) and 33 check-runs (32 queued, 1 skipped) at last read; no exact-HEAD PASS or completed failure. A prior Ubuntu 26 compatibility PASS on older SHA 459a4045... is not sufficient for this source. No OIDC/signing/HMAC secrets provisioned, no external signer rehearsal, no staging/production migrations or grants, no live order execution, no deploy. Keep PARTIAL/BLOCKED until full exact-head CI, external operator configuration, disposable staging, independent CODEOWNER review, protected-main governance and trusted-main release attestation."
+      "scope_note": "Draft PR #367 implementation source SHA 63fa812120e7c3ce887fb1b3d6ba46cd82d4eb89. Signed Human Gate v1 includes RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, bounded JWKS/token, auth_time/acr/amr/session binding and azp validation for multi-audience tokens), OLA tenant membership/version/revocation binding, external Ed25519 verification, request/order/evidence-tip/source/policy/expiry binding, RLS + append-only PostgreSQL nonce ledger, atomic nonce consumption with durable worker claim, and independent nullable non-FK signed_approval_principal_id. Signed worker rechecks current HumanGateMembership and never requires a reviewer ApiKey; legacy unsigned API-only approval stays fail-closed. Same-origin /human-gate workbench has CSP/no-store headers, no browser token storage or key generation, textContent-only output, current-order challenge lock and sensitive-field clearing. HTTP size middleware covers challenge and submission, including streamed requests. Security hardening: PostgreSQL and SQLite membership updates require strictly increasing membership_version; principal identity columns are immutable; physical DELETE is rejected; reactivation requires a newer version; PostgreSQL statement-level TRUNCATE guards protect both membership and nonce ledgers; exact verifier checks trigger inventory/source/enabled state, permissive PUBLIC tenant-isolation policies, absence of inherited table-owner/SUPERUSER/BYPASSRLS role memberships; CODEOWNERS policy content is pinned to pull_request.base.sha. Signer attribution is now enforced end-to-end: every non-aliased Ed25519 public key ID must map through OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON to a canonical HumanGateMembership UUID; challenge only exposes keys mapped to the live reviewer; submit and worker reject a cryptographically valid envelope signed by a key mapped to another principal. Trust JSON parsers reject duplicate object keys and public-key byte aliases. Regression tests cover wrong signer principal, key-map mismatches, canonical UUIDs, duplicate JSON keys/aliases, OIDC azp, no-version membership updates, identity mutation, DELETE/TRUNCATE, revoke/reactivation stale envelope, RLS policies and privileged role memberships. Current exact HEAD had 25 workflow runs (25 queued) and 33 check-runs (32 queued, 1 skipped) at last read; no exact-HEAD PASS or completed failure. A prior Ubuntu 26 compatibility PASS on older SHA 459a4045... is not sufficient for this source. No OIDC/signing/HMAC secrets provisioned, no external signer rehearsal, no staging/production migrations or grants, no live order execution, no deploy. Keep PARTIAL/BLOCKED until full exact-head CI, external operator configuration, disposable staging, independent CODEOWNER review, protected-main governance and trusted-main release attestation."
     },
     {
       "proof": null,
