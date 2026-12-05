@@ -1080,6 +1080,34 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
     database.verify_postgres_schema(runtime_engine)
 
 
+@pytest.mark.parametrize(("role_flag", "reset_flag"), [
+    ("CREATEROLE", "NOCREATEROLE"),
+    ("CREATEDB", "NOCREATEDB"),
+    ("REPLICATION", "NOREPLICATION"),
+])
+def test_postgres_human_gate_runtime_rejects_administrative_role_attributes(
+    postgres_db, role_flag, reset_flag,
+):
+    from app import database
+
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
+    quoted_runtime_role = admin_engine.dialect.identifier_preparer.quote(runtime_role)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f"ALTER ROLE {quoted_runtime_role} {role_flag}")
+
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="runtime role must not have CREATEROLE/CREATEDB/REPLICATION",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(f"ALTER ROLE {quoted_runtime_role} {reset_flag}")
+
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time
