@@ -1114,6 +1114,9 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                        r.rolname AS current_role,
                        r.rolsuper,
                        r.rolbypassrls,
+                       r.rolcreaterole,
+                       r.rolcreatedb,
+                       r.rolreplication,
                        pg_has_role(current_user, c.relowner, 'MEMBER') AS member_of_table_owner,
                        EXISTS (
                            SELECT 1
@@ -1194,6 +1197,13 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             ):
                 raise RuntimeError(
                     f"PostgreSQL Human Gate {label} runtime role must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"
+                )
+
+            if enforce_runtime_privileges and (
+                item.rolcreaterole or item.rolcreatedb or item.rolreplication
+            ):
+                raise RuntimeError(
+                    f"PostgreSQL Human Gate {label} runtime role must not have CREATEROLE/CREATEDB/REPLICATION"
                 )
 
         if enforce_runtime_privileges:
