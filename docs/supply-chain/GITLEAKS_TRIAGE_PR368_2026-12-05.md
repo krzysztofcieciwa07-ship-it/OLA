@@ -24,7 +24,7 @@ The November triage register (`gitleaks-triage-2026-11-21.json`) remains an immu
 | 4 | `30e6099daded8f713a831f88e10f22cdce30142f:tests/test_gitleaks_exact_scan.py:generic-api-key:15` | Git SHA fixture in a scanner regression test |
 | 5 | `7191d9d82121a05edd1272f2e48da5c977802fd7:tests/test_agent_supervisor.py:generic-api-key:384` | Deterministic container-inspection test fixture; not a credential issued to a service |
 | 6 | `7191d9d82121a05edd1272f2e48da5c977802fd7:tests/test_agent_supervisor.py:generic-api-key:388` | Negative test deliberately supplies a forbidden worker environment variable; synthetic test input |
-| 7 | `69a4d272c731b98b2b3c31f85fa606c9c6660382:tests/test_evidence_concurrency.py:stripe-access-token:142` | Test-only HMAC/evidence key material used to exercise keyed-digest behavior |
+| 7 | `69a4d272c731b98b2b3c31f85fa606c9c6660382:tests/test_evidence_concurrency.py:generic-api-key:142` | Test-only HMAC/evidence key material used to exercise keyed-digest behavior |
 | 8 | `ea796edfbc77e910176a78bfb690e89dcefae5ac:tests/netlify-nina-pilot.test.mjs:stripe-access-token:121` | Credential-shaped fake token appended to an isolated temporary copy so a guard can prove it rejects the input |
 | 9 | `64f7a0ff55ae1e9365eb331df1d21b38b2d78e4b:tests/test_human_identity_sod.py:generic-api-key:99` | Synthetic HR person-key fixture in a test of identity-to-person binding |
 | 10 | `2ebdd228ca4571ca7b8a6b1e0135317e904cff0a:app/customer_bundle/signers.py:generic-api-key:37` | Ed25519 private-key type annotation in a test-only signer; key is generated in memory, not embedded |
