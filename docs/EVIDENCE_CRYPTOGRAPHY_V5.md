@@ -63,6 +63,7 @@ The preflight fails closed when:
 - a cache entry has no evidence record for its tenant (`orphan_mode_cache_entry`);
 - `last_seq` or the V5 activation flag disagrees with the immutable evidence history;
 - the cache schema does not have the expected non-null types and `tenant_id` primary key;
+- the evidence table does not have its canonical non-null column types, `id` primary key, or unique `(tenant_id, seq)` key;
 - existing evidence payloads cannot be inspected safely.
 
 A missing cache table is acceptable only when the evidence history is empty. The migration path runs the same preflight before its first schema write and holds SHARE locks on both the evidence table and its mode cache through the transaction to prevent concurrent writers from changing the inspected state between preflight and migration.
