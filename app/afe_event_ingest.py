@@ -259,7 +259,7 @@ def append_afe_event_atomic(
                 tenant_id,
                 record_type,
                 payload,
-                producer_id="tenant_api",
+                producer_id="ola_runtime",
                 deduplicate=False,
             )
             db.commit()
@@ -275,6 +275,143 @@ def append_afe_event_atomic(
         except Exception:
             db.rollback()
             raise
+
+
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("non-finite JSON number is not permitted")
+
+
+def _parse_finite_json_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite JSON number is not permitted")
+    return parsed
+
+
+class AFEEventRequestBodyMiddleware:
+    """Bound and strictly parse only the dedicated AFE evidence-ingress route."""
+
+    def __init__(self, app, *, max_body_bytes: int = 300 * 1024):
+        if not isinstance(max_body_bytes, int) or isinstance(max_body_bytes, bool) or max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be a positive integer")
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def _reject(self, send, status: int, code: str, message: str):
+        body = json.dumps({"detail": message, "code": code}, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    async def __call__(self, scope, receive, send):
+        if (
+            scope.get("type") != "http"
+            or scope.get("method") != "POST"
+            or scope.get("path") != "/afe/events"
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        headers: dict[bytes, list[bytes]] = {}
+        for name, value in scope.get("headers", []):
+            headers.setdefault(name.lower(), []).append(value)
+
+        if len(headers.get(b"x-api-key", [])) != 1:
+            await self._reject(send, 401, "API_KEY_REQUIRED", "exactly one X-API-Key header is required")
+            return
+        if len(headers.get(b"idempotency-key", [])) != 1:
+            await self._reject(send, 400, "IDEMPOTENCY_KEY_REQUIRED", "exactly one Idempotency-Key header is required")
+            return
+        if headers.get(b"transfer-encoding"):
+            await self._reject(send, 400, "TRANSFER_ENCODING_NOT_SUPPORTED", "chunked transfer encoding is not accepted")
+            return
+        if headers.get(b"expect"):
+            await self._reject(send, 417, "EXPECTATION_NOT_SUPPORTED", "Expect headers are not supported")
+            return
+        if len(headers.get(b"content-type", [])) != 1:
+            await self._reject(send, 415, "CONTENT_TYPE_REQUIRED", "exactly one Content-Type header is required")
+            return
+        content_type = headers[b"content-type"][0].decode("latin-1").split(";", 1)[0].strip().casefold()
+        if content_type != "application/json":
+            await self._reject(send, 415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+            return
+        content_encoding = headers.get(b"content-encoding", [b"identity"])
+        if len(content_encoding) > 1 or content_encoding[0].decode("latin-1").casefold() not in {"", "identity"}:
+            await self._reject(send, 415, "UNSUPPORTED_CONTENT_ENCODING", "compressed request bodies are not accepted")
+            return
+        content_length = headers.get(b"content-length", [])
+        if len(content_length) != 1:
+            await self._reject(send, 411, "CONTENT_LENGTH_REQUIRED", "exactly one Content-Length header is required")
+            return
+        raw_length = content_length[0].decode("ascii", errors="ignore")
+        if not raw_length or not raw_length.isdigit() or len(raw_length) > 9:
+            await self._reject(send, 400, "INVALID_CONTENT_LENGTH", "Content-Length is invalid")
+            return
+        expected_length = int(raw_length)
+        if expected_length < 1:
+            await self._reject(send, 400, "EMPTY_BODY", "request body is required")
+            return
+        if expected_length > self.max_body_bytes:
+            await self._reject(send, 413, "BODY_TOO_LARGE", "request body exceeds 300 KiB")
+            return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            chunk = message.get("body", b"")
+            if len(chunk) > self.max_body_bytes - len(body):
+                await self._reject(send, 413, "BODY_TOO_LARGE", "request body exceeds 300 KiB")
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+        if len(body) != expected_length:
+            await self._reject(send, 400, "CONTENT_LENGTH_MISMATCH", "request body length does not match Content-Length")
+            return
+        try:
+            json.loads(
+                bytes(body).decode("utf-8", errors="strict"),
+                object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+                parse_float=_parse_finite_json_float,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
+            await self._reject(send, 400, "INVALID_JSON", "request body is not valid strict UTF-8 JSON")
+            return
+
+        delivered = False
+
+        async def replay_bounded_body():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_bounded_body, send)
+
 
 
 def afe_event_ingress_enabled() -> bool:
