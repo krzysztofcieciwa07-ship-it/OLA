@@ -767,6 +767,15 @@ def test_postgres_human_gate_approval_nonce_is_atomic_append_only_and_tenant_sco
                 (tenant_id,),
             )
 
+    # Owner/migration-level TRUNCATE is blocked independently of runtime grants.
+    with migration_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        with pytest.raises(DBAPIError, match="append-only and cannot be truncated"):
+            conn.exec_driver_sql(f'TRUNCATE TABLE "{schema}".human_gate_approval_nonce_ledger')
+
     database.verify_postgres_schema(runtime_engine)
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(
@@ -1119,6 +1128,14 @@ def test_postgres_membership_updates_are_monotonic_identity_immutable_and_undele
                 DELETE FROM "{schema}".human_gate_memberships
                 WHERE id = :principal_id
             '''), {"principal_id": principal_id})
+
+    with pytest.raises(DBAPIError, match="cannot be truncated"):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.exec_driver_sql(f'TRUNCATE TABLE "{schema}".human_gate_memberships')
 
     with admin_engine.begin() as conn:
         conn.execute(
