@@ -529,6 +529,68 @@ def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_functio
 
 
 
+
+def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
+    import base64
+
+    database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    from app.evidence_v5 import KeyringV5
+    from app.evidence_writer_v5 import append_evidence_v5_locked
+    from app.igor_evidence_verifier import verify_chain
+    from app.models import EvidenceRecord, Tenant
+
+    key_id = "pg-concurrent-v5-k1"
+    key = b"ola-v5-postgres-concurrency-test-key-material-32-bytes"
+    ring = KeyringV5({key_id: key}, key_id)
+    monkeypatch.setenv(
+        "OLA_EVIDENCE_V5_KEYRING_JSON",
+        json.dumps({key_id: base64.b64encode(key).decode("ascii")}),
+    )
+    monkeypatch.setenv("OLA_EVIDENCE_V5_ACTIVE_KEY_ID", key_id)
+
+    tenant_id = str(uuid.uuid4())
+    with database.SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="PostgreSQL V5 concurrency tenant"))
+        db.commit()
+
+    def append_event(index):
+        with database.SessionLocal() as db:
+            database.begin_write_transaction(db, tenant_id=tenant_id)
+            result = append_evidence_v5_locked(
+                db, tenant_id, "provenance.runtime",
+                {"writer_index": index}, keyring=ring,
+            )
+            db.commit()
+            return result
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(append_event, range(32)))
+
+    assert len(results) == 32
+    assert len({item["id"] for item in results}) == 32
+    assert {item["version"] for item in results} == {5}
+
+    with database.SessionLocal() as db:
+        rows = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+
+    assert [row.seq for row in rows] == list(range(32))
+    assert {row.record_type for row in rows} == {"provenance.runtime"}
+    assert all(
+        json.loads(row.payload_json)["__ola_evidence_v5__"]["version"] == 5
+        for row in rows
+    )
+    records = [{
+        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+        "record_type": row.record_type, "payload_json": row.payload_json,
+        "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+    } for row in rows]
+    assert verify_chain(records) == (True, "ok")
+
+
 def _insert_preflight_evidence_record(migration_engine, tenant_id, payload):
     import json
     import uuid
@@ -744,64 +806,3 @@ def test_postgres_evidence_v5_preflight_rejects_cache_without_primary_key(postgr
     assert report["ready_for_operator_review"] is False
     assert report["mode_cache_mismatch"] is True
     assert "mode_cache_schema_invalid" in report["blockers"]
-
-
-def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
-    import base64
-
-    database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
-    from app.evidence_v5 import KeyringV5
-    from app.evidence_writer_v5 import append_evidence_v5_locked
-    from app.igor_evidence_verifier import verify_chain
-    from app.models import EvidenceRecord, Tenant
-
-    key_id = "pg-concurrent-v5-k1"
-    key = b"ola-v5-postgres-concurrency-test-key-material-32-bytes"
-    ring = KeyringV5({key_id: key}, key_id)
-    monkeypatch.setenv(
-        "OLA_EVIDENCE_V5_KEYRING_JSON",
-        json.dumps({key_id: base64.b64encode(key).decode("ascii")}),
-    )
-    monkeypatch.setenv("OLA_EVIDENCE_V5_ACTIVE_KEY_ID", key_id)
-
-    tenant_id = str(uuid.uuid4())
-    with database.SessionLocal() as db:
-        db.add(Tenant(id=tenant_id, name="PostgreSQL V5 concurrency tenant"))
-        db.commit()
-
-    def append_event(index):
-        with database.SessionLocal() as db:
-            database.begin_write_transaction(db, tenant_id=tenant_id)
-            result = append_evidence_v5_locked(
-                db, tenant_id, "provenance.runtime",
-                {"writer_index": index}, keyring=ring,
-            )
-            db.commit()
-            return result
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(append_event, range(32)))
-
-    assert len(results) == 32
-    assert len({item["id"] for item in results}) == 32
-    assert {item["version"] for item in results} == {5}
-
-    with database.SessionLocal() as db:
-        rows = db.scalars(
-            select(EvidenceRecord)
-            .where(EvidenceRecord.tenant_id == tenant_id)
-            .order_by(EvidenceRecord.seq.asc())
-        ).all()
-
-    assert [row.seq for row in rows] == list(range(32))
-    assert {row.record_type for row in rows} == {"provenance.runtime"}
-    assert all(
-        json.loads(row.payload_json)["__ola_evidence_v5__"]["version"] == 5
-        for row in rows
-    )
-    records = [{
-        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
-        "record_type": row.record_type, "payload_json": row.payload_json,
-        "prev_hash": row.prev_hash, "record_hash": row.record_hash,
-    } for row in rows]
-    assert verify_chain(records) == (True, "ok")
