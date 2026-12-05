@@ -31,6 +31,7 @@ from app.igor_evidence_verifier import (
 
 def verify_hash_chain(rows):
     records = [{
+        "id": row[6],
         "tenant_id": row[0],
         "seq": row[1],
         "record_type": row[2],
@@ -58,7 +59,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         return fail("expected commit must be a full 40-character lowercase SHA-1")
     db = sqlite3.connect(db_path)
     rows = db.execute(
-        "SELECT tenant_id, seq, record_type, payload_json, prev_hash, record_hash "
+        "SELECT tenant_id, seq, record_type, payload_json, prev_hash, record_hash, id "
         "FROM evidence_records WHERE tenant_id=? ORDER BY seq",
         (tenant_id,),
     ).fetchall()
@@ -93,10 +94,11 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         payload = json.loads(row[3])
         payloads.append(payload)
         record = {
+            "id": row[6],
             "tenant_id": row[0], "seq": row[1], "record_type": row[2],
             "payload_json": row[3], "prev_hash": row[4], "record_hash": row[5],
         }
-        if evidence_version(record) not in (2, 3, 4) or not trusted_record(record):
+        if evidence_version(record) not in (2, 3, 4, 5) or not trusted_record(record):
             return fail("legacy or unbound agent evidence")
         agent = payload.get("agent")
         required = {
