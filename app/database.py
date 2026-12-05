@@ -1201,9 +1201,13 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                     and function_name == "ola_lock_human_gate_membership_mutation"
                     and "PG_ADVISORY_XACT_LOCK" in function_upper
                     and "'OLA:HUMAN-GATE-MEMBERSHIP:V1:'" in function_upper
+                    and "NEW.ID IS DISTINCT FROM OLD.ID" in function_upper
                     and "NEW.TENANT_ID IS DISTINCT FROM OLD.TENANT_ID" in function_upper
-                    and "NEW.MEMBERSHIP_VERSION <= OLD.MEMBERSHIP_VERSION" in function_upper
+                    and "NEW.ISSUER IS DISTINCT FROM OLD.ISSUER" in function_upper
                     and "NEW.SUBJECT_FINGERPRINT IS DISTINCT FROM OLD.SUBJECT_FINGERPRINT" in function_upper
+                    and "NEW.FINGERPRINT_KEY_ID IS DISTINCT FROM OLD.FINGERPRINT_KEY_ID" in function_upper
+                    and "NEW.CREATED_AT IS DISTINCT FROM OLD.CREATED_AT" in function_upper
+                    and "NEW.MEMBERSHIP_VERSION <= OLD.MEMBERSHIP_VERSION" in function_upper
                     and "DELETE IS PROHIBITED" in function_upper
                     and "USING ERRCODE = '55000'" in function_upper
                 )
