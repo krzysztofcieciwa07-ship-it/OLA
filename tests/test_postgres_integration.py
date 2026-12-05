@@ -703,6 +703,8 @@ def test_postgres_evidence_v5_preflight_blocks_v5_activation_cache_mismatch(post
 
 @pytest.mark.parametrize("payload", [
     {"application_data": "legacy v1"},
+    {"__ola_evidence_v2__": {"version": 2}},
+    {"__ola_evidence_v3__": {"version": 3}},
     {"__ola_evidence_v4__": {"version": 4}},
     {
         "__ola_evidence_v5__": {
