@@ -993,6 +993,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     }
     exact_flat_expressions = {
         "ck_human_gate_membership_version": "membership_version>=1",
+        "ck_human_gate_membership_revocation": (
+            "active=trueandrevoked_atisnulloractive=falseandrevoked_atisnotnull"
+        ),
         "ck_human_gate_approval_nonce_envelope_digest": "lengthenvelope_sha256=64",
     }
     for table_name, constraints in expected_checks.items():
