@@ -56,7 +56,7 @@ OLA_DATABASE_PREFLIGHT_URL='postgresql+psycopg://…' \
   python scripts/preflight_postgres_evidence_v5.py
 ```
 
-The command sets the PostgreSQL transaction to `READ ONLY`. It does not create, update, backfill, repair, or reconstruct evidence or mode-cache rows. Exit code `0` means the preflight found no blockers; exit code `2` means the operator must stop and investigate.
+The command sets the PostgreSQL transaction to `REPEATABLE READ, READ ONLY`, so all inspection queries use one consistent database snapshot. It does not create, update, backfill, repair, or reconstruct evidence or mode-cache rows. Exit code `0` means the preflight found no blockers; exit code `2` means the operator must stop and investigate.
 
 The preflight fails closed when:
 - `ola_evidence_chain_modes` is absent while any `evidence_records` exist, regardless of record version;

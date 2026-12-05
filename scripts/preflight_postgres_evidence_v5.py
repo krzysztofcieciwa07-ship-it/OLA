@@ -38,7 +38,7 @@ def main() -> int:
             with engine.connect() as connection:
                 with connection.begin():
                     # Enforce read-only behavior at the PostgreSQL transaction level.
-                    connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                    connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     report = preflight_postgres_evidence_v5_migration(connection)
         except Exception as exc:
             print(json.dumps({

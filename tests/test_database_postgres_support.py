@@ -151,3 +151,5 @@ def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_datab
     assert result.returncode != 0
     assert "Set OLA_DATABASE_PREFLIGHT_URL" in result.stderr
     assert "ModuleNotFoundError" not in result.stderr
+    script_source = script.read_text(encoding="utf-8")
+    assert "connection.exec_driver_sql(\"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY\")" in script_source
