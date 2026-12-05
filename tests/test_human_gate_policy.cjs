@@ -141,3 +141,18 @@ test("unknown or empty CODEOWNERS fails closed", () => {
   const result = policy.evaluateHumanGate(input({ codeowners: "" }));
   assert.equal(result.reason, "CODEOWNERS_MISSING_OR_EMPTY");
 });
+
+test("Human Gate workflow requires the dedicated governance token and trusted environment", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(
+    path.join(__dirname, "../.github/workflows/human-gate-approval.yml"),
+    "utf8",
+  );
+  assert.match(source, /environment:\\s*human-gate-governance/);
+  assert.match(source, /HUMAN_GATE_GOVERNANCE_TOKEN:\\s*\\$\\{\\{\\s*secrets\\.HUMAN_GATE_GOVERNANCE_TOKEN\\s*\\}\\}/);
+  assert.match(source, /github-token:\\s*\\$\\{\\{\\s*secrets\\.HUMAN_GATE_GOVERNANCE_TOKEN\\s*\\}\\}/);
+  assert.match(source, /HUMAN_GATE_GOVERNANCE_TOKEN_MISSING/);
+  assert.doesNotMatch(source, /github-token:\\s*\\$\\{\\{\\s*github\\.token\\s*\\}\\}/);
+  assert.doesNotMatch(source, /\\\\\\$\\{\\{/);
+});
