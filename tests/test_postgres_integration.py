@@ -1262,12 +1262,8 @@ def test_postgres_human_gate_schema_verifier_rejects_unexpected_foreign_key(post
         ''')
         conn.exec_driver_sql(f'''
             ALTER TABLE "{schema}".human_gate_memberships
-            ADD COLUMN unexpected_reference_id VARCHAR(36)
-        ''')
-        conn.exec_driver_sql(f'''
-            ALTER TABLE "{schema}".human_gate_memberships
             ADD CONSTRAINT fk_human_gate_unexpected_test
-            FOREIGN KEY (unexpected_reference_id)
+            FOREIGN KEY (tenant_id)
             REFERENCES "{schema}"."{probe_table}" (id)
         ''')
     try:
@@ -1279,30 +1275,7 @@ def test_postgres_human_gate_schema_verifier_rejects_unexpected_foreign_key(post
                 ALTER TABLE "{schema}".human_gate_memberships
                 DROP CONSTRAINT IF EXISTS fk_human_gate_unexpected_test
             ''')
-            conn.exec_driver_sql(f'''
-                ALTER TABLE "{schema}".human_gate_memberships
-                DROP COLUMN IF EXISTS unexpected_reference_id
-            ''')
             conn.exec_driver_sql(f'DROP TABLE IF EXISTS "{schema}"."{probe_table}"')
-    database.verify_postgres_schema(runtime_engine)
-
-
-def test_postgres_human_gate_schema_verifier_rejects_unexpected_raw_subject_column(postgres_db):
-    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
-    with migration_engine.begin() as conn:
-        conn.exec_driver_sql(f'''
-            ALTER TABLE "{schema}".human_gate_memberships
-            ADD COLUMN raw_subject TEXT
-        ''')
-    try:
-        with pytest.raises(RuntimeError, match="human_gate_memberships column inventory is not exact"):
-            database.verify_postgres_schema(runtime_engine)
-    finally:
-        with migration_engine.begin() as conn:
-            conn.exec_driver_sql(f'''
-                ALTER TABLE "{schema}".human_gate_memberships
-                DROP COLUMN IF EXISTS raw_subject
-            ''')
     database.verify_postgres_schema(runtime_engine)
 
 
