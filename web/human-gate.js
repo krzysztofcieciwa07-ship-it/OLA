@@ -119,13 +119,13 @@
       byId("submit-result").textContent = JSON.stringify(value, null, 2);
       byId("submit-result").hidden = false;
       setStatus("submit-status", "Signature accepted. Approval is queued; execution has not started.");
+      activeOrderId = null;
       tokenInput.value = "";
       byId("signed-envelope").value = "";
-      button.disabled = true;
     } catch (error) {
       setStatus("submit-status", error instanceof Error ? error.message : "Submission failed.", true);
     } finally {
-      button.disabled = false;
+      button.disabled = !activeOrderId || !byId("signed-envelope").value.trim();
     }
   });
 
