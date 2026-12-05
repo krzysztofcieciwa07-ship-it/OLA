@@ -818,13 +818,21 @@ def preflight_postgres_evidence_v5_migration(connection):
                 "evidence_records", schema=schema_name
             )
         }
-        evidence_unique_keys.update(
-            tuple(item.get("column_names") or ())
-            for item in inspector.get_indexes(
-                "evidence_records", schema=schema_name
-            )
-            if item.get("unique")
-        )
+        for index in inspector.get_indexes(
+            "evidence_records", schema=schema_name
+        ):
+            index_columns = tuple(index.get("column_names") or ())
+            if not index.get("unique") or index_columns != ("tenant_id", "seq"):
+                continue
+            dialect_options = index.get("dialect_options") or {}
+            # A partial UNIQUE index does not protect rows outside its WHERE
+            # predicate. PostgreSQL-invalid indexes are reflected but cannot
+            # be trusted as an enforced uniqueness contract.
+            if dialect_options.get("postgresql_where") is not None:
+                continue
+            if dialect_options.get("postgresql_invalid") is True:
+                continue
+            evidence_unique_keys.add(index_columns)
         if ("tenant_id", "seq") not in evidence_unique_keys:
             report["blockers"].append("evidence_records_schema_invalid")
             return finish()
