@@ -154,5 +154,5 @@ test("Human Gate workflow requires the dedicated governance token and trusted en
   assert.match(source, /github-token:\\s*\\$\\{\\{\\s*secrets\\.HUMAN_GATE_GOVERNANCE_TOKEN\\s*\\}\\}/);
   assert.match(source, /HUMAN_GATE_GOVERNANCE_TOKEN_MISSING/);
   assert.doesNotMatch(source, /github-token:\\s*\\$\\{\\{\\s*github\\.token\\s*\\}\\}/);
-  assert.doesNotMatch(source, /\\\\\\$\\{\\{/);
+  assert.equal(source.includes("\\${{"), false);
 });
