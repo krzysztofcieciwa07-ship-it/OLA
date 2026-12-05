@@ -36,7 +36,12 @@
   challengeForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = challengeForm.querySelector('button[type="submit"]');
+    const submitButton = submitForm.querySelector('button[type="submit"]');
     button.disabled = true;
+    submitButton.disabled = true;
+    activeOrderId = null;
+    byId("signed-envelope").value = "";
+    byId("submit-result").hidden = true;
     byId("challenge-output").hidden = true;
     setStatus("challenge-status", "Requesting a read-only challenge…");
     try {
@@ -59,6 +64,7 @@
         throw new Error("Challenge response does not match the Signed Approval v1 contract.");
       }
       activeOrderId = orderId;
+      submitButton.disabled = false;
       byId("signing-input").value = value.signing.input;
       byId("signing-digest").textContent = "SHA-256: " + value.signing.input_sha256 + " · Expires: " + String(value.expires_at || "unknown");
       byId("challenge-payload").textContent = JSON.stringify(value.payload, null, 2);
@@ -90,8 +96,10 @@
     byId("submit-result").hidden = true;
     setStatus("submit-status", "Submitting the external signature for verification…");
     try {
-      const orderId = activeOrderId || byId("order-id").value.trim();
-      if (!orderId) throw new Error("Generate a challenge for the target order first.");
+      const orderId = activeOrderId;
+      if (!orderId || byId("order-id").value.trim() !== orderId) {
+        throw new Error("Generate a fresh challenge for the current order before submitting.");
+      }
       let envelope;
       try {
         envelope = JSON.parse(byId("signed-envelope").value);
@@ -111,6 +119,9 @@
       byId("submit-result").textContent = JSON.stringify(value, null, 2);
       byId("submit-result").hidden = false;
       setStatus("submit-status", "Signature accepted. Approval is queued; execution has not started.");
+      tokenInput.value = "";
+      byId("signed-envelope").value = "";
+      button.disabled = true;
     } catch (error) {
       setStatus("submit-status", error instanceof Error ? error.message : "Submission failed.", true);
     } finally {
@@ -118,7 +129,21 @@
     }
   });
 
+  byId("order-id").addEventListener("input", () => {
+    if (activeOrderId && byId("order-id").value.trim() !== activeOrderId) {
+      activeOrderId = null;
+      submitForm.querySelector('button[type="submit"]').disabled = true;
+      byId("signed-envelope").value = "";
+      byId("challenge-output").hidden = true;
+      setStatus("challenge-status", "Order changed. Generate a new challenge before submission.");
+    }
+  });
+
   window.addEventListener("pagehide", () => {
+    activeOrderId = null;
     tokenInput.value = "";
+    byId("signing-input").value = "";
+    byId("signed-envelope").value = "";
+    byId("challenge-payload").textContent = "";
   }, { once: true });
 })();
