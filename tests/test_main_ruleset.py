@@ -147,3 +147,20 @@ def test_verify_ruleset_rejects_missing_stored_or_effective_codeowner_review():
     effective_review["parameters"]["require_code_owner_review"] = False
     with pytest.raises(RuntimeError, match="CODEOWNER"):
         module.verify_ruleset(detail, effective_without_codeowner, sha)
+
+
+def test_check_preflight_rejects_newer_in_progress_duplicate_even_if_old_success_exists():
+    sha = "a" * 40
+    payload = [_check(name, sha) for name in module.CHECKS]
+    newer = _check(module.CHECKS[0], sha)
+    newer.update({
+        "status": "in_progress",
+        "conclusion": None,
+        "completed_at": None,
+        "started_at": "2026-11-05T06:02:00Z",
+        "id": 999,
+    })
+    payload.append(newer)
+
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": payload}, sha)
