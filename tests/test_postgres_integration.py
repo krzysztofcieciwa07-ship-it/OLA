@@ -1134,7 +1134,7 @@ def test_postgres_nonce_ledger_rls_verifier_rejects_extra_policy_and_bypassrls(p
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f'ALTER ROLE "{runtime_role}" BYPASSRLS')
     try:
-        with pytest.raises(RuntimeError, match="must not own the table or bypass RLS"):
+        with pytest.raises(RuntimeError, match="PostgreSQL Human Gate membership runtime role must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"):
             database.verify_postgres_schema(runtime_engine)
     finally:
         with admin_engine.begin() as conn:
@@ -1176,6 +1176,11 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
         conn.exec_driver_sql(
             f'ALTER TABLE "{schema}".human_gate_memberships OWNER TO {quoted_isolated_owner}'
         )
+        # The runtime must inherit table ownership without inheriting CREATE
+        # on the application schema, which is independently prohibited.
+        conn.exec_driver_sql(
+            f'REVOKE CREATE ON SCHEMA "{schema}" FROM {quoted_isolated_owner}'
+        )
         conn.exec_driver_sql(f"GRANT {quoted_isolated_owner} TO {quoted_runtime_role}")
 
     try:
@@ -1187,6 +1192,9 @@ def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles
     finally:
         with admin_engine.begin() as conn:
             conn.exec_driver_sql(f"REVOKE {quoted_isolated_owner} FROM {quoted_runtime_role}")
+            conn.exec_driver_sql(
+                f'GRANT CREATE ON SCHEMA "{schema}" TO {quoted_isolated_owner}'
+            )
             conn.exec_driver_sql(
                 f'ALTER TABLE "{schema}".human_gate_memberships OWNER TO {quoted_original_owner}'
             )
