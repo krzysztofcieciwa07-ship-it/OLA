@@ -1134,7 +1134,7 @@ def test_postgres_human_gate_schema_verifier_rejects_nullable_membership_version
     try:
         with pytest.raises(
             RuntimeError,
-            match=r"human_gate_memberships\\.membership_version has an invalid type or nullability contract",
+            match="membership_version has an invalid type or nullability contract",
         ):
             database.verify_postgres_schema(runtime_engine)
     finally:
