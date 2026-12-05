@@ -350,6 +350,7 @@ def test_worker_rechecks_execution_approver_role_before_running_nina(monkeypatch
         ))
         approver = db.get(HumanGateMembership, control.signed_approval_principal_id)
         approver.role = "report_reviewer"
+        approver.membership_version += 1
         job = db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == ctx["order_id"]
         ))
