@@ -43,8 +43,9 @@ def main() -> int:
         except Exception as exc:
             print(json.dumps({
                 "read_only": True,
+                "status": "UNKNOWN",
                 "ready_for_operator_review": False,
-                "mode_cache_mismatch": True,
+                "mode_cache_mismatch": None,
                 "blockers": ["preflight_query_failed"],
                 "error_type": type(exc).__name__,
             }, sort_keys=True))

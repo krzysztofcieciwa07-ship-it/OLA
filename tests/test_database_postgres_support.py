@@ -117,3 +117,35 @@ def test_postgres_runtime_schema_only_verifies_and_never_runs_ddl(monkeypatch):
 def test_database_url_rejects_unsupported_dialects():
     with pytest.raises(ValueError, match="PostgreSQL/psycopg or SQLite"):
         database.database_url_from_env({"OLA_DATABASE_URL": "mysql://ola:secret@db/ola"})
+
+
+def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_database():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    environment = os.environ.copy()
+    for variable in (
+        "OLA_DATABASE_PREFLIGHT_URL",
+        "OLA_DATABASE_MIGRATION_URL",
+        "OLA_DATABASE_URL",
+        "DATABASE_URL",
+    ):
+        environment.pop(variable, None)
+
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=Path("/tmp"),
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "Set OLA_DATABASE_PREFLIGHT_URL" in result.stderr
+    assert "ModuleNotFoundError" not in result.stderr
