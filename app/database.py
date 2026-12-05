@@ -883,9 +883,109 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     if getattr(mode_columns["tenant_id"]["type"], "length", None) != 36:
         raise RuntimeError("PostgreSQL ola_evidence_chain_modes.tenant_id must be VARCHAR(36)")
 
+    human_gate_column_contracts = {
+        "human_gate_memberships": {
+            "id": ("VARCHAR(36)", False),
+            "tenant_id": ("VARCHAR(36)", False),
+            "issuer": ("VARCHAR(512)", False),
+            "subject_fingerprint": ("VARCHAR(64)", False),
+            "fingerprint_key_id": ("VARCHAR(128)", False),
+            "role": ("VARCHAR(32)", False),
+            "membership_version": ("INTEGER", False),
+            "active": ("BOOLEAN", False),
+            "revoked_at": ("INTEGER", True),
+            "created_at": ("INTEGER", False),
+        },
+        "human_gate_approval_nonce_ledger": {
+            "id": ("VARCHAR(36)", False),
+            "tenant_id": ("VARCHAR(36)", False),
+            "approval_id": ("VARCHAR(36)", False),
+            "nonce": ("VARCHAR(36)", False),
+            "operation_id": ("VARCHAR(36)", False),
+            "action": ("VARCHAR(64)", False),
+            "resource_type": ("VARCHAR(64)", False),
+            "resource_id": ("VARCHAR(128)", False),
+            "envelope_sha256": ("VARCHAR(64)", False),
+            "consumed_at": ("INTEGER", False),
+        },
+    }
+    for table_name, expected_columns in human_gate_column_contracts.items():
+        actual_columns = {
+            column["name"]: column
+            for column in inspector.get_columns(table_name)
+        }
+        for column_name, (expected_type, expected_nullable) in expected_columns.items():
+            column = actual_columns.get(column_name)
+            if (
+                column is None
+                or str(column["type"]).upper() != expected_type
+                or column["nullable"] is not expected_nullable
+            ):
+                raise RuntimeError(
+                    f"PostgreSQL {table_name}.{column_name} has an invalid type or nullability contract"
+                )
+
+    expected_foreign_keys = {
+        "human_gate_memberships": {("tenant_id", "tenants", ("id",))},
+        "human_gate_approval_nonce_ledger": {("tenant_id", "tenants", ("id",))},
+    }
+    for table_name, expected in expected_foreign_keys.items():
+        actual = {
+            (
+                tuple(fk.get("constrained_columns") or ())[0]
+                if len(fk.get("constrained_columns") or ()) == 1 else None,
+                fk.get("referred_table"),
+                tuple(fk.get("referred_columns") or ()),
+            )
+            for fk in inspector.get_foreign_keys(table_name)
+        }
+        if not expected.issubset(actual):
+            raise RuntimeError(
+                f"PostgreSQL {table_name} is missing the required tenant foreign key"
+            )
+
+    expected_checks = {
+        "human_gate_memberships": {
+            "ck_human_gate_membership_role": (
+                "role", "'requester'", "'execution_approver'", "'report_reviewer'",
+            ),
+            "ck_human_gate_membership_version": (
+                "membership_version", ">=1",
+            ),
+            "ck_human_gate_membership_revocation": (
+                "active=true", "active=false", "revoked_atisnull", "revoked_atisnotnull",
+            ),
+        },
+        "human_gate_approval_nonce_ledger": {
+            "ck_human_gate_approval_nonce_action": (
+                "action", "'EXECUTE_PAID_ORDER'", "'APPROVE_CUSTOMER_REPORT'",
+            ),
+            "ck_human_gate_approval_nonce_envelope_digest": (
+                "length", "envelope_sha256", "64",
+            ),
+        },
+    }
+    for table_name, constraints in expected_checks.items():
+        actual_checks = {
+            item.get("name"): re.sub(
+                r"\\s+", "", str(item.get("sqltext") or "").lower()
+            ).replace("::character varying", "").replace("::text", "")
+            for item in inspector.get_check_constraints(table_name)
+        }
+        for constraint_name, required_fragments in constraints.items():
+            expression = actual_checks.get(constraint_name)
+            if expression is None or any(
+                fragment.lower() not in expression for fragment in required_fragments
+            ):
+                raise RuntimeError(
+                    f"PostgreSQL {table_name} check constraint is missing or invalid: {constraint_name}"
+                )
+
     expected_primary_keys = {
         "evidence_records": ("id",),
         "ola_evidence_chain_modes": ("tenant_id",),
+        "human_gate_memberships": ("id",),
+        "human_gate_approval_nonce_ledger": ("id",),
     }
     for table_name, expected_columns in expected_primary_keys.items():
         actual_columns = tuple(inspector.get_pk_constraint(table_name).get("constrained_columns") or ())
