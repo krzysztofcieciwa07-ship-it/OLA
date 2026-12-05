@@ -3102,3 +3102,22 @@ def test_postgres_startup_rejects_noncanonical_evidence_column_contract(
         match="PostgreSQL table evidence_records has an invalid column contract",
     ):
         database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_human_gate_truncate_guard_preserves_dynamic_error_message(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+
+    # Exercise the otherwise-unreachable guard branch on a disposable table.
+    # This proves psycopg receives a literal PL/pgSQL format marker, not a
+    # malformed driver placeholder, and PostgreSQL interpolates TG_TABLE_NAME.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE human_gate_unexpected_truncate_probe (id INTEGER)")
+        conn.exec_driver_sql("""
+            CREATE TRIGGER human_gate_unexpected_truncate_probe_guard
+            BEFORE TRUNCATE ON human_gate_unexpected_truncate_probe
+            FOR EACH STATEMENT EXECUTE FUNCTION ola_reject_human_gate_truncate()
+        """)
+
+    with pytest.raises(DBAPIError, match="unexpected Human Gate truncate target: human_gate_unexpected_truncate_probe"):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql("TRUNCATE TABLE human_gate_unexpected_truncate_probe")
