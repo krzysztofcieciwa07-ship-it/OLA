@@ -44,6 +44,7 @@ from .runtime_provenance import runtime_source_commit
 from .signed_approval_runtime import (
     SignedApprovalRuntimeRejected,
     _trusted_public_keys,
+    _trusted_key_principals,
     signed_envelope_sha256,
     verify_paid_order_signed_approval,
 )
@@ -468,7 +469,17 @@ def prepare_signed_paid_order_approval_challenge(
             fingerprint_key_id=fingerprint_key_id,
             now=current,
         )
-        key_ids = sorted(_trusted_public_keys())
+        trusted_public_keys = _trusted_public_keys()
+        key_principals = _trusted_key_principals(trusted_public_keys)
+        key_ids = sorted(
+            key_id
+            for key_id, principal_id in key_principals.items()
+            if principal_id == resolved_reviewer.principal_id
+        )
+        if not key_ids:
+            raise SignedApprovalRuntimeRejected(
+                "no trusted Ed25519 signing key is bound to the current OLA reviewer principal"
+            )
     except ApprovalContractError as exc:
         raise SignedApprovalSubmissionRejected(409, f"approval challenge contract is invalid: {exc}") from None
     except SignedApprovalRuntimeRejected as exc:
@@ -536,14 +547,26 @@ def accept_signed_paid_order_approval(
     fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
 
     try:
-        verify_signed_approval_envelope(envelope, _trusted_public_keys())
-    except (ApprovalContractError, SignedApprovalRuntimeRejected, TypeError, ValueError) as exc:
+        trusted_public_keys = _trusted_public_keys()
+        key_principals = _trusted_key_principals(trusted_public_keys)
+    except SignedApprovalRuntimeRejected as exc:
+        raise SignedApprovalSubmissionRejected(
+            503, f"signed approval signing trust configuration is unavailable: {exc}"
+        ) from None
+    try:
+        verify_signed_approval_envelope(envelope, trusted_public_keys)
+    except (ApprovalContractError, TypeError, ValueError) as exc:
         raise SignedApprovalSubmissionRejected(401, f"signed approval signature is invalid: {exc}") from None
 
     payload = envelope["payload"]
     _strict_object(payload, _PAYLOAD_KEYS, "payload")
     _strict_object(payload["author"], _ACTOR_KEYS, "author")
     _strict_object(payload["reviewer"], _ACTOR_KEYS, "reviewer")
+    signer_key_id = envelope["signature"]["key_id"]
+    if key_principals.get(signer_key_id) != payload["reviewer"]["principal_id"]:
+        raise SignedApprovalSubmissionRejected(
+            403, "Ed25519 signing key is not bound to the signed OIDC reviewer principal"
+        )
     _strict_object(
         payload["request"],
         {"action", "resource_type", "resource_id", "sha256"},
