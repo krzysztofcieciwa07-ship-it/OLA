@@ -208,7 +208,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "The all-PR trigger fix is present in PR #365 integration base and carried into PR #367. Disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 exact SHA d26147fba1cec4fd821f2d9cda14c5d9985231d4 adds the signed OIDC approver migration and no-ApiKey reviewer integration coverage; its current PostgreSQL Contract and Final Production Gate are queued, not PASS. A later trusted-main push and release attestation are still required after independent review/governed merge. Issue #301 remains open; no production DB action."
+      "scope_note": "All-PR PostgreSQL trigger fix is present in PR #365 integration base and carried into PR #367. Disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 exact SHA 459a404593d0ad55822c7f9d736eaf5113ee283b adds the signed OIDC approver migration and no-ApiKey reviewer integration coverage; its current PostgreSQL Contract run 47528262058 remains queued. Current Final Production Gate run 47528261970 also remains queued. Trusted-main push and release attestation are still required after independent review/governed merge. Issue #301 remains open; no production DB action."
     },
     {
       "proof": null,
@@ -259,7 +259,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "PR #365 integrates #359/#361/#362 and passed PostgreSQL 17 contract 60/60 on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. Draft PR #367 stacks Signed Human Gate v1, OIDC/API-key identity separation, operator workbench, dual-endpoint HTTP body limits and runtime-config documentation on that base. Current head SHA d26147fba1cec4fd821f2d9cda14c5d9985231d4; 25 PR workflows are queued. Previous exact-SHA compatibility test showed legacy unsigned approval durably transitions to BLOCKED and records revenue.execution_blocked; its assertion was updated. Exact current-SHA verification remains pending; no merge or staging/production action."
+      "scope_note": "PR #365 integrates #359/#361/#362 and passed PostgreSQL 17 contract 60/60 on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. Draft PR #367 stacks Signed Human Gate v1, OIDC/API-key identity separation, operator workbench, dual-endpoint HTTP body limits and runtime-config documentation on that base. Current head SHA 459a404593d0ad55822c7f9d736eaf5113ee283b; exact-SHA Evidence Graph Ubuntu 26 compatibility job 145699523114 passed SUCCESS after 3 test-only assertions were corrected. The wider 25-workflow matrix remains queued/in progress; Python CI, PostgreSQL contract, main Evidence Graph and Final Production Gate have not passed this HEAD. No merge, staging migration or production action."
     },
     {
       "proof": null,
@@ -274,11 +274,11 @@
         "web/human-gate.html": "1547844b845b08d1ef7fd197f5c8534472814c3c",
         "web/human-gate.js": "d0dd0384aae8c7896688f97ac36b38674b78091f",
         "web/human-gate.css": "4b5cacbb0132a6d10aff0a5bb743152e6f5846ea",
-        "tests/test_human_gate_ui.py": "74fa26df461e226cee726e441a3983d81394a13a",
+        "tests/test_human_gate_ui.py": "d99e44fb9b5e13cb9df3baf6812573cb27944b8f",
         "tests/test_signed_approval_http_body_limit.py": "a2559c311bbe7f5a9f37a36e342e4928811d1e4d",
         "tests/test_postgres_integration.py": "c87f6348c7eafdea8d7d0780871f6a9b8d4d5ec6",
         "tests/test_paid_order_approval.py": "87e463c1826a751f9e5497e3235cea7a41757cf9",
-        "tests/test_paid_order_execution.py": "d849a2b78698cf4585f24ef5447d669be83be896",
+        "tests/test_paid_order_execution.py": "90ef87b6671b8285e351e35891a17402733361d6",
         ".github/workflows/human-gate-approval.yml": "39b3315de3dd51277067b60cf2b7d0ca7cd29c54",
         "docs/paid-order-human-gate.md": "34e30f9a101e5d59373bc4ff126cb62afe26d1d1"
       },
@@ -292,7 +292,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "Draft PR #367 current exact source SHA d26147fba1cec4fd821f2d9cda14c5d9985231d4 includes Signed Human Gate v1: RS256 OIDC verification (issuer/audience/JWKS HTTPS host allowlist, auth_time/acr/amr/session binding), OLA tenant membership/version/revocation binding, external Ed25519 verification, request/order/evidence-tip/source/policy/expiry binding, RLS + append-only PostgreSQL nonce ledger, atomic nonce consumption at worker claim, and separate nullable non-FK signed_approval_principal_id. Signed worker rechecks current HumanGateMembership and never requires a reviewer ApiKey; legacy API-only approval stays fail-closed. Same-origin /human-gate workbench has CSP/no-store headers, no browser storage/key generation, textContent-only output, current-order challenge lock, and token/envelope clearing. HTTP size middleware now covers both /signed-approval and /signed-approval/challenge, with content-length and streamed-body regressions. Operator docs now name the exact runtime environment variables and no longer require a separate HUMAN_GATE_GOVERNANCE_TOKEN. Exact current SHA 25-workflow PR matrix is queued; no complete exact-SHA PASS has been established. Prior exact-SHA run found a stale legacy job state assertion (QUEUED vs observed durable BLOCKED); it is corrected, but its correction still needs a completed current-SHA CI run. No staging signer rehearsal, OIDC/key provisioning, production/staging migration or grants, live order execution, deployment or production DB action. Keep PARTIAL/BLOCKED until exact CI, external operator configuration, disposable staging rehearsal, independent CODEOWNER review, protected-main governance and trusted-main release attestation."
+      "scope_note": "Draft PR #367 current exact source SHA 459a404593d0ad55822c7f9d736eaf5113ee283b includes Signed Human Gate v1: RS256 OIDC verification (issuer/audience/JWKS HTTPS host allowlist, auth_time/acr/amr/session binding), OLA tenant membership/version/revocation binding, external Ed25519 verification, request/order/evidence-tip/source/policy/expiry binding, RLS + append-only PostgreSQL nonce ledger, atomic nonce consumption at worker claim, and separate nullable non-FK signed_approval_principal_id. Signed worker rechecks current HumanGateMembership and never requires a reviewer ApiKey; legacy unsigned API-only approval stays fail-closed. Same-origin /human-gate workbench has CSP/no-store headers, no browser storage/key generation, textContent-only output, current-order challenge lock, and token/envelope clearing. HTTP body-size middleware covers both approval and challenge endpoints, including streamed requests; configuration docs use actual runtime environment names. Exact-SHA Ubuntu 26 compatibility job run 47528261887/job 145699523114 completed SUCCESS after fixing three test-only contract mismatches (Response.text assertion; lowercased JS event assertion; inclusion of revenue.execution_blocked in evidence query). The remaining 25-workflow PR matrix has not completed; current Python CI, PostgreSQL 17 Contract, full Evidence Graph and Final Production Gate are pending/queued. No OIDC/signing/HMAC secrets provisioned, no external signer rehearsal, no staging/production migrations or grants, no live order execution, no deploy. Keep PARTIAL/BLOCKED until full exact-head CI, external operator config, disposable staging, independent CODEOWNER review, protected-main governance and trusted-main release attestation."
     },
     {
       "proof": null,
