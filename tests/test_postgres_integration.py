@@ -1037,6 +1037,28 @@ def test_postgres_nonce_ledger_rls_verifier_rejects_extra_policy_and_bypassrls(p
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_human_gate_runtime_rejects_membership_in_bypassrls_role(postgres_db):
+    from app import database
+
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
+    bypass_role = f"ola_test_bypassrls_{uuid.uuid4().hex[:12]}"
+    quoted_bypass_role = admin_engine.dialect.identifier_preparer.quote(bypass_role)
+    quoted_runtime_role = admin_engine.dialect.identifier_preparer.quote(runtime_role)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE ROLE {quoted_bypass_role} NOLOGIN BYPASSRLS")
+        conn.exec_driver_sql(f"GRANT {quoted_bypass_role} TO {quoted_runtime_role}")
+
+    try:
+        with pytest.raises(RuntimeError, match="must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(f"REVOKE {quoted_bypass_role} FROM {quoted_runtime_role}")
+            conn.exec_driver_sql(f"DROP ROLE {quoted_bypass_role}")
+
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time
