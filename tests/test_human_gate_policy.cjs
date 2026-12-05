@@ -165,7 +165,7 @@ test("Human Gate policy re-evaluates closed Issues and inline review-comment cha
     path.join(__dirname, "../.github/workflows/human-gate-approval.yml"),
     "utf8",
   );
-  const lines = source.split(/\\r?\\n/);
+  const lines = source.split(String.fromCharCode(10));
   const assertEvent = (name, expectedTypes) => {
     const index = lines.indexOf("  " + name + ":");
     assert.notEqual(index, -1, name + " trigger missing");
@@ -184,7 +184,7 @@ test("Human Gate policy unit tests run on every PR to main and every main push",
     path.join(__dirname, "../.github/workflows/human-gate-policy-unit.yml"),
     "utf8",
   );
-  const lines = source.split(/\\r?\\n/);
+  const lines = source.split(String.fromCharCode(10));
   const onIndex = lines.indexOf("on:");
   const pullRequestIndex = lines.indexOf("  pull_request:", onIndex);
   const pushIndex = lines.indexOf("  push:", onIndex);
