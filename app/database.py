@@ -1047,7 +1047,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                 or normalize_rls_expression(item.check_expression) != expected_expression
             ):
                 raise RuntimeError(
-                    f"PostgreSQL Human Gate {label} RLS policy is missing, duplicated or semantically invalid"
+                    f"PostgreSQL Human Gate {label} RLS policy is missing, duplicated or invalid (semantic mismatch)"
                 )
             if enforce_runtime_privileges and (
                 item.table_owner == item.current_role or item.rolsuper or item.rolbypassrls
@@ -1066,7 +1066,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             """)).one()
             if not membership_privileges[0] or any(membership_privileges[1:]):
                 raise RuntimeError(
-                    "PostgreSQL Human Gate membership table must be SELECT-only for runtime role"
+                    "PostgreSQL Human Gate membership table must be read-only (SELECT-only) for runtime role"
                 )
 
             nonce_privileges = conn.execute(text("""
