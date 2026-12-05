@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent V1/V2/V3/V4 evidence verifier, without importing writer code."""
+"""Independent V1/V2/V3/V4/V5 evidence verifier, without importing writer code."""
 import argparse
 import hashlib
 import json

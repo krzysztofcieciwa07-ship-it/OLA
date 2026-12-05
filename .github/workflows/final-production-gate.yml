@@ -87,6 +87,7 @@ jobs:
 
           required_exact = [
               "Evidence Cryptography V4 Contract",
+              "Evidence Cryptography V5 Contract",
               "OLA paid-order PostgreSQL contract",
               "Python package CI",
               "OLA Local Staging Rehearsal",
