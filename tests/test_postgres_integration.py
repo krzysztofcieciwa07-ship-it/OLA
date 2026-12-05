@@ -731,3 +731,19 @@ def test_postgres_startup_rejects_evidence_trigger_function_from_foreign_schema(
                 f'DROP SCHEMA IF EXISTS "{foreign_schema}" CASCADE'
             )
 
+def test_postgres_startup_rejects_unexpected_evidence_trigger(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'''
+            CREATE TRIGGER evidence_unexpected_insert
+            BEFORE INSERT ON "{schema}".evidence_records
+            FOR EACH ROW EXECUTE FUNCTION "{schema}".ola_reject_evidence_mutation()
+            '''
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL evidence trigger set is invalid",
+    ):
+        database.verify_postgres_schema(runtime_engine)
