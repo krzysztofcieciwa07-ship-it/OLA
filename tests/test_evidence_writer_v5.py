@@ -1,5 +1,6 @@
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import select
@@ -125,3 +126,49 @@ def test_v4_writer_refuses_to_append_after_v5(monkeypatch):
 
     with pytest.raises(ValueError, match="V4 evidence writer cannot append after V5"):
         append_evidence_atomic(tenant_id, "customer.note", {"downgrade": True})
+
+
+
+def test_v5_locked_writer_serializes_concurrent_sqlite_appends(monkeypatch):
+    _install_guard()
+    tenant_id = "v5-writer-concurrent-sqlite-" + str(uuid.uuid4())
+    ring = KeyringV5({"writer-v5-k1": V5_KEY}, "writer-v5-k1")
+    monkeypatch.setenv(
+        "OLA_EVIDENCE_V5_KEYRING_JSON",
+        json.dumps({"writer-v5-k1": "b2xhLXY1LXdyaXRlci10ZXN0LWtleS1tYXRlcmlhbC1hdC1sZWFzdC0zMi1ieXRlcw=="}),
+    )
+    monkeypatch.setenv("OLA_EVIDENCE_V5_ACTIVE_KEY_ID", "writer-v5-k1")
+
+    def append_event(index):
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            result = append_evidence_v5_locked(
+                db, tenant_id, "provenance.runtime",
+                {"writer_index": index}, keyring=ring,
+            )
+            db.commit()
+            return result
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(append_event, range(24)))
+
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+
+    assert len(results) == 24
+    assert len({item["id"] for item in results}) == 24
+    assert [row.seq for row in rows] == list(range(24))
+    assert {row.record_type for row in rows} == {"provenance.runtime"}
+    assert all(
+        json.loads(row.payload_json)["__ola_evidence_v5__"]["version"] == 5
+        for row in rows
+    )
+    records = [{
+        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+        "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+        "record_type": row.record_type, "payload_json": row.payload_json,
+    } for row in rows]
+    assert verify_chain(records) == (True, "ok")
