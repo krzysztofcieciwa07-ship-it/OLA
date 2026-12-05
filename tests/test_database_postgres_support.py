@@ -156,3 +156,59 @@ def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_datab
     script_source = script.read_text(encoding="utf-8")
     assert "connection.exec_driver_sql(\"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY\")" in script_source
     assert "OLA_DATABASE_MIGRATION_URL" not in script_source
+
+
+
+def test_evidence_v5_preflight_cli_reports_unknown_without_exposing_exception(monkeypatch, capsys):
+    import importlib.util
+    import json
+    from contextlib import nullcontext
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script_path = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    spec = importlib.util.spec_from_file_location("ola_v5_preflight_cli_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv(
+        "OLA_DATABASE_PREFLIGHT_URL",
+        "postgresql+psycopg://readonly:placeholder@localhost/ola_test",
+    )
+
+    class FakeConnection:
+        def exec_driver_sql(self, statement):
+            assert statement == (
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
+
+    class FakeEngine:
+        disposed = False
+
+        def connect(self):
+            return nullcontext(FakeConnection())
+
+        def dispose(self):
+            self.disposed = True
+
+    fake_engine = FakeEngine()
+    monkeypatch.setattr(module, "create_engine", lambda *args, **kwargs: fake_engine)
+
+    def fail_preflight(_connection):
+        raise RuntimeError("sensitive connection detail must not be printed")
+
+    monkeypatch.setattr(module, "preflight_postgres_evidence_v5_migration", fail_preflight)
+
+    assert module.main() == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "read_only": True,
+        "status": "UNKNOWN",
+        "ready_for_operator_review": False,
+        "mode_cache_mismatch": None,
+        "blockers": ["preflight_query_failed"],
+        "error_type": "RuntimeError",
+    }
+    assert fake_engine.disposed is True
+
