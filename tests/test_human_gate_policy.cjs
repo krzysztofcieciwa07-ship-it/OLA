@@ -156,3 +156,29 @@ test("Human Gate workflow requires the dedicated governance token and trusted en
   assert.doesNotMatch(source, /github-token:\s*\$\{\{\s*github\.token\s*\}\}/);
   assert.equal(source.includes("\\${{"), false);
 });
+
+
+test("Human Gate policy re-evaluates closed Issues and inline review-comment changes", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(
+    path.join(__dirname, "../.github/workflows/human-gate-approval.yml"),
+    "utf8",
+  );
+  assert.ok(source.includes("pull_request_review:\\n    types: [submitted, edited, dismissed]"));
+  assert.ok(source.includes("pull_request_review_comment:\\n    types: [created, edited, deleted]"));
+  assert.ok(source.includes("issues:\\n    types: [opened, edited, closed, reopened, labeled, unlabeled]"));
+  assert.equal(source.includes("pull_request_review_thread:"), false);
+});
+
+test("Human Gate policy unit tests run on every PR to main and every main push", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(
+    path.join(__dirname, "../.github/workflows/human-gate-policy-unit.yml"),
+    "utf8",
+  );
+  assert.ok(source.includes("pull_request:\\n    branches: [main]"));
+  assert.ok(source.includes("push:\\n    branches: [main]"));
+  assert.equal(source.includes("paths:"), false);
+});
