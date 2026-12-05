@@ -1057,6 +1057,107 @@ def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(pos
     assert row.membership_version == 2
 
 
+def test_postgres_membership_updates_are_monotonic_identity_immutable_and_undeletable(postgres_db):
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    _database, _runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    principal_id = str(uuid.uuid4())
+    issuer = "https://issuer.example.test/monotonic"
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            INSERT INTO "{schema}".human_gate_memberships
+                (id, tenant_id, issuer, subject_fingerprint, fingerprint_key_id,
+                 role, membership_version, active, revoked_at, created_at)
+            VALUES
+                (:id, :tenant_id, :issuer, :fingerprint, :key_id,
+                 'execution_approver', 1, TRUE, NULL, 1795318200)
+        '''), {
+            "id": principal_id,
+            "tenant_id": tenant_id,
+            "issuer": issuer,
+            "fingerprint": "c" * 64,
+            "key_id": "identity-monotonic-k1",
+        })
+
+    with pytest.raises(DBAPIError, match="membership_version must strictly increase"):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.execute(text(f'''
+                UPDATE "{schema}".human_gate_memberships
+                SET role = 'report_reviewer'
+                WHERE id = :principal_id
+            '''), {"principal_id": principal_id})
+
+    with pytest.raises(DBAPIError, match="identity fields are immutable"):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.execute(text(f'''
+                UPDATE "{schema}".human_gate_memberships
+                SET subject_fingerprint = :fingerprint, membership_version = 2
+                WHERE id = :principal_id
+            '''), {"fingerprint": "d" * 64, "principal_id": principal_id})
+
+    with pytest.raises(DBAPIError, match="DELETE is prohibited"):
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_id},
+            )
+            conn.execute(text(f'''
+                DELETE FROM "{schema}".human_gate_memberships
+                WHERE id = :principal_id
+            '''), {"principal_id": principal_id})
+
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        row = conn.execute(text(f'''
+            SELECT role, membership_version, active, revoked_at
+            FROM "{schema}".human_gate_memberships
+            WHERE id = :principal_id
+        '''), {"principal_id": principal_id}).one()
+        assert row.role == "execution_approver"
+        assert row.membership_version == 1
+        assert row.active is True
+        assert row.revoked_at is None
+
+    # A legitimate revoke/reactivation must move the version forward each time.
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            UPDATE "{schema}".human_gate_memberships
+            SET active = FALSE, revoked_at = 1795318201, membership_version = 2
+            WHERE id = :principal_id
+        '''), {"principal_id": principal_id})
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
+            {"tenant_id": tenant_id},
+        )
+        conn.execute(text(f'''
+            UPDATE "{schema}".human_gate_memberships
+            SET active = TRUE, revoked_at = NULL, membership_version = 3
+            WHERE id = :principal_id
+        '''), {"principal_id": principal_id})
+
+
 def test_signed_approver_principal_is_nullable_and_not_an_api_key_foreign_key(postgres_db):
     from sqlalchemy import inspect
 
@@ -1332,7 +1433,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     # A currently revoked or re-roled reviewer membership cannot submit.
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET role = 'report_reviewer' WHERE id = %s",
+            "UPDATE human_gate_memberships SET role = 'report_reviewer', membership_version = 2 WHERE id = %s",
             (ctx["approver_id"],),
         )
     wrong_role_response = client.post(
@@ -1343,7 +1444,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert wrong_role_response.status_code == 403, wrong_role_response.text
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET role = 'execution_approver', membership_version = 2 WHERE id = %s",
+            "UPDATE human_gate_memberships SET role = 'execution_approver', membership_version = 3 WHERE id = %s",
             (ctx["approver_id"],),
         )
     changed_version_response = client.post(
@@ -1354,7 +1455,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert changed_version_response.status_code == 403, changed_version_response.text
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET membership_version = 1, active = FALSE, revoked_at = %s WHERE id = %s",
+            "UPDATE human_gate_memberships SET membership_version = 4, active = FALSE, revoked_at = %s WHERE id = %s",
             (int(time.time()), ctx["approver_id"]),
         )
     revoked_response = client.post(
@@ -1365,9 +1466,15 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert revoked_response.status_code == 403, revoked_response.text
     with migration_engine.begin() as conn:
         conn.exec_driver_sql(
-            "UPDATE human_gate_memberships SET active = TRUE, revoked_at = NULL WHERE id = %s",
+            "UPDATE human_gate_memberships SET active = TRUE, revoked_at = NULL, membership_version = 5 WHERE id = %s",
             (ctx["approver_id"],),
         )
+    reactivated_old_envelope_response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"envelope": envelope},
+    )
+    assert reactivated_old_envelope_response.status_code == 403, reactivated_old_envelope_response.text
 
     # Same tenant and reviewer, but a different live OIDC sid must not bind.
     wrong_session = approval_identity.VerifiedSubject(
