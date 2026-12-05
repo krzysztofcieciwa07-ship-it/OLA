@@ -1,4 +1,7 @@
 fastapi==0.142.2
+# FastAPI 0.142.2 passes logger_provider positionally; OTel 1.46 made it keyword-only.
+# Keep the compatible API until FastAPI updates its native telemetry caller.
+opentelemetry-api==1.45.3
 sqlalchemy==2.1.1
 httpx==0.28.1
 pytest==9.0.3

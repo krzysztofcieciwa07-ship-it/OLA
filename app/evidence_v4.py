@@ -24,6 +24,7 @@ KEYRING_ENV = "OLA_EVIDENCE_V4_KEYRING_JSON"
 ACTIVE_KEY_ENV = "OLA_EVIDENCE_V4_ACTIVE_KEY_ID"
 V2_META_KEY = "__ola_evidence_v2__"
 V4_META_KEY = "__ola_evidence_v4__"
+V5_META_KEY = "__ola_evidence_v5__"
 MAX_PAYLOAD_BYTES = 1_048_576
 MAX_JSON_DEPTH = 32
 MAX_KEYRING_ENTRIES = 32
@@ -154,7 +155,9 @@ def seal_payload_v4(
     """Create the storage envelope using the existing EvidenceRecord columns."""
     if not isinstance(record_type, str) or not record_type.strip():
         raise InvalidRecordError("record_type required")
-    if not isinstance(payload, Mapping) or V2_META_KEY in payload or V4_META_KEY in payload:
+    if not isinstance(payload, Mapping) or any(
+        key in payload for key in (V2_META_KEY, V4_META_KEY, V5_META_KEY)
+    ):
         raise InvalidRecordError("payload must be an object without reserved evidence metadata")
     if producer not in (_TRUSTED_PRODUCER, _PUBLIC_PRODUCER):
         raise InvalidRecordError("unknown evidence producer")
@@ -192,8 +195,8 @@ def _record_material(record: Mapping[str, Any]) -> tuple[bytes, str]:
         raise InvalidRecordError(str(exc)) from exc
     if not isinstance(payload, dict):
         raise InvalidRecordError("V4 payload must be a JSON object")
-    if V2_META_KEY in payload:
-        raise InvalidRecordError("V4 payload may not contain legacy V2 metadata")
+    if V2_META_KEY in payload or V5_META_KEY in payload:
+        raise InvalidRecordError("V4 payload may not contain legacy V2 metadata or V5 evidence metadata")
     if canonical_json(payload) != payload_json:
         raise InvalidRecordError("payload_json is not canonical")
     metadata = payload.get(V4_META_KEY)
@@ -257,8 +260,15 @@ def _stored_version(record: Mapping[str, Any]) -> int:
         raise InvalidRecordError("invalid payload while resolving evidence version") from exc
     if not isinstance(payload, dict):
         raise InvalidRecordError("evidence payload must be an object")
-    if V4_META_KEY in payload and V2_META_KEY in payload:
-        raise InvalidRecordError("ambiguous legacy and V4 metadata")
+    version_keys = [key for key in (V2_META_KEY, V4_META_KEY, V5_META_KEY) if key in payload]
+    if len(version_keys) > 1:
+        raise InvalidRecordError("ambiguous evidence version metadata")
+    if V5_META_KEY in payload:
+        meta = payload[V5_META_KEY]
+        if (not isinstance(meta, dict) or type(meta.get("version")) is not int
+                or meta["version"] != 5):
+            raise InvalidRecordError("invalid V5 version metadata")
+        return 5
     if V4_META_KEY in payload:
         meta = payload[V4_META_KEY]
         if not isinstance(meta, dict) or meta.get("version") != VERSION:
@@ -279,6 +289,7 @@ def verify_mixed_chain(
     keyring: Keyring,
     *,
     legacy_verifier: Callable[..., tuple[bool, str]] | None = None,
+    v5_keyring: Any | None = None,
 ) -> tuple[bool, str]:
     """Verify contiguous V1/V2/V3 and V4 segments without reinterpreting history.
 
@@ -292,6 +303,8 @@ def verify_mixed_chain(
     expected_prev = GENESIS_HASH
     expected_tenant: str | None = None
     legacy_segment: list[Mapping[str, Any]] = []
+    v5_seen = False
+    seen_record_ids: set[str] = set()
 
     def flush_legacy() -> tuple[bool, str]:
         nonlocal legacy_segment
@@ -331,12 +344,23 @@ def verify_mixed_chain(
             return False, "predecessor mismatch"
         if not isinstance(record.get("record_type"), str) or not record["record_type"]:
             return False, "invalid record_type"
+        record_id = record.get("id")
+        if record_id is not None:
+            if not isinstance(record_id, str) or not record_id:
+                return False, "invalid record id"
+            if record_id in seen_record_ids:
+                return False, "duplicate evidence record id"
+            seen_record_ids.add(record_id)
         if not isinstance(record.get("payload_json"), str):
             return False, "invalid payload_json"
         try:
             version = _stored_version(record)
         except EvidenceV4Error as exc:
             return False, str(exc)
+        if v5_seen and version != 5:
+            return False, "evidence version downgrade after V5"
+        if version == 5:
+            v5_seen = True
         if version == VERSION:
             ok, reason = flush_legacy()
             if not ok:
@@ -345,6 +369,17 @@ def verify_mixed_chain(
                 if not verify_record(record, keyring):
                     return False, "V4 authentication failed"
             except EvidenceV4Error as exc:
+                return False, str(exc)
+        elif version == 5:
+            ok, reason = flush_legacy()
+            if not ok:
+                return False, reason
+            try:
+                from .evidence_v5 import load_keyring_v5, verify_record_v5
+                active_v5_keyring = v5_keyring or load_keyring_v5()
+                if not verify_record_v5(record, active_v5_keyring):
+                    return False, "V5 authentication failed"
+            except ValueError as exc:
                 return False, str(exc)
         elif version in (1, 2, 3):
             legacy_segment.append(record)

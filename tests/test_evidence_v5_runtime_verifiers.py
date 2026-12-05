@@ -1,0 +1,277 @@
+import base64
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.evidence_v5 import KeyringV5, seal_payload_v5, sign_record_v5
+from scripts.verify_agent_runtime import verify_hash_chain
+
+KEY = b"ola-v5-runtime-verifier-integration-test-key-32-bytes"
+KEY_ID = "runtime-v5-test-k1"
+TENANT = str(uuid.uuid4())
+RUN_ID = "v5-business-run-1"
+ROLES = ["codeact", "react", "agentic_rag", "mcp_tool_use", "self_reflection", "multi_agent"]
+CAPABILITIES = {
+    "codeact": "validated_invoice_math",
+    "react": "reason_act_observe",
+    "agentic_rag": "retrieved_controlled_policy",
+    "mcp_tool_use": "invoked_tool",
+    "self_reflection": "checked_previous_output",
+    "multi_agent": "aggregated_agent_outputs",
+}
+INVOICE = {
+    "invoice_id": "INV-V5-001",
+    "supplier": "TEST-SUPPLIER",
+    "currency": "EUR",
+    "net": 1000.0,
+    "vat_rate": 0.21,
+}
+
+
+def _ring():
+    return KeyringV5({KEY_ID: KEY}, KEY_ID)
+
+
+def _environment():
+    return {
+        "OLA_EVIDENCE_V5_KEYRING_JSON": json.dumps({
+            KEY_ID: base64.b64encode(KEY).decode("ascii"),
+        }),
+        "OLA_EVIDENCE_V5_ACTIVE_KEY_ID": KEY_ID,
+    }
+
+
+def _record(record_type, payload, seq, previous):
+    record_id = str(uuid.uuid4())
+    payload_json = seal_payload_v5(record_type, payload, _ring())
+    record = {
+        "id": record_id,
+        "tenant_id": TENANT,
+        "seq": seq,
+        "prev_hash": previous,
+        "record_type": record_type,
+        "payload_json": payload_json,
+    }
+    record["record_hash"] = sign_record_v5(record, _ring())
+    return record
+
+
+def _business_records():
+    canonical_invoice = json.dumps(
+        INVOICE, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    )
+    task = "INVOICE_JSON:" + canonical_invoice
+    final_result = {
+        "invoice_id": INVOICE["invoice_id"],
+        "supplier": INVOICE["supplier"],
+        "currency": INVOICE["currency"],
+        "net": 1000.0,
+        "vat": 210.0,
+        "gross": 1210.0,
+        "payment_decision": "APPROVE_FOR_TEST_TRANSFER",
+        "transfer_amount": 1210.0,
+        "transfer_status": "READY_NOT_SENT",
+    }
+    previous = "0" * 64
+    records = []
+    for seq, role in enumerate(ROLES):
+        payload = {
+            "run_id": RUN_ID,
+            "agent": role,
+            "task": task,
+            "status": "RECORDED",
+            "capability": CAPABILITIES[role],
+            "execution_boundary": "in_process",
+            "provider": "local",
+            "model": "deterministic-business-runtime-v1",
+            "invocation_type": "local_deterministic_model",
+            "agent_instance_id": str(uuid.uuid4()),
+            "context_digest": hashlib.sha256(f"context-{role}".encode()).hexdigest(),
+            "tool_output": "RECORDED",
+        }
+        if role == "codeact":
+            payload["tool_output"] = {"net": 1000.0, "vat": 210.0, "gross": 1210.0}
+        elif role == "agentic_rag":
+            payload["tool_output"] = {"policy": "TEST-BE-VAT", "vat_rate": 0.21}
+        elif role == "self_reflection":
+            payload["tool_output"] = "PASS"
+        elif role == "multi_agent":
+            payload["final_result"] = final_result
+        record = _record(f"agent.{role}", payload, seq, previous)
+        records.append(record)
+        previous = record["record_hash"]
+    return records
+
+
+def _write_sqlite(path, records):
+    with sqlite3.connect(path) as db:
+        db.execute("""
+            CREATE TABLE evidence_records (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                record_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                record_hash TEXT NOT NULL,
+                UNIQUE (tenant_id, seq)
+            )
+        """)
+        db.executemany("""
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, [
+            (r["id"], r["tenant_id"], r["seq"], r["record_type"],
+             r["payload_json"], r["prev_hash"], r["record_hash"])
+            for r in records
+        ])
+
+
+def test_agent_runtime_verifier_projects_and_authenticates_the_v5_record_id(monkeypatch):
+    for name, value in _environment().items():
+        monkeypatch.setenv(name, value)
+    record = _record("agent.codeact", {"run_id": RUN_ID, "agent": "codeact"}, 0, "0" * 64)
+    row = (
+        record["tenant_id"], record["seq"], record["record_type"],
+        record["payload_json"], record["prev_hash"], record["record_hash"],
+        record["id"],
+    )
+
+    assert verify_hash_chain([row]) == (True, "ok")
+
+    substituted = (*row[:-1], str(uuid.uuid4()))
+    valid, _ = verify_hash_chain([substituted])
+    assert valid is False
+
+
+def test_business_invoice_cli_verifies_the_stored_v5_record_ids(tmp_path):
+    records = _business_records()
+    db_path = tmp_path / "ola-v5-business.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_business_invoice.py",
+            "--db", str(db_path),
+            "--tenant-id", TENANT,
+            "--run-id", RUN_ID,
+            "--invoice-json", json.dumps(INVOICE, sort_keys=True, separators=(",", ":")),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "VERIFIED"
+    assert proof["evidence_count"] == 6
+
+
+def test_business_invoice_cli_blocks_a_substituted_v5_record_id(tmp_path):
+    records = _business_records()
+    records[2]["id"] = str(uuid.uuid4())
+    db_path = tmp_path / "ola-v5-business-mutated.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_business_invoice.py",
+            "--db", str(db_path),
+            "--tenant-id", TENANT,
+            "--run-id", RUN_ID,
+            "--invoice-json", json.dumps(INVOICE, sort_keys=True, separators=(",", ":")),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode != 0
+    assert "record hash mismatch" in result.stderr
+
+
+def _agent_runtime_records():
+    expected_commit = "d" * 40
+    task = "Calculate 17 * 23 and return the verified result."
+    previous = "0" * 64
+    records = []
+    for seq, role in enumerate(ROLES):
+        payload = {
+            "run_id": "v5-agent-runtime-run-1",
+            "agent": role,
+            "commit": expected_commit,
+            "status": "RECORDED",
+            "capability": {
+                "codeact": "executed_safe_expression",
+                "react": "reason_act_observe",
+                "agentic_rag": "retrieved_prior_evidence",
+                "mcp_tool_use": "invoked_tool",
+                "self_reflection": "checked_previous_output",
+                "multi_agent": "aggregated_agent_outputs",
+            }[role],
+            "tool": role,
+            "tool_output": "391",
+            "result": "391",
+            "agent_instance_id": str(uuid.uuid4()),
+            "execution_boundary": "in_process",
+            "context_digest": hashlib.sha256(f"agent-context-{role}".encode()).hexdigest(),
+            "invocation_type": "local_deterministic_model",
+            "model": "deterministic-runtime-v1",
+            "provider": "local",
+            "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+            "input_digest": hashlib.sha256(f"input-{role}".encode()).hexdigest(),
+            "model_output_digest": hashlib.sha256(f"output-{role}".encode()).hexdigest(),
+            "model_output_role": "advisory_only",
+            "action_result_source": "registered_capability",
+        }
+        if role == "self_reflection":
+            payload["tool_output"] = "PASS"
+        if role == "multi_agent":
+            payload["final_result"] = "391"
+        record = _record(f"agent.{role}", payload, seq, previous)
+        records.append(record)
+        previous = record["record_hash"]
+    return records, expected_commit
+
+
+def test_agent_runtime_cli_verifies_a_complete_v5_execution(tmp_path):
+    records, expected_commit = _agent_runtime_records()
+    db_path = tmp_path / "ola-v5-agent-runtime.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-agent-runtime-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-result", "391",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "VERIFIED"
+    assert proof["evidence_count"] == 6

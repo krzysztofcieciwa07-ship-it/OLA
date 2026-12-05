@@ -50,7 +50,7 @@ def main():
 
     db = sqlite3.connect(args.db)
     rows = db.execute(
-        "SELECT tenant_id, seq, record_type, payload_json, prev_hash, record_hash "
+        "SELECT tenant_id, seq, record_type, payload_json, prev_hash, record_hash, id "
         "FROM evidence_records WHERE tenant_id=? ORDER BY seq",
         (args.tenant_id,),
     ).fetchall()
@@ -64,7 +64,7 @@ def main():
         fail("agent evidence order/type mismatch")
 
     records = [{
-        "tenant_id": row[0], "seq": row[1], "record_type": row[2],
+        "id": row[6], "tenant_id": row[0], "seq": row[1], "record_type": row[2],
         "payload_json": row[3], "prev_hash": row[4], "record_hash": row[5],
     } for row in rows]
     chain_ok, chain_reason = verify_evidence_chain(records)
@@ -75,10 +75,11 @@ def main():
     contexts = set()
     payloads = []
     for expected_seq, row in enumerate(rows):
-        tenant_id, seq, record_type, payload_json, prev_hash, record_hash = row
+        tenant_id, seq, record_type, payload_json, prev_hash, record_hash = row[:6]
         if tenant_id != args.tenant_id or seq != expected_seq:
             fail("tenant or sequence mismatch")
         record = {
+            "id": row[6],
             "tenant_id": tenant_id, "seq": seq, "record_type": record_type,
             "payload_json": payload_json, "prev_hash": prev_hash, "record_hash": record_hash,
         }

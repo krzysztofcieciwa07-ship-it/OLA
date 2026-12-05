@@ -32,7 +32,7 @@ def get_chain(tenant_id):
                              .where(EvidenceRecord.tenant_id == tenant_id)
                              .order_by(EvidenceRecord.seq.asc())).all()
         return [{
-            "tenant_id": row.tenant_id, "seq": row.seq, "prev_hash": row.prev_hash,
+            "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq, "prev_hash": row.prev_hash,
             "record_hash": row.record_hash, "record_type": row.record_type, "payload_json": row.payload_json,
         } for row in records]
 

@@ -43,6 +43,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         required = content[start:end]
         for gate in (
             "Evidence Cryptography V4 Contract",
+            "Evidence Cryptography V5 Contract",
             "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",
@@ -286,5 +287,24 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertNotIn("${status ==", manifest)
 
 
+    def test_staging_rehearsal_runs_on_main_push_with_exact_source_sha(self):
+        workflow = (ROOT / ".github/workflows/staging-rehearsal.yml").read_text(encoding="utf-8")
+        trigger_lines = workflow.split("permissions:", 1)[0].splitlines()
+        push_index = trigger_lines.index("  push:")
+        self.assertEqual(
+            trigger_lines[push_index + 1:push_index + 3],
+            ["    branches:", "      - main"],
+        )
+        self.assertIn("  pull_request:", trigger_lines)
+        self.assertIn("  workflow_dispatch:", trigger_lines)
+        self.assertLess(push_index, trigger_lines.index("  pull_request:"))
+        self.assertIn("ref: " + SOURCE, workflow)
+        self.assertIn("OLA_RUNTIME_COMMIT: " + SOURCE, workflow)
+        trigger_end = workflow.index("permissions:")
+        triggers = workflow[:trigger_end]
+        self.assertNotIn("paths:", triggers)
+
+
 if __name__ == "__main__":
     unittest.main()
+

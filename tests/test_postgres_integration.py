@@ -1,4 +1,5 @@
 """Real PostgreSQL tests. Set OLA_TEST_POSTGRES_URL to enable them."""
+import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,12 @@ def postgres_db(monkeypatch):
             conn.exec_driver_sql(
                 f'GRANT SELECT ON TABLE "{schema}".ola_schema_migrations TO "{runtime_role}"'
             )
+            conn.exec_driver_sql(
+                f'REVOKE ALL ON TABLE "{schema}".ola_evidence_chain_modes FROM "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
+                f'GRANT SELECT ON TABLE "{schema}".ola_evidence_chain_modes TO "{runtime_role}"'
+            )
 
         runtime_engine = create_engine(
             POSTGRES_URL,
@@ -73,10 +80,367 @@ def postgres_db(monkeypatch):
             runtime_engine.dispose()
         migration_engine.dispose()
         with admin_engine.begin() as conn:
+            # Drop the isolated schema first: security regression tests may
+            # deliberately transfer a trigger function to the runtime role.
+            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
-            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         admin_engine.dispose()
+
+
+
+
+
+
+def test_postgres_on_conflict_do_nothing_does_not_advance_v5_mode(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    duplicate_id = str(uuid.uuid4())
+    v4_payload = json.dumps({"__ola_evidence_v4__": {"version": 4}})
+    v5_payload = json.dumps({
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-v5-k1",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    })
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (duplicate_id, tenant_id, 0, "customer.note", v4_payload, "0" * 64, "1" * 64),
+        )
+
+    # BEFORE INSERT validates and locks the mode row. The duplicate ID causes
+    # ON CONFLICT DO NOTHING, so the AFTER INSERT state-advance trigger must
+    # not run and must not consume seq=1 or activate V5.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (duplicate_id, tenant_id, 1, "customer.note", v5_payload, "1" * 64, "2" * 64),
+        )
+
+    with migration_engine.connect() as conn:
+        state = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(state) == (0, False)
+
+    # A V4 record at seq=1 remains valid because the conflicting insert was
+    # never committed to evidence_records.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (str(uuid.uuid4()), tenant_id, 1, "customer.note", v4_payload, "1" * 64, "2" * 64),
+        )
+
+    with migration_engine.connect() as conn:
+        state = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(state) == (1, False)
+
+
+def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_marker(seq, marker):
+        if marker == "__ola_evidence_v5__":
+            payload = {marker: {
+                "version": 5,
+                "key_id": "test-v5-k1",
+                "record_type": "customer.note",
+                "producer": "ola_runtime",
+            }}
+        else:
+            payload = {marker: {"version": 4}}
+        payload_json = json.dumps(payload)
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                    payload_json, "0" * 64 if seq == 0 else "1" * 64,
+                    str(seq + 1).zfill(64),
+                ),
+            )
+
+    insert_marker(0, "__ola_evidence_v4__")
+    insert_marker(1, "__ola_evidence_v5__")
+    insert_marker(2, "__ola_evidence_v5__")
+
+    with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+        insert_marker(3, "__ola_evidence_v4__")
+
+
+
+
+def test_postgres_schema_rejects_nullable_v5_sequence_state(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".ola_evidence_chain_modes ALTER COLUMN last_seq DROP NOT NULL'
+        )
+    with pytest.raises(RuntimeError, match=r"ola_evidence_chain_modes.last_seq"):
+        database.verify_postgres_schema(runtime_engine)
+
+
+
+def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_db):
+    _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_marker(connection, seq, marker):
+        if marker == "__ola_evidence_v5__":
+            payload = {marker: {
+                "version": 5,
+                "key_id": "test-v5-k1",
+                "record_type": "customer.note",
+                "producer": "ola_runtime",
+            }}
+        else:
+            payload = {marker: {"version": 4}}
+        payload_json = json.dumps(payload)
+        connection.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                payload_json, "0" * 64 if seq == 0 else "1" * 64,
+                str(seq + 1).zfill(64),
+            ),
+        )
+
+    with runtime_engine.begin() as conn:
+        # INSERT is granted on evidence_records; the private mode table is
+        # SELECT-only for this role. The trigger must update it as definer.
+        insert_marker(conn, 0, "__ola_evidence_v4__")
+        insert_marker(conn, 1, "__ola_evidence_v5__")
+
+    with runtime_engine.begin() as conn:
+        # The session can create temp objects. The trigger must not resolve
+        # persistent control-table references from pg_temp.
+        conn.exec_driver_sql("""
+            CREATE TEMP TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) PRIMARY KEY,
+                last_seq INTEGER NOT NULL,
+                v5_activated BOOLEAN NOT NULL
+            )
+        """)
+        conn.exec_driver_sql(
+            """
+            INSERT INTO pg_temp.ola_evidence_chain_modes
+                (tenant_id, last_seq, v5_activated)
+            VALUES (%s, %s, %s)
+            """,
+            (tenant_id, 1, False),
+        )
+
+        with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+            with conn.begin_nested():
+                insert_marker(conn, 2, "__ola_evidence_v4__")
+
+        conn.exec_driver_sql("DROP TABLE pg_temp.ola_evidence_chain_modes")
+
+
+def test_postgres_runtime_role_cannot_create_triggers_or_schema_objects(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'GRANT TRIGGER ON TABLE "{schema}".evidence_records TO "{runtime_role}"'
+        )
+    with pytest.raises(RuntimeError, match="must not have TRIGGER on evidence_records"):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'REVOKE TRIGGER ON TABLE "{schema}".evidence_records FROM "{runtime_role}"'
+        )
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f'GRANT CREATE ON SCHEMA "{schema}" TO "{runtime_role}"')
+    with pytest.raises(RuntimeError, match="must not have CREATE on the application schema"):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f'REVOKE CREATE ON SCHEMA "{schema}" FROM "{runtime_role}"')
+
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_runtime_verifier_rejects_disabled_v5_guard(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records DISABLE TRIGGER evidence_no_v5_downgrade'
+        )
+
+    with pytest.raises(RuntimeError, match="trigger definition is invalid: evidence_no_v5_downgrade"):
+        database.verify_postgres_schema(runtime_engine)
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records ENABLE TRIGGER evidence_no_v5_downgrade'
+        )
+    database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_guard_bootstraps_preexisting_v5_history(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    v5_payload = json.dumps({
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-key",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    })
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TRIGGER evidence_no_v5_downgrade ON evidence_records")
+        conn.exec_driver_sql("DROP TRIGGER evidence_advance_v5_chain_mode ON evidence_records")
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                str(uuid.uuid4()), tenant_id, 0, "customer.note",
+                v5_payload, "0" * 64, "1" * 64,
+            ),
+        )
+        conn.exec_driver_sql("""
+            CREATE TRIGGER evidence_no_v5_downgrade
+            BEFORE INSERT ON evidence_records
+            FOR EACH ROW EXECUTE FUNCTION ola_reject_evidence_version_downgrade()
+        """)
+        conn.exec_driver_sql("""
+            CREATE TRIGGER evidence_advance_v5_chain_mode
+            AFTER INSERT ON evidence_records
+            FOR EACH ROW EXECUTE FUNCTION ola_advance_evidence_chain_mode()
+        """)
+
+    with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, 1, "customer.note",
+                    json.dumps({"__ola_evidence_v4__": {"version": 4}}),
+                    "1" * 64, "2" * 64,
+                ),
+            )
+
+
+def test_postgres_v1_application_field_named_v5_does_not_activate_v5_mode(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_payload(seq, payload):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                    json.dumps(payload), "0" * 64 if seq == 0 else "1" * 64,
+                    str(seq + 1).zfill(64),
+                ),
+            )
+
+    insert_payload(0, {
+        "legacy_application_data": True,
+        "__ola_evidence_v5__": {"version": 5},
+    })
+    insert_payload(1, {"__ola_evidence_v4__": {"version": 4}})
+
+    with migration_engine.connect() as conn:
+        state = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(state) == (1, False)
+
+
+def test_postgres_v4_payload_collision_does_not_activate_v5_mode(postgres_db):
+    _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+
+    def insert_payload(seq, payload):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO evidence_records
+                    (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid.uuid4()), tenant_id, seq, "customer.note",
+                    json.dumps(payload), "0" * 64 if seq == 0 else "1" * 64,
+                    str(seq + 1).zfill(64),
+                ),
+            )
+
+    insert_payload(0, {
+        "__ola_evidence_v4__": {"version": 4},
+        "__ola_evidence_v5__": {"version": 5},
+        "application_data": "untrusted marker collision",
+    })
+    insert_payload(1, {"__ola_evidence_v4__": {"version": 4}})
+    insert_payload(2, {"__ola_evidence_v5__": {"version": "5"}})
+    insert_payload(3, {"__ola_evidence_v4__": {"version": 4}})
+
+    with migration_engine.connect() as conn:
+        mode = conn.exec_driver_sql(
+            "SELECT last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).one()
+    assert tuple(mode) == (3, False)
+
+    v5_payload = {
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "test-v5-k1",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    }
+    insert_payload(4, v5_payload)
+    insert_payload(5, v5_payload)
+
+    with pytest.raises(DBAPIError, match="downgrade blocked after V5"):
+        insert_payload(6, {"__ola_evidence_v4__": {"version": 4}})
 
 
 def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postgres_db):
@@ -140,3 +504,86 @@ def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postg
             f'REVOKE UPDATE, TRUNCATE ON TABLE "{_schema}".evidence_records FROM "{runtime_role}"'
         )
     database.verify_postgres_schema(runtime_engine)
+
+
+
+def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_function(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'GRANT CREATE ON SCHEMA "{schema}" TO "{runtime_role}"'
+        )
+        conn.exec_driver_sql(
+            f'ALTER FUNCTION "{schema}".ola_advance_evidence_chain_mode() OWNER TO "{runtime_role}"'
+        )
+        conn.exec_driver_sql(
+            f'REVOKE CREATE ON SCHEMA "{schema}" FROM "{runtime_role}"'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="runtime role must not own or inherit ownership of evidence trigger functions",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
+
+def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
+    import base64
+
+    database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    from app.evidence_v5 import KeyringV5
+    from app.evidence_writer_v5 import append_evidence_v5_locked
+    from app.igor_evidence_verifier import verify_chain
+    from app.models import EvidenceRecord, Tenant
+
+    key_id = "pg-concurrent-v5-k1"
+    key = b"ola-v5-postgres-concurrency-test-key-material-32-bytes"
+    ring = KeyringV5({key_id: key}, key_id)
+    monkeypatch.setenv(
+        "OLA_EVIDENCE_V5_KEYRING_JSON",
+        json.dumps({key_id: base64.b64encode(key).decode("ascii")}),
+    )
+    monkeypatch.setenv("OLA_EVIDENCE_V5_ACTIVE_KEY_ID", key_id)
+
+    tenant_id = str(uuid.uuid4())
+    with database.SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="PostgreSQL V5 concurrency tenant"))
+        db.commit()
+
+    def append_event(index):
+        with database.SessionLocal() as db:
+            database.begin_write_transaction(db, tenant_id=tenant_id)
+            result = append_evidence_v5_locked(
+                db, tenant_id, "provenance.runtime",
+                {"writer_index": index}, keyring=ring,
+            )
+            db.commit()
+            return result
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(append_event, range(32)))
+
+    assert len(results) == 32
+    assert len({item["id"] for item in results}) == 32
+    assert {item["version"] for item in results} == {5}
+
+    with database.SessionLocal() as db:
+        rows = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+
+    assert [row.seq for row in rows] == list(range(32))
+    assert {row.record_type for row in rows} == {"provenance.runtime"}
+    assert all(
+        json.loads(row.payload_json)["__ola_evidence_v5__"]["version"] == 5
+        for row in rows
+    )
+    records = [{
+        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+        "record_type": row.record_type, "payload_json": row.payload_json,
+        "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+    } for row in rows]
+    assert verify_chain(records) == (True, "ok")

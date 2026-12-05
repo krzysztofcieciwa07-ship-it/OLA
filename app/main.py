@@ -11,7 +11,7 @@ from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema
+from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -113,6 +113,7 @@ def run_controlled_audit(tenant_id, task, scenario):
 
     chain = [
         {
+            "id": row.id,
             "tenant_id": row.tenant_id,
             "seq": row.seq,
             "prev_hash": row.prev_hash,
@@ -179,27 +180,11 @@ def core_readiness():
         with engine.connect() as conn:
             conn.exec_driver_sql("SELECT 1").scalar_one()
         if engine.dialect.name == "sqlite":
-            with engine.connect() as conn:
-                # A named trigger can be a no-op, so verify stored definitions.
-                definitions = dict(conn.exec_driver_sql(
-                    "SELECT name, sql FROM sqlite_master "
-                    "WHERE type='trigger' AND tbl_name='evidence_records'"
-                ).all())
-            expected = {
-                "evidence_no_update": (
-                    "create trigger evidence_no_update before update on evidence_records "
-                    "begin select raise(abort, 'evidence_records is append-only'); end"
-                ),
-                "evidence_no_delete": (
-                    "create trigger evidence_no_delete before delete on evidence_records "
-                    "begin select raise(abort, 'evidence_records is append-only'); end"
-                ),
-            }
-            if any(
-                re.sub(r"\s+", " ", definitions.get(name) or "").strip().lower().rstrip(";")
-                != definition
-                for name, definition in expected.items()
-            ):
+            # Validate the exact persisted append-only and V5 anti-downgrade
+            # guards, not merely their names. This detects post-startup drift.
+            try:
+                verify_sqlite_evidence_guards(engine)
+            except RuntimeError:
                 failed.append("evidence_append_only")
         elif engine.dialect.name == "postgresql":
             verify_postgres_schema(engine)
@@ -637,13 +622,13 @@ def create_evidence(body: dict, x_api_key: str | None = Header(default=None)):
     # trusted NINA execution, DAG timing, or Human Gate producers. The local
     # hash chain proves record integrity, not who caused a record to be written.
     from .hashchain import is_privileged_type, EVIDENCE_META_KEY
-    from .evidence_v4 import V4_META_KEY
+    from .evidence_v4 import V4_META_KEY, V5_META_KEY
     if is_privileged_type(record_type):
         raise HTTPException(status_code=403, detail="reserved internal evidence type")
     payload = body.get("payload", {})
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="evidence payload must be a JSON object")
-    if EVIDENCE_META_KEY in payload or V4_META_KEY in payload:
+    if EVIDENCE_META_KEY in payload or V4_META_KEY in payload or V5_META_KEY in payload:
         raise HTTPException(status_code=400, detail="reserved evidence metadata")
     return append_evidence_atomic(tenant_id, record_type, payload, producer_id="tenant_api")
 
