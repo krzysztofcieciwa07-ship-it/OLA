@@ -37,7 +37,7 @@
 <article class="panel"><div class="head"><h2>Tenant authentication · 03</h2><span class="pill" id="authState">LOCKED</span></div>
 <div class="field"><label for="apiKey">OLA tenant API key</label><input id="apiKey" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="Wklej tenant API key"></div>
 <div class="controls"><button class="btn" id="connectKey">Authenticate</button><button class="btn secondary" id="clearKey">Clear key</button></div>
-<p class="help">Klucz istnieje wyłącznie w pamięci karty. Nie trafia do localStorage, sessionStorage, URL ani logów interfejsu. Odświeżenie karty usuwa klucz.</p></article>
+<p class="help">Klucz istnieje wyłącznie w pamięci bieżącej karty. Nie jest utrwalany na urządzeniu ani w adresie i nie trafia do logów. Odświeżenie karty usuwa klucz.</p></article>
 <article class="panel"><div class="head"><h2>Controlled NINA run · 04</h2><span class="pill">OPERATOR ACTION</span></div>
 <div class="field"><label for="taskInput">Task</label><textarea id="taskInput" class="input" maxlength="4000" placeholder="Opisz zadanie do kontrolowanego przebiegu NINA…"></textarea></div>
 <div class="controls"><button class="btn" id="runNina" disabled>Run NINA · safe_expression only</button><button class="btn secondary" id="clearRun">Clear result</button></div>
