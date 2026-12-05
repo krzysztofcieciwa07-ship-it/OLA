@@ -206,6 +206,22 @@ def core_readiness():
     )
 
 
+@app.get("/cockpit")
+def intelligence_cockpit():
+    """Serve the same-origin, API-only OLA operational cockpit."""
+    cockpit_path = Path(__file__).resolve().parent.parent / "web" / "intelligence-cockpit.html"
+    return FileResponse(
+        cockpit_path,
+        media_type="text/html",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
 @app.get("/")
 def home():
     web_path = Path(__file__).resolve().parent.parent / "web" / "index.html"
