@@ -7,8 +7,14 @@ restricted runtime database role before the worker starts.
 """
 from __future__ import annotations
 
+import sys
 import time
+from pathlib import Path
 from collections.abc import Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def wait_for_schema(
