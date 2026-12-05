@@ -897,3 +897,23 @@ def test_postgres_preflight_blocks_missing_tenant_cache_row_without_repair(postg
         ).scalar_one() == 0
 
 
+
+def test_postgres_evidence_v5_preflight_rejects_noncanonical_cache_column_types(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id TEXT NOT NULL PRIMARY KEY,
+                last_seq BIGINT NOT NULL,
+                v5_activated SMALLINT NOT NULL DEFAULT 0
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+

@@ -809,16 +809,13 @@ def preflight_postgres_evidence_v5_migration(connection):
         return finish()
 
     mode_column_contract = {
-        "tenant_id": String,
-        "last_seq": Integer,
-        "v5_activated": Boolean,
+        "tenant_id": "VARCHAR(36)",
+        "last_seq": "INTEGER",
+        "v5_activated": "BOOLEAN",
     }
     for column_name, expected_type in mode_column_contract.items():
         column = mode_columns[column_name]
-        if (
-            not isinstance(column["type"], expected_type)
-            or column["nullable"]
-        ):
+        if str(column["type"]).upper() != expected_type or column["nullable"]:
             report["blockers"].append("mode_cache_schema_invalid")
             return finish()
     if getattr(mode_columns["tenant_id"]["type"], "length", None) != 36:
