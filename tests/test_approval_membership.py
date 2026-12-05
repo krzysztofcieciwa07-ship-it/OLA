@@ -162,3 +162,32 @@ def test_signed_approval_principal_id_is_not_an_api_key_foreign_key():
     column = CheckoutOrderControl.__table__.c.signed_approval_principal_id
     assert column.nullable is True
     assert column.foreign_keys == set()
+
+
+
+def test_sqlite_membership_requires_monotonic_version_and_forbids_delete(db):
+    from sqlalchemy.exc import IntegrityError
+    from app.database import install_append_only_triggers
+
+    install_append_only_triggers(db.get_bind())
+    row = seed_membership(db)
+
+    row.role = "report_reviewer"
+    with pytest.raises(IntegrityError, match="membership_version must strictly increase"):
+        db.commit()
+    db.rollback()
+
+    row = db.get(HumanGateMembership, row.id)
+    assert row.role == "execution_approver"
+    assert row.membership_version == 1
+
+    row.role = "report_reviewer"
+    row.membership_version = 2
+    db.commit()
+    assert db.get(HumanGateMembership, row.id).membership_version == 2
+
+    db.delete(row)
+    with pytest.raises(IntegrityError, match="DELETE is prohibited"):
+        db.commit()
+    db.rollback()
+    assert db.get(HumanGateMembership, row.id) is not None
