@@ -914,6 +914,13 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             column["name"]: column
             for column in inspector.get_columns(table_name)
         }
+        if set(actual_columns) != set(expected_columns):
+            missing = sorted(set(expected_columns) - set(actual_columns))
+            unexpected = sorted(set(actual_columns) - set(expected_columns))
+            raise RuntimeError(
+                f"PostgreSQL {table_name} column inventory is not exact: "
+                f"missing={missing}, unexpected={unexpected}"
+            )
         for column_name, (expected_type, expected_nullable) in expected_columns.items():
             column = actual_columns.get(column_name)
             if (
