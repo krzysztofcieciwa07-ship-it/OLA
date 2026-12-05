@@ -1167,6 +1167,45 @@ def test_postgres_human_gate_schema_verifier_rejects_missing_membership_check_co
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_approval_nonce_ledger ALTER COLUMN envelope_sha256 DROP NOT NULL'
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="human_gate_approval_nonce_ledger.envelope_sha256 has an invalid type or nullability contract",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'ALTER TABLE "{schema}".human_gate_approval_nonce_ledger ALTER COLUMN envelope_sha256 SET NOT NULL'
+            )
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_approval_nonce_ledger DROP CONSTRAINT ck_human_gate_approval_nonce_action'
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="human_gate_approval_nonce_ledger check constraint is missing or invalid: ck_human_gate_approval_nonce_action",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(f'''
+                ALTER TABLE "{schema}".human_gate_approval_nonce_ledger
+                ADD CONSTRAINT ck_human_gate_approval_nonce_action
+                CHECK (action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT'))
+            ''')
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time
