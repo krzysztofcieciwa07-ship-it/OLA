@@ -15,17 +15,10 @@ from app.database import database_url_from_env, preflight_postgres_evidence_v5_m
 
 
 def main() -> int:
-    raw_url = (
-        os.getenv("OLA_DATABASE_PREFLIGHT_URL")
-        or os.getenv("OLA_DATABASE_MIGRATION_URL")
-        or os.getenv("OLA_DATABASE_URL")
-        or os.getenv("DATABASE_URL")
-        or ""
-    ).strip()
+    raw_url = os.getenv("OLA_DATABASE_PREFLIGHT_URL", "").strip()
     if not raw_url:
         raise SystemExit(
-            "Set OLA_DATABASE_PREFLIGHT_URL (preferred), OLA_DATABASE_MIGRATION_URL, "
-            "or OLA_DATABASE_URL."
+            "OLA_DATABASE_PREFLIGHT_URL is required; use a dedicated read-only PostgreSQL credential."
         )
 
     url = database_url_from_env({"OLA_DATABASE_URL": raw_url})

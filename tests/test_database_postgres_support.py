@@ -131,11 +131,13 @@ def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_datab
     environment = os.environ.copy()
     for variable in (
         "OLA_DATABASE_PREFLIGHT_URL",
-        "OLA_DATABASE_MIGRATION_URL",
         "OLA_DATABASE_URL",
         "DATABASE_URL",
     ):
         environment.pop(variable, None)
+    # A migration credential must never be accepted as the standalone
+    # read-only preflight credential.
+    environment["OLA_DATABASE_MIGRATION_URL"] = "postgresql+psycopg://must-not-be-used"
 
     with tempfile.TemporaryDirectory() as working_directory:
         result = subprocess.run(
@@ -149,7 +151,8 @@ def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_datab
         )
 
     assert result.returncode != 0
-    assert "Set OLA_DATABASE_PREFLIGHT_URL" in result.stderr
+    assert "OLA_DATABASE_PREFLIGHT_URL is required" in result.stderr
     assert "ModuleNotFoundError" not in result.stderr
     script_source = script.read_text(encoding="utf-8")
     assert "connection.exec_driver_sql(\"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY\")" in script_source
+    assert "OLA_DATABASE_MIGRATION_URL" not in script_source

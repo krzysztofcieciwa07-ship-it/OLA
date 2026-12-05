@@ -49,7 +49,7 @@ This document does not claim that production is running V5.
 
 ## Read-only PostgreSQL V5 migration preflight
 
-Before an operator-authorized PostgreSQL migration, run the preflight with a dedicated read-only database credential:
+Before an operator-authorized PostgreSQL migration, run the preflight with a dedicated read-only database credential supplied only through `OLA_DATABASE_PREFLIGHT_URL`. The CLI intentionally refuses `OLA_DATABASE_MIGRATION_URL`, `OLA_DATABASE_URL`, and `DATABASE_URL` fallback values so a privileged migration secret cannot be selected accidentally:
 
 ```bash
 OLA_DATABASE_PREFLIGHT_URL='postgresql+psycopg://…' \
