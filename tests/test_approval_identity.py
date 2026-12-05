@@ -79,6 +79,26 @@ def test_invalid_claims_fail_closed(monkeypatch, env, keypair, override):
         ai.verify_subject_token(token(keypair[0], **override), environ=env)
 
 
+@pytest.mark.parametrize("override", [
+    {"aud": ["ola-api", "other-audience"], "azp": "ola-api"},
+])
+def test_multiple_audiences_accept_only_matching_authorized_party(monkeypatch, env, keypair, override):
+    mock_fetch(monkeypatch, keypair[2])
+    verified = ai.verify_subject_token(token(keypair[0], **override), environ=env)
+    assert verified.subject == "person-123"
+
+
+@pytest.mark.parametrize("override", [
+    {"aud": ["ola-api", "other-audience"]},
+    {"aud": ["ola-api", "other-audience"], "azp": "other-client"},
+    {"aud": "ola-api", "azp": "other-client"},
+])
+def test_wrong_or_missing_authorized_party_rejected(monkeypatch, env, keypair, override):
+    mock_fetch(monkeypatch, keypair[2])
+    with pytest.raises(ai.ApprovalIdentityError, match="authorized party"):
+        ai.verify_subject_token(token(keypair[0], **override), environ=env)
+
+
 def test_missing_required_claim_rejected(monkeypatch, env, keypair):
     mock_fetch(monkeypatch, keypair[2])
     payload = {"iss": env["OLA_APPROVAL_OIDC_ISSUER"], "aud": env["OLA_APPROVAL_OIDC_AUDIENCE"],
