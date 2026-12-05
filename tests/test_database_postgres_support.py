@@ -123,6 +123,7 @@ def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_datab
     import os
     import subprocess
     import sys
+    import tempfile
     from pathlib import Path
 
     repository_root = Path(__file__).resolve().parents[1]
@@ -136,15 +137,16 @@ def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_datab
     ):
         environment.pop(variable, None)
 
-    result = subprocess.run(
-        [sys.executable, str(script)],
-        cwd=Path("/tmp"),
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory() as working_directory:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=Path(working_directory),
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
 
     assert result.returncode != 0
     assert "Set OLA_DATABASE_PREFLIGHT_URL" in result.stderr
