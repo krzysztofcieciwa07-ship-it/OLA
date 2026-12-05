@@ -7,6 +7,7 @@ attests to them. This module never executes or authorizes side effects.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import copy
 import hashlib
 import hmac
 import json
@@ -173,15 +174,26 @@ def append_afe_event_atomic(
     idempotency_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
     if not _HEX_64.fullmatch(idempotency_hash):
         raise RuntimeError("failed to derive idempotency digest")
-    event_text = canonical_json(event)
+    event_to_store = copy.deepcopy(event)
+    if isinstance(event_to_store.get("subject"), dict):
+        claimed_idempotency_key = event_to_store["subject"].get("idempotency_key")
+        if claimed_idempotency_key is not None:
+            if not isinstance(claimed_idempotency_key, str) or not hmac.compare_digest(
+                claimed_idempotency_key, idempotency_key
+            ):
+                raise AFEEventConflict("event subject idempotency_key does not match the request header")
+            event_to_store["subject"].pop("idempotency_key", None)
+            if not event_to_store["subject"]:
+                event_to_store.pop("subject")
+    event_text = canonical_json(event_to_store)
     event_hash = hashlib.sha256(event_text.encode("utf-8")).hexdigest()
-    event_id = event["event_id"]
+    event_id = event_to_store["event_id"]
     payload = {
         "schema_version": "ola.afe.event.ingress.v1",
         "event_id": event_id,
         "event_sha256": event_hash,
         "idempotency_key_sha256": idempotency_hash,
-        "event": event,
+        "event": event_to_store,
         "trust": {
             "tenant_api_key_authenticated": True,
             "original_producer_identity_verified": False,
