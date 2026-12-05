@@ -230,7 +230,7 @@ def append_afe_event_atomic(
                     not isinstance(metadata, dict)
                     or metadata.get("version") != 4
                     or metadata.get("record_type") != record_type
-                    or metadata.get("producer") != "tenant_api"
+                    or metadata.get("producer") != "ola_runtime"
                 ):
                     raise RuntimeError("existing AFE evidence row has invalid V4 producer binding")
                 application_payload = dict(stored_payload)
