@@ -13,7 +13,7 @@ from .approval_nonce_ledger import ApprovalNonceLedgerUnavailable, ApprovalNonce
 from .signed_approval_runtime import SignedApprovalRuntimeRejected, verify_paid_order_signed_approval
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
-from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
 
 
@@ -77,18 +77,18 @@ def _execution_context(db, job: CheckoutExecutionJob):
         payment_result = json.loads(order.payment_result_json or "")
     except (ValueError, TypeError):
         raise PaidOrderExecutionRejected(409, "Human Gate or payment evidence is invalid") from None
-    approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
+    signed_approver_id = control.signed_approval_principal_id
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
-            or approver is None or approver.tenant_id != job.tenant_id
-            or approver.role != "execution_approver"
+            or not isinstance(signed_approver_id, str) or not signed_approver_id
+            or control.approver_id is not None
             or approval_payload.get("approver_role") != "execution_approver"
             or not isinstance(current_source, str) or len(current_source) != 40
             or approval_payload.get("source_commit") != current_source
             or approval_payload.get("order_id") != job.order_id
             or approval_payload.get("tenant_id") != job.tenant_id
             or approval_payload.get("requester_id") != control.requester_id
-            or approval_payload.get("approver_id") != control.approver_id
+            or approval_payload.get("approver_id") != signed_approver_id
             or approval_payload.get("approver_id") == approval_payload.get("requester_id")
             or approval_payload.get("request_hash") != order.request_hash
             or approval_payload.get("decision") != "APPROVED_FOR_EXECUTION"
@@ -267,7 +267,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             "approval_record_hash": job.approval_record_hash,
             "request_hash": order.request_hash,
             "requester_id": control.requester_id,
-            "approver_id": control.approver_id,
+            "approver_id": control.signed_approval_principal_id,
             "attempt": 1,
             "source_commit": runtime_source_commit(),
         })
