@@ -208,7 +208,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "The all-PR trigger fix is present in the #365 integration base and is carried into #367. The disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. The integrated #367 exact SHA still needs its own producer and Final Production Gate PASS, followed by governed merge and trusted-main push verification. Issue #301 remains open; no production DB action."
+      "scope_note": "The all-PR trigger fix is present in PR #365 integration base and carried into PR #367. Disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 now includes an additive Human Gate principal migration and no-ApiKey reviewer integration test; its exact-head PostgreSQL Contract and Final Production Gate are queued/pending, not PASS. Follow-up trusted-main push and release attestation remain required after independent review and governed merge. Issue #301 remains open; no production DB action."
     },
     {
       "proof": null,
@@ -259,11 +259,27 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "PR #365 integrated #359/#361/#362 on one candidate and passed the PostgreSQL 17 contract with 60/60 tests on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 stacks the recovered signed Human Gate implementation and operator workbench on that candidate; its exact-head CI remains pending. The old Human Gate stack was not wholesale merged because it was stale and conflicted; current fail-closed legacy API approval behavior was preserved. No merge to main, staging migration or production action."
+      "scope_note": "PR #365 integrates #359/#361/#362 and passed PostgreSQL 17 contract 60/60 on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. Draft PR #367 stacks Signed Human Gate v1, OIDC/API-key identity separation and same-origin operator workbench on the integration base. Current PR #367 head SHA 7948bae9e7b1dc19fc8f5ef590f4821454de1e3b changes 37 files; 24 PR workflows plus a Python push workflow are queued/pending. Previous run exposed a stale QUEUED-vs-BLOCKED assertion, now fixed in this head; exact-SHA CI remains unverified. Old Human Gate stack was not wholesale merged; legacy API-only approval remains fail-closed. No merge to main, staging migration or production action."
     },
     {
       "proof": null,
-      "watched_files": {},
+      "watched_files": {
+        "app/models.py": "946a3a5f1bc117351a119d108313279c855c1054",
+        "app/database.py": "c7840d6ee6c15e2b337b4e3488b009d0264594f2",
+        "app/order_approval.py": "d2b087b40818761e74e0f98b9dc0f56f9f5435b4",
+        "app/signed_approval_submission.py": "a1000b1d6a9827da9c9c6080c3ce055a8b67e5fe",
+        "app/signed_approval_runtime.py": "53402ac0497b6a2716393d372ebfad8290dcbb5c",
+        "app/paid_order_execution.py": "19161ca2a024aed74431ec81df321c97596c8e3e",
+        "app/main.py": "46f0a787de13d3840628161043bdf771705d4c7e",
+        "web/human-gate.html": "1547844b845b08d1ef7fd197f5c8534472814c3c",
+        "web/human-gate.js": "d0dd0384aae8c7896688f97ac36b38674b78091f",
+        "web/human-gate.css": "4b5cacbb0132a6d10aff0a5bb743152e6f5846ea",
+        "tests/test_human_gate_ui.py": "74fa26df461e226cee726e441a3983d81394a13a",
+        "tests/test_postgres_integration.py": "c87f6348c7eafdea8d7d0780871f6a9b8d4d5ec6",
+        "tests/test_paid_order_approval.py": "87e463c1826a751f9e5497e3235cea7a41757cf9",
+        "tests/test_paid_order_execution.py": "d849a2b78698cf4585f24ef5447d669be83be896",
+        ".github/workflows/human-gate-approval.yml": "39b3315de3dd51277067b60cf2b7d0ca7cd29c54"
+      },
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/paid-order-human-gate.md",
@@ -274,7 +290,7 @@
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "Signed Human Gate v1 is being recovered into current integration PR #367: OIDC step-up claims, OLA-owned tenant membership/version binding, external Ed25519 envelope verification, request/order/evidence-tip/source/policy/expiry binding, PostgreSQL RLS and append-only nonce ledger, atomic nonce consumption at worker claim, and a same-origin operator workbench. Exact-SHA CI after port is pending; no disposable staging signer rehearsal, OIDC configuration, public key/HMAC secret provisioning, migration/grants or live order execution has occurred. The current legacy API-key-only approval path remains fail-closed. Keep BLOCKED for staging/release acceptance until negative tests, independent CODEOWNER review and operator configuration are proven."
+      "scope_note": "Draft PR #367 exact source SHA 7948bae9e7b1dc19fc8f5ef590f4821454de1e3b includes signed OIDC step-up (issuer/audience/JWKS host allowlist, auth_time/acr/amr/session binding), OLA-owned tenant membership/version/revocation binding, external Ed25519 envelope verification, request/order/evidence-tip/source/policy/expiry binding, PostgreSQL RLS and append-only nonce ledger, atomic nonce consumption in the same transaction as the durable worker claim, and a same-origin operator workbench (/human-gate) that does not persist bearer tokens or generate/store private keys. New signed_approval_principal_id is nullable and explicitly independent of api_keys FK; signed runtime/worker recheck current HumanGateMembership and never require reviewer ApiKey. Additive migration and tests cover SQLite compatibility, PostgreSQL schema/no-FK contract, reviewer with no ApiKey and operator UI hardening. Exact-SHA PR matrix (24 workflow runs) and separate Python push run are queued/pending at this checkpoint; no exact-SHA PASS has been established. A prior exact-SHA compatibility test exposed a stale assertion expecting QUEUED; updated test now expects durable BLOCKED state plus execution_blocked evidence. No staging signer rehearsal, OIDC/Ed25519/HMAC secret provisioning, migration/grants, live order execution, deploy or production DB action. Keep PARTIAL/BLOCKED for release until exact-SHA CI, external operator configuration, disposable staging rehearsal, CODEOWNER review and trusted-main attestation."
     },
     {
       "proof": null,
