@@ -644,6 +644,40 @@ def test_postgres_human_gate_verifier_rejects_disabled_nonce_truncate_trigger(po
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_human_gate_runtime_rejects_trigger_and_references_privileges(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    grants = (
+        ("human_gate_memberships", "TRIGGER"),
+        ("human_gate_memberships", "REFERENCES"),
+        ("human_gate_approval_nonce_ledger", "TRIGGER"),
+        ("human_gate_approval_nonce_ledger", "REFERENCES"),
+    )
+    try:
+        for table_name, privilege in grants:
+            with admin_engine.begin() as conn:
+                conn.exec_driver_sql(
+                    f'GRANT {privilege} ON TABLE "{schema}"."{table_name}" TO "{runtime_role}"'
+                )
+            expected_message = (
+                "membership table must be SELECT-only"
+                if table_name == "human_gate_memberships"
+                else "nonce ledger requires SELECT/INSERT only"
+            )
+            with pytest.raises(RuntimeError, match=expected_message):
+                database.verify_postgres_schema(runtime_engine)
+            with admin_engine.begin() as conn:
+                conn.exec_driver_sql(
+                    f'REVOKE {privilege} ON TABLE "{schema}"."{table_name}" FROM "{runtime_role}"'
+                )
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            for table_name, privilege in grants:
+                conn.exec_driver_sql(
+                    f'REVOKE {privilege} ON TABLE "{schema}"."{table_name}" FROM "{runtime_role}"'
+                )
+
+
 def test_postgres_membership_rls_verifier_rejects_bypassrls_runtime_role(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
 
