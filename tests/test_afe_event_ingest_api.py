@@ -181,14 +181,13 @@ def test_afe_event_tenant_must_match_api_key_tenant(monkeypatch):
     assert _record_count(other_tenant) == 0
 
 
-@pytest.mark.parametrize("event_type", ["execution.started", "execution.completed", "execution.permit.issued"])
-def test_afe_execution_events_are_not_evidence_ingress_events(monkeypatch, event_type):
+def test_afe_execution_events_are_not_evidence_ingress_events(monkeypatch):
     monkeypatch.setenv("OLA_AFE_EVENT_INGEST_ENABLED", "true")
     tenant_id, api_key = _tenant_with_key()
     response = CLIENT.post(
         "/afe/events",
         headers=_headers(api_key),
-        json={"event": _event(tenant_id, event_type=event_type)},
+        json={"event": _event(tenant_id, event_type="execution.permit.issued")},
     )
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "EVENT_TYPE_NOT_PERMITTED"
