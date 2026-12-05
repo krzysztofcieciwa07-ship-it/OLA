@@ -45,6 +45,9 @@ def test_human_gate_workbench_never_persists_tokens_or_html_injects_response_dat
     assert "innerhtml" not in script
     assert "textcontent" in script
     assert 'pagehide' in script
+    assert 'const orderid = activeorderid' in script
+    assert 'generate a fresh challenge for the current order' in script
+    assert 'addEventListener("input"' in script
     assert 'tokeninput.value = ""' in script
     assert "credentials: \"omit\"" in script
     assert "cache: \"no-store\"" in script
