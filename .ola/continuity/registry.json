@@ -201,14 +201,15 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47511110713",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/365",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368"
       ],
       "id": "OLA-POSTGRES-PRODUCER-001",
       "title": "Run the PostgreSQL 17 producer contract on every pull request targeting main",
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "All-PR PostgreSQL trigger fix is present in PR #365 integration base and carried into PR #367. Disposable PostgreSQL 17 contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 exact source HEAD 125fa522fc41a50acddc100a4095ad114df96800 adds the Human Gate schema contract verifier for exact membership/nonce types/nullability/PK/FK/unique/check constraints and trigger function ownership/security; PostgreSQL 17 Contract on this latest HEAD remains queued. No exact-head PostgreSQL PASS is established. Trusted-main push and release attestation required after independent review/governed merge. Issue #301 remains open; no production DB action."
+      "scope_note": "The all-PR producer trigger fix remains in the integrated candidate. PostgreSQL 17 producer contract passed 60/60 on PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef; this is historical and not proof for current combined source. Current branch exact SHA 935b7c0830bcc505cf03253939df3e2cb19c8ebd includes Human Gate schema and trigger checks, monotonic membership and TRUNCATE protections, and strict constraint semantic checks. Fresh Draft PR #368 targets main; its PostgreSQL Contract workflow and Final Production Gate are queued. No current exact-SHA PostgreSQL PASS, no trusted-main push/release attestation, and no production DB action."
     },
     {
       "proof": null,
@@ -252,19 +253,20 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/365",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368"
       ],
       "id": "OLA-PR-INTEGRATION-001",
       "title": "Resolve #361/#362 test-file conflict and verify one combined exact-SHA candidate",
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "PR #365 integrates #359/#361/#362 and passed PostgreSQL 17 Contract 60/60 on exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef. PR #367 stacks Signed Human Gate v1, OIDC/API-key identity separation, signer-principal key mapping, same-origin workbench, dual-endpoint HTTP body limits, membership monotonicity/immutable principal/DELETE/TRUNCATE guards, and PostgreSQL schema/trigger/runtime owner verification. The latest candidate is open, Ready for review, unmerged; the previous CODEOWNER approval is anchored to SHA 8ec5a731... and predates later security changes. A fresh review has been requested for current HEAD 125fa522... 25 workflow runs are queued; 33 checks are 32 queued, 1 skipped. Exact-head tests have not completed. No merge, staging migration or production action. Latest code/test SHA 125fa522fc41a50acddc100a4095ad114df96800 adds full PostgreSQL Human Gate membership/nonce table verification (exact types/nullability, PK, tenant FK, unique indexes, role/version/revocation/action/digest CHECK constraints), and rejects trigger function ownership/inherited ownership by runtime, SECURITY DEFINER, search_path overrides, schema/language/signature drift. Tests deliberately remove NOT NULL and CHECK constraints and transfer all three Human Gate trigger functions to the runtime role; verifier must fail closed. Latest CODEOWNER approval is on 35cc0b3..., before the two trigger-owner-hardening commits 9e28df0.../125fa522..., so it is stale for current code. No pending reviewer request is currently shown."
+      "scope_note": "Draft successor PR #368 contains the combined release/PostgreSQL Evidence V5 and Signed Human Gate v1 integration candidate. Closed predecessor #367 was not merged. Current exact source HEAD 935b7c0830bcc505cf03253939df3e2cb19c8ebd, base main dc01c8fa96845b8e072f0ba7121162285d06842a. It includes OIDC/key-to-principal binding, monotonic immutable memberships and PostgreSQL TRUNCATE protections, exact PostgreSQL schema/trigger/runtime privilege checks, and strengthened exact CHECK-constraint validation (exact role/action literals, membership version comparator and digest equality), with negative regressions for extra role values and length>=64. Previous Ubuntu 26 compatibility PASS on SHA 459a4045... and PostgreSQL contract 60/60 on isolated PR #365 SHA 7b1b939... are historical and not proof for current source. Fresh PR #368 matrix currently 25 runs (24 queued, 1 pending) and 33 check-runs (32 queued, 1 skipped); no exact-head CI pass is established. Fresh CODEOWNER review is requested on #368. No merge, staging migration or production action."
     },
     {
       "proof": null,
       "watched_files": {
-        "app/database.py": "95d62f7d1fdc103a1bf737a0f51d86208da9b613",
+        "app/database.py": "e4929e42985b7d94eedf348deecf6eb7dcdd366a",
         "app/main.py": "af38f4b9eeec1303c74b6c7fc94bafe6ef68759a",
         "app/models.py": "946a3a5f1bc117351a119d108313279c855c1054",
         "app/approval_identity.py": "ce5a582904f2edb5c778b16784f7cc7f35f8565b",
@@ -282,7 +284,7 @@
         "web/human-gate.css": "4b5cacbb0132a6d10aff0a5bb743152e6f5846ea",
         "tests/test_human_gate_ui.py": "d99e44fb9b5e13cb9df3baf6812573cb27944b8f",
         "tests/test_signed_approval_http_body_limit.py": "a2559c311bbe7f5a9f37a36e342e4928811d1e4d",
-        "tests/test_postgres_integration.py": "1a89c268067f2b00f84daa162ec4a06a7fe1eabd",
+        "tests/test_postgres_integration.py": "44d001fd9d1b850c8696986bb9fcfddb8d48a286",
         "tests/test_paid_order_approval.py": "13a2cfd7defa8d069d48a3f90451d64187c53418",
         "tests/test_paid_order_execution.py": "e0fb665514c92ffdd47463f6547076da7ffb6be1",
         "tests/test_approval_membership.py": "9117b2184fbbdc1c3dca9dc252d7bef63b72ea13",
@@ -293,14 +295,15 @@
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/paid-order-human-gate.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368"
       ],
       "id": "OLA-HUMAN-GATE-001",
       "title": "Deliver operator-facing externally signed Human Gate and disposable staging acceptance",
       "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
-      "scope_note": "Draft PR #367 exact source HEAD 125fa522fc41a50acddc100a4095ad114df96800. Signed Human Gate v1 includes RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, bounded JWKS/token, auth_time/acr/amr/session binding and azp validation for multi-audience tokens), OLA tenant membership/version/revocation binding, external Ed25519 verification, request/order/evidence-tip/source/policy/expiry binding, RLS + append-only PostgreSQL nonce ledger, atomic nonce consumption with durable worker claim, and independent nullable non-FK signed_approval_principal_id. Signer attribution enforced: each non-aliased public key ID maps through OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON to a canonical HumanGateMembership UUID; challenge only exposes keys mapped to live reviewer, submission and worker reject valid signature from another principal; trust JSON rejects duplicate object keys and key-byte aliases. Same-origin /human-gate workbench, no browser token/key storage, current-order challenge lock, streamed HTTP body limits and exact environment documentation remain in place. Membership updates in PostgreSQL/SQLite require strictly increasing membership_version; identity fields are immutable; physical DELETE and PostgreSQL TRUNCATE are blocked; reactivation requires another version increment. PostgreSQL verifier now validates exact Human Gate column types/nullability, primary keys, tenant foreign keys, required unique indexes and named role/version/revocation/action/digest checks. It also checks exact trigger inventory, enabled state, SECURITY INVOKER, same-schema plpgsql trigger functions, function signature and no runtime ownership/inherited function-owner membership; RLS policy semantics and runtime role flags/privileges remain checked. Regression tests deliberately corrupt membership/nonce NOT NULL/CHECK constraints, attempt membership/nonce TRUNCATE, disable TRUNCATE triggers, and transfer each Human Gate trigger function to runtime role. Current exact source HEAD 125fa522 has 25 workflow runs (all queued at last read) and 33 check-runs (32 queued, 1 skipped); no exact-head PASS or failure completed. A previous Ubuntu 26 compatibility PASS on SHA 459a4045... is older and not accepted as proof for this head. No OIDC/signing/HMAC secrets provisioned, no external signer rehearsal, no staging/production migrations or grants, no live order execution, no deploy. Keep PARTIAL/BLOCKED until full exact-head CI, external operator configuration, disposable staging, current CODEOWNER review, protected-main governance and trusted-main release attestation. Latest code/test SHA 125fa522fc41a50acddc100a4095ad114df96800 adds full PostgreSQL Human Gate membership/nonce table verification (exact types/nullability, PK, tenant FK, unique indexes, role/version/revocation/action/digest CHECK constraints), and rejects trigger function ownership/inherited ownership by runtime, SECURITY DEFINER, search_path overrides, schema/language/signature drift. Tests deliberately remove NOT NULL and CHECK constraints and transfer all three Human Gate trigger functions to the runtime role; verifier must fail closed. Latest CODEOWNER approval is on 35cc0b3..., before the two trigger-owner-hardening commits 9e28df0.../125fa522..., so it is stale for current code. No pending reviewer request is currently shown."
+      "scope_note": "Successor Draft PR #368 is the current review candidate; predecessor PR #367 was closed by repository owner on 2026-12-05 without merge. Current exact source HEAD 935b7c0830bcc505cf03253939df3e2cb19c8ebd. Signed Human Gate v1 has RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, bounded JWKS/token, auth_time/acr/amr/session binding and azp validation), OLA tenant-scoped membership/version/revocation binding, external Ed25519 verification, reviewer-key-ID→principal UUID registry and alias/duplicate-key rejection, exact request/order/payment/evidence-tip/source/policy/expiry/nonce/effect binding, PostgreSQL RLS and append-only nonce ledger, atomic nonce consumption with durable job claim, and independent nullable non-FK signed_approval_principal_id. Signed worker rechecks current memberships, signer attribution and exact approval; legacy API-only approval stays fail-closed. Same-origin /human-gate workbench includes CSP/no-store, no browser token/key storage or generation, fresh-order challenge binding, and token/signed material clearing. HTTP size limits cover challenge and submission, including streamed bodies. Membership records are immutable in identity, membership_version strictly increases on every update, physical DELETE is blocked, and PostgreSQL TRUNCATE guards cover membership and nonce ledgers. PostgreSQL verifier validates exact Human Gate columns, nullability, PK/FK/unique constraints, role/version/revocation/action/digest CHECK semantics, RLS policy, trigger inventory/enabled status/function owner/security/language/schema and runtime role privileges. Latest additional hardening requires exact allowed role/action string literals and exact flattened membership_version>=1 and nonce-digest length=64 expressions; regressions reject added tenant_admin role and length(envelope_sha256)>=64. PR #368 fresh pull_request matrix on current HEAD: 25 workflow runs (24 queued, 1 pending Python CI), 33 check-runs (32 queued, 1 skipped) at last observation; no exact-head pass/failure yet. Fresh CODEOWNER review requested from krzysztofcieciwa07-ship-it; previous approvals on older SHAs are not current. Operator-owned OIDC, HMAC fingerprint, reviewer-specific signer trust registry and least-privilege DB grants remain unconfigured; no staging rehearsal, migration/grant, production DB mutation, live order/payment execution or deployment. Keep PARTIAL/NO-GO until all exact-head CI and security checks pass, reviewer approves exact HEAD, staging proof exists, main protections are active, and trusted-main release attestation passes."
     },
     {
       "proof": null,
