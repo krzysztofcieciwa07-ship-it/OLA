@@ -1094,6 +1094,7 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
             "ola_human_gate_approval_nonce_rls_v1",
             "ola_human_gate_membership_lock_v1",
             "ola_human_gate_membership_monotonic_v1",
+            "ola_human_gate_truncate_guards_v1",
             "ola_signed_human_gate_approval_v1",
             "ola_signed_human_gate_approver_principal_v1",
         )
@@ -1695,6 +1696,13 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_human_gate_membership_monotonic_v1",
             "description": "Require immutable Human Gate principal identity and monotonic membership versions; forbid physical deletion",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description) ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_human_gate_truncate_guards_v1",
+            "description": "Block TRUNCATE of Human Gate membership and one-time approval nonce ledgers",
         })
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
