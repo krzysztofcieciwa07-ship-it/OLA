@@ -839,3 +839,21 @@ def test_postgres_startup_rejects_invalid_unique_evidence_index(postgres_db):
         match="missing required unique constraints/indexes",
     ):
         database.verify_postgres_schema(runtime_engine)
+
+def test_postgres_startup_rejects_noncanonical_evidence_primary_key(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT evidence_records_pkey"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ADD CONSTRAINT evidence_records_pkey PRIMARY KEY (tenant_id, id)"
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL table evidence_records is missing its required primary key",
+    ):
+        database.verify_postgres_schema(runtime_engine)
