@@ -304,6 +304,33 @@ def test_postgres_runtime_role_cannot_create_triggers_or_schema_objects(postgres
 
     database.verify_postgres_schema(runtime_engine)
 
+    # The chain-mode cache is only mutated by its owner-controlled SECURITY DEFINER
+    # trigger; the runtime role must not be able to install another trigger.
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'GRANT TRIGGER ON TABLE "{schema}".ola_evidence_chain_modes TO "{runtime_role}"'
+        )
+    with pytest.raises(RuntimeError, match="must not have TRIGGER on ola_evidence_chain_modes"):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'REVOKE TRIGGER ON TABLE "{schema}".ola_evidence_chain_modes FROM "{runtime_role}"'
+        )
+
+    for table_name in ("evidence_records", "ola_evidence_chain_modes"):
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'GRANT REFERENCES ON TABLE "{schema}"."{table_name}" TO "{runtime_role}"'
+            )
+        with pytest.raises(RuntimeError, match="must not have REFERENCES on protected evidence tables"):
+            database.verify_postgres_schema(runtime_engine)
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'REVOKE REFERENCES ON TABLE "{schema}"."{table_name}" FROM "{runtime_role}"'
+            )
+
+    database.verify_postgres_schema(runtime_engine)
+
 
 def test_postgres_runtime_verifier_rejects_disabled_v5_guard(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
