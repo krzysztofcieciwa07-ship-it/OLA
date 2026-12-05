@@ -300,6 +300,59 @@ def home():
     return FileResponse(web_path, media_type="text/html")
 
 
+_HUMAN_GATE_ASSET_ROOT = Path(__file__).resolve().parent.parent / "web"
+_HUMAN_GATE_HTML_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+_HUMAN_GATE_ASSET_HEADERS = {
+    "Cache-Control": "no-store, private",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+@app.get("/human-gate", include_in_schema=False)
+def human_gate_workbench():
+    asset = _HUMAN_GATE_ASSET_ROOT / "human-gate.html"
+    if not asset.is_file():
+        raise HTTPException(status_code=503, detail="Human Gate operator workbench is unavailable")
+    return FileResponse(
+        asset,
+        media_type="text/html",
+        headers={
+            **_HUMAN_GATE_ASSET_HEADERS,
+            "Content-Security-Policy": _HUMAN_GATE_HTML_CSP,
+        },
+    )
+
+
+@app.get("/human-gate.js", include_in_schema=False)
+def human_gate_workbench_script():
+    asset = _HUMAN_GATE_ASSET_ROOT / "human-gate.js"
+    if not asset.is_file():
+        raise HTTPException(status_code=503, detail="Human Gate operator workbench is unavailable")
+    return FileResponse(
+        asset,
+        media_type="application/javascript",
+        headers=_HUMAN_GATE_ASSET_HEADERS,
+    )
+
+
+@app.get("/human-gate.css", include_in_schema=False)
+def human_gate_workbench_styles():
+    asset = _HUMAN_GATE_ASSET_ROOT / "human-gate.css"
+    if not asset.is_file():
+        raise HTTPException(status_code=503, detail="Human Gate operator workbench is unavailable")
+    return FileResponse(
+        asset,
+        media_type="text/css",
+        headers=_HUMAN_GATE_ASSET_HEADERS,
+    )
+
+
 @app.post("/chat")
 def chat_endpoint(body: dict, x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
