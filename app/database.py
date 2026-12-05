@@ -1155,10 +1155,13 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'ola_evidence_chain_modes', 'DELETE'),
                        has_table_privilege(current_user, 'ola_evidence_chain_modes', 'TRUNCATE'),
                        has_table_privilege(current_user, 'evidence_records', 'TRIGGER'),
-                       has_schema_privilege(current_user, current_schema(), 'CREATE')
+                       has_schema_privilege(current_user, current_schema(), 'CREATE'),
+                       has_table_privilege(current_user, 'ola_evidence_chain_modes', 'TRIGGER'),
+                       has_table_privilege(current_user, 'evidence_records', 'REFERENCES'),
+                       has_table_privilege(current_user, 'ola_evidence_chain_modes', 'REFERENCES')
             """)).one()
         else:
-            evidence_privileges = (False, False, False, False, False, False, False, False, False)
+            evidence_privileges = (False,) * 12
     if applied is None or v5_guard_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
@@ -1167,6 +1170,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL runtime role must not mutate ola_evidence_chain_modes")
     if enforce_runtime_privileges and evidence_privileges[7]:
         raise RuntimeError("PostgreSQL runtime role must not have TRIGGER on evidence_records")
+    if enforce_runtime_privileges and evidence_privileges[9]:
+        raise RuntimeError("PostgreSQL runtime role must not have TRIGGER on ola_evidence_chain_modes")
+    if enforce_runtime_privileges and any(evidence_privileges[10:12]):
+        raise RuntimeError("PostgreSQL runtime role must not have REFERENCES on protected evidence tables")
     if enforce_runtime_privileges and evidence_privileges[8]:
         raise RuntimeError("PostgreSQL runtime role must not have CREATE on the application schema")
     definitions = {
