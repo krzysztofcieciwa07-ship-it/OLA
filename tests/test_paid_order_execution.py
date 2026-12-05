@@ -494,7 +494,6 @@ def test_worker_blocks_signed_approval_when_evidence_tip_advances_before_dispatc
 
 def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     from app import paid_order_execution as execution_module
-    from app.human_gate import require_human_gate_v1
     from app.database import SessionLocal
     from app.models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
     from sqlalchemy import select
@@ -509,8 +508,7 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
         ))
         job_id = job.id
 
-    # Restore the production guard: a legacy queued job must not be executable.
-    monkeypatch.setattr(execution_module, "require_human_gate_v1", require_human_gate_v1)
+    # The signed-envelope verifier is the worker boundary; unsigned legacy jobs stay blocked.
     calls = []
     def forbidden_runner(*args, **kwargs):
         calls.append(True)
