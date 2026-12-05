@@ -681,3 +681,53 @@ def test_postgres_startup_rejects_narrowed_update_of_evidence_trigger(postgres_d
         database.verify_postgres_schema(runtime_engine)
 
 
+
+def test_postgres_startup_rejects_evidence_trigger_function_from_foreign_schema(
+    postgres_db,
+):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    foreign_schema = schema + "_foreign"
+    try:
+        with admin_engine.begin() as conn:
+            original_source = conn.exec_driver_sql(
+                """
+                SELECT p.prosrc
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = %s
+                  AND p.proname = 'ola_reject_evidence_mutation'
+                  AND p.pronargs = 0
+                """,
+                (schema,),
+            ).scalar_one()
+            conn.exec_driver_sql(f'CREATE SCHEMA "{foreign_schema}"')
+            conn.exec_driver_sql(
+                f'''
+                CREATE FUNCTION "{foreign_schema}".ola_reject_evidence_mutation()
+                RETURNS trigger LANGUAGE plpgsql
+                AS $ola$\${original_source}$ola$;
+                '''
+            )
+            conn.exec_driver_sql(
+                f'DROP TRIGGER evidence_no_update ON "{schema}".evidence_records'
+            )
+            conn.exec_driver_sql(
+                f'''
+                CREATE TRIGGER evidence_no_update
+                BEFORE UPDATE ON "{schema}".evidence_records
+                FOR EACH ROW EXECUTE FUNCTION
+                    "{foreign_schema}".ola_reject_evidence_mutation()
+                '''
+            )
+
+        with pytest.raises(
+            RuntimeError,
+            match="evidence trigger definition is invalid: evidence_no_update",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'DROP SCHEMA IF EXISTS "{foreign_schema}" CASCADE'
+            )
+
