@@ -1529,6 +1529,7 @@ def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(pos
         db.add(Tenant(id=tenant_id, name="Membership revocation serialization tenant"))
         db.commit()
 
+    with admin_engine.begin() as conn:
         conn.execute(
             text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
             {"tenant_id": tenant_id},
