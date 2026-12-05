@@ -1223,6 +1223,12 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
         ),
         (
             "human_gate_memberships",
+            "ck_human_gate_membership_role",
+            "CASE WHEN role IN ('requester', 'execution_approver', 'report_reviewer') THEN TRUE ELSE TRUE END",
+            "role IN ('requester', 'execution_approver', 'report_reviewer')",
+        ),
+        (
+            "human_gate_memberships",
             "ck_human_gate_membership_version",
             "membership_version >= 1 OR TRUE",
             "membership_version >= 1",
@@ -1237,6 +1243,12 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
             "human_gate_approval_nonce_ledger",
             "ck_human_gate_approval_nonce_action",
             "action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT') OR TRUE",
+            "action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT')",
+        ),
+        (
+            "human_gate_approval_nonce_ledger",
+            "ck_human_gate_approval_nonce_action",
+            "CASE WHEN action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT') THEN TRUE ELSE TRUE END",
             "action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT')",
         ),
         (
