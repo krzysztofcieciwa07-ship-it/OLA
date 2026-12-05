@@ -1,8 +1,12 @@
-"""Offline contract primitives for OLA Signed Approval Record v1.
+"""Versioned contract primitives for the integrated OLA Signed Approval v1 path.
 
-This module is deliberately NOT wired into an API route, database model, worker,
-or production signer. It defines deterministic bytes and fail-closed semantic
-checks so implementation can be independently reviewed before any migration.
+The API challenge/submission services and paid-order worker use these functions
+for deterministic signing bytes, Ed25519 verification, time-window checks and
+cross-field authorization semantics. These primitives do NOT authenticate an
+OIDC subject, resolve live tenant membership, consume a nonce, write evidence,
+commit a transaction, or authorize an external effect by themselves. Callers
+must complete those independent checks at the appropriate transaction boundary.
+This module never performs network key discovery and never holds a private key.
 """
 from __future__ import annotations
 
