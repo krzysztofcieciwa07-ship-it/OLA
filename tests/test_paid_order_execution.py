@@ -337,7 +337,7 @@ def test_concurrent_worker_invocations_claim_one_execution_only(monkeypatch):
 def test_worker_rechecks_execution_approver_role_before_running_nina(monkeypatch):
     from sqlalchemy import select
     from app.database import SessionLocal
-    from app.models import ApiKey, CheckoutExecutionJob, CheckoutOrder
+    from app.models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, HumanGateMembership
     from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
     from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
@@ -345,8 +345,11 @@ def test_worker_rechecks_execution_approver_role_before_running_nina(monkeypatch
     approved = _approve_signed(ctx, monkeypatch)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
-        approver = db.get(ApiKey, ctx["approver_id"])
-        approver.role = "tenant"
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        approver = db.get(HumanGateMembership, control.signed_approval_principal_id)
+        approver.role = "report_reviewer"
         job = db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == ctx["order_id"]
         ))
@@ -517,7 +520,7 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     with pytest.raises(execution_module.PaidOrderExecutionRejected) as exc:
         execution_module.execute_paid_order_job(job_id, runner=forbidden_runner)
     assert exc.value.code == 409
-    assert "signed Human Gate envelope is required" in str(exc.value)
+    assert "not bound to this paid order" in str(exc.value)
     assert calls == []
     with SessionLocal() as db:
         job = db.get(CheckoutExecutionJob, job_id)
