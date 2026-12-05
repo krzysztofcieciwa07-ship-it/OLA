@@ -8,6 +8,8 @@ on:
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
       - "requirements.txt"
+      - ".github/workflows/final-production-gate.yml"
+      - "tests/test_autoflow_workflow_contract.py"
       - ".github/workflows/paid-order-postgres.yml"
   push:
     branches: [main]
@@ -17,6 +19,8 @@ on:
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
       - "requirements.txt"
+      - ".github/workflows/final-production-gate.yml"
+      - "tests/test_autoflow_workflow_contract.py"
       - ".github/workflows/paid-order-postgres.yml"
 
 permissions:
