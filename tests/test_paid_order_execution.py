@@ -516,8 +516,8 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
 
     with pytest.raises(execution_module.PaidOrderExecutionRejected) as exc:
         execution_module.execute_paid_order_job(job_id, runner=forbidden_runner)
-    assert exc.value.code == 503
-    assert "OIDC subject verification" in str(exc.value)
+    assert exc.value.code == 409
+    assert "signed Human Gate envelope is required" in str(exc.value)
     assert calls == []
     with SessionLocal() as db:
         job = db.get(CheckoutExecutionJob, job_id)
