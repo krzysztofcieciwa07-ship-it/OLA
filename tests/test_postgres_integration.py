@@ -528,6 +528,75 @@ def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_functio
 
 
 
+
+@pytest.mark.parametrize(("function_name", "trigger_name"), [
+    ("ola_reject_evidence_mutation", "evidence_no_update"),
+    ("ola_reject_evidence_version_downgrade", "evidence_no_v5_downgrade"),
+    ("ola_advance_evidence_chain_mode", "evidence_advance_v5_chain_mode"),
+])
+def test_postgres_startup_rejects_modified_evidence_trigger_function_source(
+    postgres_db, function_name, trigger_name,
+):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        original_source = conn.exec_driver_sql(
+            """
+            SELECT p.prosrc
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = %s AND p.proname = %s AND p.pronargs = 0
+            """,
+            (schema, function_name),
+        ).scalar_one()
+        if "RETURN NEW;" in original_source:
+            modified_source = original_source.replace(
+                "RETURN NEW;", "PERFORM 1;\n        RETURN NEW;", 1,
+            )
+        else:
+            modified_source = original_source.replace(
+                "RAISE EXCEPTION", "PERFORM 1;\n        RAISE EXCEPTION", 1,
+            )
+        assert modified_source != original_source
+        security_clause = (
+            " SECURITY DEFINER SET search_path = pg_catalog"
+            if function_name != "ola_reject_evidence_mutation"
+            else ""
+        )
+        conn.exec_driver_sql(
+            f'CREATE OR REPLACE FUNCTION "{schema}"."{function_name}"() '
+            f'RETURNS trigger LANGUAGE plpgsql{security_clause} '
+            f'AS $ola${modified_source}$ola$;'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match=f"evidence trigger definition is invalid: {trigger_name}",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_startup_rejects_extra_event_on_v5_guard_trigger(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP TRIGGER evidence_no_v5_downgrade ON "{schema}".evidence_records'
+        )
+        conn.exec_driver_sql(
+            f'''
+            CREATE TRIGGER evidence_no_v5_downgrade
+            BEFORE INSERT OR UPDATE ON "{schema}".evidence_records
+            FOR EACH ROW EXECUTE FUNCTION
+                "{schema}".ola_reject_evidence_version_downgrade()
+            '''
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="evidence trigger definition is invalid: evidence_no_v5_downgrade",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
     import base64
 
@@ -587,3 +656,227 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
         "prev_hash": row.prev_hash, "record_hash": row.record_hash,
     } for row in rows]
     assert verify_chain(records) == (True, "ok")
+
+
+
+def test_postgres_startup_rejects_narrowed_update_of_evidence_trigger(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP TRIGGER evidence_no_update ON "{schema}".evidence_records'
+        )
+        conn.exec_driver_sql(
+            f'''
+            CREATE TRIGGER evidence_no_update
+            BEFORE UPDATE OF record_hash ON "{schema}".evidence_records
+            FOR EACH ROW EXECUTE FUNCTION
+                "{schema}".ola_reject_evidence_mutation()
+            '''
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="evidence trigger definition is invalid: evidence_no_update",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
+
+def test_postgres_startup_rejects_evidence_trigger_function_from_foreign_schema(
+    postgres_db,
+):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    foreign_schema = schema + "_foreign"
+    try:
+        with admin_engine.begin() as conn:
+            original_source = conn.exec_driver_sql(
+                """
+                SELECT p.prosrc
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = %s
+                  AND p.proname = 'ola_reject_evidence_mutation'
+                  AND p.pronargs = 0
+                """,
+                (schema,),
+            ).scalar_one()
+            conn.exec_driver_sql(f'CREATE SCHEMA "{foreign_schema}"')
+            conn.exec_driver_sql(
+                f'''
+                CREATE FUNCTION "{foreign_schema}".ola_reject_evidence_mutation()
+                RETURNS trigger LANGUAGE plpgsql
+                AS $ola${original_source}$ola$;
+                '''
+            )
+            conn.exec_driver_sql(
+                f'DROP TRIGGER evidence_no_update ON "{schema}".evidence_records'
+            )
+            conn.exec_driver_sql(
+                f'''
+                CREATE TRIGGER evidence_no_update
+                BEFORE UPDATE ON "{schema}".evidence_records
+                FOR EACH ROW EXECUTE FUNCTION
+                    "{foreign_schema}".ola_reject_evidence_mutation()
+                '''
+            )
+
+        with pytest.raises(
+            RuntimeError,
+            match="evidence trigger definition is invalid: evidence_no_update",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'DROP SCHEMA IF EXISTS "{foreign_schema}" CASCADE'
+            )
+
+def test_postgres_startup_rejects_unexpected_evidence_trigger(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'''
+            CREATE TRIGGER evidence_unexpected_insert
+            BEFORE INSERT ON "{schema}".evidence_records
+            FOR EACH ROW EXECUTE FUNCTION "{schema}".ola_reject_evidence_mutation()
+            '''
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL evidence trigger set is invalid",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+def test_postgres_startup_rejects_partial_unique_evidence_index(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+        conn.exec_driver_sql(
+            f'CREATE UNIQUE INDEX ix_evidence_partial_tenant_seq '
+            f'ON "{schema}".evidence_records (tenant_id, seq) WHERE seq > 0'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="missing required unique constraints/indexes",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_startup_rejects_invalid_unique_evidence_index(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DISABLE TRIGGER evidence_no_v5_downgrade"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DISABLE TRIGGER evidence_advance_v5_chain_mode"
+        )
+        for _ in range(2):
+            conn.exec_driver_sql(
+                f'INSERT INTO "{schema}".evidence_records '
+                "(id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()), tenant_id, 7, "ci_invalid_unique_index",
+                    "{}", "0" * 64, "1" * 64,
+                ),
+            )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ENABLE TRIGGER evidence_no_v5_downgrade"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ENABLE TRIGGER evidence_advance_v5_chain_mode"
+        )
+
+    with admin_engine.connect() as base_connection:
+        connection = base_connection.execution_options(isolation_level="AUTOCOMMIT")
+        with pytest.raises(DBAPIError):
+            connection.exec_driver_sql(
+                f'CREATE UNIQUE INDEX CONCURRENTLY ix_evidence_invalid_tenant_seq '
+                f'ON "{schema}".evidence_records (tenant_id, seq)'
+            )
+
+    with admin_engine.connect() as conn:
+        invalid = conn.exec_driver_sql(
+            """
+            SELECT i.indisvalid
+            FROM pg_catalog.pg_index AS i
+            JOIN pg_catalog.pg_class AS t ON t.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = t.relnamespace
+            JOIN pg_catalog.pg_class AS x ON x.oid = i.indexrelid
+            WHERE n.nspname = %s
+              AND t.relname = 'evidence_records'
+              AND x.relname = 'ix_evidence_invalid_tenant_seq'
+            """,
+            (schema,),
+        ).scalar_one()
+        assert invalid is False
+        reflected = [
+            index for index in __import__("sqlalchemy").inspect(conn).get_indexes(
+                "evidence_records", schema=schema
+            )
+            if index.get("name") == "ix_evidence_invalid_tenant_seq"
+        ]
+        assert len(reflected) == 1
+        assert reflected[0].get("dialect_options", {}).get("postgresql_invalid") is True
+
+    with pytest.raises(
+        RuntimeError,
+        match="missing required unique constraints/indexes",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+def test_postgres_startup_rejects_noncanonical_evidence_primary_key(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT evidence_records_pkey"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ADD CONSTRAINT evidence_records_pkey PRIMARY KEY (tenant_id, id)"
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL table evidence_records is missing its required primary key",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+
+@pytest.mark.parametrize(
+    ("column_name", "mutation_sql"),
+    [
+        ("record_type", "ALTER COLUMN record_type TYPE VARCHAR(101)"),
+        ("seq", "ALTER COLUMN seq TYPE BIGINT"),
+        ("payload_json", "ALTER COLUMN payload_json DROP NOT NULL"),
+    ],
+)
+def test_postgres_startup_rejects_noncanonical_evidence_column_contract(
+    postgres_db, column_name, mutation_sql,
+):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records {mutation_sql}'
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL table evidence_records has an invalid column contract",
+    ):
+        database.verify_postgres_schema(runtime_engine)
