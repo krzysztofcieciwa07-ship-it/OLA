@@ -14,26 +14,34 @@ permissions:
   issues: read
 
 concurrency:
-  group: human-gate-\${{ github.event.pull_request.number || github.event.issue.number || github.event.review.pull_request_url || github.run_id }}
+  group: human-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.review.pull_request_url || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   approval-policy:
     name: human-gate-approval
     runs-on: ubuntu-latest
+    environment: human-gate-governance
     steps:
       - name: Check out trusted base-branch policy only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: \${{ github.event.pull_request.base.sha || github.ref }}
+          ref: ${{ github.event.pull_request.base.sha || github.ref }}
           persist-credentials: false
           fetch-depth: 1
 
 
       - name: Evaluate Human Gate policy for task Issues and PRs
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          HUMAN_GATE_GOVERNANCE_TOKEN: ${{ secrets.HUMAN_GATE_GOVERNANCE_TOKEN }}
         with:
+          github-token: ${{ secrets.HUMAN_GATE_GOVERNANCE_TOKEN }}
           script: |
+            if (!process.env.HUMAN_GATE_GOVERNANCE_TOKEN) {
+              core.setFailed("HUMAN_GATE_GOVERNANCE_TOKEN_MISSING");
+              return;
+            }
             const policy = require("./.github/scripts/human-gate-policy.cjs");
             const { owner, repo } = context.repo;
 
@@ -106,7 +114,8 @@ jobs:
                 for (const login of ownersForFile) candidateUsers.add(login);
               }
 
-              // Use the built-in read-only GITHUB_TOKEN and repository metadata.
+              // The dedicated environment token carries Administration:read only.
+              // Never fall back to GITHUB_TOKEN when collaborator permissions cannot be read.
               // Missing or unlisted collaborators are treated as "none" (fail closed).
               const collaborators = await github.paginate(github.rest.repos.listCollaborators, {
                 owner, repo, affiliation: "all", per_page: 100
