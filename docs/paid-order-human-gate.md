@@ -52,3 +52,45 @@ SQLite uses `BEGIN IMMEDIATE`; PostgreSQL uses transaction-scoped tenant advisor
 An authenticated tenant operator obtains the current evidence-chain tip from `GET /evidence/tip` using `X-API-Key`. This endpoint returns only `{tip_hash, record_count}`. Detailed evidence retrieval continues to require tenant authentication.
 
 This status redirect is not a customer report-delivery mechanism. Reports remain internal and `customer_delivery=NOT_DELIVERED` until a separately authenticated reviewer and a protected delivery channel are implemented and verified.
+
+
+## Signed Human Gate v1 — implementation candidate (2026-12-05)
+
+**State: IMPLEMENTATION CANDIDATE / EXACT-SHA CI PENDING / PRODUCTION NOT AUTHORIZED.**
+
+The current integration candidate adds a separate signed-approval path. The legacy API-key-only approval path remains fail-closed and is not an alternate authorization route.
+
+### Approval boundary
+
+1. The operator obtains a fresh OIDC step-up ID token from the configured identity provider. The backend verifies issuer, audience, signature, `auth_time`, `acr`, `amr`, session binding and tenant mapping.
+2. OLA resolves the OIDC issuer/subject fingerprint against its tenant-scoped `human_gate_memberships` registry. The reviewer must be active, hold `execution_approver`, have the current membership version, and differ from the requester.
+3. The challenge binds the exact order/task digest, payment evidence, requester/reviewer, tenant, evidence-chain tip, source commit, policy version, expiry and nonce.
+4. The challenge's canonical signing input is passed to an external approved Ed25519 signer. OLA receives the signed envelope and verifies it using configured public keys only. OLA must never hold the signer's private key.
+5. The envelope is stored with the order control and correlated to approval evidence. The worker re-checks membership, version, signature, digest, source, policy, evidence tip and expiry under tenant locks.
+6. The worker consumes the nonce in the same PostgreSQL transaction as the durable job claim. Duplicate/replayed nonce must fail closed; an ambiguous worker outcome is reconciled, not silently retried.
+
+### Operator workbench
+
+- `GET /human-gate` serves the same-origin review workbench.
+- The workbench displays the challenge packet and canonical signing input, then accepts an envelope returned by the external signer.
+- The OIDC token is held only in page memory and is cleared on page exit. No token, private key or signing secret is written to browser storage.
+- The workbench does not create signatures and does not execute the order. The API only accepts the signed envelope; the durable worker remains the execution boundary.
+
+### Required operator configuration before staging
+
+- Configure OIDC issuer, audience/client, JWKS endpoint allowlist, and step-up policy requiring the expected `acr`/`amr` with a fresh `auth_time`.
+- Register the external signer's Ed25519 public key and key ID in `OLA_APPROVAL_TRUSTED_ED25519_PUBLIC_KEYS`. Keep the private key in an independently controlled KMS/HSM or offline signer.
+- Provision `OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY` and its key ID through the production secret manager; never commit either value.
+- Apply the schema using the approved migration role in disposable staging. Grant the runtime role SELECT-only on `human_gate_memberships` and SELECT/INSERT-only on `human_gate_approval_nonce_ledger`; no UPDATE/DELETE/TRUNCATE, ownership, or RLS bypass.
+- Provision the active tenant membership out-of-band with a versioned `execution_approver` role. Membership mutation must use the same tenant advisory lock as worker verification.
+- Provision the read-only `HUMAN_GATE_GOVERNANCE_TOKEN` needed by the repository policy workflow. Do not use a broad personal token.
+
+### Required acceptance evidence
+
+- Exact-SHA Python and PostgreSQL 17 CI on the integrated candidate.
+- Negative tests for expired/weak OIDC step-up, missing/wrong audience, wrong issuer/tenant/session, inactive or revoked membership, changed membership version, requester self-approval, modified payload/digest/tip/source/policy, invalid key/signature, expired approval, nonce replay, concurrent worker claim and oversized HTTP body.
+- Disposable staging rehearsal with the external signer and a complete `run.start → run.end` lifecycle, independent evidence verification and recovery/reconciliation record.
+- Independent authorized CODEOWNER review and enforced `main` ruleset before merge.
+- No production migration, grant, payment or customer execution until a separately approved release gate.
+
+The code in the integration PR is not proof that OIDC, signer keys, database grants, staging or production have been configured. Missing configuration remains BLOCKED, never implicitly PASS.
