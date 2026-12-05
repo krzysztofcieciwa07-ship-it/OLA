@@ -1529,11 +1529,6 @@ def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(pos
         db.add(Tenant(id=tenant_id, name="Membership revocation serialization tenant"))
         db.commit()
 
-    with admin_engine.begin() as conn:
-        conn.execute(
-            text(f'INSERT INTO "{schema}".tenants (id, name) VALUES (:id, :name)'),
-            {"id": tenant_id, "name": "membership-monotonic-test"},
-        )
         conn.execute(
             text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
             {"tenant_id": tenant_id},
@@ -1640,6 +1635,10 @@ def test_postgres_membership_updates_are_monotonic_identity_immutable_and_undele
     principal_id = str(uuid.uuid4())
     issuer = "https://issuer.example.test/monotonic"
     with admin_engine.begin() as conn:
+        conn.execute(
+            text(f'INSERT INTO "{schema}".tenants (id, name) VALUES (:id, :name)'),
+            {"id": tenant_id, "name": "membership-monotonic-test"},
+        )
         conn.execute(
             text("SELECT set_config('ola.human_gate_tenant_id', :tenant_id, true)"),
             {"tenant_id": tenant_id},
