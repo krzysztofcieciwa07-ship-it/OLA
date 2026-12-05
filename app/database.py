@@ -1302,6 +1302,16 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                            WHERE (privileged_role.rolsuper OR privileged_role.rolbypassrls)
                              AND pg_has_role(current_user, privileged_role.oid, 'MEMBER')
                        ) AS member_of_superuser_or_bypassrls_role,
+                       EXISTS (
+                           SELECT 1
+                           FROM pg_roles AS privileged_role
+                           WHERE (
+                               privileged_role.rolcreaterole
+                               OR privileged_role.rolcreatedb
+                               OR privileged_role.rolreplication
+                           )
+                             AND pg_has_role(current_user, privileged_role.oid, 'MEMBER')
+                       ) AS member_of_ddl_or_replication_role,
                        p.polname,
                        p.polcmd,
                        p.polpermissive,
@@ -1378,10 +1388,10 @@ def verify_postgres_human_gate_schema(bind, *, enforce_runtime_privileges=True):
                 )
 
             if enforce_runtime_privileges and (
-                item.rolcreaterole or item.rolcreatedb or item.rolreplication
+                item.rolcreaterole or item.rolcreatedb or item.rolreplication or item.member_of_ddl_or_replication_role
             ):
                 raise RuntimeError(
-                    f"PostgreSQL Human Gate {label} runtime role must not have CREATEROLE/CREATEDB/REPLICATION"
+                    f"PostgreSQL Human Gate {label} runtime role must not have or inherit CREATEROLE/CREATEDB/REPLICATION"
                 )
 
         if enforce_runtime_privileges:
