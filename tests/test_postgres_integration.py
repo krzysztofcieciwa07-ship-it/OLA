@@ -1037,13 +1037,34 @@ def test_postgres_nonce_ledger_rls_verifier_rejects_extra_policy_and_bypassrls(p
     database.verify_postgres_schema(runtime_engine)
 
 
-def test_postgres_human_gate_runtime_rejects_membership_in_bypassrls_role(postgres_db):
+def test_postgres_human_gate_runtime_rejects_inherited_owner_and_bypassrls_roles(postgres_db):
+    from sqlalchemy import text
     from app import database
 
-    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    with admin_engine.connect() as conn:
+        owner_role = conn.execute(text("""
+            SELECT pg_get_userbyid(c.relowner)
+            FROM pg_class AS c
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = 'human_gate_memberships'
+        """), {"schema": schema}).scalar_one()
+    quoted_owner_role = admin_engine.dialect.identifier_preparer.quote(owner_role)
+    quoted_runtime_role = admin_engine.dialect.identifier_preparer.quote(runtime_role)
     bypass_role = f"ola_test_bypassrls_{uuid.uuid4().hex[:12]}"
     quoted_bypass_role = admin_engine.dialect.identifier_preparer.quote(bypass_role)
-    quoted_runtime_role = admin_engine.dialect.identifier_preparer.quote(runtime_role)
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(f"GRANT {quoted_owner_role} TO {quoted_runtime_role}")
+
+    try:
+        with pytest.raises(RuntimeError, match="must not own/inherit table ownership or inherit SUPERUSER/BYPASSRLS"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as conn:
+            conn.exec_driver_sql(f"REVOKE {quoted_owner_role} FROM {quoted_runtime_role}")
+    database.verify_postgres_schema(runtime_engine)
+
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE ROLE {quoted_bypass_role} NOLOGIN BYPASSRLS")
         conn.exec_driver_sql(f"GRANT {quoted_bypass_role} TO {quoted_runtime_role}")
