@@ -1206,6 +1206,73 @@ def test_postgres_human_gate_schema_verifier_rejects_malformed_nonce_ledger(post
     database.verify_postgres_schema(runtime_engine)
 
 
+@pytest.mark.parametrize(
+    ("table_name", "constraint_name", "widened_expression", "restored_expression"),
+    [
+        (
+            "human_gate_memberships",
+            "ck_human_gate_membership_role",
+            "role IN ('requester', 'execution_approver', 'report_reviewer') OR TRUE",
+            "role IN ('requester', 'execution_approver', 'report_reviewer')",
+        ),
+        (
+            "human_gate_memberships",
+            "ck_human_gate_membership_version",
+            "membership_version >= 1 OR TRUE",
+            "membership_version >= 1",
+        ),
+        (
+            "human_gate_memberships",
+            "ck_human_gate_membership_revocation",
+            "((active = TRUE AND revoked_at IS NULL) OR (active = FALSE AND revoked_at IS NOT NULL)) OR TRUE",
+            "((active = TRUE AND revoked_at IS NULL) OR (active = FALSE AND revoked_at IS NOT NULL))",
+        ),
+        (
+            "human_gate_approval_nonce_ledger",
+            "ck_human_gate_approval_nonce_action",
+            "action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT') OR TRUE",
+            "action IN ('EXECUTE_PAID_ORDER', 'APPROVE_CUSTOMER_REPORT')",
+        ),
+        (
+            "human_gate_approval_nonce_ledger",
+            "ck_human_gate_approval_nonce_envelope_digest",
+            "length(envelope_sha256) = 64 OR TRUE",
+            "length(envelope_sha256) = 64",
+        ),
+    ],
+)
+def test_postgres_human_gate_schema_verifier_rejects_broadened_check_constraints(
+    postgres_db, table_name, constraint_name, widened_expression, restored_expression,
+):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    qualified_table = f'"{schema}"."{table_name}"'
+    quoted_constraint = f'"{constraint_name}"'
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f"ALTER TABLE {qualified_table} DROP CONSTRAINT {quoted_constraint}"
+        )
+        conn.exec_driver_sql(
+            f"ALTER TABLE {qualified_table} ADD CONSTRAINT {quoted_constraint} CHECK ({widened_expression})"
+        )
+
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="unexpected boolean operators",
+        ):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f"ALTER TABLE {qualified_table} DROP CONSTRAINT IF EXISTS {quoted_constraint}"
+            )
+            conn.exec_driver_sql(
+                f"ALTER TABLE {qualified_table} ADD CONSTRAINT {quoted_constraint} CHECK ({restored_expression})"
+            )
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_revocation_waits_for_runtime_authorization_lock(postgres_db):
     import threading
     import time
