@@ -12,7 +12,7 @@ from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
 from .afe_event_ingest import (
-    AFEEventBodyValidationMiddleware,
+    AFEEventRequestBodyMiddleware,
     AFEEventConflict,
     AFEEventValidationError,
     afe_event_ingress_enabled,
@@ -128,7 +128,7 @@ app.add_middleware(
     SignedApprovalRequestBodyLimitMiddleware,
     max_body_bytes=_SIGNED_APPROVAL_MAX_REQUEST_BYTES,
 )
-app.add_middleware(AFEEventBodyValidationMiddleware, max_body_bytes=300 * 1024)
+app.add_middleware(AFEEventRequestBodyMiddleware, max_body_bytes=300 * 1024)
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
