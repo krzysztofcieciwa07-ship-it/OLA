@@ -627,6 +627,23 @@ def test_postgres_human_gate_verifier_rejects_disabled_membership_truncate_trigg
     database.verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_human_gate_verifier_rejects_disabled_nonce_truncate_trigger(postgres_db):
+    database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".human_gate_approval_nonce_ledger DISABLE TRIGGER human_gate_approval_nonce_no_truncate'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="trigger is disabled"):
+            database.verify_postgres_schema(runtime_engine)
+    finally:
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql(
+                f'ALTER TABLE "{schema}".human_gate_approval_nonce_ledger ENABLE TRIGGER human_gate_approval_nonce_no_truncate'
+            )
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_membership_rls_verifier_rejects_bypassrls_runtime_role(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, runtime_role, _schema = postgres_db
 
