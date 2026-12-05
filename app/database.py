@@ -965,18 +965,48 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             ),
         },
     }
+    expected_boolean_operators = {
+        "ck_human_gate_membership_role": {"and": 0, "or": 0},
+        "ck_human_gate_membership_version": {"and": 0, "or": 0},
+        "ck_human_gate_membership_revocation": {"and": 2, "or": 1, "true": 1, "false": 1},
+        "ck_human_gate_approval_nonce_action": {"and": 0, "or": 0},
+        "ck_human_gate_approval_nonce_envelope_digest": {"and": 0, "or": 0},
+    }
+    expected_identifier_counts = {
+        "ck_human_gate_membership_revocation": {"active": 2, "revoked_at": 2},
+        "ck_human_gate_approval_nonce_envelope_digest": {"length": 1, "envelope_sha256": 1},
+    }
     for table_name, constraints in expected_checks.items():
         actual_checks = {
-            item.get("name"): re.sub(
-                r"\s+", "", str(item.get("sqltext") or "").lower()
-            ).replace("::character varying", "").replace("::text", "")
+            item.get("name"): (
+                re.sub(
+                    r"\s+", "", str(item.get("sqltext") or "").lower()
+                ).replace("::character varying", "").replace("::text", ""),
+                str(item.get("sqltext") or "").lower(),
+            )
             for item in inspector.get_check_constraints(table_name)
         }
         for constraint_name, required_fragments in constraints.items():
-            expression = actual_checks.get(constraint_name)
-            if expression is None or any(
-                fragment.lower() not in expression for fragment in required_fragments
-            ):
+            actual = actual_checks.get(constraint_name)
+            if actual is None:
+                raise RuntimeError(
+                    f"PostgreSQL {table_name} check constraint is missing or invalid: {constraint_name}"
+                )
+            expression, raw_expression = actual
+            expected_operators = expected_boolean_operators[constraint_name]
+            for operator, count in expected_operators.items():
+                actual_count = len(re.findall(rf"\b{operator}\b", raw_expression))
+                if actual_count != count:
+                    raise RuntimeError(
+                        f"PostgreSQL {table_name} check constraint has unexpected boolean operators: {constraint_name}"
+                    )
+            for identifier, count in expected_identifier_counts.get(constraint_name, {}).items():
+                actual_count = len(re.findall(rf"\b{identifier}\b", raw_expression))
+                if actual_count != count:
+                    raise RuntimeError(
+                        f"PostgreSQL {table_name} check constraint has unexpected identifier multiplicity: {constraint_name}"
+                    )
+            if any(fragment.lower() not in expression for fragment in required_fragments):
                 raise RuntimeError(
                     f"PostgreSQL {table_name} check constraint is missing or invalid: {constraint_name}"
                 )
