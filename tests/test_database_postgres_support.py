@@ -178,6 +178,9 @@ def test_evidence_v5_preflight_cli_reports_unknown_without_exposing_exception(mo
     )
 
     class FakeConnection:
+        def begin(self):
+            return nullcontext()
+
         def exec_driver_sql(self, statement):
             assert statement == (
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
