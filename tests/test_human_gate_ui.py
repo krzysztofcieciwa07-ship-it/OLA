@@ -9,7 +9,7 @@ def test_human_gate_workbench_serves_same_origin_no_store_assets():
     page = client.get("/human-gate")
     assert page.status_code == 200
     assert "Signed Human Gate" in page.text
-    assert '<button type="submit" disabled>Verify and queue approval</button>' in page
+    assert '<button type="submit" disabled>Verify and queue approval</button>' in page.text
     assert 'type="password"' in page.text
     assert "/human-gate.js" in page.text
     assert "/human-gate.css" in page.text
@@ -48,7 +48,7 @@ def test_human_gate_workbench_never_persists_tokens_or_html_injects_response_dat
     assert 'pagehide' in script
     assert 'const orderid = activeorderid' in script
     assert 'generate a fresh challenge for the current order' in script
-    assert 'addEventListener("input"' in script
+    assert 'addeventlistener("input"' in script
     assert 'tokeninput.value = ""' in script
     assert "credentials: \"omit\"" in script
     assert "cache: \"no-store\"" in script
