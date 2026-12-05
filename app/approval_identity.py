@@ -203,6 +203,18 @@ def verify_subject_token(token: str, *, environ=None) -> VerifiedSubject:
     except jwt.PyJWTError:
         raise ApprovalIdentityError("approval identity token verification failed") from None
 
+    audience_claim = claims.get("aud")
+    authorized_party = claims.get("azp")
+    if (
+        (authorized_party is not None and authorized_party != config.audience)
+        or (
+            isinstance(audience_claim, list)
+            and len(audience_claim) > 1
+            and authorized_party != config.audience
+        )
+    ):
+        raise ApprovalIdentityError("OIDC authorized party does not match the configured client")
+
     subject = claims.get("sub")
     tenant_id = claims.get(config.tenant_claim)
     if (
