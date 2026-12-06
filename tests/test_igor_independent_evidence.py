@@ -184,9 +184,39 @@ def test_igor_trusts_runtime_afe_receipts_but_rejects_public_afe_writes():
     }
     row["record_hash"] = sign_record({**row, "producer": "ola_runtime"}, ring)
 
+    env = _environment(_legacy_fixture(), fixture)
     assert independent.is_privileged_type(record_type) is True
-    assert independent.verify_chain([row], _environment(_legacy_fixture(), fixture)) == (True, "ok")
+    assert independent.verify_chain([row], env) == (True, "ok")
     assert independent.trusted_record(row) is True
+
+    # AFE ingress receipts are written by OLA, but their client-supplied
+    # producer/decision/approval claims remain explicitly unverified.
+    ingress_type = "afe.event.received"
+    ingress_payload = {
+        "schema_version": "ola.afe.event.ingress.v1",
+        "event_id": "afe-ingress-test-1",
+        "trust": {
+            "tenant_api_key_authenticated": True,
+            "original_producer_identity_verified": False,
+            "decision_verified": False,
+            "approval_verified": False,
+            "sandbox_isolation_verified": False,
+        },
+    }
+    ingress_row = {
+        "tenant_id": "afe-contract-tenant",
+        "seq": 0,
+        "record_type": ingress_type,
+        "prev_hash": independent.GENESIS_HASH,
+        "payload_json": seal_payload_v4(ingress_type, ingress_payload, ring),
+    }
+    ingress_row["record_hash"] = sign_record(
+        {**ingress_row, "producer": "ola_runtime"},
+        ring,
+    )
+    assert independent.is_privileged_type(ingress_type) is True
+    assert independent.verify_chain([ingress_row], env) == (True, "ok")
+    assert independent.trusted_record(ingress_row) is False
 
     with pytest.raises(InvalidRecordError, match="public producer may not write privileged evidence"):
         seal_payload_v4(record_type, payload, ring, producer="tenant_api")
