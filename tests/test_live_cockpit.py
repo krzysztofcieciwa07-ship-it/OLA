@@ -75,6 +75,7 @@ def test_cockpit_telemetry_summarizes_verified_evidence_without_live_claims(monk
         "/cockpit/telemetry", headers={"X-API-Key": api_key},
     )
     assert response.status_code == 200, response.text
+    assert "no-store" in response.headers.get("cache-control", "")
     result = response.json()
     assert result["chain_integrity"] == "VERIFIED"
     assert result["telemetry_available"] is True
@@ -135,6 +136,7 @@ def test_cockpit_telemetry_fails_closed_when_chain_integrity_is_broken(monkeypat
         "/cockpit/telemetry", headers={"X-API-Key": api_key},
     )
     assert response.status_code == 409
+    assert "no-store" in response.headers.get("cache-control", "")
     assert response.json()["detail"] == "tenant evidence chain integrity check failed"
     assert "tampered-run" not in response.text
 
