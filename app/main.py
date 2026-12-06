@@ -378,7 +378,22 @@ def _cockpit_telemetry_snapshot(tenant_id):
 @app.get("/cockpit/telemetry")
 def cockpit_telemetry(x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
-    return _cockpit_telemetry_snapshot(tenant_id)
+    cache_headers = {
+        "Cache-Control": "no-store, private",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    }
+    try:
+        snapshot = _cockpit_telemetry_snapshot(tenant_id)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        return JSONResponse(
+            {"detail": exc.detail},
+            status_code=exc.status_code,
+            headers=cache_headers,
+        )
+    return JSONResponse(snapshot, headers=cache_headers)
 
 
 @app.get("/cockpit")
