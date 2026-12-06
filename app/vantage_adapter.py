@@ -102,8 +102,12 @@ def _configuration(environ=None) -> dict:
 
 
 def expected_vantage_commit(environ=None) -> str:
-    """Return the operator-pinned Vantage source commit after validating config."""
-    return _configuration(environ)["expected_commit"]
+    """Return the non-secret source pin used by workers for Evidence revalidation."""
+    env = os.environ if environ is None else environ
+    value = env.get("OLA_VANTAGE_EXPECTED_COMMIT", "").strip().lower()
+    if _COMMIT_RE.fullmatch(value) is None:
+        raise VantageAdapterError("Vantage expected source commit must be a full Git SHA")
+    return value
 
 
 def _validate_response(value: object, *, task_digest: str, task_type: str, expected_commit: str) -> dict:
