@@ -232,7 +232,7 @@ def create_postgres_append_only_triggers(connection):
                 EXECUTE 'REVOKE ALL ON TABLE ola_evidence_chain_modes FROM ola_runtime';
                 EXECUTE 'GRANT SELECT ON TABLE ola_evidence_chain_modes TO ola_runtime';
             END IF;
-        END
+        END;
         $ola$;
     """)
     connection.exec_driver_sql(
