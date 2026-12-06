@@ -329,13 +329,15 @@ def _cockpit_telemetry_snapshot(tenant_id):
                     lifecycle_run_id,
                     {
                         "starts": 0, "ends": 0, "errors": 0,
-                        "start_seq": None, "end_seq": None,
+                        "start_seq": None, "end_seq": None, "error_seqs": [],
                         "end_status": None, "completed_agent_count": None,
                     },
                 )
                 lifecycle_run[f"{kind}s"] += 1
                 if kind == "start" and lifecycle_run["start_seq"] is None:
                     lifecycle_run["start_seq"] = record["seq"]
+                if kind == "error":
+                    lifecycle_run["error_seqs"].append(record["seq"])
                 if kind == "end":
                     if lifecycle_run["end_seq"] is None:
                         lifecycle_run["end_seq"] = record["seq"]
@@ -382,10 +384,20 @@ def _cockpit_telemetry_snapshot(tenant_id):
     )
     lifecycle_failed_runs = sum(
         1 for run in lifecycle_runs.values()
-        if run["starts"] == 1 and run["ends"] == 1
-        and run["start_seq"] is not None and run["end_seq"] is not None
-        and run["start_seq"] < run["end_seq"]
-        and (run["errors"] > 0 or run["end_status"] == "FAILED")
+        if run["starts"] == 1 and run["start_seq"] is not None
+        and (
+            any(seq > run["start_seq"] for seq in run["error_seqs"])
+            or (
+                run["ends"] == 1 and run["end_seq"] is not None
+                and run["start_seq"] < run["end_seq"]
+                and run["end_status"] == "FAILED"
+            )
+        )
+    )
+    lifecycle_missing_terminal_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["ends"] == 0
+        and run["start_seq"] is not None
     )
 
     current_commit = runtime_source_commit()
@@ -409,6 +421,7 @@ def _cockpit_telemetry_snapshot(tenant_id):
             "runs_with_ordered_start_and_end": lifecycle_paired_runs,
             "completed_runs": lifecycle_completed_runs,
             "failed_runs": lifecycle_failed_runs,
+            "runs_missing_terminal": lifecycle_missing_terminal_runs,
         },
         "role_coverage": {
             "expected": len(COCKPIT_EXPECTED_AGENT_ROLES),
