@@ -316,6 +316,7 @@ def verify_paid_order_signed_approval(
         try:
             afe_payload = json.loads(afe_row["payload_json"])
             afe_assessment = afe_payload.get("assessment") if isinstance(afe_payload, dict) else None
+            afe_event = afe_payload.get("event") if isinstance(afe_payload, dict) else None
             afe_trust = afe_payload.get("trust") if isinstance(afe_payload, dict) else None
         except (ValueError, TypeError):
             raise SignedApprovalRuntimeRejected("Vantage advisory Evidence payload is invalid") from None
@@ -328,19 +329,29 @@ def verify_paid_order_signed_approval(
             raise SignedApprovalRuntimeRejected(f"Vantage advisory source pin is unavailable: {exc}") from None
         if (
             not isinstance(afe_payload, dict)
-            or afe_payload.get("event") != "afe.vantage_decision_received"
+            or afe_payload.get("schema_version") != "ola.afe.vantage.receipt.v1"
             or afe_payload.get("tenant_id") != tenant_id
             or afe_payload.get("order_id") != order.id
             or afe_payload.get("request_hash") != order.request_hash
             or afe_payload.get("task_sha256") != order.request_hash
+            or not isinstance(afe_event, dict)
+            or afe_event.get("schema_version") != "afe.event.v1"
+            or afe_event.get("event_type") != "decision.issued"
+            or afe_event.get("tenant_id") != tenant_id
+            or afe_event.get("subject", {}).get("task_digest_sha256") != order.request_hash
+            or afe_event.get("producer", {}).get("source_commit") != pinned_vantage_commit
+            or afe_event.get("decision", {}).get("outcome") != (afe_assessment or {}).get("decision")
+            or afe_event.get("execution", {}).get("state") != "NOT_AUTHORIZED"
+            or afe_event.get("verification", {}).get("status") != "NOT_ASSESSED"
+            or afe_event.get("sandbox", {}).get("assertion") != "SIMULATION_ONLY"
             or not isinstance(afe_assessment, dict)
             or afe_assessment.get("task_sha256") != order.request_hash
+            or afe_assessment.get("runtime_commit") != pinned_vantage_commit
             or afe_assessment.get("decision") not in {"ALLOW", "HUMAN_APPROVAL"}
             or afe_assessment.get("effect_authorization") != "NONE"
-            or (pinned_vantage_commit is not None and afe_assessment.get("runtime_commit") != pinned_vantage_commit)
             or not isinstance(afe_trust, dict)
             or afe_trust.get("vantage_transport_authenticated") is not True
-            or afe_trust.get("vantage_response_schema_validated") is not True
+            or afe_trust.get("afe_event_schema_validated") is not True
             or afe_trust.get("vantage_reported_commit_matches_expected") is not True
             or afe_trust.get("vantage_response_signature_verified") is not False
             or afe_trust.get("vantage_runtime_attestation_verified") is not False
