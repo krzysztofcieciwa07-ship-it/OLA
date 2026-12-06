@@ -162,6 +162,16 @@ def core_readiness():
     if re.fullmatch(r"[a-fA-F0-9]{40}", source) is None:
         failed.append("source_commit")
 
+    # When provided by the deployment platform, this independently binds the
+    # embedded build-info SHA to the Git commit that triggered this deployment.
+    # A stale/manual override must fail readiness, never silently redefine source.
+    expected_source = os.getenv("OLA_BUILD_EXPECTED_SHA", "").strip()
+    if expected_source:
+        if re.fullmatch(r"[a-fA-F0-9]{40}", expected_source) is None:
+            failed.append("build_expected_sha")
+        elif source.lower() != expected_source.lower():
+            failed.append("source_commit_mismatch")
+
     if os.getenv("OLA_REQUIRE_BUILD_INFO", "0") == "1":
         build_path = Path(os.getenv("OLA_BUILD_INFO_PATH", "/app/ola-build-info.json"))
         try:
