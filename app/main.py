@@ -1038,7 +1038,7 @@ def prepare_signed_checkout_order_approval_challenge(
     body: dict,
     authorization: str | None = Header(default=None),
 ):
-    """Return a read-only canonical signing challenge for an external KMS/HSM."""
+    """Return a canonical signing challenge; may first append a Vantage advisory Evidence event."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="missing OIDC bearer token")
     token = authorization[7:].strip()
