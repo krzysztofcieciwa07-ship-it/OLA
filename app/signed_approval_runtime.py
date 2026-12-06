@@ -318,6 +318,12 @@ def verify_paid_order_signed_approval(
             afe_assessment = afe_payload.get("assessment") if isinstance(afe_payload, dict) else None
             afe_event = afe_payload.get("event") if isinstance(afe_payload, dict) else None
             afe_trust = afe_payload.get("trust") if isinstance(afe_payload, dict) else None
+            afe_subject = afe_event.get("subject") if isinstance(afe_event, dict) else None
+            afe_producer = afe_event.get("producer") if isinstance(afe_event, dict) else None
+            afe_decision = afe_event.get("decision") if isinstance(afe_event, dict) else None
+            afe_execution = afe_event.get("execution") if isinstance(afe_event, dict) else None
+            afe_verification = afe_event.get("verification") if isinstance(afe_event, dict) else None
+            afe_sandbox = afe_event.get("sandbox") if isinstance(afe_event, dict) else None
         except (ValueError, TypeError):
             raise SignedApprovalRuntimeRejected("Vantage advisory Evidence payload is invalid") from None
         try:
@@ -338,12 +344,18 @@ def verify_paid_order_signed_approval(
             or afe_event.get("schema_version") != "afe.event.v1"
             or afe_event.get("event_type") != "decision.issued"
             or afe_event.get("tenant_id") != tenant_id
-            or afe_event.get("subject", {}).get("task_digest_sha256") != order.request_hash
-            or afe_event.get("producer", {}).get("source_commit") != pinned_vantage_commit
-            or afe_event.get("decision", {}).get("outcome") != (afe_assessment or {}).get("decision")
-            or afe_event.get("execution", {}).get("state") != "NOT_AUTHORIZED"
-            or afe_event.get("verification", {}).get("status") != "NOT_ASSESSED"
-            or afe_event.get("sandbox", {}).get("assertion") != "SIMULATION_ONLY"
+            or not isinstance(afe_subject, dict)
+            or afe_subject.get("task_digest_sha256") != order.request_hash
+            or not isinstance(afe_producer, dict)
+            or afe_producer.get("source_commit") != pinned_vantage_commit
+            or not isinstance(afe_decision, dict)
+            or afe_decision.get("outcome") != (afe_assessment or {}).get("decision")
+            or not isinstance(afe_execution, dict)
+            or afe_execution.get("state") != "NOT_AUTHORIZED"
+            or not isinstance(afe_verification, dict)
+            or afe_verification.get("status") != "NOT_ASSESSED"
+            or not isinstance(afe_sandbox, dict)
+            or afe_sandbox.get("assertion") != "SIMULATION_ONLY"
             or not isinstance(afe_assessment, dict)
             or afe_assessment.get("task_sha256") != order.request_hash
             or afe_assessment.get("runtime_commit") != pinned_vantage_commit
