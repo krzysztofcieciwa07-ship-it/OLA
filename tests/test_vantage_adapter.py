@@ -208,3 +208,15 @@ def test_vantage_advisory_is_opt_in(monkeypatch):
             task_text=task,
         )
     assert result is None
+
+
+def test_worker_source_pin_does_not_require_the_vantage_service_secret(monkeypatch):
+    monkeypatch.setenv("OLA_VANTAGE_ADVISORY_ENABLED", "true")
+    monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", EXPECTED_COMMIT)
+    monkeypatch.delenv("OLA_VANTAGE_EVALUATION_URL", raising=False)
+    monkeypatch.delenv("OLA_VANTAGE_API_TOKEN", raising=False)
+    monkeypatch.delenv("OLA_VANTAGE_ALLOWED_HOSTS", raising=False)
+
+    from app.vantage_adapter import expected_vantage_commit
+
+    assert expected_vantage_commit() == EXPECTED_COMMIT
