@@ -233,24 +233,33 @@ def _cockpit_telemetry_snapshot(tenant_id):
     unverified_reason = None
     rows = []
     with SessionLocal() as db:
-        # Keep the byte-budget check and the row read on one PostgreSQL snapshot:
-        # concurrent appends cannot invalidate the size proof between the queries.
+        # Probe only the first 10,001 rows and keep the probe plus full read on
+        # one PostgreSQL snapshot. Concurrent appends cannot invalidate the
+        # proof, and a large tenant history cannot trigger an unbounded COUNT.
         if db.get_bind().dialect.name == "postgresql":
             db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        total_records, total_payload_chars = db.execute(
+        size_probe = db.execute(
             select(
-                func.count(EvidenceRecord.id),
-                func.coalesce(func.sum(func.length(EvidenceRecord.payload_json)), 0),
-            ).where(EvidenceRecord.tenant_id == tenant_id)
-        ).one()
-        if total_records > COCKPIT_TELEMETRY_MAX_RECORDS:
+                EvidenceRecord.seq,
+                func.length(EvidenceRecord.payload_json),
+            )
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+            .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
+        ).all()
+        total_payload_chars = sum(payload_chars or 0 for _seq, payload_chars in size_probe)
+        if len(size_probe) > COCKPIT_TELEMETRY_MAX_RECORDS:
             unverified_reason = "verification_limit_exceeded"
         elif total_payload_chars > COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES // 4:
             unverified_reason = "payload_budget_exceeded"
-        else:
+        elif size_probe:
+            max_seq = size_probe[-1][0]
             rows = db.scalars(
                 select(EvidenceRecord)
-                .where(EvidenceRecord.tenant_id == tenant_id)
+                .where(
+                    EvidenceRecord.tenant_id == tenant_id,
+                    EvidenceRecord.seq <= max_seq,
+                )
                 .order_by(EvidenceRecord.seq.asc())
                 .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
             ).all()
