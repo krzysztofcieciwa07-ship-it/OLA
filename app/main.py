@@ -15,7 +15,7 @@ from .database import Base, engine, SessionLocal, append_evidence_atomic, prepar
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
-from .igor_evidence_verifier import verify_chain
+from .igor_evidence_verifier import verify_chain, trusted_record
 from .agent_runtime import run_agent_task
 from .agent_registry import build_agent_registry
 from .execution_safety_gate import ExecutionDecision, ExecutionSafetyGate
@@ -204,6 +204,181 @@ def core_readiness():
             "scope": "local_core_only",
         },
     )
+
+
+COCKPIT_TELEMETRY_MAX_RECORDS = 10000
+COCKPIT_EXPECTED_AGENT_ROLES = (
+    "codeact",
+    "react",
+    "agentic_rag",
+    "mcp_tool_use",
+    "self_reflection",
+    "multi_agent",
+)
+COCKPIT_PROFILE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,79}$")
+
+
+def _cockpit_safe_profile_value(value):
+    if not isinstance(value, str) or not COCKPIT_PROFILE_VALUE.fullmatch(value):
+        return "UNKNOWN"
+    return value
+
+
+def _cockpit_telemetry_snapshot(tenant_id):
+    """Build read-only telemetry only after verifying the complete tenant chain."""
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+            .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
+        ).all()
+
+    if len(rows) > COCKPIT_TELEMETRY_MAX_RECORDS:
+        return {
+            "schema": "ola.cockpit.telemetry.v1",
+            "scope": "authenticated_tenant",
+            "source": "tenant_evidence",
+            "chain_integrity": "NOT_VERIFIED",
+            "reason": "verification_limit_exceeded",
+            "telemetry_available": False,
+            "evidence_records_examined": None,
+            "agent_evidence_count": None,
+            "run_count": None,
+            "complete_six_role_run_count": None,
+            "verified_six_role_run_count": None,
+            "role_coverage": None,
+            "runtime_profiles": [],
+            "source_commits": [],
+            "activity_state": "UNKNOWN",
+            "timestamps_available": False,
+        }
+
+    chain = [{
+        "id": row.id,
+        "tenant_id": row.tenant_id,
+        "seq": row.seq,
+        "record_type": row.record_type,
+        "prev_hash": row.prev_hash,
+        "record_hash": row.record_hash,
+        "payload_json": row.payload_json,
+    } for row in rows]
+
+    if chain:
+        try:
+            chain_valid, _reason = verify_chain(chain)
+        except Exception:
+            chain_valid = False
+        if not chain_valid:
+            raise HTTPException(
+                status_code=409,
+                detail="tenant evidence chain integrity check failed",
+            )
+
+    expected_roles = set(COCKPIT_EXPECTED_AGENT_ROLES)
+    observed_roles = set()
+    runs = {}
+    runtime_profiles = {}
+    source_commits = {}
+    agent_evidence_count = 0
+
+    for record in chain:
+        record_type = record["record_type"]
+        if not (record_type.startswith("agent.") or record_type == "provenance.runtime"):
+            continue
+        try:
+            if not trusted_record(record):
+                continue
+            payload = json.loads(record["payload_json"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+
+        commit = payload.get("commit")
+        if isinstance(commit, str) and re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+            source_commits[commit] = source_commits.get(commit, 0) + 1
+
+        if record_type == "provenance.runtime":
+            profile = (
+                _cockpit_safe_profile_value(payload.get("provider")),
+                _cockpit_safe_profile_value(payload.get("model")),
+                _cockpit_safe_profile_value(payload.get("invocation_type")),
+            )
+            runtime_profiles[profile] = runtime_profiles.get(profile, 0) + 1
+            continue
+
+        role = record_type.removeprefix("agent.")
+        if role not in expected_roles or payload.get("agent") != role:
+            continue
+        agent_evidence_count += 1
+        observed_roles.add(role)
+
+        run_id = payload.get("run_id")
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            continue
+        run = runs.setdefault(run_id, {})
+        run.setdefault(role, []).append(payload.get("status"))
+
+    complete_runs = 0
+    verified_runs = 0
+    for role_statuses in runs.values():
+        if set(role_statuses) != expected_roles:
+            continue
+        if not all(len(role_statuses[role]) == 1 for role in expected_roles):
+            continue
+        complete_runs += 1
+        if all(role_statuses[role][0] == "VERIFIED" for role in expected_roles):
+            verified_runs += 1
+
+    current_commit = runtime_source_commit()
+    if not isinstance(current_commit, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", current_commit):
+        current_commit = None
+
+    return {
+        "schema": "ola.cockpit.telemetry.v1",
+        "scope": "authenticated_tenant",
+        "source": "tenant_evidence",
+        "chain_integrity": "VERIFIED" if chain else "EMPTY",
+        "reason": "complete_tenant_chain_verified" if chain else "tenant_chain_empty",
+        "telemetry_available": True,
+        "evidence_records_examined": len(chain),
+        "agent_evidence_count": agent_evidence_count,
+        "run_count": len(runs),
+        "complete_six_role_run_count": complete_runs,
+        "verified_six_role_run_count": verified_runs,
+        "role_coverage": {
+            "expected": len(COCKPIT_EXPECTED_AGENT_ROLES),
+            "observed": len(observed_roles),
+            "roles": [role for role in COCKPIT_EXPECTED_AGENT_ROLES if role in observed_roles],
+            "missing": [role for role in COCKPIT_EXPECTED_AGENT_ROLES if role not in observed_roles],
+        },
+        "runtime_profiles": [
+            {
+                "provider": profile[0],
+                "model": profile[1],
+                "invocation_type": profile[2],
+                "record_count": count,
+            }
+            for profile, count in sorted(runtime_profiles.items())[:20]
+        ],
+        "source_commits": [
+            {
+                "commit": commit,
+                "record_count": count,
+                "matches_runtime": current_commit == commit,
+            }
+            for commit, count in sorted(source_commits.items())[:20]
+        ],
+        "activity_state": "HISTORICAL_EVIDENCE_ONLY" if agent_evidence_count else "NO_AGENT_EVIDENCE",
+        "timestamps_available": False,
+    }
+
+
+@app.get("/cockpit/telemetry")
+def cockpit_telemetry(x_api_key: str | None = Header(default=None)):
+    tenant_id = tenant_from_key(x_api_key)
+    return _cockpit_telemetry_snapshot(tenant_id)
 
 
 @app.get("/cockpit")
