@@ -276,15 +276,26 @@ def _cockpit_telemetry_snapshot(tenant_id):
             )
 
     expected_roles = set(COCKPIT_EXPECTED_AGENT_ROLES)
+    lifecycle_types = {
+        "execution.run.start": "start",
+        "execution.run.end": "end",
+        "execution.run.error": "error",
+    }
     observed_roles = set()
     runs = {}
+    lifecycle_runs = {}
+    lifecycle_counts = {"start_records": 0, "end_records": 0, "error_records": 0}
     runtime_profiles = {}
     source_commits = {}
     agent_evidence_count = 0
 
     for record in chain:
         record_type = record["record_type"]
-        if not (record_type.startswith("agent.") or record_type == "provenance.runtime"):
+        if not (
+            record_type.startswith("agent.")
+            or record_type == "provenance.runtime"
+            or record_type in lifecycle_types
+        ):
             continue
         try:
             if not trusted_record(record):
@@ -306,6 +317,19 @@ def _cockpit_telemetry_snapshot(tenant_id):
                 _cockpit_safe_profile_value(payload.get("invocation_type")),
             )
             runtime_profiles[profile] = runtime_profiles.get(profile, 0) + 1
+            continue
+
+        if record_type in lifecycle_types:
+            kind = lifecycle_types[record_type]
+            lifecycle_counts[f"{kind}_records"] += 1
+            lifecycle_run_id = payload.get("run_id")
+            if isinstance(lifecycle_run_id, str) and lifecycle_run_id and len(lifecycle_run_id) <= 128:
+                lifecycle_run = lifecycle_runs.setdefault(
+                    lifecycle_run_id, {"starts": 0, "ends": 0, "errors": 0, "end_status": None},
+                )
+                lifecycle_run[f"{kind}s"] += 1
+                if kind == "end":
+                    lifecycle_run["end_status"] = payload.get("status")
             continue
 
         role = record_type.removeprefix("agent.")
@@ -331,6 +355,23 @@ def _cockpit_telemetry_snapshot(tenant_id):
         if all(role_statuses[role][0] == "VERIFIED" for role in expected_roles):
             verified_runs += 1
 
+    lifecycle_paired_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["ends"] == 1
+    )
+    lifecycle_completed_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["ends"] == 1
+        and run["errors"] == 0 and run["end_status"] == "COMPLETED"
+    )
+    lifecycle_failed_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and (
+            run["errors"] > 0
+            or (run["ends"] == 1 and run["end_status"] == "FAILED")
+        )
+    )
+
     current_commit = runtime_source_commit()
     if not isinstance(current_commit, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", current_commit):
         current_commit = None
@@ -347,6 +388,12 @@ def _cockpit_telemetry_snapshot(tenant_id):
         "run_count": len(runs),
         "complete_six_role_run_count": complete_runs,
         "verified_six_role_run_count": verified_runs,
+        "execution_lifecycle": {
+            **lifecycle_counts,
+            "runs_with_single_start_and_end": lifecycle_paired_runs,
+            "completed_runs": lifecycle_completed_runs,
+            "failed_runs": lifecycle_failed_runs,
+        },
         "role_coverage": {
             "expected": len(COCKPIT_EXPECTED_AGENT_ROLES),
             "observed": len(observed_roles),
