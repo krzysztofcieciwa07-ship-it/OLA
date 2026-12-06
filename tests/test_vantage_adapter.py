@@ -26,6 +26,7 @@ def _configure(monkeypatch, *, endpoint="https://vantage.example/v1/evaluate"):
     monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", EXPECTED_COMMIT)
     monkeypatch.setenv("OLA_VANTAGE_ALLOWED_HOSTS", "vantage.example")
     monkeypatch.setenv("OLA_VANTAGE_DATA_TRANSFER_APPROVED", "true")
+    monkeypatch.setenv("OLA_VANTAGE_ALLOWED_TENANT_ID", "11111111-1111-4111-8111-111111111111")
 
 
 def _remote_result(task: str, *, decision="ALLOW"):
@@ -47,8 +48,9 @@ def _remote_result(task: str, *, decision="ALLOW"):
     }
 
 
-def _seed_tenant():
+def _seed_tenant(monkeypatch):
     tenant_id = str(uuid.uuid4())
+    monkeypatch.setenv("OLA_VANTAGE_ALLOWED_TENANT_ID", tenant_id)
     with SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="vantage-adapter-test"))
         db.commit()
@@ -81,6 +83,22 @@ def test_vantage_task_transfer_requires_explicit_operator_approval(monkeypatch):
     with pytest.raises(VantageAdapterError, match="not been explicitly approved"):
         _configuration()
 
+
+def test_vantage_adapter_rejects_non_allowlisted_tenant(monkeypatch):
+    _configure(monkeypatch)
+    tenant_id = _seed_tenant(monkeypatch)
+    another_tenant_id = str(uuid.uuid4())
+    task = "Synthetic invoice review."
+    with SessionLocal() as db:
+        with pytest.raises(VantageAdapterError, match="not allowlisted"):
+            ensure_vantage_order_assessment(
+                db,
+                tenant_id=another_tenant_id,
+                order_id=str(uuid.uuid4()),
+                request_hash=hashlib.sha256(task.encode("utf-8")).hexdigest(),
+                task_text=task,
+            )
+
 def test_vantage_response_is_bound_to_exact_task_commit_and_no_effect():
     task = "Assess whether this synthetic invoice request needs escalation."
     response = _remote_result(task)
@@ -105,7 +123,7 @@ def test_vantage_response_is_bound_to_exact_task_commit_and_no_effect():
 
 def test_order_assessment_is_recorded_once_and_reused_on_challenge_retry(monkeypatch):
     _configure(monkeypatch)
-    tenant_id = _seed_tenant()
+    tenant_id = _seed_tenant(monkeypatch)
     order_id = str(uuid.uuid4())
     task = "Verify synthetic invoice INV-001 for arithmetic and VAT."
     task_hash = hashlib.sha256(task.encode("utf-8")).hexdigest()
@@ -254,6 +272,7 @@ def test_worker_source_pin_does_not_require_the_vantage_service_secret(monkeypat
     monkeypatch.delenv("OLA_VANTAGE_EVALUATION_URL", raising=False)
     monkeypatch.delenv("OLA_VANTAGE_API_TOKEN", raising=False)
     monkeypatch.delenv("OLA_VANTAGE_ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("OLA_VANTAGE_ALLOWED_TENANT_ID", raising=False)
 
     from app.vantage_adapter import expected_vantage_commit
 
