@@ -101,6 +101,11 @@ def _configuration(environ=None) -> dict:
     }
 
 
+def expected_vantage_commit(environ=None) -> str:
+    """Return the operator-pinned Vantage source commit after validating config."""
+    return _configuration(environ)["expected_commit"]
+
+
 def _validate_response(value: object, *, task_digest: str, task_type: str, expected_commit: str) -> dict:
     if not isinstance(value, dict):
         raise VantageAdapterError("Vantage returned a non-object response")
