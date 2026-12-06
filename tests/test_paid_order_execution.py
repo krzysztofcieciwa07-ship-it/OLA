@@ -191,7 +191,7 @@ def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
     assert result["provenance_status"] == "VERIFIED", result
     assert result["replay_status"] == "VERIFIED", result
     assert result["customer_delivery"] == "NOT_DELIVERED"
-    assert result["invocation_type"] == "local_deterministic_model"
+    assert result["invocation_type"] == "capability_only"
     assert result["real_llm_invoked"] is False
     with SessionLocal() as db:
         job = db.get(CheckoutExecutionJob, job_id)

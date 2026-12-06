@@ -18,8 +18,8 @@ from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain
 from .agent_runtime import run_agent_task
 from .agent_registry import build_agent_registry
-from .execution_safety_gate import ExecutionDecision, ExecutionSafetyGate
-from .execution_policy import ExecutionPolicyDispatcher
+from .execution_safety_gate import ExecutionDecision
+from .execution_policy_runtime import AGENT_RUN_GATE, AGENT_RUN_DISPATCHER
 from .business_runtime import run_invoice_task
 from .nina import NinaOrchestrator, NinaTask, REGISTERED_TOOLS
 from .nina_workflow import run_nina_workflow
@@ -34,17 +34,6 @@ from .report_review import approve_paid_order_report, deliver_paid_order_report,
 
 app = FastAPI(title="OLA Execution Gate")
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
-AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
-
-
-def _execute_agent_run(*, tenant_id, task):
-    return run_agent_task(tenant_id, task)
-
-
-AGENT_RUN_DISPATCHER = ExecutionPolicyDispatcher(
-    gate=AGENT_RUN_GATE,
-    handlers={"run_agent_task": _execute_agent_run},
-)
 prepare_runtime_schema()
 
 

@@ -1,10 +1,14 @@
 from dataclasses import dataclass
 import uuid
 
-from .agent_runtime import run_agent_task
+from .nina_capability_runtime import run_nina_capability_task
 
 
-REGISTERED_TOOLS = ("safe_expression", "local_mcp_tool_registry.sha256", "llm_agent")
+REGISTERED_TOOLS = (
+    "safe_expression",
+    "local_mcp_tool_registry.sha256",
+    "llm_agent",
+)
 
 
 @dataclass(frozen=True)
@@ -20,6 +24,15 @@ class NinaTask:
             raise ValueError("task is required")
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise ValueError("tenant_id is required")
+        if not isinstance(requested_tools, (list, tuple)) or not requested_tools:
+            raise ValueError("requested_tools must be a nonempty list")
+        if (
+            len(requested_tools) > len(REGISTERED_TOOLS)
+            or any(not isinstance(tool, str) or not tool or tool != tool.strip()
+                   for tool in requested_tools)
+            or len(set(requested_tools)) != len(requested_tools)
+        ):
+            raise ValueError("requested_tools must be unique nonempty capability names")
         return cls(
             task_id=str(uuid.uuid4()),
             tenant_id=tenant_id,
@@ -36,11 +49,7 @@ class NinaDecision:
 
 
 class NinaOrchestrator:
-    """Bounded orchestration facade over the existing OLA runtime.
-
-    NINA decides which registered capabilities may be requested. It does not
-    manufacture verification and it does not bypass the OLA execution gate.
-    """
+    """Bounded orchestration facade; all production execution is dispatcher-bound."""
 
     def __init__(self, registered_tools: tuple[str, ...] = REGISTERED_TOOLS):
         self._registered_tools = tuple(registered_tools)
@@ -59,7 +68,7 @@ class NinaOrchestrator:
             allowed_tools=task.requested_tools,
         )
 
-    def execute(self, task: NinaTask):
+    def execute(self, task: NinaTask, *, dispatcher, append):
         decision = self.plan(task)
         if decision.status != "ALLOW":
             return {
@@ -68,23 +77,12 @@ class NinaOrchestrator:
                 "status": "BLOCK",
                 "reason": decision.reason,
             }
-        runtime = run_agent_task(task.tenant_id, task.task)
-        status = runtime.get("status", "UNKNOWN")
-        # The legacy six-agent executor can fall back to a deterministic model.
-        # That trace may be internally consistent, but is not evidence that an
-        # explicitly requested LLM capability actually ran.
-        if "llm_agent" in task.requested_tools:
-            events = runtime.get("execution")
-            if (not isinstance(events, list) or not events
-                    or any(not isinstance(event, dict)
-                           or event.get("invocation_type") != "real_llm"
-                           or not isinstance(event.get("response_id"), str)
-                           or not event["response_id"]
-                           for event in events)):
-                status = "BLOCK"
+        runtime = run_nina_capability_task(
+            task, dispatcher=dispatcher, append=append,
+        )
         return {
             "task_id": task.task_id,
             "decision": decision,
-            "status": status,
+            "status": runtime.get("status", "UNKNOWN"),
             "runtime": runtime,
         }

@@ -15,7 +15,7 @@ def test_nina_run_route_exists():
     assert "/nina-run" in routes
 
 
-def test_nina_run_executes_chain_but_does_not_self_approve():
+def test_nina_run_executes_requested_capability_but_does_not_self_approve():
     commit = "a" * 40
     os.environ["OLA_RUNTIME_COMMIT"] = commit
 
@@ -52,22 +52,19 @@ def test_nina_run_executes_chain_but_does_not_self_approve():
     assert body["igor"]["checks"]["result"] is True, body
     assert body["provenance"]["status"] == "VERIFIED", body
     assert body["provenance"]["commit"] == commit, body
-    assert body["provenance"]["invocation_type"] == "local_deterministic_model", body
+    assert body["provenance"]["invocation_type"] == "capability_only", body
+    assert body["provenance"]["llm_invocations"] == 0, body
     assert body["replay_verification"]["status"] == "VERIFIED", body
-    # A caller-provided approval flag must not bypass the independent Human Gate.
     assert body["decision_report"]["human_review"]["approved"] is False, body
     assert body["decision_report"]["human_review"]["actor"] == "pending-human-approval", body
     assert body["human_gate"]["status"] == "BLOCK", body
     assert body["status_fields"]["HUMAN_GATE"] == "REVIEW", body
     assert body["status_fields"]["EXECUTION_ALLOWED"] == "REVIEW", body
     assert body["status"] == "REVIEW", body
-    assert body["replay_verification"]["status"] == "VERIFIED", body
-    assert len(body["replay"]) == 9  # run.start + six agents + run.end
+    assert len(body["replay"]) == 6
 
 
 def test_nina_run_explicit_llm_does_not_promote_deterministic_fallback(monkeypatch):
-    # No real provider credential: the existing agent runtime uses a local
-    # deterministic fallback, which must not be labeled as LLM execution.
     monkeypatch.setenv("OLA_LLM_PROVIDER", "openai")
     monkeypatch.setenv("OLA_LLM_MODE", "deterministic")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
