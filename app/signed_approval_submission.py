@@ -41,6 +41,7 @@ from .models import (
 )
 from .order_approval import _validate_paid_order
 from .runtime_provenance import runtime_source_commit
+from .vantage_adapter import VantageAdapterError, ensure_vantage_order_assessment
 from .signed_approval_runtime import (
     SignedApprovalRuntimeRejected,
     _trusted_public_keys,
@@ -214,11 +215,12 @@ def prepare_signed_paid_order_approval_challenge(
     verified_subject: VerifiedSubject,
     now: datetime | None = None,
 ) -> dict:
-    """Prepare read-only Signed Approval v1 bytes for an external KMS/HSM signer.
+    """Prepare Signed Approval v1 bytes after recording the optional Vantage advisory.
 
-    This function never persists an approval, creates an execution job, consumes
-    a nonce, or signs bytes. The caller receives the exact domain-separated
-    canonical input to pass to an independently authorized signing service.
+    The challenge does not persist an approval or execution job, consume a nonce,
+    or sign bytes. When Vantage advisory mode is enabled, this step records one
+    task-bound AFE assessment in OLA Evidence before selecting the signed tip.
+    The OLA Human Gate remains the sole execution-approval authority.
     """
     if db.get_bind().dialect.name != "postgresql":
         raise SignedApprovalSubmissionRejected(
@@ -344,6 +346,48 @@ def prepare_signed_paid_order_approval_challenge(
     except ValueError as exc:
         raise SignedApprovalSubmissionRejected(getattr(exc, "code", 409), str(exc)) from None
 
+    try:
+        afe_assessment = ensure_vantage_order_assessment(
+            db,
+            tenant_id=verified_subject.tenant_id,
+            order_id=order_id,
+            request_hash=order.request_hash,
+            task_text=private_task,
+            task_type="risk",
+        )
+    except VantageAdapterError as exc:
+        raise SignedApprovalSubmissionRejected(
+            503, f"Vantage advisory assessment is unavailable: {exc}",
+        ) from None
+
+    if afe_assessment is not None:
+        if afe_assessment.get("decision") == "BLOCK":
+            raise SignedApprovalSubmissionRejected(
+                403,
+                "Vantage advisory returned BLOCK; OLA will not issue an execution-approval challenge",
+            )
+        # The AFE event append changes the tenant tip. Revalidate the checkout,
+        # payment, and complete evidence chain against the new exact tip.
+        tip_hash = db.scalar(
+            select(EvidenceRecord.record_hash)
+            .where(EvidenceRecord.tenant_id == verified_subject.tenant_id)
+            .order_by(EvidenceRecord.seq.desc())
+            .limit(1)
+        )
+        if not isinstance(tip_hash, str) or re.fullmatch(r"[0-9a-f]{64}", tip_hash) is None:
+            raise SignedApprovalSubmissionRejected(409, "Vantage assessment did not leave a valid Evidence tip")
+        try:
+            order, control, _payment, checkout_proof, payment_proof, private_task, _rows, records = _validate_paid_order(
+                db,
+                tenant_id=verified_subject.tenant_id,
+                order_id=order_id,
+                approver_id=resolved_reviewer.principal_id,
+                tip_hash=tip_hash,
+                verified_approver_membership=resolved_reviewer,
+            )
+        except ValueError as exc:
+            raise SignedApprovalSubmissionRejected(getattr(exc, "code", 409), str(exc)) from None
+
     if (
         control.signed_approval_envelope_json
         or control.approval_record_hash
@@ -390,13 +434,28 @@ def prepare_signed_paid_order_approval_challenge(
         "record_hash": payment_proof["record_hash"],
     }
     evidence_references = [checkout_record, payment_record]
+    if afe_assessment is not None:
+        afe_rows = [row for row in records if row["id"] == afe_assessment.get("record_id")]
+        if (
+            len(afe_rows) != 1
+            or afe_rows[0]["record_type"] != "afe.vantage_decision"
+            or afe_rows[0]["record_hash"] != afe_assessment.get("record_hash")
+            or not trusted_record(afe_rows[0])
+        ):
+            raise SignedApprovalSubmissionRejected(409, "Vantage advisory Evidence is missing or untrusted")
+        evidence_references.append({
+            "id": afe_rows[0]["id"],
+            "sequence": afe_rows[0]["seq"],
+            "record_type": afe_rows[0]["record_type"],
+            "record_hash": afe_rows[0]["record_hash"],
+        })
     tip_record = next(
         (record for record in records if record["record_hash"] == tip_hash),
         None,
     )
     if tip_record is None:
         raise SignedApprovalSubmissionRejected(409, "current evidence tip is missing from the verified chain")
-    if tip_record["id"] not in {checkout_record["id"], payment_record["id"]}:
+    if tip_record["id"] not in {reference["id"] for reference in evidence_references}:
         if tip_record["seq"] <= payment_proof["seq"]:
             raise SignedApprovalSubmissionRejected(409, "current evidence tip does not follow payment confirmation")
         evidence_references.append({
@@ -503,6 +562,21 @@ def prepare_signed_paid_order_approval_challenge(
         "expires_at": payload["expires_at"],
         "requires_external_signature": True,
         "private_key_available_in_ola": False,
+        "afe_assessment": (
+            {
+                "status": afe_assessment["status"],
+                "decision": afe_assessment["decision"],
+                "task_sha256": afe_assessment["task_sha256"],
+                "source_commit": afe_assessment["runtime_commit"],
+                "record_id": afe_assessment["record_id"],
+                "record_hash": afe_assessment["record_hash"],
+                "decision_semantically_verified": False,
+                "sandbox_isolation_verified": False,
+                "effect_authorization": "NONE",
+            }
+            if afe_assessment is not None
+            else {"status": "NOT_CONFIGURED", "decision": None, "effect_authorization": "NONE"}
+        ),
     }
 
 
