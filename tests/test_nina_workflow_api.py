@@ -5,6 +5,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from app.main import app
+import app.main as main_module
 from app.database import SessionLocal
 from app.models import Tenant, ApiKey
 import app.agent_runtime as agent_runtime
@@ -195,3 +196,103 @@ def test_public_evidence_rejects_non_object_payload_without_poisoning_tenant():
     valid = client.post("/evidence", headers={"X-API-Key": key},
         json={"record_type": "customer.proof", "payload": {"kind": "valid"}})
     assert valid.status_code == 200, valid.text
+
+
+
+def test_workflow_requires_explicit_llm_agent_capability_before_planning(monkeypatch):
+    key = f"workflow-no-planner-cap-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    invoked = []
+    monkeypatch.setattr(
+        main_module, "run_nina_workflow",
+        lambda **kwargs: invoked.append(kwargs) or {"status": "UNEXPECTED"},
+    )
+
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "calculate 2+2", "requested_tools": ["safe_expression"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "BLOCK"
+    assert response.json()["verified"] is False
+    assert invoked == [], "planner must not run without explicit llm_agent capability"
+
+
+def test_workflow_planner_and_nodes_cross_shared_dispatcher_with_start_evidence(monkeypatch):
+    from sqlalchemy import select
+    from app.models import EvidenceRecord
+
+    key = f"workflow-dispatch-boundary-{uuid.uuid4()}"
+    tenant_id = _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "f" * 40)
+
+    provider_calls = []
+    dispatcher_actions = []
+    before_effect_actions = []
+
+    def fake_provider(agent, task, context):
+        provider_calls.append(agent)
+        assert agent == "nina_dag_planner"
+        return {
+            "invocation_type": "real_llm",
+            "response_id": f"plan-{len(provider_calls)}",
+            "provider": "ollama",
+            "model": "workflow-test-model",
+            "output": (
+                '{"nodes":[{"id":"calculator","tool":"safe_expression",'
+                '"task":"2+2","needs":[]}]}'
+            ),
+        }
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", fake_provider)
+    original_execute = main_module.AGENT_RUN_DISPATCHER.execute
+
+    def observe_dispatch(**kwargs):
+        dispatcher_actions.append(kwargs["action"])
+        original_before = kwargs.get("before_effect")
+
+        def observe_before_effect():
+            before_effect_actions.append(kwargs["action"])
+            assert original_before is not None, "every workflow effect requires durable start evidence"
+            original_before()
+
+        kwargs["before_effect"] = observe_before_effect
+        return original_execute(**kwargs)
+
+    monkeypatch.setattr(main_module.AGENT_RUN_DISPATCHER, "execute", observe_dispatch)
+
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={
+            "task": "calculate 2+2",
+            "requested_tools": ["llm_agent", "safe_expression"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "COMPLETED_UNVERIFIED", body
+    assert body["verified"] is False
+    assert provider_calls == ["nina_dag_planner"]
+    assert dispatcher_actions == ["llm_agent", "safe_expression"]
+    assert before_effect_actions == ["llm_agent", "safe_expression"]
+
+    with SessionLocal() as db:
+        records = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+    types = [row.record_type for row in records]
+    assert "workflow.planner.started" in types
+    assert "workflow.planner.completed" in types
+    assert "task.started" in types
+    assert "task.authorized" in types
+    assert "task.completed" in types
+    assert types.index("workflow.planner.started") < types.index("workflow.planned")
+    assert types.index("task.authorized") < types.index("task.completed")
