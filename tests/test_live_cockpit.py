@@ -1,6 +1,12 @@
+import uuid
+
+import app.main as main_module
 from fastapi.testclient import TestClient
 
+from app.api_key_hashing import api_key_fingerprint
+from app.database import SessionLocal, append_evidence_atomic
 from app.main import app
+from app.models import ApiKey, Tenant
 
 
 def test_live_cockpit_is_served_by_the_api_origin():
@@ -20,13 +26,6 @@ def test_cockpit_telemetry_requires_tenant_authentication():
     response = TestClient(app).get("/cockpit/telemetry")
     assert response.status_code == 401
     assert response.json()["detail"] == "missing API key"
-
-import uuid
-
-from app.api_key_hashing import api_key_fingerprint
-from app.database import SessionLocal, append_evidence_atomic
-from app.models import ApiKey, EvidenceRecord, Tenant
-import app.main as main_module
 
 
 def _seed_tenant(api_key):
@@ -124,7 +123,7 @@ def test_cockpit_telemetry_is_tenant_scoped():
 def test_cockpit_telemetry_fails_closed_when_chain_integrity_is_broken(monkeypatch):
     api_key = "cockpit-tampered-" + uuid.uuid4().hex
     tenant_id = _seed_tenant(api_key)
-    saved = append_evidence_atomic(tenant_id, "agent.codeact", {
+    append_evidence_atomic(tenant_id, "agent.codeact", {
         "run_id": "tampered-run",
         "agent": "codeact",
         "status": "VERIFIED",
