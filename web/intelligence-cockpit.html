@@ -48,8 +48,17 @@
 <div class="row"><span class="label">Tenant Evidence</span><strong class="value" id="evidenceSourceState">LOCKED</strong></div>
 <div class="row"><span class="label">Market / Watchlist</span><strong class="source">NOT CONFIGURED</strong></div>
 <div class="row"><span class="label">Revenue / MRR</span><strong class="source">NOT EXPOSED</strong></div>
-<div class="row"><span class="label">Agent telemetry</span><strong class="source">NOT EXPOSED</strong></div>
-<p class="help">Brak providera oznacza UNKNOWN. Interfejs nie generuje przykładowych cen, sygnałów, agentów, przychodów ani fikcyjnych wpisów audytowych.</p></article>
+<div class="row"><span class="label">API source</span><strong class="value">GET /cockpit/telemetry · tenant-authenticated</strong></div>
+<div class="row"><span class="label">Agent Evidence integrity</span><strong class="value" id="agentChainState">LOCKED</strong></div>
+<div class="row"><span class="label">Trusted agent Evidence</span><strong class="value" id="agentEvidenceCount">—</strong></div>
+<div class="row"><span class="label">Runs · full six-role coverage</span><strong class="value" id="agentRunCoverage">—</strong></div>
+<div class="row"><span class="label">Runs · all roles VERIFIED</span><strong class="value" id="agentVerifiedRuns">—</strong></div>
+<div class="row"><span class="label">Observed roles</span><strong class="value" id="agentRoleCoverage">—</strong></div>
+<div class="row"><span class="label">Recorded runtime profile</span><strong class="value" id="agentRuntimeProfile">—</strong></div>
+<div class="row"><span class="label">Evidence source vs runtime</span><strong class="value" id="agentSourceMatch">—</strong></div>
+<div class="row"><span class="label">Event timestamps / freshness</span><strong class="value warn" id="agentTimestampState">NOT AVAILABLE</strong></div>
+<p class="help" id="agentTelemetryNote">Uwierzytelnij tenant API key. Telemetria jest wyliczana z pełnego łańcucha Evidence; nie jest heartbeat-em działających procesów agentów.</p>
+<p class="help">Market / Watchlist pozostaje NOT CONFIGURED, a Revenue / MRR pozostaje NOT EXPOSED. Brak źródła oznacza UNKNOWN — bez syntetycznych cen, przychodów ani aktywności.</p></article>
 </div></section>
 <footer class="footer"><span>OLA di-OS · API-ONLY · MOCK FALLBACK DISABLED</span><span>Cockpit 0.1.0 · same-origin FastAPI</span></footer>
 </main>
@@ -101,9 +110,48 @@ function showEvidence(rows,tip){
  if(!rows.length){const e=document.createElement('div');e.className='empty';e.textContent='Backend zwrócił pustą tenant chain.';list.append(e);return}
  for(const row of rows){const d=document.createElement('article');d.className='record';const b=document.createElement('strong');b.textContent='#'+row.seq+' · '+row.record_type;const s=document.createElement('small');s.textContent='ID '+row.id+' · SHA-256 '+(row.record_hash||'UNKNOWN');d.append(b,s);d.addEventListener('click',()=>{$('runResult').textContent=json(row)});list.append(d)}
 }
-async function loadEvidence(){if(!key)throw Error('Tenant API key is required');const x=await Promise.all([api('/evidence?limit=20'),api('/evidence/tip')]);showEvidence(Array.isArray(x[0].records)?x[0].records:[],x[1])}
+function telemetryValue(id,value,tone=''){$(id).textContent=String(value??'UNKNOWN');$(id).className='value'+(tone?' '+tone:'')}
+function showTelemetry(t){
+ const state=t.chain_integrity||'UNKNOWN';
+ telemetryValue('agentChainState',state,state==='VERIFIED'?'good':state==='BLOCK'?'bad':'warn');
+ if(t.telemetry_available!==true){
+  for(const id of ['agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'UNKNOWN');
+  telemetryValue('agentTimestampState','NOT AVAILABLE','warn');
+  $('agentTelemetryNote').textContent='Telemetry unavailable: '+(t.reason||'source unavailable')+'. No partial or unverified statistics are displayed.';
+  return;
+ }
+ telemetryValue('agentEvidenceCount',t.agent_evidence_count);
+ telemetryValue('agentRunCoverage',t.complete_six_role_run_count+' / '+t.run_count);
+ telemetryValue('agentVerifiedRuns',t.verified_six_role_run_count+' / '+t.run_count);
+ telemetryValue('agentRoleCoverage',t.role_coverage.observed+' / '+t.role_coverage.expected+
+  (t.role_coverage.missing.length?' · missing: '+t.role_coverage.missing.join(', '):''));
+ const profiles=(t.runtime_profiles||[]).map(p=>p.provider+' · '+p.model+' · '+p.invocation_type+' ('+p.record_count+')');
+ telemetryValue('agentRuntimeProfile',profiles.length?profiles.join(' | '):'NO PROFILE EVIDENCE');
+ const commits=t.source_commits||[];
+ const matching=commits.filter(c=>c.matches_runtime);
+ telemetryValue('agentSourceMatch',commits.length?(matching.length?'MATCH · '+matching.map(c=>c.commit.slice(0,12)).join(', '):
+  'HISTORICAL · '+commits.map(c=>c.commit.slice(0,12)).join(', ')):'NO SOURCE SHA');
+ telemetryValue('agentTimestampState',t.timestamps_available?'AVAILABLE':'NOT AVAILABLE',t.timestamps_available?'good':'warn');
+ $('agentTelemetryNote').textContent=t.activity_state==='HISTORICAL_EVIDENCE_ONLY'
+  ?'Historical evidence only. Cryptographic integrity was checked across '+t.evidence_records_examined+
+   ' tenant records. This does not prove a running agent process, uptime, or present activity.'
+  :'No trusted agent execution evidence exists in this tenant chain.';
+}
+async function loadEvidence(){
+ if(!key)throw Error('Tenant API key is required');
+ const [evidence,telemetry]=await Promise.all([
+  Promise.all([api('/evidence?limit=20'),api('/evidence/tip')]),
+  api('/cockpit/telemetry').catch(e=>({
+   chain_integrity:e.status===409?'BLOCK':'UNKNOWN',
+   telemetry_available:false,
+   reason:e.body?.detail||e.message
+  }))
+ ]);
+ showEvidence(Array.isArray(evidence[0].records)?evidence[0].records:[],evidence[1]);
+ showTelemetry(telemetry);
+}
 async function connect(){const v=$('apiKey').value.trim();if(!v)return;$('connectKey').disabled=true;key=v;try{await loadEvidence();$('apiKey').value='';txt('authState','AUTHENTICATED');$('runNina').disabled=false;$('refreshEvidence').disabled=false;$('connectKey').textContent='Connected'}catch(e){key='';$('apiKey').value='';txt('authState','REJECTED');txt('evidenceState','AUTH FAILED');$('evidenceList').textContent='Access denied: '+e.message}finally{$('connectKey').disabled=false}}
-function clearKey(){key='';$('apiKey').value='';$('runNina').disabled=true;$('refreshEvidence').disabled=true;$('connectKey').textContent='Authenticate';txt('authState','LOCKED');txt('evidenceState','AUTH REQUIRED');txt('evidenceSourceState','LOCKED');txt('evidenceCount','—');txt('evidenceTip','—');$('evidenceList').innerHTML='<div class="empty">Uwierzytelnij tenant API key, aby odczytać Evidence.</div>'}
+function clearKey(){key='';$('apiKey').value='';$('runNina').disabled=true;$('refreshEvidence').disabled=true;$('connectKey').textContent='Authenticate';txt('authState','LOCKED');txt('evidenceState','AUTH REQUIRED');txt('evidenceSourceState','LOCKED');txt('evidenceCount','—');txt('evidenceTip','—');$('evidenceList').innerHTML='<div class="empty">Uwierzytelnij tenant API key, aby odczytać Evidence.</div>';for(const id of ['agentChainState','agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'LOCKED');telemetryValue('agentTimestampState','NOT AVAILABLE','warn');$('agentTelemetryNote').textContent='Uwierzytelnij tenant API key.'}
 async function runNina(){const task=$('taskInput').value.trim();if(!key||!task)return;$('runNina').disabled=true;$('runResult').textContent='POST /nina-run…';try{const r=await api('/nina-run',{method:'POST',body:JSON.stringify({task:task,requested_tools:['safe_expression']})});$('runResult').textContent=json(r);await loadEvidence().catch(()=>{})}catch(e){$('runResult').textContent=json({status:'FAILED_OR_UNKNOWN',http_status:e.status||null,detail:e.message,response:e.body||null})}finally{$('runNina').disabled=!key}}
 $('refreshRuntime').addEventListener('click',refreshRuntime);
 $('connectKey').addEventListener('click',connect);
