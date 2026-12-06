@@ -19,6 +19,7 @@ from .igor_evidence_verifier import verify_chain
 from .agent_runtime import run_agent_task
 from .agent_registry import build_agent_registry
 from .execution_safety_gate import ExecutionDecision, ExecutionSafetyGate
+from .execution_policy import ExecutionPolicyDispatcher
 from .business_runtime import run_invoice_task
 from .nina import NinaOrchestrator, NinaTask, REGISTERED_TOOLS
 from .nina_workflow import run_nina_workflow
@@ -34,6 +35,16 @@ from .report_review import approve_paid_order_report, deliver_paid_order_report,
 app = FastAPI(title="OLA Execution Gate")
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
+
+
+def _execute_agent_run(*, tenant_id, task):
+    return run_agent_task(tenant_id, task)
+
+
+AGENT_RUN_DISPATCHER = ExecutionPolicyDispatcher(
+    gate=AGENT_RUN_GATE,
+    handlers={"run_agent_task": _execute_agent_run},
+)
 prepare_runtime_schema()
 
 
@@ -657,6 +668,19 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
     agent_id = body.get("agent_id", "agent-001")
     risk = body.get("risk", "LOW")
     allowed = False
+    audit_written = False
+    decision = None
+
+    def record_gate_decision(decision_value, reason_value):
+        nonlocal audit_written
+        append_record(tenant_id, "execution.safety_gate", {
+            "decision": decision_value,
+            "agent_id": agent_id, "risk": risk, "reason": reason_value,
+            "action": "run_agent_task",
+            "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
+        })
+        audit_written = True
+
     try:
         if not isinstance(agent_id, str) or agent_id not in REGISTERED_AGENT_IDS:
             reason = "unregistered_agent"
@@ -664,14 +688,24 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
             reason = "unknown_risk"
         else:
             risk = risk.upper()
-            # The HTTP caller cannot certify its own human approval. The gate
-            # checks a no-op first; runtime is unreachable without ALLOW.
-            decision = AGENT_RUN_GATE.execute(
-                agent_id=agent_id, action="run_agent_task", effect=lambda: None,
-                risk=risk, human_approved=False,
+
+            def record_allow_before_effect():
+                record_gate_decision("ALLOW", "allowlisted_action")
+
+            decision = AGENT_RUN_DISPATCHER.execute(
+                agent_id=agent_id,
+                action="run_agent_task",
+                allowed_actions=("run_agent_task",),
+                context={"tenant_id": tenant_id, "task": task},
+                risk=risk,
+                before_effect=record_allow_before_effect,
             )
-            allowed = (risk == "LOW" and isinstance(decision, ExecutionDecision)
-                       and decision.status == "ALLOW")
+            allowed = (
+                risk == "LOW"
+                and isinstance(decision, ExecutionDecision)
+                and decision.status == "ALLOW"
+                and decision.side_effect_count == 1
+            )
             reason = ("allowlisted_action" if allowed else
                       "human_owner_approval_required" if risk == "HIGH" else
                       "gate_denied_or_missing_decision")
@@ -679,18 +713,14 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
         reason = "gate_exception"
         allowed = False
 
-    try:
-        append_record(tenant_id, "execution.safety_gate", {
-            "decision": "ALLOW" if allowed else "DENY",
-            "agent_id": agent_id, "risk": risk, "reason": reason,
-            "action": "run_agent_task",
-            "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
-        })
-    except Exception as exc:
-        raise HTTPException(status_code=403, detail="gate evidence unavailable") from exc
+    if not audit_written:
+        try:
+            record_gate_decision("DENY", reason)
+        except Exception as exc:
+            raise HTTPException(status_code=403, detail="gate evidence unavailable") from exc
     if not allowed:
         raise HTTPException(status_code=403, detail=reason)
-    return run_agent_task(tenant_id, task)
+    return decision.result
 
 
 
