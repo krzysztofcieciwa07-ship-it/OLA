@@ -101,6 +101,7 @@ def test_cockpit_telemetry_summarizes_verified_evidence_without_live_claims(monk
         "runs_with_ordered_start_and_end": 1,
         "completed_runs": 1,
         "failed_runs": 0,
+        "runs_missing_terminal": 0,
     }
     assert result["role_coverage"]["expected"] == 6
     assert result["role_coverage"]["observed"] == 6
@@ -176,3 +177,34 @@ def test_cockpit_telemetry_does_not_return_partial_data_above_verification_limit
     assert result["telemetry_available"] is False
     assert result["agent_evidence_count"] is None
     assert result["run_count"] is None
+
+
+
+def test_cockpit_telemetry_counts_failure_without_terminal_record():
+    api_key = "cockpit-missing-terminal-" + uuid.uuid4().hex
+    tenant_id = _seed_tenant(api_key)
+    run_id = str(uuid.uuid4())
+
+    append_evidence_atomic(tenant_id, "execution.run.start", {
+        "run_id": run_id,
+        "task_digest": "c" * 64,
+        "source_commit": "d" * 40,
+    })
+    append_evidence_atomic(tenant_id, "execution.run.error", {
+        "run_id": run_id,
+        "error_type": "RuntimeError",
+        "completed_agent_count": 2,
+    })
+
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 200, response.text
+    lifecycle = response.json()["execution_lifecycle"]
+    assert lifecycle["start_records"] == 1
+    assert lifecycle["end_records"] == 0
+    assert lifecycle["error_records"] == 1
+    assert lifecycle["failed_runs"] == 1
+    assert lifecycle["runs_missing_terminal"] == 1
+    assert lifecycle["runs_with_ordered_start_and_end"] == 0
+    assert lifecycle["completed_runs"] == 0
