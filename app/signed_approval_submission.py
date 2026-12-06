@@ -572,6 +572,8 @@ def prepare_signed_paid_order_approval_challenge(
                 "record_hash": afe_assessment["record_hash"],
                 "decision_semantically_verified": False,
                 "sandbox_isolation_verified": False,
+                "vantage_response_signature_verified": False,
+                "vantage_runtime_attestation_verified": False,
                 "effect_authorization": "NONE",
             }
             if afe_assessment is not None
