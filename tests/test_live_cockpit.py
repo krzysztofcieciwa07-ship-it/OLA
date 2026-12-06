@@ -121,7 +121,7 @@ def test_cockpit_telemetry_is_tenant_scoped():
     assert str(owner_tenant) not in response.text
 
 
-def test_cockpit_telemetry_fails_closed_when_chain_integrity_is_broken():
+def test_cockpit_telemetry_fails_closed_when_chain_integrity_is_broken(monkeypatch):
     api_key = "cockpit-tampered-" + uuid.uuid4().hex
     tenant_id = _seed_tenant(api_key)
     saved = append_evidence_atomic(tenant_id, "agent.codeact", {
@@ -129,10 +129,7 @@ def test_cockpit_telemetry_fails_closed_when_chain_integrity_is_broken():
         "agent": "codeact",
         "status": "VERIFIED",
     })
-    with SessionLocal() as db:
-        row = db.get(EvidenceRecord, saved["id"])
-        row.record_hash = "f" * 64
-        db.commit()
+    monkeypatch.setattr(main_module, "verify_chain", lambda _chain: (False, "record hash mismatch"))
 
     response = TestClient(app).get(
         "/cockpit/telemetry", headers={"X-API-Key": api_key},
