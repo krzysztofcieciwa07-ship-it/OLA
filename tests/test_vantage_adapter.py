@@ -140,7 +140,10 @@ def test_order_assessment_is_recorded_once_and_reused_on_challenge_retry(monkeyp
     stored = json.loads(stored_text)
     assert stored["assessment"]["task_sha256"] == task_hash
     assert stored["assessment"]["decision"] == "ALLOW"
-    assert stored["trust"]["vantage_response_verified"] is True
+    assert stored["trust"]["vantage_response_schema_validated"] is True
+    assert stored["trust"]["vantage_reported_commit_matches_expected"] is True
+    assert stored["trust"]["vantage_response_signature_verified"] is False
+    assert stored["trust"]["vantage_runtime_attestation_verified"] is False
     assert stored["trust"]["decision_semantically_verified"] is False
     assert stored["trust"]["sandbox_isolation_verified"] is False
     assert stored["trust"]["effect_authorization"] == "NONE"
