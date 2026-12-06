@@ -134,7 +134,10 @@ AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
 
 
-def identity_from_key(raw_key):
+_DEFAULT_API_KEY_ROLES = frozenset({"tenant", "execution_approver", "report_reviewer"})
+
+
+def identity_from_key(raw_key, *, allowed_roles=_DEFAULT_API_KEY_ROLES):
     if not raw_key:
         raise HTTPException(status_code=401, detail="missing API key")
     try:
@@ -147,6 +150,8 @@ def identity_from_key(raw_key):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
+        if key.role not in allowed_roles:
+            raise HTTPException(status_code=403, detail="API key role is not permitted for this endpoint")
         return key.tenant_id, key.id
 
 
@@ -795,7 +800,7 @@ def create_afe_event(
 ):
     if not afe_event_ingress_enabled():
         raise HTTPException(status_code=404, detail="not found")
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id, _ = identity_from_key(x_api_key, allowed_roles={"afe_producer"})
     if not isinstance(body, dict) or set(body) != {"event"}:
         raise HTTPException(status_code=400, detail="request body must contain only an event object")
     try:
