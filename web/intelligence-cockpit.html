@@ -53,6 +53,8 @@
 <div class="row"><span class="label">Trusted agent Evidence</span><strong class="value" id="agentEvidenceCount">—</strong></div>
 <div class="row"><span class="label">Runs · full six-role coverage</span><strong class="value" id="agentRunCoverage">—</strong></div>
 <div class="row"><span class="label">Runs · all roles VERIFIED</span><strong class="value" id="agentVerifiedRuns">—</strong></div>
+<div class="row"><span class="label">Lifecycle start / end / error</span><strong class="value" id="agentLifecycleEvents">—</strong></div>
+<div class="row"><span class="label">Ordered run.start → run.end</span><strong class="value" id="agentLifecycleComplete">—</strong></div>
 <div class="row"><span class="label">Observed roles</span><strong class="value" id="agentRoleCoverage">—</strong></div>
 <div class="row"><span class="label">Recorded runtime profile</span><strong class="value" id="agentRuntimeProfile">—</strong></div>
 <div class="row"><span class="label">Evidence source vs runtime</span><strong class="value" id="agentSourceMatch">—</strong></div>
@@ -115,7 +117,7 @@ function showTelemetry(t){
  const state=t.chain_integrity||'UNKNOWN';
  telemetryValue('agentChainState',state,state==='VERIFIED'?'good':state==='BLOCK'?'bad':'warn');
  if(t.telemetry_available!==true){
-  for(const id of ['agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'UNKNOWN');
+  for(const id of ['agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentLifecycleEvents','agentLifecycleComplete','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'UNKNOWN');
   telemetryValue('agentTimestampState','NOT AVAILABLE','warn');
   $('agentTelemetryNote').textContent='Telemetry unavailable: '+(t.reason||'source unavailable')+'. No partial or unverified statistics are displayed.';
   return;
@@ -123,6 +125,10 @@ function showTelemetry(t){
  telemetryValue('agentEvidenceCount',t.agent_evidence_count);
  telemetryValue('agentRunCoverage',t.complete_six_role_run_count+' / '+t.run_count);
  telemetryValue('agentVerifiedRuns',t.verified_six_role_run_count+' / '+t.run_count);
+ const life=t.execution_lifecycle||{};
+ telemetryValue('agentLifecycleEvents',(life.start_records??0)+' / '+(life.end_records??0)+' / '+(life.error_records??0));
+ telemetryValue('agentLifecycleComplete',(life.runs_with_ordered_start_and_end??0)+' paired · '+
+  (life.completed_runs??0)+' completed · '+(life.failed_runs??0)+' failed');
  telemetryValue('agentRoleCoverage',t.role_coverage.observed+' / '+t.role_coverage.expected+
   (t.role_coverage.missing.length?' · missing: '+t.role_coverage.missing.join(', '):''));
  const profiles=(t.runtime_profiles||[]).map(p=>p.provider+' · '+p.model+' · '+p.invocation_type+' ('+p.record_count+')');
@@ -136,6 +142,8 @@ function showTelemetry(t){
   ?'Historical evidence only. Cryptographic integrity was checked across '+t.evidence_records_examined+
    ' tenant records. This does not prove a running agent process, uptime, or present activity.'
   :'No trusted agent execution evidence exists in this tenant chain.';
+ if(t.execution_lifecycle&&t.execution_lifecycle.start_records===0&&t.execution_lifecycle.end_records===0)
+  $('agentTelemetryNote').textContent+=' Execution run.start/run.end lifecycle records are not present.';
 }
 async function loadEvidence(){
  if(!key)throw Error('Tenant API key is required');
@@ -151,7 +159,7 @@ async function loadEvidence(){
  showTelemetry(telemetry);
 }
 async function connect(){const v=$('apiKey').value.trim();if(!v)return;$('connectKey').disabled=true;key=v;try{await loadEvidence();$('apiKey').value='';txt('authState','AUTHENTICATED');$('runNina').disabled=false;$('refreshEvidence').disabled=false;$('connectKey').textContent='Connected'}catch(e){key='';$('apiKey').value='';txt('authState','REJECTED');txt('evidenceState','AUTH FAILED');$('evidenceList').textContent='Access denied: '+e.message}finally{$('connectKey').disabled=false}}
-function clearKey(){key='';$('apiKey').value='';$('runNina').disabled=true;$('refreshEvidence').disabled=true;$('connectKey').textContent='Authenticate';txt('authState','LOCKED');txt('evidenceState','AUTH REQUIRED');txt('evidenceSourceState','LOCKED');txt('evidenceCount','—');txt('evidenceTip','—');$('evidenceList').innerHTML='<div class="empty">Uwierzytelnij tenant API key, aby odczytać Evidence.</div>';for(const id of ['agentChainState','agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'LOCKED');telemetryValue('agentTimestampState','NOT AVAILABLE','warn');$('agentTelemetryNote').textContent='Uwierzytelnij tenant API key.'}
+function clearKey(){key='';$('apiKey').value='';$('runNina').disabled=true;$('refreshEvidence').disabled=true;$('connectKey').textContent='Authenticate';txt('authState','LOCKED');txt('evidenceState','AUTH REQUIRED');txt('evidenceSourceState','LOCKED');txt('evidenceCount','—');txt('evidenceTip','—');$('evidenceList').innerHTML='<div class="empty">Uwierzytelnij tenant API key, aby odczytać Evidence.</div>';for(const id of ['agentChainState','agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentLifecycleEvents','agentLifecycleComplete','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'LOCKED');telemetryValue('agentTimestampState','NOT AVAILABLE','warn');$('agentTelemetryNote').textContent='Uwierzytelnij tenant API key.'}
 async function runNina(){const task=$('taskInput').value.trim();if(!key||!task)return;$('runNina').disabled=true;$('runResult').textContent='POST /nina-run…';try{const r=await api('/nina-run',{method:'POST',body:JSON.stringify({task:task,requested_tools:['safe_expression']})});$('runResult').textContent=json(r);await loadEvidence().catch(()=>{})}catch(e){$('runResult').textContent=json({status:'FAILED_OR_UNKNOWN',http_status:e.status||null,detail:e.message,response:e.body||null})}finally{$('runNina').disabled=!key}}
 $('refreshRuntime').addEventListener('click',refreshRuntime);
 $('connectKey').addEventListener('click',connect);
