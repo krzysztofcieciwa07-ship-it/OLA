@@ -179,6 +179,7 @@ def test_cockpit_telemetry_does_not_return_partial_data_above_verification_limit
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["chain_integrity"] == "NOT_VERIFIED"
+    assert result["reason"] == "verification_limit_exceeded"
     assert result["telemetry_available"] is False
     assert result["agent_evidence_count"] is None
     assert result["run_count"] is None
