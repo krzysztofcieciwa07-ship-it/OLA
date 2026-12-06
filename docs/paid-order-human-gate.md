@@ -85,6 +85,8 @@ OLA appends one `afe.vantage_decision` record to its existing V4 tenant chain, b
 
 The signed challenge includes the AFE Evidence record ID, sequence and hash. The operator workbench displays the advisory result next to the signed approval payload. The worker independently verifies the referenced OLA Evidence record and its order/task binding immediately before execution.
 
+The Human Gate challenge also returns a bounded text-only preview of the exact task submitted for approval, its byte length and its SHA-256 digest. The operator workbench displays this preview beside the signed payload and advisory. The preview is limited to 32 KiB and is not written to Evidence by this adapter. No original PDF preview or extracted invoice-field preview exists yet; those must be added before an invoice-verification task can be approved.
+
 Decision semantics:
 - `BLOCK`: OLA does not issue an execution-approval challenge.
 - `HUMAN_APPROVAL`: the normal OLA signed Human Gate remains mandatory.
