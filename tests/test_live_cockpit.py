@@ -48,6 +48,11 @@ def test_cockpit_telemetry_summarizes_verified_evidence_without_live_claims(monk
     run_id = str(uuid.uuid4())
     source_commit = "a" * 40
     monkeypatch.setattr(main_module, "runtime_source_commit", lambda: source_commit)
+    append_evidence_atomic(tenant_id, "execution.run.start", {
+        "run_id": run_id,
+        "task_digest": "b" * 64,
+        "source_commit": source_commit,
+    })
 
     roles = (
         "codeact", "react", "agentic_rag",
@@ -63,6 +68,11 @@ def test_cockpit_telemetry_summarizes_verified_evidence_without_live_claims(monk
             "invocation_type": "local_deterministic_model",
             "commit": source_commit,
         })
+    append_evidence_atomic(tenant_id, "execution.run.end", {
+        "run_id": run_id,
+        "status": "COMPLETED",
+        "completed_agent_count": 6,
+    })
     append_evidence_atomic(tenant_id, "provenance.runtime", {
         "run_id": run_id,
         "commit": source_commit,
@@ -83,10 +93,18 @@ def test_cockpit_telemetry_summarizes_verified_evidence_without_live_claims(monk
     assert result["run_count"] == 1
     assert result["complete_six_role_run_count"] == 1
     assert result["verified_six_role_run_count"] == 1
+    assert result["execution_lifecycle"] == {
+        "start_records": 1,
+        "end_records": 1,
+        "error_records": 0,
+        "runs_with_ordered_start_and_end": 1,
+        "completed_runs": 1,
+        "failed_runs": 0,
+    }
     assert result["role_coverage"]["expected"] == 6
     assert result["role_coverage"]["observed"] == 6
     assert result["source_commits"] == [{
-        "commit": source_commit, "record_count": 7, "matches_runtime": True,
+        "commit": source_commit, "record_count": 8, "matches_runtime": True,
     }]
     assert result["runtime_profiles"] == [{
         "provider": "local",
