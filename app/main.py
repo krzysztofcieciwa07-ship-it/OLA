@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
@@ -465,6 +465,12 @@ def cockpit_telemetry(x_api_key: str | None = Header(default=None)):
         return JSONResponse(
             {"detail": exc.detail},
             status_code=exc.status_code,
+            headers=cache_headers,
+        )
+    except SQLAlchemyError:
+        return JSONResponse(
+            {"detail": "tenant evidence telemetry unavailable"},
+            status_code=503,
             headers=cache_headers,
         )
     return JSONResponse(snapshot, headers=cache_headers)
