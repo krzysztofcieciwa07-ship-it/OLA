@@ -52,6 +52,7 @@ def _configuration(environ=None) -> dict:
     endpoint = env.get("OLA_VANTAGE_EVALUATION_URL", "").strip()
     token = env.get("OLA_VANTAGE_API_TOKEN", "").strip()
     expected_commit = env.get("OLA_VANTAGE_EXPECTED_COMMIT", "").strip().lower()
+    allowed_tenant_id = env.get("OLA_VANTAGE_ALLOWED_TENANT_ID", "").strip()
     raw_hosts = env.get("OLA_VANTAGE_ALLOWED_HOSTS", "")
     allowed_hosts = {
         item.strip().lower().rstrip(".")
@@ -89,6 +90,11 @@ def _configuration(environ=None) -> dict:
         raise VantageAdapterError("Vantage API credential is invalid")
     if _COMMIT_RE.fullmatch(expected_commit) is None:
         raise VantageAdapterError("Vantage expected source commit must be a full Git SHA")
+    try:
+        if str(uuid.UUID(allowed_tenant_id)) != allowed_tenant_id:
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise VantageAdapterError("Vantage advisory must be pinned to one canonical staging tenant UUID") from None
     raw_timeout = env.get("OLA_VANTAGE_TIMEOUT_SECONDS", "5").strip()
     try:
         timeout = float(raw_timeout)
@@ -100,6 +106,7 @@ def _configuration(environ=None) -> dict:
         "endpoint": endpoint,
         "token": token,
         "expected_commit": expected_commit,
+        "allowed_tenant_id": allowed_tenant_id,
         "timeout": timeout,
     }
 
@@ -110,6 +117,17 @@ def expected_vantage_commit(environ=None) -> str:
     value = env.get("OLA_VANTAGE_EXPECTED_COMMIT", "").strip().lower()
     if _COMMIT_RE.fullmatch(value) is None:
         raise VantageAdapterError("Vantage expected source commit must be a full Git SHA")
+    return value
+
+def expected_vantage_tenant_id(environ=None) -> str:
+    """Return the single tenant permitted to send work to this shared Vantage runtime."""
+    env = os.environ if environ is None else environ
+    value = env.get("OLA_VANTAGE_ALLOWED_TENANT_ID", "").strip()
+    try:
+        if str(uuid.UUID(value)) != value:
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise VantageAdapterError("Vantage advisory tenant allowlist is unavailable or invalid") from None
     return value
 
 
@@ -316,6 +334,8 @@ def ensure_vantage_order_assessment(
         raise VantageAdapterError("Vantage assessment identifiers must be canonical UUIDs")
 
     config = _configuration()
+    if config["allowed_tenant_id"] != tenant_id:
+        raise VantageAdapterError("tenant is not allowlisted for the shared Vantage advisory runtime")
     if db.get_bind().dialect.name == "sqlite" and db.in_transaction():
         # Signed Human Gate is PostgreSQL-only. This branch supports safe local
         # integration tests without nesting SQLite's BEGIN IMMEDIATE.
