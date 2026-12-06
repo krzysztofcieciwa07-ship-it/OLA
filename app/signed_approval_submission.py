@@ -346,6 +346,9 @@ def prepare_signed_paid_order_approval_challenge(
     except ValueError as exc:
         raise SignedApprovalSubmissionRejected(getattr(exc, "code", 409), str(exc)) from None
 
+    if len(private_task.encode("utf-8")) > 32 * 1024:
+        raise SignedApprovalSubmissionRejected(413, "task preview exceeds the 32 KiB Human Gate limit")
+
     try:
         afe_assessment = ensure_vantage_order_assessment(
             db,
