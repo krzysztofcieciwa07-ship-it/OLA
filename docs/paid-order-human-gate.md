@@ -98,6 +98,7 @@ Required OLA environment for the integrated staging lane:
 - `OLA_VANTAGE_API_TOKEN` (secret-manager value; never commit or log)
 - `OLA_VANTAGE_EXPECTED_COMMIT` (full 40-character Vantage runtime commit)
 - `OLA_VANTAGE_ALLOWED_HOSTS` (comma-separated exact hostnames)
+- `OLA_VANTAGE_DATA_TRANSFER_APPROVED=true` (explicit operator approval to send task text to Vantage)
 - `OLA_VANTAGE_TIMEOUT_SECONDS` (0.1–15; default 5)
 
 If advisory mode is enabled but any setting is missing or invalid, the challenge fails closed. If advisory mode is disabled, the challenge reports `NOT_CONFIGURED`; that is not evidence that Model A was integrated or passed.
