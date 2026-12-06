@@ -22,7 +22,7 @@ from .approval_contract_v1 import (
 )
 from .database import set_human_gate_tenant_scope
 from .models import HumanGateMembership
-from .vantage_adapter import expected_vantage_commit, vantage_advisory_enabled
+from .vantage_adapter import VantageAdapterError, expected_vantage_commit, vantage_advisory_enabled
 
 
 class SignedApprovalRuntimeRejected(ValueError):
@@ -321,7 +321,7 @@ def verify_paid_order_signed_approval(
             raise SignedApprovalRuntimeRejected("Vantage advisory Evidence payload is invalid") from None
         try:
             pinned_vantage_commit = expected_vantage_commit() if vantage_advisory_enabled() else None
-        except ValueError as exc:
+        except VantageAdapterError as exc:
             raise SignedApprovalRuntimeRejected(f"Vantage advisory configuration is invalid: {exc}") from None
         if (
             not isinstance(afe_payload, dict)
