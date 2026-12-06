@@ -22,6 +22,10 @@ def test_live_cockpit_is_served_by_the_api_origin():
     assert "localStorage" not in response.text
     assert "sessionStorage" not in response.text
     assert "DEMO FALLBACK" not in response.text
+    csp = response.headers.get("content-security-policy", "")
+    assert "connect-src 'self'" in csp
+    assert "object-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
 
 
 def test_cockpit_telemetry_requires_tenant_authentication():
@@ -227,3 +231,26 @@ def test_cockpit_telemetry_hides_database_errors_and_never_caches(monkeypatch):
     assert "no-store" in response.headers.get("cache-control", "")
     assert response.json() == {"detail": "tenant evidence telemetry unavailable"}
     assert "sensitive database diagnostic" not in response.text
+
+
+
+def test_cockpit_telemetry_fails_closed_when_payload_budget_is_exceeded(monkeypatch):
+    api_key = "cockpit-payload-budget-" + uuid.uuid4().hex
+    tenant_id = _seed_tenant(api_key)
+    append_evidence_atomic(tenant_id, "agent.codeact", {
+        "run_id": "payload-budget-run",
+        "agent": "codeact",
+        "status": "VERIFIED",
+    })
+    monkeypatch.setattr(main_module, "COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES", 1)
+
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chain_integrity"] == "NOT_VERIFIED"
+    assert result["reason"] == "payload_budget_exceeded"
+    assert result["telemetry_available"] is False
+    assert result["agent_evidence_count"] is None
+    assert result["run_count"] is None
