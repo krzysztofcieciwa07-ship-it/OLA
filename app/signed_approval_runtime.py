@@ -22,6 +22,7 @@ from .approval_contract_v1 import (
 )
 from .database import set_human_gate_tenant_scope
 from .models import HumanGateMembership
+from .vantage_adapter import expected_vantage_commit, vantage_advisory_enabled
 
 
 class SignedApprovalRuntimeRejected(ValueError):
@@ -298,6 +299,51 @@ def verify_paid_order_signed_approval(
             raise SignedApprovalRuntimeRejected("signed approval evidence reference is missing or changed")
     if not references or references[-1]["record_hash"] != payload["evidence"]["tip_hash"]:
         raise SignedApprovalRuntimeRejected("signed approval evidence tip does not match its final reference")
+    afe_references = [
+        reference for reference in references
+        if reference["record_type"] == "afe.vantage_decision"
+    ]
+    if vantage_advisory_enabled() and len(afe_references) != 1:
+        raise SignedApprovalRuntimeRejected(
+            "current policy requires exactly one order-bound Vantage advisory Evidence record"
+        )
+    if len(afe_references) > 1:
+        raise SignedApprovalRuntimeRejected("multiple Vantage advisory records are bound to one approval")
+    if afe_references:
+        afe_row = rows_by_id.get(afe_references[0]["id"])
+        if afe_row is None or not trusted_record(afe_row):
+            raise SignedApprovalRuntimeRejected("Vantage advisory Evidence is not a trusted OLA record")
+        try:
+            afe_payload = json.loads(afe_row["payload_json"])
+            afe_assessment = afe_payload.get("assessment") if isinstance(afe_payload, dict) else None
+            afe_trust = afe_payload.get("trust") if isinstance(afe_payload, dict) else None
+        except (ValueError, TypeError):
+            raise SignedApprovalRuntimeRejected("Vantage advisory Evidence payload is invalid") from None
+        try:
+            pinned_vantage_commit = expected_vantage_commit() if vantage_advisory_enabled() else None
+        except ValueError as exc:
+            raise SignedApprovalRuntimeRejected(f"Vantage advisory configuration is invalid: {exc}") from None
+        if (
+            not isinstance(afe_payload, dict)
+            or afe_payload.get("event") != "afe.vantage_decision_received"
+            or afe_payload.get("tenant_id") != tenant_id
+            or afe_payload.get("order_id") != order.id
+            or afe_payload.get("request_hash") != order.request_hash
+            or afe_payload.get("task_sha256") != order.request_hash
+            or not isinstance(afe_assessment, dict)
+            or afe_assessment.get("task_sha256") != order.request_hash
+            or afe_assessment.get("decision") not in {"ALLOW", "HUMAN_APPROVAL"}
+            or afe_assessment.get("effect_authorization") != "NONE"
+            or (pinned_vantage_commit is not None and afe_assessment.get("runtime_commit") != pinned_vantage_commit)
+            or not isinstance(afe_trust, dict)
+            or afe_trust.get("vantage_response_verified") is not True
+            or afe_trust.get("decision_semantically_verified") is not False
+            or afe_trust.get("sandbox_isolation_verified") is not False
+            or afe_trust.get("effect_authorization") != "NONE"
+        ):
+            raise SignedApprovalRuntimeRejected(
+                "Vantage advisory Evidence does not match the approved order or current trust policy"
+            )
     checkout_refs = [row for row in references if row["record_type"] == "stripe.checkout_created"]
     payment_refs = [row for row in references if row["record_type"] == "stripe.payment_confirmed"]
     if len(checkout_refs) != 1 or len(payment_refs) != 1:
