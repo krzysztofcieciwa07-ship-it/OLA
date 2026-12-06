@@ -164,3 +164,44 @@ def test_evidence_write_failure_blocks_runtime(monkeypatch):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "gate evidence unavailable"
+
+
+def test_agent_runtime_effect_executes_inside_safety_gate_exactly_once(monkeypatch):
+    """The safety decision must wrap the real effect, not a no-op preflight."""
+    tenant_id, headers = _tenant()
+    timeline = []
+    runtime_result = {
+        "status": "VERIFIED",
+        "run_id": "gate-bound-run",
+        "execution": [],
+    }
+
+    def runtime(tenant, task):
+        timeline.append(("runtime", tenant, task))
+        return runtime_result
+
+    def gate_execute(**kwargs):
+        timeline.append(("gate.enter", kwargs["action"]))
+        result = kwargs["effect"]()
+        timeline.append(("gate.exit", result))
+        return ExecutionDecision(
+            status="ALLOW",
+            side_effect_count=1,
+            result=result,
+        )
+
+    monkeypatch.setattr(main_module, "run_agent_task", runtime)
+    monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", gate_execute)
+
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "scoped execution"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == runtime_result
+    assert timeline == [
+        ("gate.enter", "run_agent_task"),
+        ("runtime", tenant_id, "scoped execution"),
+        ("gate.exit", runtime_result),
+    ]
