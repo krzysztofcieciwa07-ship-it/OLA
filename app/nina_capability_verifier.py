@@ -5,6 +5,7 @@ import re
 import uuid
 
 from .igor_evidence_verifier import verify_chain, trusted_record
+from .nina_capability_runtime import SUPPORTED_CAPABILITIES
 
 
 _HASH = re.compile(r"^[0-9a-f]{64}$")
@@ -46,6 +47,8 @@ def verify_nina_capability_run(
         or len(set(expected_tools)) != len(expected_tools)
     ):
         return _blocked("expected capability set is invalid")
+    if any(tool not in SUPPORTED_CAPABILITIES for tool in expected_tools):
+        return _blocked("expected capability set contains an unregistered capability")
 
     chain_ok, chain_reason = verify_chain(records)
     if not chain_ok:
