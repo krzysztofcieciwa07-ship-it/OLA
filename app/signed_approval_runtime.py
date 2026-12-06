@@ -320,9 +320,12 @@ def verify_paid_order_signed_approval(
         except (ValueError, TypeError):
             raise SignedApprovalRuntimeRejected("Vantage advisory Evidence payload is invalid") from None
         try:
-            pinned_vantage_commit = expected_vantage_commit() if vantage_advisory_enabled() else None
+            # Once the signed envelope references an AFE record, the worker
+            # must verify its source pin even if its own advisory-enable flag
+            # differs from the API process configuration.
+            pinned_vantage_commit = expected_vantage_commit()
         except VantageAdapterError as exc:
-            raise SignedApprovalRuntimeRejected(f"Vantage advisory configuration is invalid: {exc}") from None
+            raise SignedApprovalRuntimeRejected(f"Vantage advisory source pin is unavailable: {exc}") from None
         if (
             not isinstance(afe_payload, dict)
             or afe_payload.get("event") != "afe.vantage_decision_received"
