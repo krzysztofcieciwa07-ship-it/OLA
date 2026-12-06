@@ -20,3 +20,141 @@ def test_cockpit_telemetry_requires_tenant_authentication():
     response = TestClient(app).get("/cockpit/telemetry")
     assert response.status_code == 401
     assert response.json()["detail"] == "missing API key"
+
+import uuid
+
+from app.api_key_hashing import api_key_fingerprint
+from app.database import SessionLocal, append_evidence_atomic
+from app.models import ApiKey, EvidenceRecord, Tenant
+import app.main as main_module
+
+
+def _seed_tenant(api_key):
+    tenant_id = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="cockpit-telemetry-test"))
+        db.add(ApiKey(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            key_hash=api_key_fingerprint(api_key),
+        ))
+        db.commit()
+    return tenant_id
+
+
+def test_cockpit_telemetry_summarizes_verified_evidence_without_live_claims(monkeypatch):
+    api_key = "cockpit-telemetry-" + uuid.uuid4().hex
+    tenant_id = _seed_tenant(api_key)
+    run_id = str(uuid.uuid4())
+    source_commit = "a" * 40
+    monkeypatch.setattr(main_module, "runtime_source_commit", lambda: source_commit)
+
+    roles = (
+        "codeact", "react", "agentic_rag",
+        "mcp_tool_use", "self_reflection", "multi_agent",
+    )
+    for role in roles:
+        append_evidence_atomic(tenant_id, "agent." + role, {
+            "run_id": run_id,
+            "agent": role,
+            "status": "VERIFIED",
+            "provider": "local",
+            "model": "deterministic-runtime-v1",
+            "invocation_type": "local_deterministic_model",
+            "commit": source_commit,
+        })
+    append_evidence_atomic(tenant_id, "provenance.runtime", {
+        "run_id": run_id,
+        "commit": source_commit,
+        "provider": "local",
+        "model": "deterministic-runtime-v1",
+        "invocation_type": "local_deterministic_model",
+    })
+
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chain_integrity"] == "VERIFIED"
+    assert result["telemetry_available"] is True
+    assert result["agent_evidence_count"] == 6
+    assert result["run_count"] == 1
+    assert result["complete_six_role_run_count"] == 1
+    assert result["verified_six_role_run_count"] == 1
+    assert result["role_coverage"]["expected"] == 6
+    assert result["role_coverage"]["observed"] == 6
+    assert result["source_commits"] == [{
+        "commit": source_commit, "record_count": 7, "matches_runtime": True,
+    }]
+    assert result["runtime_profiles"] == [{
+        "provider": "local",
+        "model": "deterministic-runtime-v1",
+        "invocation_type": "local_deterministic_model",
+        "record_count": 1,
+    }]
+    assert result["activity_state"] == "HISTORICAL_EVIDENCE_ONLY"
+    assert result["timestamps_available"] is False
+    assert run_id not in response.text
+
+
+def test_cockpit_telemetry_is_tenant_scoped():
+    owner_key = "cockpit-owner-" + uuid.uuid4().hex
+    other_key = "cockpit-other-" + uuid.uuid4().hex
+    owner_tenant = _seed_tenant(owner_key)
+    other_tenant = _seed_tenant(other_key)
+    append_evidence_atomic(other_tenant, "agent.codeact", {
+        "run_id": "private-other-tenant-run",
+        "agent": "codeact",
+        "status": "VERIFIED",
+    })
+
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": owner_key},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chain_integrity"] == "EMPTY"
+    assert result["agent_evidence_count"] == 0
+    assert result["run_count"] == 0
+    assert "private-other-tenant-run" not in response.text
+    assert str(owner_tenant) not in response.text
+
+
+def test_cockpit_telemetry_fails_closed_when_chain_integrity_is_broken():
+    api_key = "cockpit-tampered-" + uuid.uuid4().hex
+    tenant_id = _seed_tenant(api_key)
+    saved = append_evidence_atomic(tenant_id, "agent.codeact", {
+        "run_id": "tampered-run",
+        "agent": "codeact",
+        "status": "VERIFIED",
+    })
+    with SessionLocal() as db:
+        row = db.get(EvidenceRecord, saved["id"])
+        row.record_hash = "f" * 64
+        db.commit()
+
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "tenant evidence chain integrity check failed"
+    assert "tampered-run" not in response.text
+
+
+def test_cockpit_telemetry_does_not_return_partial_data_above_verification_limit(monkeypatch):
+    api_key = "cockpit-limit-" + uuid.uuid4().hex
+    tenant_id = _seed_tenant(api_key)
+    append_evidence_atomic(tenant_id, "agent.codeact", {"run_id": "limit-run", "agent": "codeact"})
+    append_evidence_atomic(tenant_id, "agent.react", {"run_id": "limit-run", "agent": "react"})
+    monkeypatch.setattr(main_module, "COCKPIT_TELEMETRY_MAX_RECORDS", 1)
+
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chain_integrity"] == "NOT_VERIFIED"
+    assert result["telemetry_available"] is False
+    assert result["agent_evidence_count"] is None
+    assert result["run_count"] is None
