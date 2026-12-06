@@ -3,6 +3,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 import app.main as main_module
+from sqlalchemy.exc import SQLAlchemyError
 from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal, append_evidence_atomic
 from app.main import app
@@ -208,3 +209,21 @@ def test_cockpit_telemetry_counts_failure_without_terminal_record():
     assert lifecycle["runs_missing_terminal"] == 1
     assert lifecycle["runs_with_ordered_start_and_end"] == 0
     assert lifecycle["completed_runs"] == 0
+
+
+
+def test_cockpit_telemetry_hides_database_errors_and_never_caches(monkeypatch):
+    api_key = "cockpit-database-error-" + uuid.uuid4().hex
+    _seed_tenant(api_key)
+
+    def fail_snapshot(_tenant_id):
+        raise SQLAlchemyError("sensitive database diagnostic")
+
+    monkeypatch.setattr(main_module, "_cockpit_telemetry_snapshot", fail_snapshot)
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 503
+    assert "no-store" in response.headers.get("cache-control", "")
+    assert response.json() == {"detail": "tenant evidence telemetry unavailable"}
+    assert "sensitive database diagnostic" not in response.text
