@@ -267,13 +267,16 @@ def test_vantage_advisory_is_opt_in(monkeypatch):
 
 
 def test_worker_source_pin_does_not_require_the_vantage_service_secret(monkeypatch):
+    allowed_tenant = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     monkeypatch.setenv("OLA_VANTAGE_ADVISORY_ENABLED", "true")
     monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", EXPECTED_COMMIT)
+    monkeypatch.setenv("OLA_VANTAGE_ALLOWED_TENANT_ID", allowed_tenant)
     monkeypatch.delenv("OLA_VANTAGE_EVALUATION_URL", raising=False)
     monkeypatch.delenv("OLA_VANTAGE_API_TOKEN", raising=False)
     monkeypatch.delenv("OLA_VANTAGE_ALLOWED_HOSTS", raising=False)
-    monkeypatch.delenv("OLA_VANTAGE_ALLOWED_TENANT_ID", raising=False)
+    monkeypatch.delenv("OLA_VANTAGE_DATA_TRANSFER_APPROVED", raising=False)
 
-    from app.vantage_adapter import expected_vantage_commit
+    from app.vantage_adapter import expected_vantage_commit, expected_vantage_tenant_id
 
     assert expected_vantage_commit() == EXPECTED_COMMIT
+    assert expected_vantage_tenant_id() == allowed_tenant
