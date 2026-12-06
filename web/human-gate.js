@@ -60,7 +60,10 @@
       if (value.status !== "CHALLENGE_READY" || value.requires_external_signature !== true ||
           value.private_key_available_in_ola !== false || !value.signing ||
           value.signing.algorithm !== "Ed25519" || typeof value.signing.input !== "string" ||
-          typeof value.signing.input_sha256 !== "string" || !value.payload) {
+          typeof value.signing.input_sha256 !== "string" || !value.payload ||
+          !value.order_preview || typeof value.order_preview.task_text !== "string" ||
+          typeof value.order_preview.task_sha256 !== "string" ||
+          value.order_preview.order_id !== orderId) {
         throw new Error("Challenge response does not match the Signed Approval v1 contract.");
       }
       activeOrderId = orderId;
@@ -68,13 +71,15 @@
       byId("signing-input").value = value.signing.input;
       byId("signing-digest").textContent = "SHA-256: " + value.signing.input_sha256 + " · Expires: " + String(value.expires_at || "unknown");
       byId("challenge-payload").textContent = JSON.stringify({
+        order_preview: value.order_preview,
         signed_approval_payload: value.payload,
         afe_assessment: value.afe_assessment || { status: "NOT_CONFIGURED" }
       }, null, 2);
       byId("challenge-output").hidden = false;
-      setStatus("challenge-status", value.afe_assessment && value.afe_assessment.status !== "NOT_CONFIGURED"
-        ? "Challenge ready. One order-bound Vantage advisory Evidence record is included; its decision is not an execution permit."
-        : "Challenge ready. Vantage advisory is not configured; OLA Human Gate remains mandatory.");
+      setStatus("challenge-status", "Task preview and digest are bound to this challenge. " +
+        (value.afe_assessment && value.afe_assessment.status !== "NOT_CONFIGURED"
+        ? "One order-bound Vantage advisory Evidence record is included; its decision is not an execution permit."
+        : "Vantage advisory is not configured; OLA Human Gate remains mandatory."));
     } catch (error) {
       setStatus("challenge-status", error instanceof Error ? error.message : "Challenge failed.", true);
     } finally {
