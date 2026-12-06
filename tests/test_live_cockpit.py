@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal, append_evidence_atomic
 from app.main import app
-from app.models import ApiKey, Tenant
+from app.models import ApiKey, EvidenceRecord, Tenant
 
 
 def test_live_cockpit_is_served_by_the_api_origin():
@@ -233,6 +233,38 @@ def test_cockpit_telemetry_hides_database_errors_and_never_caches(monkeypatch):
     assert response.json() == {"detail": "tenant evidence telemetry unavailable"}
     assert "sensitive database diagnostic" not in response.text
 
+
+
+def test_cockpit_telemetry_payload_budget_counts_bytes_after_embedded_nul():
+    api_key = "cockpit-nul-payload-" + uuid.uuid4().hex
+    tenant_id = _seed_tenant(api_key)
+    payload = '{"probe":true}' + "\\x00" + ("x" * 512)
+
+    # Exercise the persisted SQLite boundary: its TEXT length() stops at NUL,
+    # while the stored UTF-8 byte sequence continues beyond the budget.
+    with SessionLocal() as db:
+        db.add(EvidenceRecord(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            seq=0,
+            record_type="system.probe",
+            payload_json=payload,
+            prev_hash="0" * 64,
+            record_hash="1" * 64,
+        ))
+        db.commit()
+
+    main_module.COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES = 64
+    response = TestClient(app).get(
+        "/cockpit/telemetry", headers={"X-API-Key": api_key},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chain_integrity"] == "NOT_VERIFIED"
+    assert result["reason"] == "payload_budget_exceeded"
+    assert result["telemetry_available"] is False
+    assert result["agent_evidence_count"] is None
+    assert result["run_count"] is None
 
 
 def test_cockpit_telemetry_fails_closed_when_payload_budget_is_exceeded(monkeypatch):
