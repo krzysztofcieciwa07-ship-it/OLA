@@ -207,6 +207,10 @@ def core_readiness():
 
 
 COCKPIT_TELEMETRY_MAX_RECORDS = 10000
+# The database length aggregate counts Unicode code points. A UTF-8 code point
+# uses at most four bytes, so this conservative threshold guarantees that the
+# total payload transferred for verification stays within 64 MiB.
+COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 COCKPIT_EXPECTED_AGENT_ROLES = (
     "codeact",
     "react",
@@ -226,21 +230,38 @@ def _cockpit_safe_profile_value(value):
 
 def _cockpit_telemetry_snapshot(tenant_id):
     """Build read-only telemetry only after verifying the complete tenant chain."""
+    unverified_reason = None
+    rows = []
     with SessionLocal() as db:
-        rows = db.scalars(
-            select(EvidenceRecord)
-            .where(EvidenceRecord.tenant_id == tenant_id)
-            .order_by(EvidenceRecord.seq.asc())
-            .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
-        ).all()
+        # Keep the byte-budget check and the row read on one PostgreSQL snapshot:
+        # concurrent appends cannot invalidate the size proof between the queries.
+        if db.get_bind().dialect.name == "postgresql":
+            db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        total_records, total_payload_chars = db.execute(
+            select(
+                func.count(EvidenceRecord.id),
+                func.coalesce(func.sum(func.length(EvidenceRecord.payload_json)), 0),
+            ).where(EvidenceRecord.tenant_id == tenant_id)
+        ).one()
+        if total_records > COCKPIT_TELEMETRY_MAX_RECORDS:
+            unverified_reason = "verification_limit_exceeded"
+        elif total_payload_chars > COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES // 4:
+            unverified_reason = "payload_budget_exceeded"
+        else:
+            rows = db.scalars(
+                select(EvidenceRecord)
+                .where(EvidenceRecord.tenant_id == tenant_id)
+                .order_by(EvidenceRecord.seq.asc())
+                .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
+            ).all()
 
-    if len(rows) > COCKPIT_TELEMETRY_MAX_RECORDS:
+    if unverified_reason is not None or len(rows) > COCKPIT_TELEMETRY_MAX_RECORDS:
         return {
             "schema": "ola.cockpit.telemetry.v1",
             "scope": "authenticated_tenant",
             "source": "tenant_evidence",
             "chain_integrity": "NOT_VERIFIED",
-            "reason": "verification_limit_exceeded",
+            "reason": unverified_reason or "verification_limit_exceeded",
             "telemetry_available": False,
             "evidence_records_examined": None,
             "agent_evidence_count": None,
@@ -488,6 +509,13 @@ def intelligence_cockpit():
             "Pragma": "no-cache",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
+            # frame-ancestors is enforced only from an HTTP CSP response header,
+            # not from a CSP meta element.
+            "Content-Security-Policy": (
+                "default-src 'self'; connect-src 'self'; img-src 'self' data:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            ),
         },
     )
 
