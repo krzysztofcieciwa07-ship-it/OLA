@@ -171,7 +171,15 @@ def test_order_assessment_is_recorded_once_and_reused_on_challenge_retry(monkeyp
     stored = json.loads(stored_text)
     assert stored["assessment"]["task_sha256"] == task_hash
     assert stored["assessment"]["decision"] == "ALLOW"
-    assert stored["trust"]["vantage_response_schema_validated"] is True
+    assert stored["event"]["schema_version"] == "afe.event.v1"
+    assert stored["event"]["event_type"] == "decision.issued"
+    assert stored["event"]["tenant_id"] == tenant_id
+    assert stored["event"]["subject"]["task_digest_sha256"] == task_hash
+    assert stored["event"]["decision"]["outcome"] == "ALLOW"
+    assert stored["event"]["execution"]["state"] == "NOT_AUTHORIZED"
+    assert stored["event"]["verification"]["status"] == "NOT_ASSESSED"
+    assert stored["event"]["sandbox"]["assertion"] == "SIMULATION_ONLY"
+    assert stored["trust"]["afe_event_schema_validated"] is True
     assert stored["trust"]["vantage_reported_commit_matches_expected"] is True
     assert stored["trust"]["vantage_response_signature_verified"] is False
     assert stored["trust"]["vantage_runtime_attestation_verified"] is False
