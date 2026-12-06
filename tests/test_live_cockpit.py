@@ -26,6 +26,7 @@ def test_live_cockpit_is_served_by_the_api_origin():
 def test_cockpit_telemetry_requires_tenant_authentication():
     response = TestClient(app).get("/cockpit/telemetry")
     assert response.status_code == 401
+    assert "no-store" in response.headers.get("cache-control", "")
     assert response.json()["detail"] == "missing API key"
 
 
