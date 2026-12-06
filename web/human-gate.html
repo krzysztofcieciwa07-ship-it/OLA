@@ -25,7 +25,7 @@
         <textarea id="reason" name="reason" required minlength="1" maxlength="1000" rows="3"></textarea>
         <label for="oidc-token">OIDC bearer token (ephemeral; never stored)</label>
         <input id="oidc-token" name="oidc_token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-        <button type="submit">Generate read-only challenge</button>
+        <button type="submit">Generate challenge and inspect advisory</button>
       </form>
       <p id="challenge-status" class="status" role="status" aria-live="polite"></p>
       <div id="challenge-output" hidden>
@@ -35,7 +35,7 @@
         <button id="copy-input" type="button" class="secondary">Copy signing input</button>
         <h3>Signed challenge and advisory evidence</h3>
         <pre id="challenge-payload"></pre>
-        <p class="notice">Send the exact Base64url signing input to your separately controlled Ed25519 signer. Never paste or upload a private key here.</p>
+        <p class="notice">When configured, challenge creation records one order-bound Vantage advisory in OLA Evidence. The advisory summary is associated with the signed Evidence references but is not an execution permit. Send the exact Base64url signing input to your separately controlled Ed25519 signer. Never paste or upload a private key here.</p>
       </div>
     </section>
 
