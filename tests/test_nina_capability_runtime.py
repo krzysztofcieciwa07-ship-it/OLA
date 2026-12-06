@@ -118,3 +118,109 @@ def test_nina_run_persists_paired_capability_lifecycle_evidence(monkeypatch):
     assert end["started_count"] == 1
     assert end["completed_count"] == 1
     assert end["failed_count"] == 0
+
+
+
+def _direct_runtime_append(events, *, fail_record_type=None):
+    def append(tenant_id, record_type, payload):
+        if record_type == fail_record_type:
+            raise OSError("synthetic evidence storage failure")
+        events.append((record_type, dict(payload)))
+        return {
+            "id": f"runtime-evidence-{len(events)}",
+            "record_hash": f"{len(events):064x}",
+        }
+    return append
+
+
+def test_nina_run_start_evidence_failure_blocks_before_any_effect(monkeypatch):
+    import app.agent_runtime as agent_runtime
+    from app.execution_policy_runtime import AGENT_RUN_DISPATCHER
+    from app.nina import NinaTask
+    from app.nina_capability_runtime import run_nina_capability_task
+
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", SOURCE_COMMIT)
+    calls = []
+    monkeypatch.setattr(
+        agent_runtime, "_safe_expression",
+        lambda task: calls.append(task) or "391",
+    )
+    task = NinaTask.create("tenant-no-start", TASK, ["safe_expression"])
+    events = []
+    result = run_nina_capability_task(
+        task,
+        dispatcher=AGENT_RUN_DISPATCHER,
+        append=_direct_runtime_append(events, fail_record_type="execution.nina.run.start"),
+    )
+
+    assert result["status"] == "BLOCK"
+    assert result["run_id"]
+    assert calls == []
+    assert events == []
+
+
+def test_nina_completion_evidence_failure_is_pending_and_never_retries_effect(monkeypatch):
+    import app.agent_runtime as agent_runtime
+    from app.execution_policy_runtime import AGENT_RUN_DISPATCHER
+    from app.nina import NinaTask
+    from app.nina_capability_runtime import run_nina_capability_task
+
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", SOURCE_COMMIT)
+    calls = []
+    monkeypatch.setattr(
+        agent_runtime, "_safe_expression",
+        lambda task: calls.append(task) or "391",
+    )
+    task = NinaTask.create("tenant-completion-failure", TASK, ["safe_expression"])
+    events = []
+    result = run_nina_capability_task(
+        task,
+        dispatcher=AGENT_RUN_DISPATCHER,
+        append=_direct_runtime_append(
+            events, fail_record_type="execution.nina.capability.completed",
+        ),
+    )
+
+    assert result["status"] == "FINALIZATION_PENDING"
+    assert result["finalization_pending"] is True
+    assert calls == [TASK]
+    assert [record_type for record_type, _ in events] == [
+        "execution.nina.run.start",
+        "execution.nina.capability.started",
+        "execution.nina.run.end",
+    ]
+    assert events[-1][1]["status"] == "FINALIZATION_PENDING"
+    assert events[-1][1]["started_count"] == 1
+    assert events[-1][1]["completed_count"] == 0
+
+
+def test_nina_terminal_evidence_failure_is_pending_without_effect_retry(monkeypatch):
+    import app.agent_runtime as agent_runtime
+    from app.execution_policy_runtime import AGENT_RUN_DISPATCHER
+    from app.nina import NinaTask
+    from app.nina_capability_runtime import run_nina_capability_task
+
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", SOURCE_COMMIT)
+    calls = []
+    monkeypatch.setattr(
+        agent_runtime, "_safe_expression",
+        lambda task: calls.append(task) or "391",
+    )
+    task = NinaTask.create("tenant-terminal-failure", TASK, ["safe_expression"])
+    events = []
+    result = run_nina_capability_task(
+        task,
+        dispatcher=AGENT_RUN_DISPATCHER,
+        append=_direct_runtime_append(
+            events, fail_record_type="execution.nina.run.end",
+        ),
+    )
+
+    assert result["status"] == "FINALIZATION_PENDING"
+    assert result["finalization_pending"] is True
+    assert calls == [TASK]
+    assert [record_type for record_type, _ in events] == [
+        "execution.nina.run.start",
+        "execution.nina.capability.started",
+        "execution.nina.capability.completed",
+    ]
