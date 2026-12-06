@@ -15,6 +15,8 @@ def test_human_gate_workbench_serves_same_origin_no_store_assets():
     assert 'type="password"' in page.text
     assert "/human-gate.js" in page.text
     assert "order-bound Vantage advisory" in script.text
+    assert "order_preview" in script.text
+    assert "task_sha256" in script.text
     assert "/human-gate.css" in page.text
     assert page.headers["cache-control"] == "no-store, private"
     assert page.headers["x-content-type-options"] == "nosniff"
