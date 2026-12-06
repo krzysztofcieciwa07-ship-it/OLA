@@ -43,7 +43,7 @@
     byId("signed-envelope").value = "";
     byId("submit-result").hidden = true;
     byId("challenge-output").hidden = true;
-    setStatus("challenge-status", "Requesting a read-only challenge…");
+    setStatus("challenge-status", "Validating the order and preparing its signed Evidence challenge…");
     try {
       const orderId = byId("order-id").value.trim();
       const reason = byId("reason").value.trim();
@@ -73,7 +73,7 @@
       }, null, 2);
       byId("challenge-output").hidden = false;
       setStatus("challenge-status", value.afe_assessment && value.afe_assessment.status !== "NOT_CONFIGURED"
-        ? "Challenge ready. The Vantage advisory is bound to the signed Evidence references; OLA Human Gate remains mandatory."
+        ? "Challenge ready. One order-bound Vantage advisory Evidence record is included; its decision is not an execution permit."
         : "Challenge ready. Vantage advisory is not configured; OLA Human Gate remains mandatory.");
     } catch (error) {
       setStatus("challenge-status", error instanceof Error ? error.message : "Challenge failed.", true);
