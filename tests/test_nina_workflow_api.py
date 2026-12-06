@@ -19,6 +19,7 @@ def _tenant(key):
         db.add(ApiKey(id=str(uuid.uuid4()), tenant_id=tenant_id,
                       key_hash=api_key_fingerprint(key)))
         db.commit()
+    return tenant_id
 
 
 def test_workflow_endpoint_is_disabled_by_default(monkeypatch):
