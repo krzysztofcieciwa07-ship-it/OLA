@@ -221,11 +221,14 @@ def _assessment_from_record(record: dict) -> dict:
     except (TypeError, ValueError):
         raise VantageAdapterError("stored Vantage assessment Evidence is invalid JSON") from None
     assessment = payload.get("assessment") if isinstance(payload, dict) else None
+    trust = payload.get("trust") if isinstance(payload, dict) else None
     if (
         not isinstance(assessment, dict)
-        or payload.get("trust", {}).get("vantage_response_verified") is not True
-        or payload.get("trust", {}).get("decision_semantically_verified") is not False
-        or payload.get("trust", {}).get("sandbox_isolation_verified") is not False
+        or not isinstance(trust, dict)
+        or trust.get("vantage_response_verified") is not True
+        or trust.get("decision_semantically_verified") is not False
+        or trust.get("sandbox_isolation_verified") is not False
+        or trust.get("effect_authorization") != "NONE"
     ):
         raise VantageAdapterError("stored Vantage assessment has invalid trust labels")
     return {
