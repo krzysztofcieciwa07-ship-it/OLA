@@ -20,7 +20,7 @@ CLIENT = TestClient(app)
 SOURCE_COMMIT = "991445100a3ddfae85bef0d0f9f7680373658d5f"
 
 
-def _tenant_with_key():
+def _tenant_with_key(*, role="afe_producer"):
     tenant_id = str(uuid.uuid4())
     raw_key = "afe-ingress-" + uuid.uuid4().hex
     with SessionLocal() as db:
@@ -30,7 +30,7 @@ def _tenant_with_key():
                 id=str(uuid.uuid4()),
                 tenant_id=tenant_id,
                 key_hash=api_key_fingerprint(raw_key),
-                role="tenant",
+                role=role,
             )
         )
         db.commit()
@@ -67,6 +67,27 @@ def _event(tenant_id: str, **overrides):
 
 def _headers(api_key: str, idem: str = "afe-ingress-idempotency-0001"):
     return {"X-API-Key": api_key, "Idempotency-Key": idem}
+
+
+
+def test_regular_tenant_key_cannot_ingest_vantage_afe_events(monkeypatch):
+    monkeypatch.setenv("OLA_AFE_EVENT_INGEST_ENABLED", "true")
+    tenant_id, api_key = _tenant_with_key(role="tenant")
+    response = CLIENT.post(
+        "/afe/events",
+        headers=_headers(api_key),
+        json={"event": _event(tenant_id)},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "API key role is not permitted for this endpoint"
+    assert _record_count(tenant_id) == 0
+
+
+def test_afe_producer_key_cannot_access_general_tenant_evidence_api():
+    _tenant_id, api_key = _tenant_with_key(role="afe_producer")
+    response = CLIENT.get("/evidence/tip", headers={"X-API-Key": api_key})
+    assert response.status_code == 403
+    assert response.json()["detail"] == "API key role is not permitted for this endpoint"
 
 
 def _record_count(tenant_id: str, record_type: str = "afe.event.received") -> int:
@@ -274,7 +295,7 @@ def test_afe_subject_idempotency_mismatch_is_rejected(monkeypatch):
 
 
 def test_afe_record_namespace_is_reserved_from_tenant_evidence_api():
-    tenant_id, api_key = _tenant_with_key()
+    tenant_id, api_key = _tenant_with_key(role="tenant")
     response = CLIENT.post(
         "/evidence",
         headers={"X-API-Key": api_key},
