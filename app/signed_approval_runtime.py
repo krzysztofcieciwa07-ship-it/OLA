@@ -336,7 +336,11 @@ def verify_paid_order_signed_approval(
             or afe_assessment.get("effect_authorization") != "NONE"
             or (pinned_vantage_commit is not None and afe_assessment.get("runtime_commit") != pinned_vantage_commit)
             or not isinstance(afe_trust, dict)
-            or afe_trust.get("vantage_response_verified") is not True
+            or afe_trust.get("vantage_transport_authenticated") is not True
+            or afe_trust.get("vantage_response_schema_validated") is not True
+            or afe_trust.get("vantage_reported_commit_matches_expected") is not True
+            or afe_trust.get("vantage_response_signature_verified") is not False
+            or afe_trust.get("vantage_runtime_attestation_verified") is not False
             or afe_trust.get("decision_semantically_verified") is not False
             or afe_trust.get("sandbox_isolation_verified") is not False
             or afe_trust.get("effect_authorization") != "NONE"
