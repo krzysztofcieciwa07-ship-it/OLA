@@ -90,7 +90,7 @@ Decision semantics:
 - `HUMAN_APPROVAL`: the normal OLA signed Human Gate remains mandatory.
 - `ALLOW`: the normal OLA signed Human Gate remains mandatory; Vantage ALLOW is **not** an execution permit.
 
-Trust boundary: OLA validates the HTTPS/bearer transport, response shape, task digest and the Vantage-reported commit against the configured pin. The Vantage response is not independently Ed25519-signed; actual runtime/image attestation, semantic correctness of the heuristic verdict, original source authenticity and sandbox isolation remain **UNVERIFIED**. The Vantage synthetic stability score is not proof of sandbox containment. Vantage remains an advisory risk-signal producer, not an execution authority.
+Trust boundary: OLA validates the HTTPS/bearer transport, response shape, task digest and the Vantage-reported commit against the configured pin. The Vantage response is not independently Ed25519-signed; actual runtime/image attestation, semantic correctness of the heuristic verdict, original source authenticity and sandbox isolation remain **UNVERIFIED**. The adapter is additionally restricted to one explicitly configured OLA tenant because the current Vantage runtime's memory is not tenant-isolated. Do not configure multiple tenant IDs or use this shared instance for production customer data. The Vantage synthetic stability score is not proof of sandbox containment. Vantage remains an advisory risk-signal producer, not an execution authority.
 
 Required OLA environment for the integrated staging lane:
 - `OLA_VANTAGE_ADVISORY_ENABLED=true`
@@ -98,6 +98,7 @@ Required OLA environment for the integrated staging lane:
 - `OLA_VANTAGE_API_TOKEN` (secret-manager value; never commit or log)
 - `OLA_VANTAGE_EXPECTED_COMMIT` (full 40-character Vantage runtime commit)
 - `OLA_VANTAGE_ALLOWED_HOSTS` (comma-separated exact hostnames)
+- `OLA_VANTAGE_ALLOWED_TENANT_ID` (one canonical tenant UUID; this shared Vantage runtime is not multi-tenant isolated)
 - `OLA_VANTAGE_DATA_TRANSFER_APPROVED=true` (explicit operator approval to send task text to Vantage)
 - `OLA_VANTAGE_TIMEOUT_SECONDS` (0.1–15; default 5)
 
