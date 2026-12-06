@@ -10,8 +10,10 @@ def test_human_gate_workbench_serves_same_origin_no_store_assets():
     assert page.status_code == 200
     assert "Signed Human Gate" in page.text
     assert '<button type="submit" disabled>Verify and queue approval</button>' in page.text
+    assert "Generate challenge and inspect advisory" in page.text
     assert 'type="password"' in page.text
     assert "/human-gate.js" in page.text
+    assert "order-bound Vantage advisory" in script.text
     assert "/human-gate.css" in page.text
     assert page.headers["cache-control"] == "no-store, private"
     assert page.headers["x-content-type-options"] == "nosniff"
