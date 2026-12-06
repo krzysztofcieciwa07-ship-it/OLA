@@ -67,9 +67,14 @@
       submitButton.disabled = false;
       byId("signing-input").value = value.signing.input;
       byId("signing-digest").textContent = "SHA-256: " + value.signing.input_sha256 + " · Expires: " + String(value.expires_at || "unknown");
-      byId("challenge-payload").textContent = JSON.stringify(value.payload, null, 2);
+      byId("challenge-payload").textContent = JSON.stringify({
+        signed_approval_payload: value.payload,
+        afe_assessment: value.afe_assessment || { status: "NOT_CONFIGURED" }
+      }, null, 2);
       byId("challenge-output").hidden = false;
-      setStatus("challenge-status", "Challenge ready. No approval or job was persisted by this step.");
+      setStatus("challenge-status", value.afe_assessment && value.afe_assessment.status !== "NOT_CONFIGURED"
+        ? "Challenge ready. The Vantage advisory is bound to the signed Evidence references; OLA Human Gate remains mandatory."
+        : "Challenge ready. Vantage advisory is not configured; OLA Human Gate remains mandatory.");
     } catch (error) {
       setStatus("challenge-status", error instanceof Error ? error.message : "Challenge failed.", true);
     } finally {
