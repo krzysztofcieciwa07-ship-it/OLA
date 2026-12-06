@@ -139,6 +139,28 @@ def test_order_assessment_is_recorded_once_and_reused_on_challenge_retry(monkeyp
     assert first["record_hash"] == second["record_hash"]
     assert calls == [(task, "risk", EXPECTED_COMMIT)]
 
+    # A new configured Vantage source pin must not silently reuse an old
+    # assessment. The challenge path should fail before signing stale evidence.
+    monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", "b" * 40)
+    with SessionLocal() as db:
+        with pytest.raises(VantageAdapterError, match="stale, mismatched"):
+            ensure_vantage_order_assessment(
+                db, tenant_id=tenant_id, order_id=order_id,
+                request_hash=task_hash, task_text=task,
+            )
+
+    # Reusing the same order ID with different task content is a conflict,
+    # not a reason to append a second AFE assessment.
+    monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", EXPECTED_COMMIT)
+    changed_task = task + " Changed request."
+    with SessionLocal() as db:
+        with pytest.raises(VantageAdapterError, match="different task digest"):
+            ensure_vantage_order_assessment(
+                db, tenant_id=tenant_id, order_id=order_id,
+                request_hash=hashlib.sha256(changed_task.encode("utf-8")).hexdigest(),
+                task_text=changed_task,
+            )
+
     with SessionLocal() as db:
         rows = db.query(EvidenceRecord).filter_by(
             tenant_id=tenant_id, record_type="afe.vantage_decision",
