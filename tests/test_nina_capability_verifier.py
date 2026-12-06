@@ -5,6 +5,7 @@ import uuid
 from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal, append_evidence_atomic
 from app.models import ApiKey, EvidenceRecord, Tenant
+from sqlalchemy import select
 from app.nina_capability_verifier import verify_nina_capability_run
 
 
