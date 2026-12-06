@@ -225,7 +225,11 @@ def _assessment_from_record(record: dict) -> dict:
     if (
         not isinstance(assessment, dict)
         or not isinstance(trust, dict)
-        or trust.get("vantage_response_verified") is not True
+        or trust.get("vantage_transport_authenticated") is not True
+        or trust.get("vantage_response_schema_validated") is not True
+        or trust.get("vantage_reported_commit_matches_expected") is not True
+        or trust.get("vantage_response_signature_verified") is not False
+        or trust.get("vantage_runtime_attestation_verified") is not False
         or trust.get("decision_semantically_verified") is not False
         or trust.get("sandbox_isolation_verified") is not False
         or trust.get("effect_authorization") != "NONE"
@@ -320,8 +324,10 @@ def ensure_vantage_order_assessment(
             "assessment": remote,
             "trust": {
                 "vantage_transport_authenticated": True,
-                "vantage_runtime_commit_pinned": True,
-                "vantage_response_verified": True,
+                "vantage_reported_commit_matches_expected": True,
+                "vantage_response_schema_validated": True,
+                "vantage_response_signature_verified": False,
+                "vantage_runtime_attestation_verified": False,
                 "decision_semantically_verified": False,
                 "original_task_source_verified": False,
                 "sandbox_isolation_verified": False,
@@ -345,6 +351,8 @@ def ensure_vantage_order_assessment(
             "record_hash": appended["record_hash"],
             "decision_semantically_verified": False,
             "sandbox_isolation_verified": False,
+            "vantage_response_signature_verified": False,
+            "vantage_runtime_attestation_verified": False,
             "effect_authorization": "NONE",
         }
     except Exception:
