@@ -22,7 +22,12 @@ from .approval_contract_v1 import (
 )
 from .database import set_human_gate_tenant_scope
 from .models import HumanGateMembership
-from .vantage_adapter import VantageAdapterError, expected_vantage_commit, vantage_advisory_enabled
+from .vantage_adapter import (
+    VantageAdapterError,
+    expected_vantage_commit,
+    expected_vantage_tenant_id,
+    vantage_advisory_enabled,
+)
 
 
 class SignedApprovalRuntimeRejected(ValueError):
@@ -331,12 +336,14 @@ def verify_paid_order_signed_approval(
             # must verify its source pin even if its own advisory-enable flag
             # differs from the API process configuration.
             pinned_vantage_commit = expected_vantage_commit()
+            pinned_vantage_tenant = expected_vantage_tenant_id()
         except VantageAdapterError as exc:
             raise SignedApprovalRuntimeRejected(f"Vantage advisory source pin is unavailable: {exc}") from None
         if (
             not isinstance(afe_payload, dict)
             or afe_payload.get("schema_version") != "ola.afe.vantage.receipt.v1"
             or afe_payload.get("tenant_id") != tenant_id
+            or pinned_vantage_tenant != tenant_id
             or afe_payload.get("order_id") != order.id
             or afe_payload.get("request_hash") != order.request_hash
             or afe_payload.get("task_sha256") != order.request_hash
