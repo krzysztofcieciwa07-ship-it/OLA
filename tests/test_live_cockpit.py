@@ -1,8 +1,8 @@
 import uuid
 
-import app.main as main_module
 from fastapi.testclient import TestClient
 
+import app.main as main_module
 from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal, append_evidence_atomic
 from app.main import app
@@ -17,6 +17,7 @@ def test_live_cockpit_is_served_by_the_api_origin():
     assert "API-ONLY" in response.text
     assert "MOCK FALLBACK DISABLED" in response.text
     assert "POST /nina-run" in response.text
+    assert "GET /cockpit/telemetry" in response.text
     assert "localStorage" not in response.text
     assert "sessionStorage" not in response.text
     assert "DEMO FALLBACK" not in response.text
