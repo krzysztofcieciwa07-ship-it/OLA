@@ -205,3 +205,30 @@ def test_agent_runtime_effect_executes_inside_safety_gate_exactly_once(monkeypat
         ("runtime", tenant_id, "scoped execution"),
         ("gate.exit", runtime_result),
     ]
+
+
+def test_agent_run_rejects_allow_without_gate_executing_effect(monkeypatch):
+    """A status-only ALLOW is not proof that the effect passed through the gate."""
+    tenant_id, headers = _tenant()
+    calls = []
+
+    monkeypatch.setattr(
+        main_module, "run_agent_task",
+        lambda tenant, task: calls.append((tenant, task)) or {"status": "VERIFIED"},
+    )
+    monkeypatch.setattr(
+        main_module.AGENT_RUN_GATE, "execute",
+        lambda **_: ExecutionDecision(status="ALLOW"),
+    )
+
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "must stay gated"},
+    )
+
+    assert response.status_code == 403
+    assert calls == []
+    rows = _evidence(tenant_id)
+    assert rows[-1][0] == "execution.safety_gate"
+    assert rows[-1][1]["decision"] == "DENY"
+    assert rows[-1][1]["reason"] == "gate_denied_or_missing_decision"
