@@ -221,7 +221,14 @@ def _tenant_chain(db, tenant_id: str) -> tuple[list[dict], list]:
     return records, rows
 
 
-def _assessment_from_record(record: dict) -> dict:
+def _assessment_from_record(
+    record: dict,
+    *,
+    tenant_id: str,
+    order_id: str,
+    request_hash: str,
+    expected_commit: str,
+) -> dict:
     try:
         payload = json.loads(record["payload_json"])
     except (TypeError, ValueError):
@@ -229,7 +236,17 @@ def _assessment_from_record(record: dict) -> dict:
     assessment = payload.get("assessment") if isinstance(payload, dict) else None
     trust = payload.get("trust") if isinstance(payload, dict) else None
     if (
-        not isinstance(assessment, dict)
+        not isinstance(payload, dict)
+        or payload.get("event") != "afe.vantage_decision_received"
+        or payload.get("tenant_id") != tenant_id
+        or payload.get("order_id") != order_id
+        or payload.get("request_hash") != request_hash
+        or payload.get("task_sha256") != request_hash
+        or not isinstance(assessment, dict)
+        or assessment.get("task_sha256") != request_hash
+        or assessment.get("runtime_commit") != expected_commit
+        or assessment.get("decision") not in _ALLOWED_DECISIONS
+        or assessment.get("effect_authorization") != "NONE"
         or not isinstance(trust, dict)
         or trust.get("vantage_transport_authenticated") is not True
         or trust.get("vantage_response_schema_validated") is not True
@@ -240,7 +257,9 @@ def _assessment_from_record(record: dict) -> dict:
         or trust.get("sandbox_isolation_verified") is not False
         or trust.get("effect_authorization") != "NONE"
     ):
-        raise VantageAdapterError("stored Vantage assessment has invalid trust labels")
+        raise VantageAdapterError(
+            "stored Vantage assessment is stale, mismatched, or has invalid trust labels"
+        )
     return {
         **assessment,
         "status": "REUSED",
@@ -303,18 +322,25 @@ def ensure_vantage_order_assessment(
                 payload = json.loads(record["payload_json"])
             except (TypeError, ValueError):
                 raise VantageAdapterError("existing Vantage Evidence payload is invalid") from None
-            if (
-                isinstance(payload, dict)
-                and payload.get("order_id") == order_id
-                and payload.get("request_hash") == request_hash
-            ):
-                if not trusted_record(record):
-                    raise VantageAdapterError("existing Vantage assessment is not a trusted OLA record")
-                prior.append(record)
+            if not isinstance(payload, dict) or payload.get("order_id") != order_id:
+                continue
+            if payload.get("request_hash") != request_hash:
+                raise VantageAdapterError(
+                    "a Vantage assessment already exists for this order with a different task digest"
+                )
+            if not trusted_record(record):
+                raise VantageAdapterError("existing Vantage assessment is not a trusted OLA record")
+            prior.append(record)
         if len(prior) > 1:
             raise VantageAdapterError("multiple Vantage assessments exist for this paid order")
         if prior:
-            reused = _assessment_from_record(prior[0])
+            reused = _assessment_from_record(
+                prior[0],
+                tenant_id=tenant_id,
+                order_id=order_id,
+                request_hash=request_hash,
+                expected_commit=config["expected_commit"],
+            )
             db.rollback()
             return reused
 
