@@ -128,7 +128,8 @@ function showTelemetry(t){
  const life=t.execution_lifecycle||{};
  telemetryValue('agentLifecycleEvents',(life.start_records??0)+' / '+(life.end_records??0)+' / '+(life.error_records??0));
  telemetryValue('agentLifecycleComplete',(life.runs_with_ordered_start_and_end??0)+' paired · '+
-  (life.completed_runs??0)+' completed · '+(life.failed_runs??0)+' failed');
+  (life.completed_runs??0)+' completed · '+(life.failed_runs??0)+' failed · '+
+  (life.runs_missing_terminal??0)+' missing end');
  telemetryValue('agentRoleCoverage',t.role_coverage.observed+' / '+t.role_coverage.expected+
   (t.role_coverage.missing.length?' · missing: '+t.role_coverage.missing.join(', '):''));
  const profiles=(t.runtime_profiles||[]).map(p=>p.provider+' · '+p.model+' · '+p.invocation_type+' ('+p.record_count+')');
