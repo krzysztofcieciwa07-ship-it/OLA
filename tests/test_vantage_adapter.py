@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from app.database import SessionLocal
+from app.database import SessionLocal, append_evidence_atomic
 from app.models import EvidenceRecord, Tenant
 from app.vantage_adapter import (
     VantageAdapterError,
@@ -51,6 +51,7 @@ def _seed_tenant():
     with SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="vantage-adapter-test"))
         db.commit()
+    append_evidence_atomic(tenant_id, "test.vantage_adapter_seed", {"seed": True})
     return tenant_id
 
 
