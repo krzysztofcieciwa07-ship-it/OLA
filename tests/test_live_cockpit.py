@@ -235,10 +235,10 @@ def test_cockpit_telemetry_hides_database_errors_and_never_caches(monkeypatch):
 
 
 
-def test_cockpit_telemetry_payload_budget_counts_bytes_after_embedded_nul():
+def test_cockpit_telemetry_payload_budget_counts_bytes_after_embedded_nul(monkeypatch):
     api_key = "cockpit-nul-payload-" + uuid.uuid4().hex
     tenant_id = _seed_tenant(api_key)
-    payload = '{"probe":true}' + "\\x00" + ("x" * 512)
+    payload = '{"probe":true}' + chr(0) + ("x" * 512)
 
     # Exercise the persisted SQLite boundary: its TEXT length() stops at NUL,
     # while the stored UTF-8 byte sequence continues beyond the budget.
@@ -254,7 +254,7 @@ def test_cockpit_telemetry_payload_budget_counts_bytes_after_embedded_nul():
         ))
         db.commit()
 
-    main_module.COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES = 64
+    monkeypatch.setattr(main_module, "COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES", 64)
     response = TestClient(app).get(
         "/cockpit/telemetry", headers={"X-API-Key": api_key},
     )
