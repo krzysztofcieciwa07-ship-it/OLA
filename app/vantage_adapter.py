@@ -21,6 +21,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 from sqlalchemy import select
 
 from .database import begin_write_transaction
+from .afe_event_ingest import validate_afe_event
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
 from .models import EvidenceRecord
@@ -234,14 +235,22 @@ def _assessment_from_record(
     except (TypeError, ValueError):
         raise VantageAdapterError("stored Vantage assessment Evidence is invalid JSON") from None
     assessment = payload.get("assessment") if isinstance(payload, dict) else None
+    event = payload.get("event") if isinstance(payload, dict) else None
     trust = payload.get("trust") if isinstance(payload, dict) else None
     if (
         not isinstance(payload, dict)
-        or payload.get("event") != "afe.vantage_decision_received"
+        or payload.get("schema_version") != "ola.afe.vantage.receipt.v1"
         or payload.get("tenant_id") != tenant_id
         or payload.get("order_id") != order_id
         or payload.get("request_hash") != request_hash
         or payload.get("task_sha256") != request_hash
+        or not isinstance(event, dict)
+        or event.get("schema_version") != "afe.event.v1"
+        or event.get("event_type") != "decision.issued"
+        or event.get("tenant_id") != tenant_id
+        or event.get("subject", {}).get("task_digest_sha256") != request_hash
+        or event.get("producer", {}).get("source_commit") != expected_commit
+        or event.get("decision", {}).get("outcome") != (assessment or {}).get("decision")
         or not isinstance(assessment, dict)
         or assessment.get("task_sha256") != request_hash
         or assessment.get("runtime_commit") != expected_commit
@@ -249,7 +258,7 @@ def _assessment_from_record(
         or assessment.get("effect_authorization") != "NONE"
         or not isinstance(trust, dict)
         or trust.get("vantage_transport_authenticated") is not True
-        or trust.get("vantage_response_schema_validated") is not True
+        or trust.get("afe_event_schema_validated") is not True
         or trust.get("vantage_reported_commit_matches_expected") is not True
         or trust.get("vantage_response_signature_verified") is not False
         or trust.get("vantage_runtime_attestation_verified") is not False
@@ -346,18 +355,74 @@ def ensure_vantage_order_assessment(
 
         remote = _request_vantage(task_text, task_type, config)
         received_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        afe_event = {
+            "schema_version": "afe.event.v1",
+            "event_id": str(uuid.uuid4()),
+            "event_type": "decision.issued",
+            "occurred_at": received_at,
+            "producer": {
+                "system": "Vantage",
+                "component": "VantageGate",
+                "version": "0.1.0",
+                "source_commit": remote["runtime_commit"],
+            },
+            "tenant_id": tenant_id,
+            "request_id": remote["request_id"],
+            "trace_id": uuid.uuid4().hex,
+            "correlation_id": order_id,
+            "actor": {
+                "actor_type": "service",
+                "actor_ref": "vantage-api",
+            },
+            "subject": {
+                "source_id": remote["source_class"],
+                "task_digest_sha256": computed_hash,
+            },
+            "decision": {
+                "gate": "vantage-prototype-policy",
+                "outcome": remote["decision"],
+                "reason_codes": ["VANTAGE_RULE_BASED_HEURISTIC"],
+                "decided_at": received_at,
+            },
+            "verification": {
+                "status": "NOT_ASSESSED",
+                "verifier": "none",
+            },
+            "execution": {
+                "state": "NOT_AUTHORIZED",
+            },
+            "sandbox": {
+                "assertion": "SIMULATION_ONLY",
+            },
+            "payload": {
+                "task_type": remote["task_type"],
+                "agent": remote["agent"],
+                "detector_score": remote["detector_score"],
+                "synthetic_stability_score": remote["synthetic_stability_score"],
+                "incident_score": remote["incident_score"],
+                "source_class": remote["source_class"],
+                "source_classification": "server_assigned_conservative_default",
+                "effect_authorization": "NONE",
+            },
+        }
+        try:
+            afe_event = validate_afe_event(afe_event, authenticated_tenant_id=tenant_id)
+        except Exception as exc:
+            raise VantageAdapterError("Vantage response could not be represented as a valid AFE v1 event") from None
+
         payload = {
-            "event": "afe.vantage_decision_received",
+            "schema_version": "ola.afe.vantage.receipt.v1",
             "tenant_id": tenant_id,
             "order_id": order_id,
             "request_hash": request_hash,
             "task_sha256": computed_hash,
             "received_at": received_at,
+            "event": afe_event,
             "assessment": remote,
             "trust": {
                 "vantage_transport_authenticated": True,
+                "afe_event_schema_validated": True,
                 "vantage_reported_commit_matches_expected": True,
-                "vantage_response_schema_validated": True,
                 "vantage_response_signature_verified": False,
                 "vantage_runtime_attestation_verified": False,
                 "decision_semantically_verified": False,
