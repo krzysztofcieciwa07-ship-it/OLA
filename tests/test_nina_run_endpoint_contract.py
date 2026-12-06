@@ -61,7 +61,7 @@ def test_nina_run_executes_requested_capability_but_does_not_self_approve():
     assert body["status_fields"]["HUMAN_GATE"] == "REVIEW", body
     assert body["status_fields"]["EXECUTION_ALLOWED"] == "REVIEW", body
     assert body["status"] == "REVIEW", body
-    assert len(body["replay"]) == 6
+    assert len(body["replay"]) == 5  # candidate evidence is appended after replay is built
 
 
 def test_nina_run_explicit_llm_does_not_promote_deterministic_fallback(monkeypatch):

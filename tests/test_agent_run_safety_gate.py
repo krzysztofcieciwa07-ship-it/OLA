@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 import app.main as main_module
+import app.agent_runtime as agent_runtime
 from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal
 from app.igor_evidence_verifier import verify_chain
@@ -69,7 +70,7 @@ def test_registered_low_risk_agent_is_allowed_and_decision_is_chained(monkeypatc
 
 def test_unknown_agent_is_denied_without_execution(monkeypatch):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", lambda *_: 1 / 0)
 
     response = TestClient(main_module.app).post(
         "/agent-run", headers=headers,
@@ -84,7 +85,7 @@ def test_unknown_agent_is_denied_without_execution(monkeypatch):
 @pytest.mark.parametrize("claimed_approval", [None, True])
 def test_high_risk_requires_verified_human_approval(monkeypatch, claimed_approval):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", lambda *_: 1 / 0)
 
     body = {"agent_id": "agent-001", "risk": "HIGH", "task": "do not execute"}
     if claimed_approval is not None:
@@ -103,7 +104,7 @@ def test_high_risk_requires_verified_human_approval(monkeypatch, claimed_approva
 
 def test_gate_exception_is_denied_without_execution(monkeypatch):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", lambda *_: 1 / 0)
 
     def broken_gate(**_kwargs):
         raise RuntimeError("gate failed")
@@ -121,7 +122,7 @@ def test_gate_exception_is_denied_without_execution(monkeypatch):
 
 def test_high_risk_stays_denied_even_if_gate_returns_allow(monkeypatch):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", lambda *_: 1 / 0)
     monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute",
                         lambda **_: ExecutionDecision(status="ALLOW"))
 
@@ -137,7 +138,7 @@ def test_high_risk_stays_denied_even_if_gate_returns_allow(monkeypatch):
 
 def test_missing_gate_decision_is_denied_without_execution(monkeypatch):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", lambda *_: 1 / 0)
     monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", lambda **_: None)
 
     response = TestClient(main_module.app).post(
@@ -151,7 +152,7 @@ def test_missing_gate_decision_is_denied_without_execution(monkeypatch):
 
 def test_evidence_write_failure_blocks_runtime(monkeypatch):
     _, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", lambda *_: 1 / 0)
 
     def broken_evidence(*_args):
         raise RuntimeError("evidence write failed")
@@ -190,7 +191,7 @@ def test_agent_runtime_effect_executes_inside_safety_gate_exactly_once(monkeypat
             result=result,
         )
 
-    monkeypatch.setattr(main_module, "run_agent_task", runtime)
+    monkeypatch.setattr(agent_runtime, "run_agent_task", runtime)
     monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", gate_execute)
 
     response = TestClient(main_module.app).post(
@@ -213,7 +214,7 @@ def test_agent_run_rejects_allow_without_gate_executing_effect(monkeypatch):
     calls = []
 
     monkeypatch.setattr(
-        main_module, "run_agent_task",
+        agent_runtime, "run_agent_task",
         lambda tenant, task: calls.append((tenant, task)) or {"status": "VERIFIED"},
     )
     monkeypatch.setattr(

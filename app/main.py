@@ -16,7 +16,6 @@ from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrder
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain
-from .agent_runtime import run_agent_task
 from .agent_registry import build_agent_registry
 from .execution_safety_gate import ExecutionDecision
 from .execution_policy_runtime import AGENT_RUN_GATE, AGENT_RUN_DISPATCHER
