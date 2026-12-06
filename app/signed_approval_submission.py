@@ -32,6 +32,7 @@ from .approval_membership import (
 )
 from .database import begin_write_transaction, lock_tenant_human_gate_memberships
 from .evidence_writer import append_evidence_v4_locked
+from .igor_evidence_verifier import trusted_record
 from .models import (
     ApiKey,
     CheckoutExecutionJob,

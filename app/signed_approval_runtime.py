@@ -21,6 +21,7 @@ from .approval_contract_v1 import (
     verify_signed_approval_envelope,
 )
 from .database import set_human_gate_tenant_scope
+from .igor_evidence_verifier import trusted_record
 from .models import HumanGateMembership
 from .vantage_adapter import (
     VantageAdapterError,
