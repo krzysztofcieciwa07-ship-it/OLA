@@ -550,6 +550,13 @@ def prepare_signed_paid_order_approval_challenge(
     return {
         "status": "CHALLENGE_READY",
         "order_id": order.id,
+        "order_preview": {
+            "order_id": order.id,
+            "tenant_id": order.tenant_id,
+            "task_text": private_task,
+            "task_sha256": order.request_hash,
+            "task_byte_length": len(private_task.encode("utf-8")),
+        },
         "payload": payload,
         "signing": {
             "algorithm": "Ed25519",
