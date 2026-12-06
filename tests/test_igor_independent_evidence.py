@@ -4,6 +4,10 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
+from app.evidence_v4 import InvalidRecordError, Keyring, seal_payload_v4, sign_record
+
 from app import igor_evidence_verifier as independent
 from app.igor import IgorVerifier
 
@@ -156,3 +160,34 @@ def test_igor_rejects_duplicate_json_members_in_v4():
         legacy["records"] + [row], _environment(legacy, v4)
     )
     assert not ok
+
+
+def test_igor_trusts_runtime_afe_receipts_but_rejects_public_afe_writes():
+    fixture = _v4_fixture()
+    key_id = fixture["provenance"]["test_key_id"]
+    key = hashlib.sha256(
+        fixture["provenance"]["test_key_seed"].encode("utf-8")
+    ).digest()
+    ring = Keyring(keys={key_id: key}, active_key_id=key_id)
+    record_type = "afe.vantage_decision"
+    payload = {
+        "schema_version": "ola.afe.vantage.receipt.v1",
+        "decision": "ALLOW",
+        "effect_authorization": "NONE",
+    }
+    row = {
+        "tenant_id": "afe-contract-tenant",
+        "seq": 0,
+        "record_type": record_type,
+        "prev_hash": independent.GENESIS_HASH,
+        "payload_json": seal_payload_v4(record_type, payload, ring),
+    }
+    row["record_hash"] = sign_record({**row, "producer": "ola_runtime"}, ring)
+
+    assert independent.is_privileged_type(record_type) is True
+    assert independent.verify_chain([row], _environment(_legacy_fixture(), fixture)) == (True, "ok")
+    assert independent.trusted_record(row) is True
+
+    with pytest.raises(InvalidRecordError, match="public producer may not write privileged evidence"):
+        seal_payload_v4(record_type, payload, ring, producer="tenant_api")
+
