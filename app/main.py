@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
-from sqlalchemy import select, func
+from sqlalchemy import LargeBinary, cast, select, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
@@ -217,9 +217,9 @@ def core_readiness():
 
 
 COCKPIT_TELEMETRY_MAX_RECORDS = 10000
-# The database length aggregate counts Unicode code points. A UTF-8 code point
-# uses at most four bytes, so this conservative threshold guarantees that the
-# total payload transferred for verification stays within 64 MiB.
+# Count stored payload bytes before materializing any TEXT values. SQLite
+# length(TEXT) stops at an embedded NUL; casting to BLOB/BYTEA makes this
+# preflight count the full payload on both supported database dialects.
 COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 COCKPIT_EXPECTED_AGENT_ROLES = (
     "codeact",
@@ -251,16 +251,16 @@ def _cockpit_telemetry_snapshot(tenant_id):
         size_probe = db.execute(
             select(
                 EvidenceRecord.seq,
-                func.length(EvidenceRecord.payload_json),
+                func.length(cast(EvidenceRecord.payload_json, LargeBinary)),
             )
             .where(EvidenceRecord.tenant_id == tenant_id)
             .order_by(EvidenceRecord.seq.asc())
             .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
         ).all()
-        total_payload_chars = sum(payload_chars or 0 for _seq, payload_chars in size_probe)
+        total_payload_bytes = sum(payload_bytes or 0 for _seq, payload_bytes in size_probe)
         if len(size_probe) > COCKPIT_TELEMETRY_MAX_RECORDS:
             unverified_reason = "verification_limit_exceeded"
-        elif total_payload_chars > COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES // 4:
+        elif total_payload_bytes > COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES:
             unverified_reason = "payload_budget_exceeded"
         elif size_probe:
             max_seq = size_probe[-1][0]
