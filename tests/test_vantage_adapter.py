@@ -25,6 +25,7 @@ def _configure(monkeypatch, *, endpoint="https://vantage.example/v1/evaluate"):
     monkeypatch.setenv("OLA_VANTAGE_API_TOKEN", "test-vantage-service-token-0123456789")
     monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", EXPECTED_COMMIT)
     monkeypatch.setenv("OLA_VANTAGE_ALLOWED_HOSTS", "vantage.example")
+    monkeypatch.setenv("OLA_VANTAGE_DATA_TRANSFER_APPROVED", "true")
 
 
 def _remote_result(task: str, *, decision="ALLOW"):
@@ -72,6 +73,13 @@ def test_vantage_configuration_requires_exact_https_host_and_pinned_commit(monke
     with pytest.raises(VantageAdapterError, match="allowlisted HTTPS"):
         _configuration()
 
+
+
+def test_vantage_task_transfer_requires_explicit_operator_approval(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.delenv("OLA_VANTAGE_DATA_TRANSFER_APPROVED", raising=False)
+    with pytest.raises(VantageAdapterError, match="not been explicitly approved"):
+        _configuration()
 
 def test_vantage_response_is_bound_to_exact_task_commit_and_no_effect():
     task = "Assess whether this synthetic invoice request needs escalation."
