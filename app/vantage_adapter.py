@@ -21,7 +21,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 from sqlalchemy import select
 
 from .database import begin_write_transaction
-from .afe_event_ingest import validate_afe_event
+from .afe_event_ingest import AFEEventValidationError, validate_afe_event
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
 from .models import EvidenceRecord
@@ -407,7 +407,7 @@ def ensure_vantage_order_assessment(
         }
         try:
             afe_event = validate_afe_event(afe_event, authenticated_tenant_id=tenant_id)
-        except Exception as exc:
+        except (AFEEventValidationError, RuntimeError):
             raise VantageAdapterError("Vantage response could not be represented as a valid AFE v1 event") from None
 
         payload = {
