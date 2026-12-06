@@ -111,7 +111,7 @@ def test_postgres_contract_runs_for_every_main_pull_request_and_scopes_main_push
     pull_request = triggers[triggers.index("  pull_request:"):triggers.index("  push:")]
     push = triggers[triggers.index("  push:"):]
 
-    assert "branches: [main]" in pull_request
+    assert "branches: [main, integrate/signed-human-gate-v1-20261205]" in pull_request
     assert "paths:" not in pull_request
     assert "branches: [main]" in push
     assert "paths:" in push
