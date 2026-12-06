@@ -14,3 +14,9 @@ def test_live_cockpit_is_served_by_the_api_origin():
     assert "localStorage" not in response.text
     assert "sessionStorage" not in response.text
     assert "DEMO FALLBACK" not in response.text
+
+
+def test_cockpit_telemetry_requires_tenant_authentication():
+    response = TestClient(app).get("/cockpit/telemetry")
+    assert response.status_code == 401
+    assert response.json()["detail"] == "missing API key"
