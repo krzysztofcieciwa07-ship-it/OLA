@@ -59,6 +59,8 @@ def _configuration(environ=None) -> dict:
     }
     if not endpoint or not token or not expected_commit or not allowed_hosts:
         raise VantageAdapterError("Vantage advisory configuration is incomplete")
+    if env.get("OLA_VANTAGE_DATA_TRANSFER_APPROVED", "").casefold() not in {"1", "true", "yes"}:
+        raise VantageAdapterError("Vantage task-data transfer has not been explicitly approved")
     try:
         parsed = urlsplit(endpoint)
         port = parsed.port
