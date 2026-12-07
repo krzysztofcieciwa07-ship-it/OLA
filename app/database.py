@@ -635,16 +635,22 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_schema_privilege(current_user, current_schema(), 'CREATE')
             """)).one()
             api_key_privileges = tuple(conn.execute(text("""
-                SELECT has_table_privilege(current_user, 'api_keys', 'SELECT'),
-                       has_table_privilege(current_user, 'api_keys', 'INSERT'),
-                       has_table_privilege(current_user, 'api_keys', 'UPDATE'),
-                       has_table_privilege(current_user, 'api_keys', 'DELETE'),
-                       has_table_privilege(current_user, 'api_keys', 'TRUNCATE'),
-                       has_table_privilege(current_user, 'api_keys', 'REFERENCES'),
-                       has_table_privilege(current_user, 'api_keys', 'TRIGGER'),
-                       has_any_column_privilege(current_user, 'api_keys', 'INSERT'),
-                       has_any_column_privilege(current_user, 'api_keys', 'UPDATE'),
-                       has_any_column_privilege(current_user, 'api_keys', 'REFERENCES')
+                SELECT has_table_privilege(current_user, api_keys.oid, 'SELECT'),
+                       has_table_privilege(current_user, api_keys.oid, 'INSERT'),
+                       has_table_privilege(current_user, api_keys.oid, 'UPDATE'),
+                       has_table_privilege(current_user, api_keys.oid, 'DELETE'),
+                       has_table_privilege(current_user, api_keys.oid, 'TRUNCATE'),
+                       has_table_privilege(current_user, api_keys.oid, 'REFERENCES'),
+                       has_table_privilege(current_user, api_keys.oid, 'TRIGGER'),
+                       has_any_column_privilege(current_user, api_keys.oid, 'INSERT'),
+                       has_any_column_privilege(current_user, api_keys.oid, 'UPDATE'),
+                       has_any_column_privilege(current_user, api_keys.oid, 'REFERENCES')
+                FROM pg_class AS api_keys
+                JOIN pg_namespace AS api_key_schema
+                  ON api_key_schema.oid = api_keys.relnamespace
+                WHERE api_keys.relname = 'api_keys'
+                  AND api_keys.relkind = 'r'
+                  AND api_key_schema.nspname = current_schema()
             """)).one())
             server_version_num = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
             if server_version_num >= 170000:
