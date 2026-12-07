@@ -13,6 +13,7 @@ from .approval_nonce_ledger import ApprovalNonceLedgerUnavailable, ApprovalNonce
 from .signed_approval_runtime import SignedApprovalRuntimeRejected, verify_paid_order_signed_approval
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
+from .hashchain import canonical_json
 from .models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
 
@@ -295,6 +296,18 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         final_status = "EXECUTED_REVIEW_REQUIRED" if checks_ok else "EXECUTED_BLOCKED"
         report = result.get("decision_report") if isinstance(result.get("decision_report"), dict) else {}
         provenance = result.get("provenance") if isinstance(result.get("provenance"), dict) else {}
+        # The customer package binds the complete returned execution envelope,
+        # including the actual NINA business result, not only the nested
+        # policy/decision report. Keep the nested digest as a separate sub-hash.
+        customer_report = {
+            **result,
+            "customer_report_schema": "ola.customer-report-package.v1",
+            "order_id": order_id,
+            "execution_job_id": job_id,
+        }
+        customer_report_sha256 = hashlib.sha256(
+            canonical_json(customer_report).encode("utf-8")
+        ).hexdigest()
         invocation_type = provenance.get("invocation_type")
         llm_invocations = provenance.get("llm_invocations", 0)
         response_ids = provenance.get("response_ids", [])
@@ -318,7 +331,8 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             "llm_invocations": llm_invocations,
             "replay_status": result.get("replay_verification", {}).get("status"),
             "decision_report_sha256": report.get("report_sha256"),
-            "report": result,
+            "customer_report_sha256": customer_report_sha256,
+            "report": customer_report,
             "customer_delivery": "NOT_DELIVERED",
             "next_gate": "CUSTOMER_REPORT_REVIEW" if checks_ok else "MANUAL_REMEDIATION",
         }
@@ -364,6 +378,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             "run_id": public_result.get("run_id"),
             "status": final_status,
             "decision_report_sha256": public_result.get("decision_report_sha256"),
+            "customer_report_sha256": public_result.get("customer_report_sha256"),
             "error_code": error_code,
         })
         order = db.get(CheckoutOrder, job.order_id)
