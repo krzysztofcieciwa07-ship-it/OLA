@@ -826,6 +826,47 @@ def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_gran
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_runtime_role_cannot_execute_cockpit_reader_key_admin_functions(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    issue_signature = (
+        f'"{schema}".ola_issue_cockpit_reader_key('
+        "character varying, character varying, character varying, bigint)"
+    )
+    revoke_signature = (
+        f'"{schema}".ola_revoke_cockpit_reader_key(character varying)'
+    )
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f"GRANT EXECUTE ON FUNCTION {issue_signature} TO PUBLIC"
+        )
+    try:
+        with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f"REVOKE EXECUTE ON FUNCTION {issue_signature} FROM PUBLIC"
+            )
+    verify_postgres_schema(runtime_engine)
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT EXECUTE ON FUNCTION {revoke_signature} TO "{runtime_role}"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="must not own or execute cockpit_reader key-admin functions"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE EXECUTE ON FUNCTION {revoke_signature} FROM "{runtime_role}"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evidence_access(
     postgres_db, monkeypatch,
 ):
