@@ -44,28 +44,50 @@ def issue_reader_key(engine, tenant_id, expires_in_seconds):
     raw_key = secrets.token_urlsafe(32)
     key_hash = api_key_fingerprint(raw_key)
     key_id = str(uuid.uuid4())
-    expires_at = int(time.time()) + expires_in_seconds
+    expires_at = None
     with engine.begin() as connection:
-        tenant = connection.execute(
-            text("SELECT 1 FROM tenants WHERE id = :tenant_id"),
-            {"tenant_id": tenant_id},
-        ).first()
-        if tenant is None:
-            raise SystemExit("tenant does not exist")
-        connection.execute(
-            text("""
-                INSERT INTO api_keys
-                    (id, tenant_id, key_hash, role, revoked_at, expires_at)
-                VALUES
-                    (:id, :tenant_id, :key_hash, 'cockpit_reader', NULL, :expires_at)
-            """),
-            {
-                "id": key_id,
-                "tenant_id": tenant_id,
-                "key_hash": key_hash,
-                "expires_at": expires_at,
-            },
-        )
+        if connection.dialect.name == "postgresql":
+            schema = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
+            if not schema:
+                raise SystemExit("key-admin PostgreSQL schema is unavailable")
+            quoted_schema = connection.dialect.identifier_preparer.quote_schema(schema)
+            expires_at = connection.execute(
+                text(f"""
+                    SELECT {quoted_schema}.ola_issue_cockpit_reader_key(
+                        :key_id, :tenant_id, :key_hash, :ttl_seconds
+                    )
+                """),
+                {
+                    "key_id": key_id,
+                    "tenant_id": tenant_id,
+                    "key_hash": key_hash,
+                    "ttl_seconds": expires_in_seconds,
+                },
+            ).scalar_one()
+        elif connection.dialect.name == "sqlite":
+            tenant = connection.execute(
+                text("SELECT 1 FROM tenants WHERE id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            ).first()
+            if tenant is None:
+                raise SystemExit("tenant does not exist")
+            expires_at = int(time.time()) + expires_in_seconds
+            connection.execute(
+                text("""
+                    INSERT INTO api_keys
+                        (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                    VALUES
+                        (:id, :tenant_id, :key_hash, 'cockpit_reader', NULL, :expires_at)
+                """),
+                {
+                    "id": key_id,
+                    "tenant_id": tenant_id,
+                    "key_hash": key_hash,
+                    "expires_at": expires_at,
+                },
+            )
+        else:
+            raise SystemExit("unsupported key-admin database dialect")
     return {
         "key_id": key_id,
         "role": "cockpit_reader",
@@ -76,11 +98,26 @@ def issue_reader_key(engine, tenant_id, expires_in_seconds):
 
 
 def revoke_reader_key(engine, key_id):
-    now = int(time.time())
     with engine.begin() as connection:
-        lock_clause = " FOR UPDATE" if connection.dialect.name == "postgresql" else ""
+        if connection.dialect.name == "postgresql":
+            schema = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
+            if not schema:
+                raise SystemExit("key-admin PostgreSQL schema is unavailable")
+            quoted_schema = connection.dialect.identifier_preparer.quote_schema(schema)
+            row = connection.execute(
+                text(f"""
+                    SELECT status, revoked_at
+                    FROM {quoted_schema}.ola_revoke_cockpit_reader_key(:key_id)
+                """),
+                {"key_id": key_id},
+            ).one()
+            return {"key_id": key_id, "revoked_at": row.revoked_at, "status": row.status}
+        if connection.dialect.name != "sqlite":
+            raise SystemExit("unsupported key-admin database dialect")
+
+        now = int(time.time())
         row = connection.execute(
-            text("SELECT role, revoked_at FROM api_keys WHERE id = :key_id" + lock_clause),
+            text("SELECT role, revoked_at FROM api_keys WHERE id = :key_id"),
             {"key_id": key_id},
         ).first()
         if row is None:
