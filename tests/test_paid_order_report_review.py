@@ -312,6 +312,30 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
     assert deliveries == []
 
 
+def test_report_package_must_match_source_runtime_evidence_result(monkeypatch):
+    from app.models import CheckoutOrder
+    from app.report_review import _require_runtime_result_evidence, _tenant_records, PaidReportReviewRejected
+
+    ctx = _completed_order(monkeypatch)
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        job = db.get(CheckoutExecutionJob, ctx["job_id"])
+        _rows, records = _tenant_records(db, ctx["tenant_id"])
+        report = json.loads(job.result_json)["report"]
+
+        # Keep Evidence untouched and try to replace the business result in the
+        # exact customer package. Hashing alone would authenticate the altered
+        # package, but source-Evidence binding must reject the divergence.
+        report["runtime_result"] = {
+            **report["runtime_result"],
+            "gross_total": "0.00",
+        }
+        with pytest.raises(PaidReportReviewRejected, match="runtime result"):
+            _require_runtime_result_evidence(
+                records, report, order, job, ctx["requester_id"],
+            )
+
+
 def test_report_review_rejects_outer_package_mutation_even_if_decision_report_is_unchanged(monkeypatch):
     ctx = _completed_order(monkeypatch)
     with SessionLocal() as db:
