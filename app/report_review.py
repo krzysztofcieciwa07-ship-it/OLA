@@ -432,6 +432,10 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
         ).with_for_update())
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ).with_for_update())
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == order_id,
             CheckoutReportReview.tenant_id == tenant_id,
@@ -440,9 +444,15 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
             CheckoutExecutionJob.order_id == order_id,
             CheckoutExecutionJob.tenant_id == tenant_id,
         ).with_for_update())
-        if review is None or review.status != "APPROVED" or job is None:
-            raise PaidReportReviewRejected(409, "approved report or execution record is unavailable")
-        if order is None or order.tenant_id != tenant_id or control.requester_id != requester_id:
+        if review is None or review.status != "APPROVED" or job is None or control is None:
+            raise PaidReportReviewRejected(409, "approved report, Human Gate or execution record is unavailable")
+        if (
+            order is None
+            or order.tenant_id != tenant_id
+            or control.tenant_id != tenant_id
+            or control.order_id != order_id
+            or control.requester_id != requester_id
+        ):
             raise PaidReportReviewRejected(403, "report is not bound to the original requester")
         try:
             job_result = json.loads(job.result_json or "")
