@@ -838,6 +838,85 @@ def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_gran
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_cockpit_key_admin_owner_is_nonlogin_and_minimally_privileged(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    owner_role = "ola_cockpit_key_admin_owner"
+    with admin_engine.connect() as connection:
+        role_state = connection.exec_driver_sql(
+            """
+            SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                   rolreplication, rolbypassrls,
+                   EXISTS (
+                       SELECT 1 FROM pg_auth_members WHERE member = pg_roles.oid
+                   )
+            FROM pg_roles
+            WHERE rolname = %s
+            """,
+            (owner_role,),
+        ).one()
+        function_owners = connection.exec_driver_sql(
+            """
+            SELECT DISTINCT pg_get_userbyid(p.proowner)
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = %s
+              AND p.proname IN (
+                  'ola_issue_cockpit_reader_key',
+                  'ola_revoke_cockpit_reader_key'
+              )
+            """,
+            (schema,),
+        ).scalars().all()
+        owner_acl = connection.exec_driver_sql(
+            """
+            SELECT has_schema_privilege(%s, %s, 'CREATE'),
+                   has_table_privilege(%s, %s, 'SELECT'),
+                   has_column_privilege(%s, %s, 'id', 'SELECT'),
+                   has_column_privilege(%s, %s, 'role', 'SELECT'),
+                   has_column_privilege(%s, %s, 'revoked_at', 'SELECT'),
+                   has_column_privilege(%s, %s, 'key_hash', 'SELECT'),
+                   has_column_privilege(%s, %s, 'key_hash', 'INSERT'),
+                   has_column_privilege(%s, %s, 'revoked_at', 'UPDATE'),
+                   has_table_privilege(%s, %s, 'DELETE')
+            """,
+            (
+                owner_role, schema,
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+                owner_role, f"{schema}.api_keys",
+            ),
+        ).one()
+
+    assert tuple(role_state) == (False, False, False, False, False, False, False)
+    assert function_owners == [owner_role]
+    assert tuple(owner_acl) == (
+        False, False,
+        True, True, True,
+        False, True, True, False,
+    )
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT SELECT (key_hash) ON TABLE "{schema}".api_keys TO "{owner_role}"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE SELECT (key_hash) ON TABLE "{schema}".api_keys FROM "{owner_role}"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_runtime_cannot_set_role_to_key_admin_function_executor(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
