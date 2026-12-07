@@ -1298,6 +1298,103 @@ def migrate_postgres_schema(target_engine):
         if not schema:
             raise RuntimeError("current PostgreSQL schema is unavailable for cockpit_reader key-admin functions")
         quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema)
+        key_admin_role_name = "ola_key_admin"
+        quoted_key_admin_role = conn.dialect.identifier_preparer.quote(key_admin_role_name)
+        key_admin_role = conn.execute(text("""
+            SELECT role.oid, role.rolcanlogin, role.rolsuper, role.rolcreatedb,
+                   role.rolcreaterole, role.rolreplication, role.rolbypassrls,
+                   EXISTS (
+                       SELECT 1 FROM pg_auth_members AS membership
+                       WHERE membership.member = role.oid
+                   ) AS has_role_memberships,
+                   EXISTS (
+                       SELECT 1 FROM pg_auth_members AS membership
+                       WHERE membership.roleid = role.oid
+                   ) AS has_role_members
+            FROM pg_roles AS role
+            WHERE role.rolname = :role_name
+        """), {"role_name": key_admin_role_name}).first()
+        if key_admin_role is None:
+            raise RuntimeError(
+                "Pre-provision LOGIN role ola_key_admin before running the PostgreSQL migration"
+            )
+        if (
+            key_admin_role.rolcanlogin is not True
+            or key_admin_role.rolsuper
+            or key_admin_role.rolcreatedb
+            or key_admin_role.rolcreaterole
+            or key_admin_role.rolreplication
+            or key_admin_role.rolbypassrls
+            or key_admin_role.has_role_memberships
+            or key_admin_role.has_role_members
+        ):
+            raise RuntimeError(
+                "ola_key_admin must be an isolated LOGIN role with no privileged attributes or role memberships"
+            )
+        if conn.execute(
+            text("SELECT has_schema_privilege(:role_oid, :schema_name, 'CREATE')"),
+            {"role_oid": key_admin_role.oid, "schema_name": schema},
+        ).scalar_one():
+            raise RuntimeError("ola_key_admin must not have CREATE on the application schema")
+        key_admin_has_table_access = conn.execute(text("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_class AS relation
+                JOIN pg_namespace AS relation_schema
+                  ON relation_schema.oid = relation.relnamespace
+                WHERE relation_schema.nspname = :schema_name
+                  AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+                  AND (
+                      has_table_privilege(:role_oid, relation.oid, 'SELECT')
+                      OR has_table_privilege(:role_oid, relation.oid, 'INSERT')
+                      OR has_table_privilege(:role_oid, relation.oid, 'UPDATE')
+                      OR has_table_privilege(:role_oid, relation.oid, 'DELETE')
+                      OR has_table_privilege(:role_oid, relation.oid, 'TRUNCATE')
+                      OR has_table_privilege(:role_oid, relation.oid, 'REFERENCES')
+                      OR has_table_privilege(:role_oid, relation.oid, 'TRIGGER')
+                      OR has_any_column_privilege(:role_oid, relation.oid, 'SELECT')
+                      OR has_any_column_privilege(:role_oid, relation.oid, 'INSERT')
+                      OR has_any_column_privilege(:role_oid, relation.oid, 'UPDATE')
+                      OR has_any_column_privilege(:role_oid, relation.oid, 'REFERENCES')
+                  )
+            )
+        """), {"role_oid": key_admin_role.oid, "schema_name": schema}).scalar_one()
+        if key_admin_has_table_access:
+            raise RuntimeError("ola_key_admin must not have direct or column-level table privileges")
+        key_admin_has_sequence_access = conn.execute(text("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_class AS sequence
+                JOIN pg_namespace AS sequence_schema
+                  ON sequence_schema.oid = sequence.relnamespace
+                WHERE sequence_schema.nspname = :schema_name
+                  AND sequence.relkind = 'S'
+                  AND (
+                      has_sequence_privilege(:role_oid, sequence.oid, 'USAGE')
+                      OR has_sequence_privilege(:role_oid, sequence.oid, 'SELECT')
+                      OR has_sequence_privilege(:role_oid, sequence.oid, 'UPDATE')
+                  )
+            )
+        """), {"role_oid": key_admin_role.oid, "schema_name": schema}).scalar_one()
+        if key_admin_has_sequence_access:
+            raise RuntimeError("ola_key_admin must not have application sequence privileges")
+        server_version_num_for_migration = int(
+            conn.exec_driver_sql("SHOW server_version_num").scalar_one()
+        )
+        if server_version_num_for_migration >= 170000:
+            key_admin_has_maintain = conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_class AS relation
+                    JOIN pg_namespace AS relation_schema
+                      ON relation_schema.oid = relation.relnamespace
+                    WHERE relation_schema.nspname = :schema_name
+                      AND relation.relkind IN ('r', 'p')
+                      AND has_table_privilege(:role_oid, relation.oid, 'MAINTAIN')
+                )
+            """), {"role_oid": key_admin_role.oid, "schema_name": schema}).scalar_one()
+            if key_admin_has_maintain:
+                raise RuntimeError("ola_key_admin must not have MAINTAIN on application tables")
         # SECURITY DEFINER objects must live in a schema where PUBLIC cannot
         # create shadow objects or overload the fixed procedure names.
         conn.exec_driver_sql(
@@ -1453,6 +1550,21 @@ def migrate_postgres_schema(target_engine):
         conn.exec_driver_sql("RESET ROLE")
         conn.exec_driver_sql(
             f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM {quoted_owner_role}"
+        )
+        conn.exec_driver_sql(
+            f"GRANT USAGE ON SCHEMA {quoted_schema} TO {quoted_key_admin_role}"
+        )
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT) FROM {quoted_key_admin_role}"
+        )
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(VARCHAR) FROM {quoted_key_admin_role}"
+        )
+        conn.exec_driver_sql(
+            f"GRANT EXECUTE ON FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT) TO {quoted_key_admin_role}"
+        )
+        conn.exec_driver_sql(
+            f"GRANT EXECUTE ON FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(VARCHAR) TO {quoted_key_admin_role}"
         )
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
