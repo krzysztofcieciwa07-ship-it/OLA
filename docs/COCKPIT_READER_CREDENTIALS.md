@@ -1,0 +1,67 @@
+# OLA cockpit_reader credentials
+
+## Purpose and privilege boundary
+
+The `cockpit_reader` role is a dedicated, tenant-scoped, read-only API identity. It is not a general tenant key and it is not an approval identity.
+
+The only application routes that opt into this role are:
+
+- `GET /evidence`
+- `GET /evidence/tip`
+- `GET /evidence/{record_id}`
+
+Every other route uses the default authentication path and returns HTTP 403 for this role. In particular it cannot call `POST /nina-run`, `POST /evidence`, `POST /audit`, `POST /agent-run`, `POST /chat`, or checkout/approval operations. New endpoints must default-deny this role; an endpoint may opt in only after confirming that it is read-only and tenant-filtered.
+
+The Live Cockpit telemetry endpoint is introduced by PR #370, which is currently based on a separate branch. Before that PR can use this credential, its `GET /cockpit/telemetry` handler must explicitly call `tenant_from_key(x_api_key, allow_cockpit_reader=True)`; do not infer access from the UI alone. The cockpit UI must not expose NINA execution controls when connected with this read-only credential.
+
+## Credential lifecycle
+
+- The raw key is generated with 32 bytes of cryptographic randomness and is stored only as the keyed scrypt fingerprint.
+- `expires_at` and `revoked_at` are nullable BIGINT Unix timestamps in UTC seconds.
+- Authentication checks revocation and expiry on every request. Revoked or expired keys receive HTTP 401. A cockpit_reader used outside its explicit read allowlist receives HTTP 403.
+- Legacy keys are migrated with both lifecycle columns NULL and are not automatically expired or revoked. This schema change does not rotate existing credentials.
+- Issuance is limited to 1 hour–90 days. Revocation is terminal: the CLI does not un-revoke keys or reuse their IDs.
+- The API exposes no key-provisioning or self-promotion endpoint. Only an authorized database migration/admin identity may issue or revoke this role.
+
+## Migration ordering
+
+PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` migration marker and the nullable BIGINT column contract. It does not run DDL. Therefore:
+
+1. Back up the database and verify the dedicated migration role.
+2. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime URL).
+3. Confirm `ola_api_key_lifecycle_v1` is present and `revoked_at` / `expires_at` are nullable BIGINT.
+4. Only then deploy a build containing this schema verifier. Do not run the migration against production as part of this PR review.
+
+SQLite development databases add the columns idempotently at local startup.
+
+## Issuance and revocation
+
+Use an operator-controlled shell with `OLA_API_KEY_PEPPER` injected by the secret manager (at least 32 bytes) and `OLA_DATABASE_MIGRATION_URL` injected separately. Do not put secret values in command history.
+
+Issue a key with a bounded lifetime:
+
+```bash
+python scripts/manage_cockpit_reader_key.py issue --tenant-id <TENANT_ID> --expires-in-seconds 2592000
+```
+
+The script prints the raw API key once after the database transaction commits. Deliver it directly through an approved secret-delivery channel. Never paste it into GitHub, chat, logs, screenshots, analytics, or a ticket. The DB stores only the fingerprint.
+
+Revoke by the non-secret key ID:
+
+```bash
+python scripts/manage_cockpit_reader_key.py revoke --key-id <KEY_ID>
+```
+
+The script refuses to revoke other key roles and records the first revocation timestamp. Access is denied on the next authentication attempt; in-flight requests that already passed authentication are not retroactively cancelled.
+
+## Validation
+
+Required tests cover:
+- read access to tenant Evidence and tip;
+- denial for write and execution endpoints;
+- denial of expired and revoked keys;
+- backward-compatible behavior for active `tenant` keys;
+- additive SQLite migration;
+- PostgreSQL nullable BIGINT schema and migration marker.
+
+A successful CI run is not proof that a real tenant key has been provisioned or used. Do not claim tenant telemetry is live until a tenant-owned read-only key is delivered securely and the authenticated route is exercised with a non-sensitive test tenant.
