@@ -37,7 +37,7 @@ AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
 
 
-def identity_from_key(raw_key):
+def identity_from_key(raw_key, *, allow_cockpit_reader=False):
     if not raw_key:
         raise HTTPException(status_code=401, detail="missing API key")
     try:
@@ -50,11 +50,18 @@ def identity_from_key(raw_key):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
+        now = int(time.time())
+        if key.revoked_at is not None:
+            raise HTTPException(status_code=401, detail="API key revoked")
+        if key.expires_at is not None and key.expires_at <= now:
+            raise HTTPException(status_code=401, detail="API key expired")
+        if key.role == "cockpit_reader" and not allow_cockpit_reader:
+            raise HTTPException(status_code=403, detail="cockpit_reader key is read-only")
         return key.tenant_id, key.id
 
 
-def tenant_from_key(raw_key):
-    tenant_id, _ = identity_from_key(raw_key)
+def tenant_from_key(raw_key, *, allow_cockpit_reader=False):
+    tenant_id, _ = identity_from_key(raw_key, allow_cockpit_reader=allow_cockpit_reader)
     return tenant_id
 
 
@@ -896,7 +903,7 @@ def create_business_invoice_run(body: dict, x_api_key: str | None = Header(defau
 @app.get("/evidence/tip")
 def get_evidence_tip(x_api_key: str | None = Header(default=None)):
     """Return only the authenticated tenant's current chain tip for Human Gate."""
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id = tenant_from_key(x_api_key, allow_cockpit_reader=True)
     with SessionLocal() as db:
         latest = db.scalar(
             select(EvidenceRecord)
@@ -922,7 +929,7 @@ def list_evidence(
     x_api_key: str | None = Header(default=None),
 ):
     """List only the authenticated tenant's evidence records, newest first."""
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id = tenant_from_key(x_api_key, allow_cockpit_reader=True)
     if limit < 1 or limit > 100:
         raise HTTPException(status_code=400, detail="limit must be between 1 and 100")
     if before_seq is not None and before_seq < 0:
@@ -957,7 +964,7 @@ def list_evidence(
 
 @app.get("/evidence/{record_id}")
 def get_evidence(record_id: str, x_api_key: str | None = Header(default=None)):
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id = tenant_from_key(x_api_key, allow_cockpit_reader=True)
     with SessionLocal() as db:
         record = db.scalar(
             select(EvidenceRecord).where(
