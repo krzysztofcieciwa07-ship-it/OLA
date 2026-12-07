@@ -910,6 +910,19 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     ) AS exact_column_privileges,
                     NOT EXISTS (
                         SELECT 1
+                        FROM pg_class AS sequence
+                        JOIN pg_namespace AS sequence_schema
+                          ON sequence_schema.oid = sequence.relnamespace
+                        WHERE sequence_schema.nspname = :schema_name
+                          AND sequence.relkind = 'S'
+                          AND (
+                              has_sequence_privilege(:owner_oid, sequence.oid, 'USAGE')
+                              OR has_sequence_privilege(:owner_oid, sequence.oid, 'SELECT')
+                              OR has_sequence_privilege(:owner_oid, sequence.oid, 'UPDATE')
+                          )
+                    ) AS no_sequence_access,
+                    NOT EXISTS (
+                        SELECT 1
                         FROM pg_class AS other_table
                         JOIN pg_namespace AS other_schema
                           ON other_schema.oid = other_table.relnamespace
@@ -936,6 +949,35 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                   AND api_keys.relkind = 'r'
                   AND api_key_schema.nspname = :schema_name
             """), {"owner_oid": owner_oid, "schema_name": schema_name}).first()
+            owner_unexpected_function_execute = conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_proc AS p
+                    JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                    CROSS JOIN LATERAL aclexplode(
+                        COALESCE(p.proacl, acldefault('f', p.proowner))
+                    ) AS acl
+                    WHERE n.nspname = :schema_name
+                      AND acl.privilege_type = 'EXECUTE'
+                      AND CASE
+                          WHEN acl.grantee = 0 THEN TRUE
+                          ELSE acl.grantee = :owner_oid
+                               OR pg_has_role(:owner_oid, acl.grantee, 'MEMBER')
+                      END
+                      AND p.oid NOT IN (
+                          SELECT allowed.oid
+                          FROM pg_proc AS allowed
+                          JOIN pg_namespace AS allowed_schema
+                            ON allowed_schema.oid = allowed.pronamespace
+                          WHERE allowed_schema.nspname = :schema_name
+                            AND allowed.prokind = 'f'
+                            AND allowed.proname IN (
+                                'ola_issue_cockpit_reader_key',
+                                'ola_revoke_cockpit_reader_key'
+                            )
+                      )
+                )
+            """), {"owner_oid": owner_oid, "schema_name": schema_name}).scalar_one()
             server_version_num_for_owner = int(
                 conn.exec_driver_sql("SHOW server_version_num").scalar_one()
             )
@@ -972,8 +1014,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and owner_acl.insert_columns_ok is True
                 and owner_acl.update_columns_ok is True
                 and owner_acl.exact_column_privileges is True
+                and owner_acl.no_sequence_access is True
                 and owner_acl.no_other_table_grants is True
                 and owner_has_maintain is False
+                and owner_unexpected_function_execute is False
             )
             cockpit_key_admin_owner_contract_ok = safe_role and safe_acl
         trigger_rows = conn.execute(text("""
