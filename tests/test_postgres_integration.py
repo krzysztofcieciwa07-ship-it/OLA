@@ -971,6 +971,32 @@ def test_postgres_cockpit_key_admin_owner_is_nonlogin_and_minimally_privileged(p
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_cockpit_key_admin_owner_rejects_untrusted_set_member(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, _schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    rogue_role = "ola_untrusted_key_owner_member_" + uuid.uuid4().hex[:12]
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'CREATE ROLE "{rogue_role}" NOLOGIN NOSUPERUSER NOCREATEDB '
+            'NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+        )
+        connection.exec_driver_sql(
+            f'GRANT "ola_cockpit_key_admin_owner" TO "{rogue_role}" '
+            'WITH INHERIT FALSE, SET TRUE'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE "ola_cockpit_key_admin_owner" FROM "{rogue_role}"'
+            )
+            connection.exec_driver_sql(f'DROP ROLE IF EXISTS "{rogue_role}"')
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_cockpit_key_admin_owner_must_not_have_maintain(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
