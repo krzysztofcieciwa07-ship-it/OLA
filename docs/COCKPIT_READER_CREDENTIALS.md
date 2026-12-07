@@ -25,13 +25,14 @@ The Live Cockpit telemetry endpoint is introduced by PR #370, which is currently
 
 ## Migration ordering
 
-PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` migration marker and the nullable BIGINT column contract. It does not run DDL. Therefore:
+PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` and `ola_cockpit_reader_key_admin_v1` migration markers, the nullable BIGINT column contract, and the two safe key-admin functions. It does not run DDL. Therefore:
 
 1. Back up the database and verify the dedicated migration role.
 2. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime URL).
-3. Confirm `ola_api_key_lifecycle_v1` is present and `revoked_at` / `expires_at` are nullable BIGINT.
-4. Configure the API runtime database role with SELECT-only access to `api_keys`: retain SELECT, revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES and TRIGGER (and `MAINTAIN` on PostgreSQL 17+), and remove membership in any role that has those grants. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`. Keep key issuance/revocation on the separate migration/admin identity.
-5. Only then deploy a build containing this schema verifier. Do not run the migration against production as part of this PR review.
+3. Confirm both migration markers (`ola_api_key_lifecycle_v1`, `ola_cockpit_reader_key_admin_v1`), nullable BIGINT lifecycle columns, and function definitions/ACL checks.
+4. Configure the API runtime database role with SELECT-only access to `api_keys`: retain SELECT, revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES and TRIGGER (and `MAINTAIN` on PostgreSQL 17+), and remove membership in any role that has those grants. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`.
+5. Provision a separate key-admin role with only schema USAGE and EXECUTE on the two functions listed below. Do not grant direct table access; revoke inherited memberships that might broaden access.
+6. Only then deploy a build containing this schema verifier. Do not run the migration against production as part of this PR review.
 
 SQLite development databases add the columns idempotently at local startup.
 
@@ -90,7 +91,8 @@ Required tests cover:
 - 1-hour to 30-day TTL bounds;
 - backward-compatible behavior for active `tenant` keys;
 - additive SQLite migration;
-- PostgreSQL nullable BIGINT schema and migration marker;
-- PostgreSQL key-admin issuance/revocation with column-only grants, while denying SELECT on `api_keys.key_hash`, Evidence reads, and DDL.
+- PostgreSQL nullable BIGINT schema and both migration markers;
+- PostgreSQL key-admin issuance/revocation only through fixed-purpose `SECURITY DEFINER` functions, while denying direct table reads/writes, elevated-role INSERT/UPDATE, Evidence reads, and DDL;
+- Runtime startup rejection when either key-admin function is PUBLIC-executable or executable/owned by the runtime role.
 
 A successful CI run is not proof that a real tenant key has been provisioned or used. Do not claim tenant telemetry is live until a tenant-owned read-only key is delivered securely and the authenticated route is exercised with a non-sensitive test tenant.
