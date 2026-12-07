@@ -1739,6 +1739,10 @@ def accept_signed_customer_report_approval(
     # advisory lock; acquire it before the final live-principal reads.
     begin_write_transaction(db, tenant_id=payload["tenant_id"])
     lock_tenant_human_gate_memberships(db, payload["tenant_id"])
+    # The first membership resolution occurred before the advisory lock.
+    # Expire identity-map objects so the post-lock check observes committed
+    # grants/revocations rather than reusing a stale ORM instance.
+    db.expire_all()
     try:
         locked_reviewer = resolve_human_gate_membership(
             db,
