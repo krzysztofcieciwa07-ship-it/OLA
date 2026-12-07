@@ -118,24 +118,37 @@ def _require_runtime_result_evidence(records, report, order, job, requester_id):
     return row
 
 
-def _trusted_review_evidence(records, review, order_id):
+def _trusted_review_evidence_payload(records, review, order_id):
     matches = [row for row in records if row["id"] == review.approval_evidence_id]
     if len(matches) != 1:
-        return False
+        return None
     row = matches[0]
     if row["record_type"] != "human.customer_report_approval" or not trusted_record(row):
-        return False
+        return None
     try:
         payload = json.loads(row["payload_json"])
     except (ValueError, TypeError):
-        return False
-    return (
-        isinstance(payload, dict)
-        and payload.get("order_id") == order_id
-        and payload.get("reviewer_id") == review.reviewer_id
-        and payload.get("report_sha256") == review.report_sha256
-        and payload.get("decision") == "REPORT_APPROVED"
-    )
+        return None
+    if not isinstance(payload, dict):
+        return None
+    expected = {
+        "order_id": order_id,
+        "review_id": review.id,
+        "tenant_id": review.tenant_id,
+        "reviewer_id": review.signed_reviewer_principal_id,
+        "report_sha256": review.report_sha256,
+        "signed_approval_envelope_sha256": review.signed_approval_envelope_sha256,
+        "approval_id": review.signed_approval_id,
+        "operation_id": review.signed_operation_id,
+        "nonce_ledger_id": review.nonce_ledger_id,
+        "decision": "REPORT_APPROVED",
+        "effect": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
+    }
+    return payload if all(payload.get(key) == value for key, value in expected.items()) else None
+
+
+def _trusted_review_evidence(records, review, order_id):
+    return _trusted_review_evidence_payload(records, review, order_id) is not None
 
 def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str) -> dict:
     """Read-only preview; it grants no approval or execution authority."""
