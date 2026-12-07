@@ -736,13 +736,11 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     ) AS acl
                     WHERE n.nspname = :schema_name
                       AND acl.privilege_type = 'EXECUTE'
-                      AND (
-                          acl.grantee IN (0, :role_oid)
-                          OR (
-                              acl.grantee <> 0
-                              AND pg_has_role(:role_oid, acl.grantee, 'MEMBER')
-                          )
-                      )
+                      AND CASE
+                          WHEN acl.grantee = 0 THEN TRUE
+                          ELSE acl.grantee = :role_oid
+                               OR pg_has_role(:role_oid, acl.grantee, 'MEMBER')
+                      END
                       AND p.oid NOT IN (
                           SELECT allowed.oid
                           FROM pg_proc AS allowed
