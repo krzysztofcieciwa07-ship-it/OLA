@@ -36,6 +36,7 @@ def run_nina_task(tenant_id, requester_id, task_text, requested_tools, *, execut
             "replay": [],
             "replay_verification": {"status": "UNKNOWN", "reason": "execution did not start"},
             "human_gate": {"status": "BLOCK", "reason": "NINA blocked execution"},
+            "runtime_result": None,
             "status": "BLOCK",
         }
 
@@ -205,5 +206,9 @@ def run_nina_task(tenant_id, requester_id, task_text, requested_tools, *, execut
         "policy": report["policy"],
         "status_fields": status_fields,
         "decision_report": report,
+        # Keep the actual business output in the return contract. It already
+        # exists in provenance.runtime Evidence, but a paid customer must
+        # receive the same result that was independently verified.
+        "runtime_result": runtime["runtime"].get("final_result"),
         "status": derived_status,
     }
