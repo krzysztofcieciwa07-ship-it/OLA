@@ -3524,13 +3524,13 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
                 {
                     "id": checkout_record["id"],
                     "sequence": checkout_record["seq"],
-                    "record_type": checkout_record["record_type"],
+                    "record_type": "stripe.checkout_created",
                     "record_hash": checkout_record["record_hash"],
                 },
                 {
                     "id": payment_record["id"],
                     "sequence": payment_record["seq"],
-                    "record_type": payment_record["record_type"],
+                    "record_type": "stripe.payment_confirmed",
                     "record_hash": payment_record["record_hash"],
                 },
             ],
