@@ -172,3 +172,111 @@ def run_invoice_task(tenant_id, task):
         "execution": execution,
         "final_result": final_result,
     }
+
+
+def validate_invoice_model_configuration():
+    """Fail closed before consuming the one-use Human Gate execution approval."""
+    import os
+    from .invoice_verify import InvoiceVerificationRejected
+
+    if os.getenv("OLA_LLM_MODE", "").strip().lower() != "required":
+        raise InvoiceVerificationRejected("invoice verification requires OLA_LLM_MODE=required")
+    provider = os.getenv("OLA_LLM_PROVIDER", "").strip().lower()
+    model = os.getenv("OLA_LLM_MODEL", "").strip()
+    if provider not in {"openai", "ollama"} or not model:
+        raise InvoiceVerificationRejected("invoice verification requires explicit OLA_LLM_PROVIDER and OLA_LLM_MODEL")
+    if provider == "openai" and not os.getenv("OPENAI_API_KEY", "").strip():
+        raise InvoiceVerificationRejected("invoice verification requires OPENAI_API_KEY")
+    if provider == "ollama":
+        from .agent_runtime import _validate_ollama_base_url
+        try:
+            _validate_ollama_base_url(os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/"))
+        except (TypeError, ValueError, RuntimeError) as exc:
+            raise InvoiceVerificationRejected("OLLAMA_BASE_URL is not an approved model endpoint") from exc
+    return provider, model
+
+
+def run_invoice_verify_text(invoice_text, *, tenant_id="spike", execution_context=None, model_invoker=None):
+    """Run one invoice through invoice.verify without database or ledger writes."""
+    from .invoice_verify import make_invoice_verify_task
+    return run_invoice_verify_task(
+        tenant_id, None, make_invoice_verify_task(invoice_text),
+        ["invoice.verify"], execution_context=execution_context, model_invoker=model_invoker,
+    )
+
+
+def run_invoice_verify_task(tenant_id, requester_id, task, requested_tools, *, execution_context=None, model_invoker=None):
+    """Use a real structured model response, then recompute all amounts with Decimal.
+
+    This path does not append Evidence and cannot authorize payment or delivery.
+    """
+    import hashlib
+    import uuid
+
+    from .agent_runtime import _invoke_llm
+    from .invoice_verify import (
+        build_business_result, canonical_json,
+        parse_invoice_model_output, parse_invoice_verify_task,
+    )
+
+    if requested_tools != ["invoice.verify"]:
+        raise InvoiceVerificationRejected("only the invoice.verify capability is accepted")
+    provider, model = validate_invoice_model_configuration()
+    contract = parse_invoice_verify_task(task)
+    run_id = str(uuid.uuid4())
+    context = dict(execution_context or {})
+    invocation_context = {
+        "tenant_id": tenant_id,
+        "requester_id": requester_id,
+        "service_id": contract["service_id"],
+        "service_version": contract["service_version"],
+        "order_id": context.get("order_id"),
+        "execution_job_id": context.get("execution_job_id"),
+        "request_hash": context.get("request_hash"),
+        "run_id": run_id,
+    }
+    invoke = model_invoker or _invoke_llm
+    response = invoke("invoice.verify", contract["invoice_text"], invocation_context)
+    if not isinstance(response, dict) or response.get("invocation_type") != "real_llm":
+        raise InvoiceVerificationRejected("the model did not prove a real_llm invocation")
+    if response.get("provider") != provider or response.get("model") != model:
+        raise InvoiceVerificationRejected("model response does not match the pinned provider and model")
+    raw_output = response.get("output")
+    response_id = response.get("response_id")
+    prompt_sha256 = response.get("prompt_digest")
+    if not isinstance(raw_output, str) or not raw_output.strip():
+        raise InvoiceVerificationRejected("model response content is missing")
+    if not isinstance(response_id, str) or not response_id.strip():
+        raise InvoiceVerificationRejected("model response ID is missing")
+    if not isinstance(prompt_sha256, str) or len(prompt_sha256) != 64:
+        raise InvoiceVerificationRejected("model prompt digest is missing")
+
+    profile = {"provider": provider, "model": model, "invocation_type": "real_llm"}
+    model_evidence = {
+        "real_llm_invoked": True,
+        **profile,
+        "profile_id": f"{provider}:{model}",
+        "profile_sha256": hashlib.sha256(canonical_json(profile).encode("utf-8")).hexdigest(),
+        "prompt_sha256": prompt_sha256,
+        "response_sha256": hashlib.sha256(raw_output.encode("utf-8")).hexdigest(),
+        "response_id": response_id,
+        "response_id_is_provider_native": response.get("response_id_kind") != "body_sha256_reference",
+        "provider_response_id_kind": response.get("response_id_kind", "provider_response_id"),
+    }
+    extracted = parse_invoice_model_output(raw_output)
+    context.update({"tenant_id": tenant_id, "requester_id": requester_id})
+    result, digest = build_business_result(
+        contract, extracted, model_evidence,
+        execution_context=context,
+        run_id=run_id,
+        invoice_text_sha256=hashlib.sha256(contract["invoice_text"].encode("utf-8")).hexdigest(),
+    )
+    return {
+        "status": "BUSINESS_RESULT_READY",
+        "run_id": run_id,
+        "business_result": result,
+        "business_result_sha256": digest,
+        "model_evidence": model_evidence,
+        "payment_action": "NONE",
+        "customer_delivery": "NOT_DELIVERED",
+    }
