@@ -180,7 +180,6 @@ def test_third_tenant_key_without_report_reviewer_role_is_rejected(monkeypatch):
     assert response.status_code == 403
 
 
-
 def test_api_key_report_reviewer_cannot_release_without_real_human_gate(monkeypatch):
     from app import report_review as review_module
     from app.human_gate import require_human_gate_v1
@@ -208,7 +207,6 @@ def test_api_key_report_reviewer_cannot_release_without_real_human_gate(monkeypa
     assert order.status == "EXECUTED_REVIEW_REQUIRED"
     assert approvals == []
     assert deliveries == []
-
 
 
 def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
@@ -239,7 +237,6 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
     assert order.status == "REPORT_APPROVED"
     assert review.delivery_evidence_id is None
     assert deliveries == []
-
 
 
 def test_revoked_reviewer_cannot_deliver_previously_approved_report(monkeypatch):
