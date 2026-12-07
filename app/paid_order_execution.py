@@ -356,7 +356,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             "started_evidence_id": start_evidence["id"],
             "run_id": public_result.get("run_id"),
             "status": final_status,
-            "business_result_sha256": public_result.get("business_result_sha256"),
+            "decision_report_sha256": public_result.get("decision_report_sha256"),
             "error_code": error_code,
         })
         order = db.get(CheckoutOrder, job.order_id)
@@ -369,9 +369,8 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             if isinstance(payment, dict):
                 payment.update({
                     "status": final_status, "execution_job_id": job_id,
-                    "execution": "BUSINESS_RESULT_READY" if result is not None else "FAILED",
+                    "execution": "COMPLETED" if result is not None else "FAILED",
                     "ola_run_id": public_result.get("run_id"),
-                    "business_result_sha256": public_result.get("business_result_sha256"),
                 })
                 order.payment_result_json = json.dumps(payment, sort_keys=True)
         db.commit()

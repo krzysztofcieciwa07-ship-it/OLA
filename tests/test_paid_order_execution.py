@@ -117,6 +117,15 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
             "revenue.execution_started", "revenue.execution_completed"
         }]
         assert len(worker_events) == 2
+        completion = next(row for row in worker_events if row.record_type == "revenue.execution_completed")
+        completion_payload = json.loads(completion.payload_json)
+        assert set(completion_payload) == {
+            "order_id", "execution_job_id", "approval_record_hash",
+            "started_evidence_id", "run_id", "status",
+            "decision_report_sha256", "error_code",
+        }
+        assert completion_payload["status"] == "BUSINESS_RESULT_READY"
+        assert completion_payload["decision_report_sha256"] is None
         assert all(trusted_record({
             "record_type": row.record_type,
             "payload_json": row.payload_json,
