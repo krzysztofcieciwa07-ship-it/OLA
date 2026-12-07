@@ -93,6 +93,7 @@ Required tests cover:
 - additive SQLite migration;
 - PostgreSQL nullable BIGINT schema and both migration markers;
 - PostgreSQL key-admin issuance/revocation only through fixed-purpose `SECURITY DEFINER` functions, while denying direct table reads/writes, elevated-role INSERT/UPDATE, Evidence reads, and DDL;
-- Runtime startup rejection when either key-admin function is PUBLIC-executable or executable/owned by the runtime role.
+- Runtime startup rejection when either key-admin function is PUBLIC-executable, executable/owned by the runtime role, or reachable through a direct/transitive non-inheriting `SET ROLE` membership.
+- PostgreSQL key-admin procedure refusal to revoke a non-`cockpit_reader` key, including verification that its lifecycle row remains unchanged.
 
 A successful CI run is not proof that a real tenant key has been provisioned or used. Do not claim tenant telemetry is live until a tenant-owned read-only key is delivered securely and the authenticated route is exercised with a non-sensitive test tenant.
