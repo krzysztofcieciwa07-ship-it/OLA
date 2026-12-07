@@ -3746,6 +3746,10 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
     assert challenge_body["payload"]["request"]["action"] == "APPROVE_CUSTOMER_REPORT"
     assert challenge_body["payload"]["request"]["resource_type"] == "customer_report"
     assert challenge_body["payload"]["effect"]["action"] == "RELEASE_REPORT_TO_ORIGINAL_REQUESTER"
+    assert challenge_body["authorization_status"] == "AWAITING_EXTERNAL_SIGNATURE"
+    assert challenge_body["effect_authorized"] is False
+    assert challenge_body["proposed_effect"] == "RELEASE_REPORT_TO_ORIGINAL_REQUESTER"
+    assert challenge_body["payload"]["effect_authorized"] is True
     assert challenge_body["payload"]["author"]["principal_id"] == requester_id
     assert challenge_body["payload"]["prior_approvers"] == [execution_approver_actor]
     assert challenge_body["payload"]["reviewer"]["principal_id"] == report_reviewer_id
