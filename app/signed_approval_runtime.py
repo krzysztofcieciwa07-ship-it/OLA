@@ -701,6 +701,8 @@ def verify_customer_report_signed_approval(
         or original_approval_payload.get("approver_id") != control.signed_approval_principal_id
         or original_approval_payload.get("decision") != "APPROVED_FOR_EXECUTION"
         or original_approval_payload.get("source_commit") != original_payload.get("runtime", {}).get("source_commit")
+        or original_approval_payload.get("approved_tip_hash") != original_payload.get("evidence", {}).get("tip_hash")
+        or original_approval_row.get("prev_hash") != original_payload.get("evidence", {}).get("tip_hash")
         or approval_evidence_payload.get("execution_source_commit") != original_payload.get("runtime", {}).get("source_commit")
     ):
         raise SignedApprovalRuntimeRejected("original execution-approval Evidence does not bind its signed envelope")
@@ -716,5 +718,49 @@ def verify_customer_report_signed_approval(
     ))
     if original_nonce is None:
         raise SignedApprovalRuntimeRejected("original execution approval nonce is not durably consumed")
+
+    # Re-check the original execution approval snapshot itself, not only the
+    # later report-approval snapshot that contains its record references.
+    original_references = original_payload.get("evidence", {}).get("records", [])
+    for reference in original_references:
+        if not isinstance(reference, dict):
+            raise SignedApprovalRuntimeRejected("original execution approval Evidence reference is invalid")
+        original_row = rows_by_id.get(reference.get("id"))
+        if (
+            original_row is None
+            or original_row["tenant_id"] != order.tenant_id
+            or original_row["seq"] != reference.get("sequence")
+            or original_row["record_type"] != reference.get("record_type")
+            or original_row["record_hash"] != reference.get("record_hash")
+        ):
+            raise SignedApprovalRuntimeRejected("original execution approval Evidence reference is missing or changed")
+    if (
+        not original_references
+        or original_references[-1].get("record_hash") != original_payload.get("evidence", {}).get("tip_hash")
+    ):
+        raise SignedApprovalRuntimeRejected("original execution approval Evidence tip is invalid")
+
+    try:
+        original_issued_at = datetime.fromisoformat(
+            original_payload["issued_at"].replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+        original_expires_at = datetime.fromisoformat(
+            original_payload["expires_at"].replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+        original_nonce_consumed_at = datetime.fromtimestamp(
+            int(original_nonce.consumed_at), tz=timezone.utc,
+        )
+        if not (
+            original_issued_at
+            <= original_nonce_consumed_at
+            < original_expires_at
+        ) or approval_is_current(original_payload, now=original_nonce_consumed_at) is not True:
+            raise SignedApprovalRuntimeRejected(
+                "original execution approval nonce was not consumed during its signed validity window"
+            )
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise SignedApprovalRuntimeRejected(
+            f"original execution approval nonce timing is invalid: {exc}"
+        ) from None
 
     return True
