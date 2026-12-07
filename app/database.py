@@ -875,7 +875,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     }
     for function_row in cockpit_key_admin_functions:
         function_name, function_def, security_definer, function_config, owner_membership, public_execute, runtime_execute, function_role_escalation, owner_role_name = function_row
-        normalized_function = re.sub(r"\\s+", " ", function_def).upper()
+        normalized_function = re.sub(r"\s+", " ", function_def).upper()
         search_path_config = {
             str(setting).replace(" ", "").lower()
             for setting in (function_config or ())
