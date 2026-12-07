@@ -137,7 +137,6 @@ def _trusted_review_evidence_payload(records, review, order_id):
         "tenant_id": review.tenant_id,
         "reviewer_id": review.signed_reviewer_principal_id,
         "reviewer_role": "report_reviewer",
-        "execution_approver_id": None,
         "report_sha256": review.report_sha256,
         "signed_approval_envelope_sha256": review.signed_approval_envelope_sha256,
         "approval_id": review.signed_approval_id,
