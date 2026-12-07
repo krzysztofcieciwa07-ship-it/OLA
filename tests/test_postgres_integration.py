@@ -40,6 +40,12 @@ def postgres_db(monkeypatch):
                 f'GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA "{schema}" TO "{runtime_role}"'
             )
             conn.exec_driver_sql(
+                f'REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE "{schema}".api_keys FROM "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
+                f'GRANT SELECT ON TABLE "{schema}".api_keys TO "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
                 f'REVOKE UPDATE, DELETE ON TABLE "{schema}".evidence_records FROM "{runtime_role}"'
             )
             conn.exec_driver_sql(
@@ -609,3 +615,22 @@ def test_postgres_api_key_lifecycle_schema_is_nullable_bigint(postgres_db):
             ("ola_api_key_lifecycle_v1",),
         ).first()
     assert migration is not None
+
+
+
+def test_postgres_runtime_role_must_not_mutate_api_keys(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT UPDATE ON TABLE "{schema}".api_keys TO "{runtime_role}"'
+        )
+    with pytest.raises(RuntimeError, match="runtime role must not mutate api_keys"):
+        verify_postgres_schema(runtime_engine)
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'REVOKE UPDATE ON TABLE "{schema}".api_keys FROM "{runtime_role}"'
+        )
+    verify_postgres_schema(runtime_engine)
