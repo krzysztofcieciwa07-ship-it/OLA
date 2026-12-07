@@ -838,6 +838,40 @@ def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_gran
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_cockpit_key_admin_migration_is_idempotent(postgres_db):
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    from app.database import migrate_postgres_schema, verify_postgres_schema
+
+    migrate_postgres_schema(migration_engine)
+    verify_postgres_schema(runtime_engine)
+
+    with migration_engine.connect() as connection:
+        owners = connection.exec_driver_sql(
+            """
+            SELECT p.proname, pg_get_userbyid(p.proowner)
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = %s
+              AND p.proname IN (
+                  'ola_issue_cockpit_reader_key',
+                  'ola_revoke_cockpit_reader_key'
+              )
+            ORDER BY p.proname
+            """,
+            (schema,),
+        ).all()
+        create_privilege = connection.exec_driver_sql(
+            "SELECT has_schema_privilege(%s, %s, 'CREATE')",
+            ("ola_cockpit_key_admin_owner", schema),
+        ).scalar_one()
+
+    assert tuple(owners) == (
+        ("ola_issue_cockpit_reader_key", "ola_cockpit_key_admin_owner"),
+        ("ola_revoke_cockpit_reader_key", "ola_cockpit_key_admin_owner"),
+    )
+    assert create_privilege is False
+
+
 def test_postgres_runtime_rejects_public_create_on_application_schema(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
