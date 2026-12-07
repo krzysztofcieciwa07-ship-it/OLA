@@ -675,6 +675,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        JOIN pg_namespace AS app_schema
                          ON app_schema.nspname = current_schema()
                        WHERE candidate.oid <> app_schema.nspowner
+                         AND candidate.oid <> owner_role.oid
                          AND NOT candidate.rolsuper
                          AND pg_has_role(candidate.oid, owner_role.oid, 'SET')
                    ) AS has_untrusted_set_member,
