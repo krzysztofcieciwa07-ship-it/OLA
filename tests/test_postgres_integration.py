@@ -846,17 +846,12 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
             f'GRANT USAGE ON SCHEMA "{schema}" TO "{key_admin_role}"'
         )
         connection.exec_driver_sql(
-            f'GRANT SELECT (id) ON TABLE "{schema}".tenants TO "{key_admin_role}"'
+            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_issue_cockpit_reader_key('
+            f'character varying, character varying, character varying, bigint) TO "{key_admin_role}"'
         )
         connection.exec_driver_sql(
-            f'GRANT SELECT (id, role, revoked_at) ON TABLE "{schema}".api_keys TO "{key_admin_role}"'
-        )
-        connection.exec_driver_sql(
-            f'GRANT INSERT (id, tenant_id, key_hash, role, revoked_at, expires_at) '
-            f'ON TABLE "{schema}".api_keys TO "{key_admin_role}"'
-        )
-        connection.exec_driver_sql(
-            f'GRANT UPDATE (revoked_at) ON TABLE "{schema}".api_keys TO "{key_admin_role}"'
+            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_revoke_cockpit_reader_key('
+            f'character varying) TO "{key_admin_role}"'
         )
 
     key_admin_engine = create_engine(
@@ -892,6 +887,8 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
 
         denied_queries = (
             "SELECT key_hash FROM api_keys",
+            "SELECT role FROM api_keys",
+            "SELECT id FROM tenants",
             "SELECT * FROM evidence_records",
             "CREATE TABLE key_admin_must_not_ddl (id INTEGER)",
         )
@@ -899,6 +896,33 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
             with pytest.raises(DBAPIError):
                 with key_admin_engine.connect() as connection:
                     connection.exec_driver_sql(query).all()
+
+        with pytest.raises(DBAPIError):
+            with key_admin_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    """
+                    INSERT INTO api_keys
+                        (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                    VALUES (%s, %s, %s, 'execution_approver', NULL, %s)
+                    """,
+                    (
+                        str(uuid.uuid4()), tenant_id, "0" * 64, int(time.time()) + 3600,
+                    ),
+                )
+
+        with pytest.raises(DBAPIError):
+            with key_admin_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "UPDATE api_keys SET role = 'execution_approver' WHERE id = %s",
+                    (issued["key_id"],),
+                )
+
+        with pytest.raises(DBAPIError):
+            with key_admin_engine.connect() as connection:
+                connection.exec_driver_sql(
+                    f'SELECT "{schema}".ola_issue_cockpit_reader_key(%s, %s, %s, %s)',
+                    (str(uuid.uuid4()), tenant_id, "1" * 64, 90 * 24 * 60 * 60),
+                ).scalar_one()
     finally:
         key_admin_engine.dispose()
         with admin_engine.begin() as connection:
