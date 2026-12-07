@@ -492,6 +492,66 @@ def install_append_only_triggers(bind=None):
     raise RuntimeError(f"no append-only trigger policy for database dialect: {target.dialect.name}")
 
 
+def _cockpit_reader_key_admin_function_bodies(quoted_schema):
+    """Return canonical PostgreSQL source for the two constrained key-admin functions."""
+    issue_body = f"""DECLARE
+    v_now BIGINT;
+    v_expires_at BIGINT;
+BEGIN
+    IF p_ttl_seconds IS NULL OR p_ttl_seconds < 3600 OR p_ttl_seconds > 2592000 THEN
+        RAISE EXCEPTION 'expires-in-seconds must be between 3600 and 2592000'
+            USING ERRCODE = '22023';
+    END IF;
+    IF p_key_hash IS NULL OR p_key_hash !~ '^[0-9a-f]{{64}}$' THEN
+        RAISE EXCEPTION 'key fingerprint must be a lowercase SHA-256 hex digest'
+            USING ERRCODE = '22023';
+    END IF;
+    v_now := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+    v_expires_at := v_now + p_ttl_seconds;
+    INSERT INTO {quoted_schema}.api_keys
+        (id, tenant_id, key_hash, role, revoked_at, expires_at)
+    VALUES
+        (p_key_id, p_tenant_id, p_key_hash, 'cockpit_reader', NULL, v_expires_at);
+    RETURN v_expires_at;
+END;"""
+    revoke_body = f"""DECLARE
+    v_role VARCHAR(32);
+    v_revoked_at BIGINT;
+BEGIN
+    SELECT key_row.role, key_row.revoked_at
+    INTO v_role, v_revoked_at
+    FROM {quoted_schema}.api_keys AS key_row
+    WHERE key_row.id = p_key_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'API key id not found' USING ERRCODE = 'P0002';
+    END IF;
+    IF v_role IS DISTINCT FROM 'cockpit_reader' THEN
+        RAISE EXCEPTION 'refusing to revoke a key that is not cockpit_reader'
+            USING ERRCODE = '42501';
+    END IF;
+    IF v_revoked_at IS NOT NULL THEN
+        RETURN QUERY SELECT 'ALREADY_REVOKED'::TEXT, v_revoked_at;
+        RETURN;
+    END IF;
+    v_revoked_at := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+    UPDATE {quoted_schema}.api_keys AS key_row
+    SET revoked_at = v_revoked_at
+    WHERE key_row.id = p_key_id
+      AND key_row.role = 'cockpit_reader'
+      AND key_row.revoked_at IS NULL;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'cockpit_reader key revocation lost its locked row'
+            USING ERRCODE = '40001';
+    END IF;
+    RETURN QUERY SELECT 'REVOKED'::TEXT, v_revoked_at;
+END;"""
+    return {
+        "ola_issue_cockpit_reader_key": issue_body,
+        "ola_revoke_cockpit_reader_key": revoke_body,
+    }
+
+
 def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     """Fail closed unless the migrated schema and immutable evidence controls are present."""
     required_columns = {
@@ -626,7 +686,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             )
         """)).scalar_one()
         cockpit_key_admin_functions = conn.execute(text("""
-            SELECT p.proname, pg_get_functiondef(p.oid), p.prosecdef, p.proconfig,
+            SELECT p.proname, p.prosrc, p.prosecdef, p.proconfig,
                    pg_has_role(current_user, p.proowner, 'MEMBER') AS owner_membership,
                    EXISTS (
                        SELECT 1
@@ -1152,48 +1212,16 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     if not cockpit_key_admin_owner_contract_ok:
         raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
     quoted_function_schema = bind.dialect.identifier_preparer.quote_schema(schema_name)
-    function_contracts = {
-        "ola_issue_cockpit_reader_key": (
-            "INSERT INTO",
-            "'COCKPIT_READER'",
-            "P_TTL_SECONDS IS NULL",
-            "P_TTL_SECONDS < 3600",
-            "P_TTL_SECONDS > 2592000",
-            "P_KEY_HASH IS NULL",
-            "P_KEY_HASH !~",
-            "'^[0-9A-F]{64}$'",
-        ),
-        "ola_revoke_cockpit_reader_key": (
-            "FOR UPDATE",
-            "V_ROLE IS DISTINCT FROM 'COCKPIT_READER'",
-            "IF NOT FOUND THEN",
-            "KEY_ROW.REVOKED_AT IS NULL",
-            "SET REVOKED_AT = V_REVOKED_AT",
-            "RETURN QUERY SELECT 'ALREADY_REVOKED'::TEXT",
-        ),
-    }
-    qualified_relation_contracts = {
-        "ola_issue_cockpit_reader_key": (
-            f"INSERT INTO {quoted_function_schema}.API_KEYS".upper(),
-        ),
-        "ola_revoke_cockpit_reader_key": (
-            f"FROM {quoted_function_schema}.API_KEYS".upper(),
-            f"UPDATE {quoted_function_schema}.API_KEYS".upper(),
-        ),
-    }
+    expected_function_bodies = _cockpit_reader_key_admin_function_bodies(quoted_function_schema)
     for function_row in cockpit_key_admin_functions:
-        function_name, function_def, security_definer, function_config, owner_membership, public_execute, runtime_execute, function_role_escalation, owner_role_name = function_row
-        normalized_function = re.sub(r"\s+", " ", function_def).upper()
+        function_name, function_source, security_definer, function_config, owner_membership, public_execute, runtime_execute, function_role_escalation, owner_role_name = function_row
         search_path_config = {
             str(setting).replace(" ", "").lower()
             for setting in (function_config or ())
         }
-        expected_fragments = function_contracts.get(function_name)
-        expected_qualified_relations = qualified_relation_contracts.get(function_name)
-        # Migration identity may temporarily SET ROLE to the isolated function
-        # owner while installing the routines. Runtime identities must have no
-        # ownership path, effective EXECUTE privilege, or SET ROLE path to an
-        # identity that can execute either SECURITY DEFINER function.
+        # The database body must match the exact canonical implementation used
+        # by the migration. Checking a few tokens is insufficient: an altered
+        # function could retain those tokens while changing its behavior.
         if enforce_runtime_privileges and (
             owner_membership or function_role_escalation or (runtime_execute and not public_execute)
         ):
@@ -1201,13 +1229,11 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 "PostgreSQL runtime role must not own or execute cockpit_reader key-admin functions"
             )
         if (
-            expected_fragments is None
-            or expected_qualified_relations is None
+            function_name not in expected_function_bodies
+            or function_source != expected_function_bodies.get(function_name)
             or security_definer is not True
             or search_path_config != {"search_path=pg_catalog,pg_temp"}
             or public_execute
-            or not all(fragment in normalized_function for fragment in expected_fragments)
-            or not all(relation in normalized_function for relation in expected_qualified_relations)
         ):
             raise RuntimeError(f"PostgreSQL cockpit_reader key-admin function is unsafe: {function_name}")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
