@@ -36,7 +36,7 @@ PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` and `ola_cock
      WITH INHERIT FALSE, SET TRUE;
    ```
    The function-owner role must have no role memberships of its own. Replace `ola_schema_owner` with the actual login used by `OLA_DATABASE_MIGRATION_URL`.
-3. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime or key-admin URL). The migrator revokes schema CREATE from PUBLIC, grants the function-owner role only SELECT (id, role, revoked_at), INSERT on the six required api_keys columns, and UPDATE (revoked_at), and grants schema CREATE temporarily for procedure deployment. CREATE is revoked from the function owner before commit. The functions are created/transferred under the isolated NOLOGIN owner.
+3. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime or key-admin URL). The migrator revokes schema CREATE from PUBLIC, grants the function-owner role only SELECT (id, role, revoked_at), INSERT on the six required api_keys columns, and UPDATE (revoked_at), and grants schema CREATE temporarily for procedure deployment. CREATE is revoked from the function owner before commit. The verifier requires the schema owner to be the only role with CREATE; any extra role grant fails closed. The functions are created/transferred under the isolated NOLOGIN owner.
 4. Confirm both migration markers (`ola_api_key_lifecycle_v1`, `ola_cockpit_reader_key_admin_v1`), nullable BIGINT lifecycle columns, and function definitions/ACL checks. The runtime verifier also confirms the function-owner role has no login/superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS attributes, no role memberships, no schema CREATE, no unrelated table privileges, and no SELECT on `api_keys.key_hash`.
 5. Configure the API runtime database role with SELECT-only access to `api_keys`: retain SELECT, revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES and TRIGGER (and `MAINTAIN` on PostgreSQL 17+), and remove membership in any role that has those grants. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`.
 6. Provision a separate key-admin login role with only schema USAGE and EXECUTE on the two functions listed below. Do not grant direct table access; do not make it a member of the function-owner or migration role.
@@ -50,7 +50,7 @@ Key issuance/revocation must not use `OLA_DATABASE_MIGRATION_URL`. The CLI accep
 
 Key-admin receives no direct table privileges. PostgreSQL owns the privilege boundary through two fixed-purpose `SECURITY DEFINER` functions created and owned by the isolated `ola_cockpit_key_admin_owner` NOLOGIN role. The migration role can `SET ROLE` to this owner only for function deployment; the owner itself is not a member of any other role:
 
-- `ola_issue_cockpit_reader_key(key_id, tenant_id, key_hash, ttl_seconds)` validates tenant existence, checks the 1-hour to 30-day TTL bound, and inserts the role literal `cockpit_reader`. The caller cannot select a role.
+- `ola_issue_cockpit_reader_key(key_id, tenant_id, key_hash, ttl_seconds)` relies on the `api_keys.tenant_id` foreign key to reject unknown tenants, checks the 1-hour to 30-day TTL bound in PostgreSQL, validates the 64-character fingerprint, and inserts the role literal `cockpit_reader`. The caller cannot select a role.
 - `ola_revoke_cockpit_reader_key(key_id)` locks the row, confirms the role is exactly `cockpit_reader`, and performs an idempotent revocation.
 
 Both functions use `SET search_path = pg_catalog, pg_temp` (temporary schema last), fully qualified application table references, and have PUBLIC execution revoked. A PostgreSQL regression test creates temporary `api_keys` and `tenants` tables before calling the procedure to prove the permanent tables cannot be shadowed. Runtime startup verifies their migration marker, SECURITY DEFINER flag, pinned search_path, no PUBLIC EXECUTE grant, and that the runtime role neither owns nor can execute them.
@@ -104,6 +104,7 @@ Required tests cover:
 - PostgreSQL nullable BIGINT schema and both migration markers;
 - PostgreSQL key-admin issuance/revocation only through fixed-purpose `SECURITY DEFINER` functions, while denying direct table reads/writes, elevated-role INSERT/UPDATE, Evidence reads, and DDL;
 - Runtime startup rejection when either key-admin function is PUBLIC-executable, executable/owned by the runtime role, or reachable through a direct/transitive non-inheriting `SET ROLE` membership.
+- Runtime startup rejection when any role other than the schema owner has `CREATE` on the application schema.
 - Runtime startup rejection if the function owner is not the isolated NOLOGIN role or has any excessive table/schema/role privileges, including SELECT on `api_keys.key_hash`.
 - PostgreSQL key-admin procedure refusal to revoke a non-`cockpit_reader` key, including verification that its lifecycle row remains unchanged.
 
