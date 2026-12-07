@@ -123,7 +123,7 @@ def rehash(events):
 def check(records, **kwargs):
     return verify_dag_records(
         records, tenant_id="tenant", run_id="run1",
-        expected_commit="a" * 40, **kwargs,
+        expected_commit="a" * 40, require_dispatcher_evidence=True, **kwargs,
     )
 
 
@@ -222,3 +222,55 @@ def test_v2_type_tamper_is_detected_even_when_hash_is_unchanged():
     forged[0]["record_type"] = "customer.proof"
     assert verify_chain(forged) == (False, "record type or producer binding mismatch")
     assert check(forged)["status"] == "BLOCK"
+
+
+def test_new_nina_route_requires_dispatcher_evidence_but_legacy_dag_remains_compatible():
+    from app.igor_workflow import verify_dag_records
+    from app.hashchain import sealed_payload_json, compute_record_hash_v2
+
+    tenant = "legacy-internal"
+    run_id = "legacy-run"
+    plan = [{"id": "reader", "tool": "safe_expression", "task": "2+2", "needs": []}]
+    events = [
+        {"event": "workflow.planned", "run_id": run_id, "requester_id": "u1",
+         "planner": {"provider": "test", "model": "legacy", "response_id": "plan"},
+         "commit": "legacy-test-sha", "nodes": plan,
+         "plan_digest": _hash(plan)},
+        {"event": "task.started", "run_id": run_id, "requester_id": "u1",
+         "planner": {"provider": "test", "model": "legacy", "response_id": "plan"},
+         "commit": "legacy-test-sha", "node_id": "reader",
+         "input_digest": _hash({"task": "2+2", "deps": {}})},
+        {"event": "task.completed", "run_id": run_id, "requester_id": "u1",
+         "planner": {"provider": "test", "model": "legacy", "response_id": "plan"},
+         "commit": "legacy-test-sha", "node_id": "reader",
+         "output": "4", "output_digest": _hash("4"),
+         "worker_started_ns": 10, "worker_finished_ns": 20},
+        {"event": "workflow.completed", "run_id": run_id, "requester_id": "u1",
+         "planner": {"provider": "test", "model": "legacy", "response_id": "plan"},
+         "commit": "legacy-test-sha", "status": "COMPLETED_UNVERIFIED",
+         "completed": ["reader"], "failed": {}, "skipped": []},
+    ]
+    records = []
+    previous = "0" * 64
+    for seq, payload in enumerate(events):
+        record_type = payload["event"]
+        payload_json = sealed_payload_json(record_type, payload)
+        record_hash = compute_record_hash_v2(
+            tenant, seq, previous, record_type, "ola_runtime", payload_json,
+        )
+        records.append({
+            "tenant_id": tenant, "seq": seq, "prev_hash": previous,
+            "record_hash": record_hash, "record_type": record_type,
+            "payload_json": payload_json,
+        })
+        previous = record_hash
+
+    legacy = verify_dag_records(
+        records, tenant_id=tenant, run_id=run_id, expected_commit="legacy-test-sha",
+    )
+    strict = verify_dag_records(
+        records, tenant_id=tenant, run_id=run_id,
+        expected_commit="legacy-test-sha", require_dispatcher_evidence=True,
+    )
+    assert legacy["status"] == "VERIFIED", legacy
+    assert strict["status"] == "BLOCK", strict

@@ -458,6 +458,7 @@ def run_nina_workflow(
             expected_commit=source_commit,
             require_overlap=require_overlap,
             expected_provider=expected_provider,
+            require_dispatcher_evidence=dispatcher is not None,
         )
     if dispatcher is not None:
         final_status = (

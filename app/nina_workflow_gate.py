@@ -61,6 +61,7 @@ def approve_workflow(*, tenant_id, approver_id, run_id, tip_hash, report_digest,
             raise WorkflowApprovalRejected(403, "requester cannot approve own workflow")
         report = verify_dag_records(
             records, tenant_id=tenant_id, run_id=run_id, expected_commit=expected_commit,
+            require_dispatcher_evidence=True,
         )
         if report["status"] != "VERIFIED" or report.get("report_digest") != report_digest:
             raise WorkflowApprovalRejected(409, "independent IGOR report does not match approved tip")

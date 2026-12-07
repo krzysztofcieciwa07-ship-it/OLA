@@ -770,8 +770,10 @@ def refresh_nina_workflow_report(run_id: str,
     if any(row["record_type"] == "human.workflow_approval"
            and json.loads(row["payload_json"]).get("run_id") == run_id for row in evidence):
         raise HTTPException(status_code=409, detail="workflow already reviewed")
-    report = verify_dag_records(evidence, tenant_id=tenant_id, run_id=run_id,
-                                expected_commit=expected_commit)
+    report = verify_dag_records(
+        evidence, tenant_id=tenant_id, run_id=run_id,
+        expected_commit=expected_commit, require_dispatcher_evidence=True,
+    )
     if report["status"] != "VERIFIED":
         raise HTTPException(status_code=409, detail="independent workflow verification unavailable")
     return {
