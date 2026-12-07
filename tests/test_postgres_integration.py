@@ -2331,7 +2331,11 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
 
     # Exercise the real PostgreSQL worker path. The external executor opens a
     # second session and must already observe RUNNING and the committed nonce.
-    from app.paid_order_execution import execute_paid_order_job
+    from app import paid_order_execution
+    # The parametrized PostgreSQL fixture creates a fresh runtime role for
+    # each decision. The module may already be imported by an earlier
+    # parameter, so bind its SessionLocal to this parameter's current engine.
+    monkeypatch.setattr(paid_order_execution, "SessionLocal", database.SessionLocal)
 
     executor_calls = []
 
@@ -2367,7 +2371,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
             "decision_report": {},
         }
 
-    result = execute_paid_order_job(operation_id, runner=observe_committed_claim)
+    result = paid_order_execution.execute_paid_order_job(operation_id, runner=observe_committed_claim)
     assert result["status"] == "EXECUTED_BLOCKED"
     assert len(executor_calls) == 1
 
@@ -2375,7 +2379,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     def forbidden_retry(*args, **kwargs):
         raise AssertionError("completed worker claim must not execute again")
 
-    replay = execute_paid_order_job(operation_id, runner=forbidden_retry)
+    replay = paid_order_execution.execute_paid_order_job(operation_id, runner=forbidden_retry)
     assert replay["status"] == "EXECUTED_BLOCKED"
     with database.SessionLocal() as db:
         database.set_human_gate_tenant_scope(db, ctx["tenant_id"])
