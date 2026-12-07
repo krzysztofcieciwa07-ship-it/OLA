@@ -7,7 +7,7 @@ import uuid
 
 from sqlalchemy import select
 
-from .database import SessionLocal, begin_write_transaction
+from .database import SessionLocal, begin_write_transaction, lock_tenant_human_gate_memberships
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
@@ -428,6 +428,7 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
             raise PaidReportReviewRejected(409, "customer report has not been independently approved")
 
         begin_write_transaction(db, tenant_id=tenant_id)
+        lock_tenant_human_gate_memberships(db, tenant_id)
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
         ).with_for_update())
