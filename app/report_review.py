@@ -53,6 +53,7 @@ def _append_locked(db, tenant_id, record_type, payload):
 
 
 def _verified_report_digest(report):
+    """Verify the nested decision-report sub-digest."""
     if not isinstance(report, dict):
         return None
     decision_report = report.get("decision_report")
@@ -62,6 +63,19 @@ def _verified_report_digest(report):
     supplied = material.pop("report_sha256", None)
     computed = hashlib.sha256(canonical_json(material).encode("utf-8")).hexdigest()
     return computed if supplied == computed else None
+
+
+def _verified_customer_report_digest(report):
+    """Hash the exact full customer-deliverable package, including business output."""
+    if not isinstance(report, dict):
+        return None
+    if report.get("customer_report_schema") != "ola.customer-report-package.v1":
+        return None
+    try:
+        canonical = canonical_json(report)
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _trusted_review_evidence(records, review, order_id):
@@ -140,17 +154,23 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
                 raise PaidReportReviewRejected(409, f"report failed independent execution check: {key}")
         report = job_result.get("report")
         decision_report = report.get("decision_report") if isinstance(report, dict) else None
-        stored_digest = job_result.get("decision_report_sha256")
-        nested_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
-        computed_digest = _verified_report_digest(report)
+        stored_decision_digest = job_result.get("decision_report_sha256")
+        nested_decision_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
+        stored_customer_digest = job_result.get("customer_report_sha256")
+        computed_decision_digest = _verified_report_digest(report)
+        computed_customer_digest = _verified_customer_report_digest(report)
         if (
             not isinstance(report, dict)
-            or not isinstance(stored_digest, str)
-            or stored_digest != report_sha256
-            or nested_digest != report_sha256
-            or computed_digest != report_sha256
+            or not isinstance(stored_decision_digest, str)
+            or stored_decision_digest != nested_decision_digest
+            or computed_decision_digest != nested_decision_digest
+            or not isinstance(stored_customer_digest, str)
+            or stored_customer_digest != report_sha256
+            or computed_customer_digest != report_sha256
+            or report.get("order_id") != order_id
+            or report.get("execution_job_id") != job.id
         ):
-            raise PaidReportReviewRejected(409, "report digest does not match the independently recomputed report")
+            raise PaidReportReviewRejected(409, "full customer report digest does not match the independently recomputed package")
 
         rows, records = _tenant_records(db, tenant_id)
         chain_ok, chain_reason = verify_chain(records)
@@ -173,7 +193,8 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
         completion_record, completion_payload = completion[0]
         if (
             not trusted_record(completion_record)
-            or completion_payload.get("decision_report_sha256") != report_sha256
+            or completion_payload.get("decision_report_sha256") != nested_decision_digest
+            or completion_payload.get("customer_report_sha256") != report_sha256
             or completion_payload.get("status") != "EXECUTED_REVIEW_REQUIRED"
         ):
             raise PaidReportReviewRejected(409, "execution evidence does not bind the submitted report digest")
@@ -272,12 +293,18 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         except (ValueError, TypeError):
             raise PaidReportReviewRejected(409, "stored report is unavailable") from None
         report = job_result.get("report") if isinstance(job_result, dict) else None
+        decision_report = report.get("decision_report") if isinstance(report, dict) else None
+        nested_decision_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
         if (
             not isinstance(report, dict)
-            or job_result.get("decision_report_sha256") != review.report_sha256
-            or _verified_report_digest(report) != review.report_sha256
+            or report.get("order_id") != order_id
+            or report.get("execution_job_id") != job.id
+            or job_result.get("customer_report_sha256") != review.report_sha256
+            or _verified_customer_report_digest(report) != review.report_sha256
+            or job_result.get("decision_report_sha256") != nested_decision_digest
+            or _verified_report_digest(report) != nested_decision_digest
         ):
-            raise PaidReportReviewRejected(409, "approved report no longer matches the independently recomputed execution result")
+            raise PaidReportReviewRejected(409, "approved customer report package no longer matches the independently recomputed execution result")
 
         rows, records = _tenant_records(db, tenant_id)
         chain_ok, chain_reason = verify_chain(records)
