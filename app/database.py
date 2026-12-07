@@ -1627,7 +1627,7 @@ def migrate_postgres_schema(target_engine):
             LANGUAGE plpgsql
             SECURITY DEFINER
             SET search_path = pg_catalog, pg_temp
-            AS $ola$${key_admin_function_bodies['ola_issue_cockpit_reader_key']}$ola$
+            AS $ola${key_admin_function_bodies['ola_issue_cockpit_reader_key']}$ola$
         """)
         conn.exec_driver_sql(f"""
             CREATE OR REPLACE FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(
@@ -1637,7 +1637,7 @@ def migrate_postgres_schema(target_engine):
             LANGUAGE plpgsql
             SECURITY DEFINER
             SET search_path = pg_catalog, pg_temp
-            AS $ola$${key_admin_function_bodies['ola_revoke_cockpit_reader_key']}$ola$
+            AS $ola${key_admin_function_bodies['ola_revoke_cockpit_reader_key']}$ola$
         """)
         conn.exec_driver_sql(
             f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT) FROM PUBLIC"
