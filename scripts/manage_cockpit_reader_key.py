@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Issue or revoke short-lived OLA cockpit_reader keys using a migration role.
+
+Raw credentials are emitted once on stdout only after their keyed fingerprint
+has been committed. Never redirect output to CI logs, tickets, or shared files.
+"""
+import argparse
+import json
+import os
+import secrets
+import sys
+import time
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from sqlalchemy import create_engine, text
+
+from app.api_key_hashing import api_key_fingerprint
+from app.database import database_url_from_env
+
+
+MIN_TTL_SECONDS = 3600
+MAX_TTL_SECONDS = 90 * 24 * 60 * 60
+
+
+def migration_engine():
+    raw_url = os.getenv("OLA_DATABASE_MIGRATION_URL", "").strip()
+    if not raw_url:
+        raise SystemExit("OLA_DATABASE_MIGRATION_URL is required")
+    url = database_url_from_env({"OLA_DATABASE_URL": raw_url})
+    if not url.startswith("postgresql+psycopg://"):
+        raise SystemExit("migration URL must use PostgreSQL with Psycopg 3")
+    return create_engine(url, pool_pre_ping=True)
+
+
+def issue_reader_key(engine, tenant_id, expires_in_seconds):
+    if not MIN_TTL_SECONDS <= expires_in_seconds <= MAX_TTL_SECONDS:
+        raise SystemExit("expires-in-seconds must be between 3600 and 7776000")
+    raw_key = secrets.token_urlsafe(32)
+    key_hash = api_key_fingerprint(raw_key)
+    key_id = str(uuid.uuid4())
+    expires_at = int(time.time()) + expires_in_seconds
+    with engine.begin() as connection:
+        tenant = connection.execute(
+            text("SELECT 1 FROM tenants WHERE id = :tenant_id"),
+            {"tenant_id": tenant_id},
+        ).first()
+        if tenant is None:
+            raise SystemExit("tenant does not exist")
+        connection.execute(
+            text("""
+                INSERT INTO api_keys
+                    (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                VALUES
+                    (:id, :tenant_id, :key_hash, 'cockpit_reader', NULL, :expires_at)
+            """),
+            {
+                "id": key_id,
+                "tenant_id": tenant_id,
+                "key_hash": key_hash,
+                "expires_at": expires_at,
+            },
+        )
+    return {
+        "key_id": key_id,
+        "role": "cockpit_reader",
+        "expires_at": expires_at,
+        "api_key": raw_key,
+        "delivery": "ONE_TIME_OUTPUT_DO_NOT_LOG",
+    }
+
+
+def revoke_reader_key(engine, key_id):
+    now = int(time.time())
+    with engine.begin() as connection:
+        row = connection.execute(
+            text("SELECT role, revoked_at FROM api_keys WHERE id = :key_id FOR UPDATE"),
+            {"key_id": key_id},
+        ).first()
+        if row is None:
+            raise SystemExit("API key id not found")
+        if row[0] != "cockpit_reader":
+            raise SystemExit("refusing to revoke a key that is not cockpit_reader")
+        if row[1] is not None:
+            return {"key_id": key_id, "revoked_at": row[1], "status": "ALREADY_REVOKED"}
+        connection.execute(
+            text("UPDATE api_keys SET revoked_at = :revoked_at WHERE id = :key_id AND revoked_at IS NULL"),
+            {"revoked_at": now, "key_id": key_id},
+        )
+    return {"key_id": key_id, "revoked_at": now, "status": "REVOKED"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    issue = commands.add_parser("issue")
+    issue.add_argument("--tenant-id", required=True)
+    issue.add_argument("--expires-in-seconds", required=True, type=int)
+    revoke = commands.add_parser("revoke")
+    revoke.add_argument("--key-id", required=True)
+    args = parser.parse_args()
+
+    engine = migration_engine()
+    try:
+        if args.command == "issue":
+            result = issue_reader_key(engine, args.tenant_id, args.expires_in_seconds)
+        else:
+            result = revoke_reader_key(engine, args.key_id)
+    finally:
+        engine.dispose()
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
