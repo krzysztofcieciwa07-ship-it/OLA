@@ -1298,6 +1298,11 @@ def migrate_postgres_schema(target_engine):
         if not schema:
             raise RuntimeError("current PostgreSQL schema is unavailable for cockpit_reader key-admin functions")
         quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema)
+        # SECURITY DEFINER objects must live in a schema where PUBLIC cannot
+        # create shadow objects or overload the fixed procedure names.
+        conn.exec_driver_sql(
+            f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM PUBLIC"
+        )
         key_admin_role_name = "ola_key_admin"
         quoted_key_admin_role = conn.dialect.identifier_preparer.quote(key_admin_role_name)
         key_admin_role = conn.execute(text("""
@@ -1395,11 +1400,6 @@ def migrate_postgres_schema(target_engine):
             """), {"role_oid": key_admin_role.oid, "schema_name": schema}).scalar_one()
             if key_admin_has_maintain:
                 raise RuntimeError("ola_key_admin must not have MAINTAIN on application tables")
-        # SECURITY DEFINER objects must live in a schema where PUBLIC cannot
-        # create shadow objects or overload the fixed procedure names.
-        conn.exec_driver_sql(
-            f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM PUBLIC"
-        )
         owner_role_name = "ola_cockpit_key_admin_owner"
         quoted_owner_role = conn.dialect.identifier_preparer.quote(owner_role_name)
         owner_role = conn.execute(text("""
