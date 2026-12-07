@@ -1,25 +1,104 @@
 import json
+import uuid
 
 from app.hashchain import canonical_json, compute_record_hash, compute_record_hash_v2, sealed_payload_json, EVIDENCE_META_KEY
-from app.igor_workflow import verify_dag_records
-from app.workflow_engine import WorkflowEngine, validate_plan
+from app.igor_workflow import verify_dag_records, _hash
+from app.workflow_engine import validate_plan
 
 
 def proof():
-    events = []
-    nodes = validate_plan({"nodes": [
+    run_id = "run1"
+    tenant_id = "tenant"
+    requester_id = "person1"
+    commit = "a" * 40
+    goal_digest = "b" * 64
+    allowed_tools = ["llm_agent", "safe_expression"]
+    allowed_tools_digest = _hash(allowed_tools)
+    planner = {
+        "provider": "ollama",
+        "model": "qwen",
+        "response_id": "plan-response",
+        "prompt_digest": "c" * 64,
+        "attempts": 1,
+    }
+    nodes_data = [
         {"id": "alpha", "tool": "llm_agent", "task": "one", "needs": []},
         {"id": "beta", "tool": "llm_agent", "task": "two", "needs": []},
-        {"id": "join", "tool": "safe_expression", "task": "2+2", "needs": ["alpha", "beta"]},
-    ]}, allowed_tools={"llm_agent", "safe_expression"})
-    def execute(node, deps):
+        {"id": "join", "tool": "safe_expression", "task": "2+2",
+         "needs": ["alpha", "beta"]},
+    ]
+    nodes = validate_plan({"nodes": nodes_data}, allowed_tools=set(allowed_tools))
+    base = {
+        "run_id": run_id, "tenant_id": tenant_id, "requester_id": requester_id,
+        "commit": commit, "task_digest": goal_digest,
+        "allowed_tools": allowed_tools, "allowed_tools_digest": allowed_tools_digest,
+    }
+    events = []
+    planner_effect_id = str(uuid.uuid4())
+    planner_input_digest = "d" * 64
+    events.append({
+        **base,
+        "event": "workflow.planner.started",
+        "attempt": 1, "effect_id": planner_effect_id,
+        "capability": "llm_agent", "agent": "nina_dag_planner",
+        "input_digest": planner_input_digest,
+    })
+    events.append({
+        **base,
+        "event": "workflow.planner.completed",
+        "attempt": 1, "effect_id": planner_effect_id,
+        "capability": "llm_agent", "agent": "nina_dag_planner",
+        "input_digest": planner_input_digest, "invocation_type": "real_llm",
+        "provider": "ollama", "model": "qwen",
+        "response_id": "plan-response", "prompt_digest": "c" * 64,
+        "output_digest": "e" * 64,
+    })
+    events.append({
+        **base,
+        "event": "workflow.planned",
+        "planner": planner, "nodes": nodes_data, "plan_digest": _hash(nodes_data),
+    })
+
+    results = {}
+    next_clock = 100
+    for node in nodes:
+        deps = {dep: results[dep] for dep in node.needs}
+        input_digest = _hash({"task": node.task, "deps": deps})
+        events.append({
+            **base, "planner": planner,
+            "event": "task.started", "node_id": node.id, "input_digest": input_digest,
+        })
+        effect_id = str(uuid.uuid4())
+        events.append({
+            **base, "planner": planner,
+            "event": "task.authorized", "node_id": node.id,
+            "capability": node.tool, "tool": node.tool,
+            "effect_id": effect_id, "input_digest": input_digest,
+        })
+        begun = next_clock
+        ended = begun + 10
+        next_clock += 20
         if node.tool == "llm_agent":
-            return {"output": node.id, "provider": "ollama", "model": "qwen", "response_id": node.id}
-        return "4"
-    WorkflowEngine(max_workers=2).run(nodes, execute,
-        lambda event: events.append({**event, "requester_id": "person1",
-                                     "planner": {"response_id": "p1"}, "commit": "expected"}),
-        run_id="run1")
+            output = {
+                "output": node.id, "provider": "ollama",
+                "model": "qwen", "response_id": f"worker-{node.id}",
+            }
+        else:
+            output = "4"
+        results[node.id] = output
+        events.append({
+            **base, "planner": planner,
+            "event": "task.completed", "node_id": node.id,
+            "output": output, "output_digest": _hash(output),
+            "worker_started_ns": begun, "worker_finished_ns": ended,
+        })
+    events.append({
+        **base, "planner": planner,
+        "event": "workflow.completed",
+        "status": "COMPLETED_UNVERIFIED",
+        "completed": sorted(item["id"] for item in nodes_data),
+        "failed": {}, "skipped": [],
+    })
     return rehash(events)
 
 
@@ -32,15 +111,20 @@ def rehash(events):
         producer = "tenant_api" if event["event"] == "customer.proof" else "ola_runtime"
         raw = sealed_payload_json(event["event"], event, producer=producer)
         current = compute_record_hash_v2("tenant", seq, prev, event["event"], producer, raw)
-        records.append({"tenant_id": "tenant", "seq": seq, "prev_hash": prev,
-                        "record_hash": current, "record_type": event["event"], "payload_json": raw})
+        records.append({
+            "tenant_id": "tenant", "seq": seq, "prev_hash": prev,
+            "record_hash": current, "record_type": event["event"],
+            "payload_json": raw,
+        })
         prev = current
     return records
 
 
 def check(records, **kwargs):
-    return verify_dag_records(records, tenant_id="tenant", run_id="run1",
-                              expected_commit="expected", **kwargs)
+    return verify_dag_records(
+        records, tenant_id="tenant", run_id="run1",
+        expected_commit="a" * 40, **kwargs,
+    )
 
 
 def test_standalone_verifier_recomputes_full_trace():
@@ -70,25 +154,32 @@ def test_fake_timing_rejected_even_after_rehash():
 
 
 def test_wrong_commit_and_missing_run_block():
-    assert verify_dag_records(proof(), tenant_id="tenant", run_id="run1",
-                              expected_commit="wrong")["status"] == "BLOCK"
-    assert verify_dag_records(proof(), tenant_id="tenant", run_id="other")["status"] == "UNKNOWN"
+    assert verify_dag_records(
+        proof(), tenant_id="tenant", run_id="run1",
+        expected_commit="b" * 40,
+    )["status"] == "BLOCK"
+    assert verify_dag_records(
+        proof(), tenant_id="tenant", run_id="other",
+    )["status"] == "UNKNOWN"
 
 
 def test_missing_node_or_duplicate_response_rejected():
     events = [json.loads(row["payload_json"]) for row in proof()]
-    values = [e for e in events if e["event"] == "task.completed" and isinstance(e["output"], dict)]
+    values = [
+        event for event in events
+        if event["event"] == "task.completed" and isinstance(event.get("output"), dict)
+    ]
     values[1]["output"]["response_id"] = values[0]["output"]["response_id"]
-    from app.workflow_engine import _digest
-    values[1]["output_digest"] = _digest(values[1]["output"])
+    values[1]["output_digest"] = _hash(values[1]["output"])
     assert check(rehash(events))["status"] == "BLOCK"
 
+
 def test_customer_evidence_with_matching_run_id_does_not_poison_dag_verification():
-    # The full tenant chain includes customer evidence, but only trusted
-    # workflow/task record types belong to the NINA execution trace.
     events = [json.loads(row["payload_json"]) for row in proof()]
-    events.insert(-1, {"event": "customer.proof", "run_id": "run1",
-                       "note": "unrelated user evidence"})
+    events.insert(-1, {
+        "event": "customer.proof", "run_id": "run1",
+        "note": "unrelated user evidence",
+    })
     report = check(rehash(events))
     assert report["status"] == "VERIFIED", report
     assert report["evidence_count"] == len(events) - 1
@@ -96,9 +187,16 @@ def test_customer_evidence_with_matching_run_id_does_not_poison_dag_verification
 
 def test_unexpected_internal_workflow_event_remains_blocked():
     events = [json.loads(row["payload_json"]) for row in proof()]
-    events.insert(-1, {"event": "workflow.unexpected", "run_id": "run1",
-                       "requester_id": "person1", "planner": {"response_id": "p1"},
-                       "commit": "expected"})
+    events.insert(-1, {
+        "event": "workflow.unexpected", "run_id": "run1",
+        "requester_id": "person1",
+        "planner": {
+            "provider": "ollama", "model": "qwen",
+            "response_id": "plan-response", "prompt_digest": "c" * 64,
+            "attempts": 1,
+        },
+        "commit": "a" * 40,
+    })
     assert check(rehash(events))["status"] == "BLOCK"
 
 
@@ -110,8 +208,10 @@ def test_v1_forged_customer_trace_never_promotes_to_trusted_workflow():
         payload.pop(EVIDENCE_META_KEY)
         raw = canonical_json(payload)
         digest = compute_record_hash("tenant", seq, prev, raw)
-        legacy.append({**row, "seq": seq, "prev_hash": prev,
-                       "record_hash": digest, "payload_json": raw})
+        legacy.append({
+            **row, "seq": seq, "prev_hash": prev,
+            "record_hash": digest, "payload_json": raw,
+        })
         prev = digest
     assert check(legacy)["status"] == "BLOCK"
 

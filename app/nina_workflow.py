@@ -59,10 +59,6 @@ def model_plan(goal, tools, *, independent_only=False, invoke_llm=None):
             or response.get("invocation_type") != "real_llm"
             or not isinstance(response.get("response_id"), str)
             or not response["response_id"].strip()
-            or not isinstance(response.get("provider"), str)
-            or not response["provider"].strip()
-            or not isinstance(response.get("model"), str)
-            or not response["model"].strip()
             or not isinstance(response.get("output"), str)
             or not response["output"]
         ):
@@ -82,6 +78,11 @@ def model_plan(goal, tools, *, independent_only=False, invoke_llm=None):
         except WorkflowPlanError as exc:
             rejection = str(exc)
             continue
+        if (
+            not isinstance(response.get("provider"), str) or not response["provider"].strip()
+            or not isinstance(response.get("model"), str) or not response["model"].strip()
+        ):
+            raise WorkflowPlanError("planner provider/model provenance is incomplete")
         return nodes, {
             "provider": response["provider"],
             "model": response["model"],
