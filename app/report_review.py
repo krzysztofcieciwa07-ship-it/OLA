@@ -97,6 +97,110 @@ def _trusted_review_evidence(records, review, order_id):
         and payload.get("decision") == "REPORT_APPROVED"
     )
 
+def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str) -> dict:
+    """Read-only preview of the exact full customer package before independent approval."""
+    try:
+        require_human_gate_v1()
+    except HumanGateUnavailable as exc:
+        raise PaidReportReviewRejected(503, str(exc)) from exc
+
+    with SessionLocal() as db:
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.id == order_id,
+            CheckoutOrder.tenant_id == tenant_id,
+        ))
+        if order is None:
+            raise PaidReportReviewRejected(404, "paid order not found")
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ))
+        reviewer = db.get(ApiKey, reviewer_id)
+        if reviewer is None or reviewer.tenant_id != tenant_id or reviewer.role != "report_reviewer":
+            raise PaidReportReviewRejected(403, "a tenant-scoped report_reviewer API identity is required")
+        if control is None:
+            raise PaidReportReviewRejected(409, "Human Gate record is missing")
+        if reviewer_id in {control.requester_id, control.approver_id}:
+            raise PaidReportReviewRejected(403, "report reviewer must be distinct from requester and execution approver")
+        if order.status != "EXECUTED_REVIEW_REQUIRED":
+            raise PaidReportReviewRejected(409, "order is not awaiting customer report review")
+        existing = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id,
+            CheckoutReportReview.tenant_id == tenant_id,
+        ))
+        if existing is not None:
+            raise PaidReportReviewRejected(409, "report has already been reviewed")
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == order_id,
+            CheckoutExecutionJob.tenant_id == tenant_id,
+        ))
+        if job is None or job.status != "EXECUTED_REVIEW_REQUIRED":
+            raise PaidReportReviewRejected(409, "execution job is not awaiting customer report review")
+        try:
+            job_result = json.loads(job.result_json or "")
+        except (ValueError, TypeError):
+            raise PaidReportReviewRejected(409, "stored execution result is unavailable") from None
+        if not isinstance(job_result, dict) or job_result.get("status") != "EXECUTED_REVIEW_REQUIRED":
+            raise PaidReportReviewRejected(409, "stored execution result is not reviewable")
+        for key in ("nina_status", "igor_status", "provenance_status", "replay_status"):
+            if job_result.get(key) != "VERIFIED":
+                raise PaidReportReviewRejected(409, f"report failed independent execution check: {key}")
+
+        report = job_result.get("report")
+        decision_report = report.get("decision_report") if isinstance(report, dict) else None
+        nested_decision_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
+        if (
+            not isinstance(report, dict)
+            or report.get("order_id") != order_id
+            or report.get("execution_job_id") != job.id
+            or job_result.get("decision_report_sha256") != nested_decision_digest
+            or _verified_report_digest(report) != nested_decision_digest
+            or not isinstance(job_result.get("customer_report_sha256"), str)
+            or _verified_customer_report_digest(report) != job_result.get("customer_report_sha256")
+        ):
+            raise PaidReportReviewRejected(409, "stored customer report package is invalid or mismatched")
+
+        _rows, records = _tenant_records(db, tenant_id)
+        chain_ok, chain_reason = verify_chain(records)
+        if not chain_ok:
+            raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        if not records:
+            raise PaidReportReviewRejected(409, "tenant Evidence chain is empty")
+        completion = []
+        for record in records:
+            if record["record_type"] != "revenue.execution_completed":
+                continue
+            try:
+                payload = json.loads(record["payload_json"])
+            except (ValueError, TypeError):
+                raise PaidReportReviewRejected(409, "execution completion evidence is invalid") from None
+            if isinstance(payload, dict) and payload.get("order_id") == order_id and payload.get("execution_job_id") == job.id:
+                completion.append((record, payload))
+        if len(completion) != 1:
+            raise PaidReportReviewRejected(409, "unique trusted execution-completion evidence is required")
+        completion_record, completion_payload = completion[0]
+        if (
+            not trusted_record(completion_record)
+            or completion_payload.get("decision_report_sha256") != nested_decision_digest
+            or completion_payload.get("customer_report_sha256") != job_result.get("customer_report_sha256")
+            or completion_payload.get("status") != "EXECUTED_REVIEW_REQUIRED"
+        ):
+            raise PaidReportReviewRejected(409, "execution Evidence does not bind the customer report package")
+
+        return {
+            "status": "REPORT_PREVIEW_READY",
+            "order_id": order_id,
+            "execution_job_id": job.id,
+            "tip_hash": records[-1]["record_hash"],
+            "report_sha256": job_result["customer_report_sha256"],
+            "decision_report_sha256": nested_decision_digest,
+            "report": report,
+            "read_only": True,
+            "approval_created": False,
+            "customer_delivery": "NOT_DELIVERED",
+        }
+
+
 def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str,
                               tip_hash: str, report_sha256: str, reason: str) -> dict:
     try:
