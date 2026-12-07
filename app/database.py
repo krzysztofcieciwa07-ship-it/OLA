@@ -1162,6 +1162,16 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         }
         expected_fragments = function_contracts.get(function_name)
         expected_qualified_relations = qualified_relation_contracts.get(function_name)
+        # Migration identity may temporarily SET ROLE to the isolated function
+        # owner while installing the routines. Runtime identities must have no
+        # ownership path, effective EXECUTE privilege, or SET ROLE path to an
+        # identity that can execute either SECURITY DEFINER function.
+        if enforce_runtime_privileges and (
+            owner_membership or runtime_execute or function_role_escalation
+        ):
+            raise RuntimeError(
+                "PostgreSQL runtime role must not own or execute cockpit_reader key-admin functions"
+            )
         if (
             expected_fragments is None
             or expected_qualified_relations is None
