@@ -97,8 +97,10 @@ def test_independent_report_can_reverify_after_human_approval(monkeypatch):
         row = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         tenant_id = row.tenant_id
     evidence = read_tenant_evidence(tenant_id)
-    repeated_report = verify_dag_records(evidence, tenant_id=tenant_id,
-                                         run_id=result["run_id"], expected_commit="a" * 40)
+    repeated_report = verify_dag_records(
+        evidence, tenant_id=tenant_id, run_id=result["run_id"],
+        expected_commit="a" * 40, require_dispatcher_evidence=True,
+    )
     assert repeated_report["status"] == "VERIFIED", repeated_report
 
 
