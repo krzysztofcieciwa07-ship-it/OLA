@@ -376,6 +376,23 @@ def test_reviewer_can_preview_exact_full_package_before_approval(monkeypatch):
     assert deliveries == []
 
 
+def test_read_only_preview_remains_available_while_human_approval_is_fail_closed(monkeypatch):
+    from app import report_review as review_module
+    from app.human_gate import require_human_gate_v1
+
+    ctx = _completed_order(monkeypatch)
+    # The production Human Gate remains deliberately unavailable. Preview is
+    # read-only and must not invoke or weaken that approval boundary.
+    monkeypatch.setattr(review_module, "require_human_gate_v1", require_human_gate_v1)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report/preview",
+        headers={"Authorization": f"Bearer {ctx['reviewer_key']}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["approval_created"] is False
+    assert response.json()["customer_delivery"] == "NOT_DELIVERED"
+
+
 def test_report_preview_rejects_non_reviewer_identity(monkeypatch):
     ctx = _completed_order(monkeypatch)
     response = TestClient(app).get(
