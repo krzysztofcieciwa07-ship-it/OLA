@@ -9,12 +9,23 @@ from sqlalchemy import select
 from app.nina_capability_verifier import verify_nina_capability_run
 
 
+def _canonical_digest(value):
+    encoded = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def _seed_chain(
     *,
     tools=None,
     include_completion=True,
     duplicate_effect_ids=False,
     llm_response_id="response-1",
+    provenance_result="391",
+    corrupt_input_digest=False,
+    provenance_task_id="task-1",
 ):
     tools = list(tools or ["safe_expression"])
     tenant_id = str(uuid.uuid4())
@@ -54,6 +65,7 @@ def _seed_chain(
     save("execution.nina.run.start", {"status": "STARTED"})
     completed_count = 0
     failed_count = 0
+    previous_output_digest = _canonical_digest(None)
     for ordinal, capability in enumerate(tools):
         effect_id = (
             effect_ids[0]
@@ -61,19 +73,29 @@ def _seed_chain(
             else str(uuid.uuid4())
         )
         effect_ids.append(effect_id)
+        input_digest = _canonical_digest({
+            "task_digest": task_digest,
+            "prior_result_digest": previous_output_digest,
+        })
+        if corrupt_input_digest and ordinal == 1:
+            input_digest = "f" * 64
         save("execution.nina.capability.started", {
             "capability": capability,
             "effect_id": effect_id,
             "ordinal": ordinal,
-            "input_digest": "b" * 64,
+            "input_digest": input_digest,
         })
         if not include_completion:
             continue
+        output_value = (
+            "391" if ordinal == len(tools) - 1
+            else {"intermediate": ordinal, "capability": capability}
+        )
         completion = {
             "capability": capability,
             "effect_id": effect_id,
             "ordinal": ordinal,
-            "output_digest": "c" * 64,
+            "output_digest": _canonical_digest(output_value),
             "invocation_type": "capability_only",
         }
         if capability == "llm_agent":
@@ -85,6 +107,7 @@ def _seed_chain(
                 "prompt_digest": "d" * 64,
             })
         save("execution.nina.capability.completed", completion)
+        previous_output_digest = completion["output_digest"]
         completed_count += 1
 
     save("execution.nina.run.end", {
@@ -93,6 +116,20 @@ def _seed_chain(
         "completed_count": completed_count,
         "failed_count": failed_count,
         "effect_ids": effect_ids,
+    })
+    has_llm = "llm_agent" in tools
+    save("provenance.runtime", {
+        "task_id": provenance_task_id,
+        "commit": source_commit,
+        "task": task,
+        "result": provenance_result,
+        "provider": "ollama" if has_llm else None,
+        "model": "qwen-test" if has_llm else None,
+        "invocation_type": "real_llm" if has_llm else "capability_only",
+        "llm_invocations": int(has_llm),
+        "response_ids": [llm_response_id] if has_llm else [],
+        "capabilities": tools,
+        "requester_id": "nina-verifier",
     })
 
     with SessionLocal() as db:
@@ -220,3 +257,30 @@ def test_verifier_is_read_only():
     after = json.dumps(records, sort_keys=True)
     assert result["status"] == "VERIFIED"
     assert before == after
+
+def test_verifier_blocks_result_not_bound_to_trusted_runtime_provenance():
+    records, tenant_id, run_id, commit, task_digest, tools = _seed_chain(
+        provenance_result="forged result",
+    )
+    result = _verify(records, tenant_id, run_id, commit, task_digest, tools)
+    assert result["status"] == "BLOCK", result
+    assert "result" in result["reason"].lower()
+
+
+def test_verifier_blocks_broken_prior_output_to_next_input_digest_chain():
+    tools = ["safe_expression", "local_mcp_tool_registry.sha256"]
+    records, tenant_id, run_id, commit, task_digest, tools = _seed_chain(
+        tools=tools, corrupt_input_digest=True,
+    )
+    result = _verify(records, tenant_id, run_id, commit, task_digest, tools)
+    assert result["status"] == "BLOCK", result
+    assert "input" in result["reason"].lower()
+
+
+def test_verifier_blocks_task_id_substitution_in_runtime_provenance():
+    records, tenant_id, run_id, commit, task_digest, tools = _seed_chain(
+        provenance_task_id="different-task",
+    )
+    result = _verify(records, tenant_id, run_id, commit, task_digest, tools)
+    assert result["status"] == "BLOCK", result
+    assert "task" in result["reason"].lower()
