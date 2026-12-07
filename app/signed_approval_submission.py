@@ -1318,6 +1318,81 @@ def _load_signed_report_approval_context(
     }
 
 
+
+
+
+def preview_signed_customer_report(
+    db,
+    *,
+    order_id: str,
+    verified_subject: VerifiedSubject,
+    now: datetime | None = None,
+) -> dict:
+    """Return a read-only customer report preview to a live OIDC report reviewer."""
+    if db.get_bind().dialect.name != "postgresql":
+        raise SignedApprovalSubmissionRejected(
+            503, "signed customer-report preview requires PostgreSQL"
+        )
+    if not isinstance(order_id, str):
+        raise SignedApprovalSubmissionRejected(400, "order_id is invalid")
+    try:
+        canonical_order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError):
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a UUID") from None
+    if canonical_order_id != order_id:
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a canonical lowercase UUID")
+    if not isinstance(verified_subject, VerifiedSubject):
+        raise SignedApprovalSubmissionRejected(401, "verified OIDC reviewer identity is required")
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
+        raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
+    fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
+    required_acr, required_amr = _required_step_up_policy()
+    now_seconds = int(current.timestamp())
+    if (
+        verified_subject.auth_time is None
+        or verified_subject.auth_time > now_seconds
+        or now_seconds - verified_subject.auth_time > _MAX_STEP_UP_AGE_SECONDS
+        or verified_subject.acr != required_acr
+        or not required_amr.issubset(set(verified_subject.amr))
+        or not verified_subject.session_id
+    ):
+        raise SignedApprovalSubmissionRejected(401, "OIDC report-review step-up authentication is stale or insufficient")
+    try:
+        reviewer = resolve_human_gate_membership(
+            db,
+            verified_subject,
+            resource_tenant_id=verified_subject.tenant_id,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            required_role="report_reviewer",
+        )
+    except HumanGateMembershipError as exc:
+        raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+
+    context = _load_signed_report_approval_context(
+        db,
+        tenant_id=verified_subject.tenant_id,
+        order_id=order_id,
+        reviewer_principal_id=reviewer.principal_id,
+    )
+    return {
+        "status": "REPORT_PREVIEW_READY",
+        "order_id": order_id,
+        "execution_job_id": context["job"].id,
+        "report_sha256": context["report_sha256"],
+        "decision_report_sha256": context["decision_report_sha256"],
+        "tip_hash": context["tip_hash"],
+        "reviewer_principal_id": reviewer.principal_id,
+        "reviewer_membership_version": reviewer.membership_version,
+        "report": context["report"],
+        "read_only": True,
+        "approval_created": False,
+        "customer_delivery": "NOT_DELIVERED",
+    }
+
+
 def prepare_signed_customer_report_approval_challenge(
     db,
     *,
