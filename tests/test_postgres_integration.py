@@ -692,3 +692,60 @@ def test_postgres_runtime_role_cannot_set_role_to_any_api_keys_dml_grant(postgre
             )
             connection.exec_driver_sql(f'DROP ROLE "{grant_role}"')
     verify_postgres_schema(runtime_engine)
+
+def test_postgres_runtime_role_must_not_have_column_level_dml_on_api_keys(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT UPDATE (key_hash) ON TABLE "{schema}".api_keys TO "{runtime_role}"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="runtime role must have SELECT-only on api_keys"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE UPDATE (key_hash) ON TABLE "{schema}".api_keys FROM "{runtime_role}"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_grant(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    grant_role = "ola_api_key_column_mutator_" + uuid.uuid4().hex
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(f'CREATE ROLE "{grant_role}" NOLOGIN')
+        connection.exec_driver_sql(
+            f'GRANT UPDATE (key_hash) ON TABLE "{schema}".api_keys TO "{grant_role}"'
+        )
+        connection.exec_driver_sql(
+            f'GRANT "{grant_role}" TO "{runtime_role}" WITH INHERIT FALSE, SET TRUE'
+        )
+
+    try:
+        with admin_engine.connect() as connection:
+            inherited_privilege, set_role_membership = connection.exec_driver_sql(
+                "SELECT has_any_column_privilege(%s, %s, 'UPDATE'), "
+                "pg_has_role(%s, %s, 'MEMBER')",
+                (runtime_role, f"{schema}.api_keys", runtime_role, grant_role),
+            ).one()
+        assert inherited_privilege is False
+        assert set_role_membership is True
+
+        with pytest.raises(RuntimeError, match="must not be a member of any api_keys DML grant role"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE "{grant_role}" FROM "{runtime_role}"'
+            )
+            connection.exec_driver_sql(
+                f'REVOKE UPDATE (key_hash) ON TABLE "{schema}".api_keys FROM "{grant_role}"'
+            )
+            connection.exec_driver_sql(f'DROP ROLE "{grant_role}"')
+    verify_postgres_schema(runtime_engine)
+
