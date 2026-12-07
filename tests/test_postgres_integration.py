@@ -618,15 +618,25 @@ def test_postgres_api_key_lifecycle_schema_is_nullable_bigint(postgres_db):
 
 
 
-def test_postgres_runtime_role_must_not_mutate_api_keys(postgres_db):
+def test_postgres_runtime_role_must_be_select_only_on_api_keys(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
 
     with admin_engine.begin() as connection:
         connection.exec_driver_sql(
+            f'REVOKE SELECT ON TABLE "{schema}".api_keys FROM "{runtime_role}"'
+        )
+    with pytest.raises(RuntimeError, match="runtime role must have SELECT on api_keys"):
+        verify_postgres_schema(runtime_engine)
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT SELECT ON TABLE "{schema}".api_keys TO "{runtime_role}"'
+        )
+        connection.exec_driver_sql(
             f'GRANT UPDATE ON TABLE "{schema}".api_keys TO "{runtime_role}"'
         )
-    with pytest.raises(RuntimeError, match="runtime role must not mutate api_keys"):
+    with pytest.raises(RuntimeError, match="runtime role must have SELECT-only on api_keys"):
         verify_postgres_schema(runtime_engine)
 
     with admin_engine.begin() as connection:
