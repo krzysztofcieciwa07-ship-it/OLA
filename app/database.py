@@ -731,9 +731,18 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     SELECT 1
                     FROM pg_proc AS p
                     JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                    CROSS JOIN LATERAL aclexplode(
+                        COALESCE(p.proacl, acldefault('f', p.proowner))
+                    ) AS acl
                     WHERE n.nspname = :schema_name
-
-                      AND has_function_privilege(:role_oid, p.oid, 'EXECUTE')
+                      AND acl.privilege_type = 'EXECUTE'
+                      AND (
+                          acl.grantee IN (0, :role_oid)
+                          OR (
+                              acl.grantee <> 0
+                              AND pg_has_role(:role_oid, acl.grantee, 'MEMBER')
+                          )
+                      )
                       AND p.proname NOT IN (
                           'ola_issue_cockpit_reader_key',
                           'ola_revoke_cockpit_reader_key'
