@@ -55,28 +55,34 @@ def test_key_admin_connection_requires_dedicated_url(monkeypatch):
         key_admin_engine()
 
 
-def test_postgres_key_admin_cli_refuses_migration_or_other_database_identity():
+def test_postgres_key_admin_cli_requires_authenticated_key_admin_login():
     class FakeResult:
-        def __init__(self, value):
-            self.value = value
+        def __init__(self, row):
+            self.row = row
 
-        def scalar_one(self):
-            return self.value
+        def one(self):
+            return self.row
 
     class FakeConnection:
         dialect = type("Dialect", (), {"name": "postgresql"})()
 
-        def __init__(self, user):
-            self.user = user
+        def __init__(self, current_user, session_user):
+            self.current_user = current_user
+            self.session_user = session_user
 
         def exec_driver_sql(self, statement):
-            assert statement == "SELECT current_user"
-            return FakeResult(self.user)
+            assert statement == "SELECT current_user, session_user"
+            return FakeResult((self.current_user, self.session_user))
 
-    with pytest.raises(SystemExit, match="database identity must be ola_key_admin"):
-        _require_postgres_key_admin(FakeConnection("ola_schema_owner"))
+    # A migration/session identity must not pass merely by SET ROLE'ing to
+    # ola_key_admin: the authenticated PostgreSQL login must be the same role.
+    with pytest.raises(SystemExit, match="database identity must authenticate directly as ola_key_admin"):
+        _require_postgres_key_admin(FakeConnection("ola_schema_owner", "ola_schema_owner"))
 
-    _require_postgres_key_admin(FakeConnection("ola_key_admin"))
+    with pytest.raises(SystemExit, match="database identity must authenticate directly as ola_key_admin"):
+        _require_postgres_key_admin(FakeConnection("ola_key_admin", "ola_schema_owner"))
+
+    _require_postgres_key_admin(FakeConnection("ola_key_admin", "ola_key_admin"))
 
 
 def test_key_admin_connection_uses_only_dedicated_url(monkeypatch):
