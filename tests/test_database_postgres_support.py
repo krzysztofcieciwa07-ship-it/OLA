@@ -133,3 +133,32 @@ def test_sqlite_existing_api_key_table_gets_lifecycle_columns():
         assert {"revoked_at", "expires_at"}.issubset(columns)
     finally:
         target.dispose()
+
+def test_postgres_migration_rejects_pre_16_before_any_ddl():
+    class VersionResult:
+        def scalar_one(self):
+            return "150000"
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def exec_driver_sql(self, statement):
+            assert statement == "SHOW server_version_num"
+            return VersionResult()
+
+    class FakeEngine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self):
+            return FakeConnection()
+
+        def begin(self):
+            raise AssertionError("migration must reject unsupported PostgreSQL before DDL")
+
+    with pytest.raises(RuntimeError, match="PostgreSQL 16 or newer"):
+        database.migrate_postgres_schema(FakeEngine())
+
