@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Issue or revoke short-lived OLA cockpit_reader keys using a migration role.
+"""Issue or revoke short-lived OLA cockpit_reader keys using a restricted key-admin role.
 
 Raw credentials are emitted once on stdout only after their keyed fingerprint
 has been committed. Never redirect output to CI logs, tickets, or shared files.
@@ -24,22 +24,23 @@ from app.database import database_url_from_env
 
 
 MIN_TTL_SECONDS = 3600
-MAX_TTL_SECONDS = 90 * 24 * 60 * 60
+MAX_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
-def migration_engine():
-    raw_url = os.getenv("OLA_DATABASE_MIGRATION_URL", "").strip()
+def key_admin_engine():
+    """Connect only with the restricted key-administration identity, never migration credentials."""
+    raw_url = os.getenv("OLA_DATABASE_KEY_ADMIN_URL", "").strip()
     if not raw_url:
-        raise SystemExit("OLA_DATABASE_MIGRATION_URL is required")
+        raise SystemExit("OLA_DATABASE_KEY_ADMIN_URL is required")
     url = database_url_from_env({"OLA_DATABASE_URL": raw_url})
     if not url.startswith("postgresql+psycopg://"):
-        raise SystemExit("migration URL must use PostgreSQL with Psycopg 3")
+        raise SystemExit("key-admin URL must use PostgreSQL with Psycopg 3")
     return create_engine(url, pool_pre_ping=True)
 
 
 def issue_reader_key(engine, tenant_id, expires_in_seconds):
     if not MIN_TTL_SECONDS <= expires_in_seconds <= MAX_TTL_SECONDS:
-        raise SystemExit("expires-in-seconds must be between 3600 and 7776000")
+        raise SystemExit("expires-in-seconds must be between 3600 and 2592000")
     raw_key = secrets.token_urlsafe(32)
     key_hash = api_key_fingerprint(raw_key)
     key_id = str(uuid.uuid4())
@@ -77,8 +78,9 @@ def issue_reader_key(engine, tenant_id, expires_in_seconds):
 def revoke_reader_key(engine, key_id):
     now = int(time.time())
     with engine.begin() as connection:
+        lock_clause = " FOR UPDATE" if connection.dialect.name == "postgresql" else ""
         row = connection.execute(
-            text("SELECT role, revoked_at FROM api_keys WHERE id = :key_id FOR UPDATE"),
+            text("SELECT role, revoked_at FROM api_keys WHERE id = :key_id" + lock_clause),
             {"key_id": key_id},
         ).first()
         if row is None:
@@ -104,7 +106,7 @@ def main():
     revoke.add_argument("--key-id", required=True)
     args = parser.parse_args()
 
-    engine = migration_engine()
+    engine = key_admin_engine()
     try:
         if args.command == "issue":
             result = issue_reader_key(engine, args.tenant_id, args.expires_in_seconds)
