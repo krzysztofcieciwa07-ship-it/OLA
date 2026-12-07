@@ -31,10 +31,13 @@ KEY_ADMIN_ROLE = "ola_key_admin"
 def _require_postgres_key_admin(connection):
     if connection.dialect.name != "postgresql":
         return
-    actual_role = connection.exec_driver_sql("SELECT current_user").scalar_one()
-    if actual_role != KEY_ADMIN_ROLE:
+    actual_role, authenticated_role = connection.exec_driver_sql(
+        "SELECT current_user, session_user"
+    ).one()
+    if actual_role != KEY_ADMIN_ROLE or authenticated_role != KEY_ADMIN_ROLE:
         raise SystemExit(
-            f"database identity must be {KEY_ADMIN_ROLE}, got {actual_role}"
+            f"database identity must authenticate directly as {KEY_ADMIN_ROLE}; "
+            f"current_user={actual_role}, session_user={authenticated_role}"
         )
 
 
