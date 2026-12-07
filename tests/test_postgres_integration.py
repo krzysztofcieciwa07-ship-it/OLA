@@ -1131,6 +1131,22 @@ def test_postgres_runtime_rejects_key_admin_execute_on_unrelated_function(postgr
     _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
 
+    # PUBLIC's default function EXECUTE must be removed too, not only direct
+    # grants to the canonical key-admin login.
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() TO PUBLIC'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="ola_key_admin must be an isolated LOGIN"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() FROM PUBLIC'
+            )
+    verify_postgres_schema(runtime_engine)
+
     with admin_engine.begin() as connection:
         connection.exec_driver_sql(
             f'GRANT EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() '
