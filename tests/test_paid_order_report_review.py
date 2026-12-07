@@ -28,6 +28,7 @@ def _sqlite_report_worker_nonce_adapter(monkeypatch):
 
 def _completed_order(monkeypatch):
     from app import nina_execution
+    from app.hashchain import canonical_json
 
     ctx = _seed_paid_order(monkeypatch)
     approved = _approve_signed(ctx, monkeypatch)
@@ -38,61 +39,82 @@ def _completed_order(monkeypatch):
         ))
         job_id = job.id
 
-    from app.hashchain import canonical_json
-
     confidential = "CONFIDENTIAL_REPORT_BODY_" + ctx["order_id"]
-    report_body = {"summary": confidential, "report_id": ctx["order_id"]}
-    decision_report_digest = hashlib.sha256(
-        canonical_json(report_body).encode("utf-8")
-    ).hexdigest()
-    decision_report = {**report_body, "report_sha256": decision_report_digest}
     runtime_result = {
         "summary": confidential,
         "invoice_id": ctx["order_id"],
         "gross_total": "1210.00",
         "status": "VERIFIED",
     }
-    runner_result = {
-        "run_id": "run-" + ctx["order_id"],
-        "nina": {"status": "VERIFIED"},
-        "igor": {"status": "VERIFIED"},
-        "provenance": {"status": "VERIFIED"},
-        "replay_verification": {"status": "VERIFIED"},
-        "decision_report": decision_report,
-        "runtime_result": runtime_result,
-        "status": "REVIEW",
-    }
-    expected_customer_report = {
-        **runner_result,
-        "customer_report_schema": "ola.customer-report-package.v1",
-        "order_id": ctx["order_id"],
-        "execution_job_id": job_id,
-    }
-    customer_report_digest = hashlib.sha256(
-        canonical_json(expected_customer_report).encode("utf-8")
-    ).hexdigest()
+    run_id = "run-" + ctx["order_id"]
+    runtime_commit = "a" * 40
+    runner_state = {}
 
-    def runner(*args, **kwargs):
+    def runner(tenant_id, requester_id, task_text, requested_tools, *, execution_context=None):
+        runtime_record = nina_execution.append_record(
+            tenant_id,
+            "provenance.runtime",
+            {
+                "run_id": run_id,
+                "commit": runtime_commit,
+                "task": task_text,
+                "result": runtime_result,
+                "provider": "test",
+                "model": "report-review-fixture",
+                "invocation_type": "local_deterministic_model",
+                "llm_invocations": 0,
+                "response_ids": [],
+                "requester_id": requester_id,
+                **(execution_context or {}),
+            },
+        )
+        decision_report_material = {
+            "summary": confidential,
+            "report_id": ctx["order_id"],
+            "task": task_text,
+            "evidence_ids": [runtime_record["id"]],
+        }
+        decision_report_digest = hashlib.sha256(
+            canonical_json(decision_report_material).encode("utf-8")
+        ).hexdigest()
+        runner_result = {
+            "run_id": run_id,
+            "nina": {"status": "VERIFIED"},
+            "igor": {"status": "VERIFIED"},
+            "provenance": {"status": "VERIFIED", "commit": runtime_commit},
+            "replay_verification": {"status": "VERIFIED"},
+            "decision_report": {
+                **decision_report_material,
+                "report_sha256": decision_report_digest,
+            },
+            "runtime_result": runtime_result,
+            "runtime_result_evidence_id": runtime_record["id"],
+            "status": "REVIEW",
+        }
+        runner_state.update({
+            "result": runner_result,
+            "decision_report_digest": decision_report_digest,
+            "runtime_record_id": runtime_record["id"],
+        })
         return runner_result
 
     result = execute_paid_order_job(job_id, runner=runner)
     assert result["status"] == "EXECUTED_REVIEW_REQUIRED"
-    assert result["customer_report_sha256"] == customer_report_digest
-    assert result["report"] == expected_customer_report
+    assert result["report"]["runtime_result_evidence_id"] == runner_state["runtime_record_id"]
+    assert result["report"]["runtime_result"] == runtime_result
+    assert result["report"]["decision_report"]["evidence_ids"] == [runner_state["runtime_record_id"]]
+    assert result["customer_report_sha256"] == hashlib.sha256(
+        canonical_json(result["report"]).encode("utf-8")
+    ).hexdigest()
     ctx.update({
         "job_id": job_id,
-        "report_digest": customer_report_digest,
-        "decision_report_digest": decision_report_digest,
+        "report_digest": result["customer_report_sha256"],
+        "decision_report_digest": runner_state["decision_report_digest"],
         "runtime_result": runtime_result,
+        "runtime_result_evidence_id": runner_state["runtime_record_id"],
         "confidential": confidential,
     })
     return ctx
-
-
-def _tip(ctx):
-    response = TestClient(app).get("/evidence/tip", headers={"X-API-Key": ctx["requester_key"]})
-    assert response.status_code == 200, response.text
-    return response.json()["tip_hash"]
 
 
 def _review(ctx, *, reviewer_key=None, tip_hash=None, report_sha256=None):
