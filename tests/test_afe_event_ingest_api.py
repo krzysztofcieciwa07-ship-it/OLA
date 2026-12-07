@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.api_key_hashing import api_key_fingerprint
+from app.afe_event_ingest import AFEEventRequestBodyMiddleware
 from app.database import SessionLocal
 from app.evidence_v4 import V4_META_KEY
 from app.main import app
@@ -338,3 +340,59 @@ def test_afe_ingress_requires_an_idempotency_header(monkeypatch):
     )
     assert response.status_code == 400
     assert response.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
+
+
+def _invoke_afe_middleware_without_consuming_body(api_key: str):
+    body = b'{"event":{"schema_version":"afe.event.v1"}}'
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/afe/events",
+        "headers": [
+            (b"x-api-key", api_key.encode("ascii")),
+            (b"idempotency-key", b"afe-middleware-auth-order-0001"),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode("ascii")),
+        ],
+    }
+    reads = {"count": 0}
+    sent = []
+
+    async def receive():
+        reads["count"] += 1
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    async def downstream(_scope, _receive, _send):
+        raise AssertionError("unauthenticated request must not reach the application")
+
+    middleware = AFEEventRequestBodyMiddleware(downstream)
+    asyncio.run(middleware(scope, receive, send))
+
+    status = next(message["status"] for message in sent if message["type"] == "http.response.start")
+    response_body = b"".join(
+        message.get("body", b"") for message in sent if message["type"] == "http.response.body"
+    )
+    return status, reads["count"], json.loads(response_body.decode("utf-8"))
+
+
+def test_afe_middleware_rejects_unknown_api_key_before_reading_body():
+    invalid_key = "afe-ingress-unknown-" + uuid.uuid4().hex
+
+    status, body_reads, response = _invoke_afe_middleware_without_consuming_body(invalid_key)
+
+    assert status == 401
+    assert body_reads == 0
+    assert response["code"] == "API_KEY_INVALID"
+
+
+def test_afe_middleware_rejects_wrong_role_before_reading_body():
+    _tenant_id, tenant_key = _tenant_with_key(role="tenant")
+
+    status, body_reads, response = _invoke_afe_middleware_without_consuming_body(tenant_key)
+
+    assert status == 403
+    assert body_reads == 0
+    assert response["code"] == "API_KEY_ROLE_FORBIDDEN"
