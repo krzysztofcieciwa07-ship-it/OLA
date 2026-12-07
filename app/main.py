@@ -45,7 +45,7 @@ from .report_review import (
 
 
 _SIGNED_APPROVAL_MAX_REQUEST_BYTES = 66_128
-_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-approval(?:/challenge)?$")
+_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-(?:report-)?approval(?:/challenge)?$")
 
 
 class SignedApprovalRequestBodyLimitMiddleware:
