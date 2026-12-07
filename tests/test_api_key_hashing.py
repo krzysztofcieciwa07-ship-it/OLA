@@ -186,3 +186,13 @@ def test_api_key_lifecycle_state_is_fail_closed_for_invalid_expiry():
     assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=now), now=now) == "EXPIRED"
     assert api_key_lifecycle_state(SimpleNamespace(revoked_at=now, expires_at=now + 1), now=now) == "REVOKED"
     assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=True), now=now) == "INVALID"
+
+
+def test_unknown_api_key_role_is_rejected_fail_closed(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "unknown-role-" + uuid.uuid4().hex
+    _store_key(raw_key, role="unexpected_admin")
+    with pytest.raises(HTTPException) as exc:
+        identity_from_key(raw_key)
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "API key role is not recognized"
