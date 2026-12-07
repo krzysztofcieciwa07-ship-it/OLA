@@ -49,7 +49,7 @@ SQLite development databases add the columns idempotently at local startup.
 
 ## Key-administration database identity
 
-Key issuance/revocation must not use `OLA_DATABASE_MIGRATION_URL`. The CLI accepts only `OLA_DATABASE_KEY_ADMIN_URL`, which must authenticate as a separate, restricted PostgreSQL role. This role is not the schema owner and must not be a member of the migration, runtime, or other privileged roles.
+Key issuance/revocation must not use `OLA_DATABASE_MIGRATION_URL`. The CLI accepts only `OLA_DATABASE_KEY_ADMIN_URL`, which must authenticate directly as the separate, restricted PostgreSQL role `ola_key_admin`: both `current_user` and `session_user` must equal `ola_key_admin`. This prevents a migration or other privileged login from passing the check merely by issuing `SET ROLE ola_key_admin`. This role is not the schema owner and must not be a member of the migration, runtime, or other privileged roles.
 
 The dedicated `ola_key_admin` login receives no direct table or sequence privileges and no role memberships. The migration revokes PUBLIC EXECUTE from the three known trigger functions and from the two lifecycle functions, clears existing `ola_key_admin` grants on those functions, and then grants it EXECUTE on only the two lifecycle procedures. Runtime verification rejects any other PUBLIC, direct, or inherited routine EXECUTE ACL. PostgreSQL owns the privilege boundary through two fixed-purpose `SECURITY DEFINER` functions created and owned by the isolated `ola_cockpit_key_admin_owner` NOLOGIN role. The migration role can `SET ROLE` to this owner only for function deployment; the owner itself is not a member of any other role:
 
