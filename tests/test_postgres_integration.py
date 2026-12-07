@@ -825,3 +825,83 @@ def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_gran
             connection.exec_driver_sql(f'DROP ROLE "{grant_role}"')
     verify_postgres_schema(runtime_engine)
 
+
+def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evidence_access(
+    postgres_db, monkeypatch,
+):
+    _database, _runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from scripts.manage_cockpit_reader_key import issue_reader_key, revoke_reader_key
+
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    tenant_id = str(uuid.uuid4())
+    key_admin_role = "ola_key_admin_" + uuid.uuid4().hex[:12]
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(f'CREATE ROLE "{key_admin_role}" NOLOGIN')
+        connection.exec_driver_sql(
+            f'INSERT INTO "{schema}".tenants (id, name) VALUES (%s, %s)',
+            (tenant_id, "restricted-key-admin-test"),
+        )
+        connection.exec_driver_sql(
+            f'GRANT USAGE ON SCHEMA "{schema}" TO "{key_admin_role}"'
+        )
+        connection.exec_driver_sql(
+            f'GRANT SELECT (id) ON TABLE "{schema}".tenants TO "{key_admin_role}"'
+        )
+        connection.exec_driver_sql(
+            f'GRANT SELECT (id, role, revoked_at) ON TABLE "{schema}".api_keys TO "{key_admin_role}"'
+        )
+        connection.exec_driver_sql(
+            f'GRANT INSERT (id, tenant_id, key_hash, role, revoked_at, expires_at) '
+            f'ON TABLE "{schema}".api_keys TO "{key_admin_role}"'
+        )
+        connection.exec_driver_sql(
+            f'GRANT UPDATE (revoked_at) ON TABLE "{schema}".api_keys TO "{key_admin_role}"'
+        )
+
+    key_admin_engine = create_engine(
+        POSTGRES_URL,
+        pool_pre_ping=True,
+        connect_args={"options": f"-csearch_path={schema}"},
+    )
+
+    @event.listens_for(key_admin_engine, "connect")
+    def assume_restricted_key_admin(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute(f'SET ROLE "{key_admin_role}"')
+        cursor.close()
+        dbapi_connection.commit()
+
+    try:
+        issued = issue_reader_key(key_admin_engine, tenant_id, 3600)
+        first_revoke = revoke_reader_key(key_admin_engine, issued["key_id"])
+        second_revoke = revoke_reader_key(key_admin_engine, issued["key_id"])
+
+        assert issued["role"] == "cockpit_reader"
+        assert first_revoke["status"] == "REVOKED"
+        assert second_revoke["status"] == "ALREADY_REVOKED"
+        assert first_revoke["revoked_at"] == second_revoke["revoked_at"]
+
+        with migration_engine.connect() as connection:
+            stored = connection.exec_driver_sql(
+                "SELECT role, revoked_at FROM api_keys WHERE id = %s",
+                (issued["key_id"],),
+            ).one()
+        assert stored.role == "cockpit_reader"
+        assert stored.revoked_at == first_revoke["revoked_at"]
+
+        denied_queries = (
+            "SELECT key_hash FROM api_keys",
+            "SELECT * FROM evidence_records",
+            "CREATE TABLE key_admin_must_not_ddl (id INTEGER)",
+        )
+        for query in denied_queries:
+            with pytest.raises(DBAPIError):
+                with key_admin_engine.connect() as connection:
+                    connection.exec_driver_sql(query).all()
+    finally:
+        key_admin_engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'DROP OWNED BY "{key_admin_role}"')
+            connection.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_admin_role}"')
+
