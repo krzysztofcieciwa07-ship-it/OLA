@@ -1015,11 +1015,11 @@ def migrate_postgres_schema(target_engine):
                     RETURN;
                 END IF;
                 v_revoked_at := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
-                UPDATE {quoted_schema}.api_keys
+                UPDATE {quoted_schema}.api_keys AS key_row
                 SET revoked_at = v_revoked_at
-                WHERE id = p_key_id
-                  AND role = 'cockpit_reader'
-                  AND revoked_at IS NULL;
+                WHERE key_row.id = p_key_id
+                  AND key_row.role = 'cockpit_reader'
+                  AND key_row.revoked_at IS NULL;
                 IF NOT FOUND THEN
                     RAISE EXCEPTION 'cockpit_reader key revocation lost its locked row'
                         USING ERRCODE = '40001';
