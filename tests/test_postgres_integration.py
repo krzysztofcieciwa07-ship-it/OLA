@@ -1127,6 +1127,27 @@ def test_postgres_runtime_role_cannot_execute_cockpit_reader_key_admin_functions
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_runtime_rejects_key_admin_execute_on_unrelated_function(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() '
+            'TO "ola_key_admin"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="ola_key_admin must be an isolated LOGIN"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() '
+                'FROM "ola_key_admin"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evidence_access(
     postgres_db, monkeypatch,
 ):
