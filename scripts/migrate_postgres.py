@@ -4,11 +4,14 @@
 Set OLA_DATABASE_MIGRATION_URL to a PostgreSQL URL whose role owns the OLA
 schema. Before running this migration, provision the NOLOGIN role
 ola_cockpit_key_admin_owner and grant it SET-only membership to the migration
-role; see docs/COCKPIT_READER_CREDENTIALS.md. The migrator assigns the two
-cockpit_reader SECURITY DEFINER functions to that isolated owner and grants it
-only the required api_keys column privileges. The API and worker must use
-OLA_DATABASE_URL with a separate runtime role. This script is an explicit
-deployment step; application startup never runs PostgreSQL DDL.
+role, then provision the isolated LOGIN role ola_key_admin with no role
+memberships or direct table privileges; see docs/COCKPIT_READER_CREDENTIALS.md.
+The migrator assigns the two cockpit_reader SECURITY DEFINER functions to the
+isolated owner, removes PUBLIC EXECUTE across the application schema, and
+grants ola_key_admin only schema USAGE plus EXECUTE on those two functions.
+The API and worker must use OLA_DATABASE_URL with a separate runtime role.
+This script is an explicit deployment step; application startup never runs
+PostgreSQL DDL.
 """
 import os
 from pathlib import Path
