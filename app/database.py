@@ -635,10 +635,13 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_schema_privilege(current_user, current_schema(), 'CREATE')
             """)).one()
             api_key_privileges = conn.execute(text("""
-                SELECT has_table_privilege(current_user, 'api_keys', 'INSERT'),
+                SELECT has_table_privilege(current_user, 'api_keys', 'SELECT'),
+                       has_table_privilege(current_user, 'api_keys', 'INSERT'),
                        has_table_privilege(current_user, 'api_keys', 'UPDATE'),
                        has_table_privilege(current_user, 'api_keys', 'DELETE'),
-                       has_table_privilege(current_user, 'api_keys', 'TRUNCATE')
+                       has_table_privilege(current_user, 'api_keys', 'TRUNCATE'),
+                       has_table_privilege(current_user, 'api_keys', 'REFERENCES'),
+                       has_table_privilege(current_user, 'api_keys', 'TRIGGER')
             """)).one()
             api_key_role_escalation = conn.execute(text("""
                 SELECT (
@@ -647,7 +650,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                         SELECT 1
                         FROM aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) AS acl
                         WHERE acl.grantee <> 0
-                          AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+                          AND acl.privilege_type IN (
+                              'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'
+                          )
                           AND pg_has_role(current_user, acl.grantee, 'MEMBER')
                     )
                 )
@@ -659,7 +664,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             """)).scalar_one()
         else:
             evidence_privileges = (False, False, False, False, False, False, False, False, False)
-            api_key_privileges = (False, False, False, False)
+            api_key_privileges = (False, False, False, False, False, False, False)
             api_key_role_escalation = False
     if applied is None or v5_guard_applied is None or api_key_lifecycle_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
@@ -667,9 +672,11 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:7]):
         raise RuntimeError("PostgreSQL runtime role must not mutate ola_evidence_chain_modes")
-    if enforce_runtime_privileges and any(api_key_privileges):
+    if enforce_runtime_privileges and not api_key_privileges[0]:
+        raise RuntimeError("PostgreSQL runtime role must have SELECT on api_keys")
+    if enforce_runtime_privileges and any(api_key_privileges[1:]):
         raise RuntimeError(
-            "PostgreSQL runtime role must not mutate api_keys; key lifecycle writes require a dedicated admin role"
+            "PostgreSQL runtime role must have SELECT-only on api_keys; key lifecycle writes require a dedicated admin role"
         )
     if enforce_runtime_privileges and api_key_role_escalation:
         raise RuntimeError(
