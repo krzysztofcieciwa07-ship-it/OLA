@@ -634,3 +634,35 @@ def test_postgres_runtime_role_must_not_mutate_api_keys(postgres_db):
             f'REVOKE UPDATE ON TABLE "{schema}".api_keys FROM "{runtime_role}"'
         )
     verify_postgres_schema(runtime_engine)
+
+
+
+def test_postgres_runtime_role_must_not_be_member_of_api_keys_owner(postgres_db):
+    _database, runtime_engine, migration_engine, admin_engine, runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with migration_engine.connect() as connection:
+        owner_role = connection.exec_driver_sql(
+            """
+            SELECT pg_get_userbyid(c.relowner)
+            FROM pg_class AS c
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE c.relname = 'api_keys'
+              AND n.nspname = current_schema()
+              AND c.relkind = 'r'
+            """
+        ).scalar_one()
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT "{owner_role}" TO "{runtime_role}"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="must not be a member of the api_keys owner role"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE "{owner_role}" FROM "{runtime_role}"'
+            )
+    verify_postgres_schema(runtime_engine)
