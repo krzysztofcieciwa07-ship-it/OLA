@@ -1906,6 +1906,39 @@ def migrate_postgres_schema(target_engine):
             )
         """))
         Base.metadata.create_all(bind=conn)
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_reviewer_principal_id VARCHAR(36)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_approval_envelope_json TEXT"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_approval_envelope_sha256 VARCHAR(64)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_approval_id VARCHAR(36)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_operation_id VARCHAR(36)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS nonce_ledger_id VARCHAR(36)"
+        ))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_approval_id
+            ON checkout_report_reviews(signed_approval_id)
+            WHERE signed_approval_id IS NOT NULL
+        """))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_operation_id
+            ON checkout_report_reviews(signed_operation_id)
+            WHERE signed_operation_id IS NOT NULL
+        """))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_nonce_ledger_id
+            ON checkout_report_reviews(nonce_ledger_id)
+            WHERE nonce_ledger_id IS NOT NULL
+        """))
         conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS task TEXT"))
         conn.execute(text("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'tenant'"))
         conn.execute(text(
@@ -2002,6 +2035,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_evidence_v5_monotonic_writer_v1",
             "description": "Install database-enforced per-tenant monotonic V5 evidence writer mode",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_signed_customer_report_approval_v1",
+            "description": "Persist signed report-review OIDC principal, envelope, digest and one-time nonce binding",
         })
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
