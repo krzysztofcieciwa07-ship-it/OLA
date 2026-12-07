@@ -205,8 +205,6 @@ def test_paid_order_requester_cannot_approve_own_order(monkeypatch):
 
 
 def test_paid_order_approval_rechecks_original_requester_lifecycle_and_role(monkeypatch):
-    import time
-
     ctx = _seed_paid_order(monkeypatch)
     with SessionLocal() as db:
         requester = db.get(ApiKey, ctx["requester_id"])
