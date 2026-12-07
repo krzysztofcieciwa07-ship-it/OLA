@@ -25,7 +25,7 @@ The Live Cockpit telemetry endpoint is introduced by PR #370, which is currently
 
 ## Migration ordering
 
-PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` and `ola_cockpit_reader_key_admin_v1` migration markers, the nullable BIGINT column contract, and the two safe key-admin functions. It does not run DDL. Therefore:
+PostgreSQL 16 or newer is required for per-membership `INHERIT`/`SET` controls. The migration rejects older versions before DDL. PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` and `ola_cockpit_reader_key_admin_v1` migration markers, the nullable BIGINT column contract, and the two safe key-admin functions. It does not run DDL. Therefore:
 
 1. Back up the database and verify the dedicated migration role owns the OLA schema.
 2. As a database administrator, pre-provision the isolated function-owner role and grant SET-only membership to the migration role:
