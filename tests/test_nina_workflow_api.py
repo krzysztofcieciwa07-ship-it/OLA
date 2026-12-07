@@ -297,3 +297,171 @@ def test_workflow_planner_and_nodes_cross_shared_dispatcher_with_start_evidence(
     assert "task.completed" in types
     assert types.index("workflow.planner.started") < types.index("workflow.planned")
     assert types.index("task.authorized") < types.index("task.completed")
+
+
+
+def test_each_planner_replan_attempt_crosses_dispatcher_and_has_paired_evidence(monkeypatch):
+    from sqlalchemy import select
+    from app.models import EvidenceRecord
+
+    key = f"workflow-dispatch-replan-{uuid.uuid4()}"
+    tenant_id = _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
+
+    provider_calls = []
+    actions = []
+    original_execute = main_module.AGENT_RUN_DISPATCHER.execute
+
+    def fake_provider(agent, task, context):
+        assert agent == "nina_dag_planner"
+        provider_calls.append(agent)
+        invalid = (
+            '{"nodes":[{"id":"worker","tool":"safe_expression",'
+            '"task":"2+2","needs":["missing"]}]}'
+        )
+        valid = (
+            '{"nodes":[{"id":"worker","tool":"safe_expression",'
+            '"task":"2+2","needs":[]}]}'
+        )
+        return {
+            "invocation_type": "real_llm",
+            "response_id": f"planner-{len(provider_calls)}",
+            "provider": "ollama",
+            "model": "workflow-replan-test",
+            "output": invalid if len(provider_calls) == 1 else valid,
+        }
+
+    def observe_dispatch(**kwargs):
+        actions.append(kwargs["action"])
+        return original_execute(**kwargs)
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", fake_provider)
+    monkeypatch.setattr(main_module.AGENT_RUN_DISPATCHER, "execute", observe_dispatch)
+    monkeypatch.setattr(agent_runtime, "_safe_expression", lambda task: "4")
+
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={
+            "task": "calculate 2+2",
+            "requested_tools": ["llm_agent", "safe_expression"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "COMPLETED_UNVERIFIED", body
+    assert body["igor"]["status"] == "VERIFIED", body
+    assert body["planner"]["attempts"] == 2, body
+    assert provider_calls == ["nina_dag_planner", "nina_dag_planner"]
+    assert actions == ["llm_agent", "llm_agent", "safe_expression"]
+
+    with SessionLocal() as db:
+        records = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+    types = [row.record_type for row in records]
+    assert types.count("workflow.planner.started") == 2
+    assert types.count("workflow.planner.completed") == 2
+    assert types.index("workflow.planner.started") < types.index("workflow.planner.completed")
+    assert types.index("workflow.planner.completed") < types.index("workflow.planned")
+
+
+def test_planner_effect_never_runs_when_start_evidence_write_fails(monkeypatch):
+    key = f"workflow-planner-audit-fail-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "b" * 40)
+
+    provider_calls = []
+    attempted_records = []
+    original_append = main_module.append_record
+
+    def fake_provider(agent, task, context):
+        provider_calls.append(agent)
+        return {
+            "invocation_type": "real_llm",
+            "response_id": "must-not-be-issued",
+            "provider": "ollama",
+            "model": "workflow-start-failure",
+            "output": '{"nodes":[]}',
+        }
+
+    def fail_planner_start(tenant_id, record_type, payload, **kwargs):
+        attempted_records.append(record_type)
+        if record_type == "workflow.planner.started":
+            raise OSError("synthetic trusted evidence outage")
+        return original_append(tenant_id, record_type, payload, **kwargs)
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", fake_provider)
+    monkeypatch.setattr(main_module, "append_record", fail_planner_start)
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "plan a safe calculation", "requested_tools": ["llm_agent"]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "BLOCK", response.json()
+    assert provider_calls == []
+    assert attempted_records == ["workflow.planner.started"]
+
+
+def test_node_effect_never_runs_when_authorization_evidence_write_fails(monkeypatch):
+    key = f"workflow-node-audit-fail-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "c" * 40)
+
+    node_effects = []
+    attempted_records = []
+    original_append = main_module.append_record
+
+    def fake_provider(agent, task, context):
+        assert agent == "nina_dag_planner"
+        return {
+            "invocation_type": "real_llm",
+            "response_id": "planner-response-node-audit",
+            "provider": "ollama",
+            "model": "workflow-node-audit",
+            "output": (
+                '{"nodes":[{"id":"calculator","tool":"safe_expression",'
+                '"task":"2+2","needs":[]}]}'
+            ),
+        }
+
+    def safe_expression(task):
+        node_effects.append(task)
+        return "4"
+
+    def fail_node_authorization(tenant_id, record_type, payload, **kwargs):
+        attempted_records.append(record_type)
+        if record_type == "task.authorized":
+            raise OSError("synthetic trusted evidence outage")
+        return original_append(tenant_id, record_type, payload, **kwargs)
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", fake_provider)
+    monkeypatch.setattr(agent_runtime, "_safe_expression", safe_expression)
+    monkeypatch.setattr(main_module, "append_record", fail_node_authorization)
+
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={
+            "task": "calculate 2+2",
+            "requested_tools": ["llm_agent", "safe_expression"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "BLOCK", response.json()
+    assert node_effects == []
+    assert attempted_records.count("task.authorized") == 1
+    assert "task.started" in attempted_records
+    assert "task.completed" not in attempted_records
+    assert "task.failed" in attempted_records
