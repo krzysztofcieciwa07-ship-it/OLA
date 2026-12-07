@@ -583,7 +583,7 @@ def verify_customer_report_signed_approval(
         or approval_evidence_payload.get("policy_sha256") != policy_sha256
         or approval_evidence_payload.get("source_commit") != current_source_commit
         or review.status != "APPROVED"
-        or order.status != "REPORT_APPROVED"
+        or order.status not in {"REPORT_APPROVED", "REPORT_DELIVERED"}
         or job.status != "EXECUTED_REVIEW_REQUIRED"
         or control.status != "APPROVED_FOR_EXECUTION"
         or control.approver_id is not None
