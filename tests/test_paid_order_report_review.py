@@ -145,11 +145,30 @@ def test_checkout_retry_never_discloses_completed_report(monkeypatch):
     assert ctx["confidential"] not in serialized
 
 
-def test_report_review_preview_and_download_routes_are_registered():
+def test_report_review_and_signed_approval_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/checkout-orders/{order_id}/review-report" in paths
     assert "/checkout-orders/{order_id}/report/preview" in paths
     assert "/checkout-orders/{order_id}/report" in paths
+    assert "/checkout-orders/{order_id}/signed-report-approval/preview" in paths
+    assert "/checkout-orders/{order_id}/signed-report-approval/challenge" in paths
+    assert "/checkout-orders/{order_id}/signed-report-approval" in paths
+
+
+def test_signed_report_routes_reject_missing_oidc_before_processing():
+    client = TestClient(app)
+    preview = client.get("/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval/preview")
+    challenge = client.post(
+        "/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval/challenge",
+        json={"reason": "review"},
+    )
+    submission = client.post(
+        "/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval",
+        json={"envelope": {}},
+    )
+    assert preview.status_code == 401
+    assert challenge.status_code == 401
+    assert submission.status_code == 401
 
 
 def test_customer_cannot_download_report_before_independent_review(monkeypatch):
