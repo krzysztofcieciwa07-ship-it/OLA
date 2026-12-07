@@ -713,6 +713,25 @@ def test_postgres_runtime_role_must_not_have_column_level_dml_on_api_keys(postgr
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_runtime_role_rejects_public_column_level_dml_on_api_keys(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT UPDATE (key_hash) ON TABLE "{schema}".api_keys TO PUBLIC'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="runtime role must have SELECT-only on api_keys"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE UPDATE (key_hash) ON TABLE "{schema}".api_keys FROM PUBLIC'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_grant(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
