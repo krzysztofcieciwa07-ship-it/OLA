@@ -127,9 +127,9 @@ class CheckoutReportReview(Base):
     signed_reviewer_principal_id = Column(String(36), nullable=True)
     signed_approval_envelope_json = Column(Text, nullable=True)
     signed_approval_envelope_sha256 = Column(String(64), nullable=True)
-    signed_approval_id = Column(String(36), nullable=True, unique=True)
-    signed_operation_id = Column(String(36), nullable=True, unique=True)
-    nonce_ledger_id = Column(String(36), nullable=True, unique=True)
+    signed_approval_id = Column(String(36), nullable=True)
+    signed_operation_id = Column(String(36), nullable=True)
+    nonce_ledger_id = Column(String(36), nullable=True)
 
 
 class HumanGateMembership(Base):
