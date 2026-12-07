@@ -983,9 +983,16 @@ def test_postgres_cockpit_key_admin_owner_rejects_untrusted_set_member(postgres_
         )
         connection.exec_driver_sql(
             f'GRANT "ola_cockpit_key_admin_owner" TO "{rogue_role}" '
-            'WITH INHERIT FALSE, SET TRUE'
+            'WITH INHERIT TRUE, SET FALSE'
         )
     try:
+        with admin_engine.connect() as connection:
+            can_inherit, can_set = connection.exec_driver_sql(
+                "SELECT pg_has_role(%s, %s, 'USAGE'), pg_has_role(%s, %s, 'SET')",
+                (rogue_role, "ola_cockpit_key_admin_owner", rogue_role, "ola_cockpit_key_admin_owner"),
+            ).one()
+        assert can_inherit is True
+        assert can_set is False
         with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
             verify_postgres_schema(runtime_engine)
     finally:
