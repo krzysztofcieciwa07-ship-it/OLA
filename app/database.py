@@ -613,6 +613,18 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         cockpit_key_admin_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_cockpit_reader_key_admin_v1"}).first()
+        schema_public_create = conn.execute(text("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_namespace AS schema_row
+                CROSS JOIN LATERAL aclexplode(
+                    COALESCE(schema_row.nspacl, acldefault('n', schema_row.nspowner))
+                ) AS acl
+                WHERE schema_row.nspname = current_schema()
+                  AND acl.grantee = 0
+                  AND acl.privilege_type = 'CREATE'
+            )
+        """)).scalar_one()
         cockpit_key_admin_functions = conn.execute(text("""
             SELECT p.proname, pg_get_functiondef(p.oid), p.prosecdef, p.proconfig,
                    pg_has_role(current_user, p.proowner, 'MEMBER') AS owner_membership,
@@ -828,6 +840,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         or cockpit_key_admin_applied is None
     ):
         raise RuntimeError("PostgreSQL schema migration version is missing")
+    if schema_public_create:
+        raise RuntimeError("PostgreSQL application schema must not grant CREATE to PUBLIC")
     required_key_admin_functions = {
         "ola_issue_cockpit_reader_key",
         "ola_revoke_cockpit_reader_key",
@@ -1061,6 +1075,11 @@ def migrate_postgres_schema(target_engine):
         if not schema:
             raise RuntimeError("current PostgreSQL schema is unavailable for cockpit_reader key-admin functions")
         quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema)
+        # SECURITY DEFINER objects must live in a schema where PUBLIC cannot
+        # create shadow objects or overload the fixed procedure names.
+        conn.exec_driver_sql(
+            f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM PUBLIC"
+        )
         owner_role_name = "ola_cockpit_key_admin_owner"
         quoted_owner_role = conn.dialect.identifier_preparer.quote(owner_role_name)
         owner_role = conn.execute(text("""
