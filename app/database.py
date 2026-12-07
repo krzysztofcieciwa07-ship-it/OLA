@@ -1563,6 +1563,9 @@ def _migrate_sqlite_private_order_tasks(bind):
     order_columns = {column["name"] for column in inspector.get_columns("checkout_orders")}
     api_key_columns = {column["name"] for column in inspector.get_columns("api_keys")}
     control_columns = {column["name"] for column in inspector.get_columns("checkout_order_controls")}
+    report_review_columns = {
+        column["name"] for column in inspector.get_columns("checkout_report_reviews")
+    }
     with bind.begin() as conn:
         if "task" not in order_columns:
             conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN task TEXT")
@@ -1572,6 +1575,37 @@ def _migrate_sqlite_private_order_tasks(bind):
             conn.exec_driver_sql(
                 "ALTER TABLE checkout_order_controls ADD COLUMN signed_approval_principal_id VARCHAR(36)"
             )
+        # Older local SQLite databases may predate the signed-report package.
+        # New signed report approvals are PostgreSQL-only, but the ORM must be
+        # able to read legacy reports without failing on missing columns.
+        report_review_additions = {
+            "signed_reviewer_principal_id": "VARCHAR(36)",
+            "signed_approval_envelope_json": "TEXT",
+            "signed_approval_envelope_sha256": "VARCHAR(64)",
+            "signed_approval_id": "VARCHAR(36)",
+            "signed_operation_id": "VARCHAR(36)",
+            "nonce_ledger_id": "VARCHAR(36)",
+        }
+        for column_name, column_type in report_review_additions.items():
+            if column_name not in report_review_columns:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE checkout_report_reviews ADD COLUMN {column_name} {column_type}"
+                )
+        conn.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_approval_id
+            ON checkout_report_reviews(signed_approval_id)
+            WHERE signed_approval_id IS NOT NULL
+        """)
+        conn.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_operation_id
+            ON checkout_report_reviews(signed_operation_id)
+            WHERE signed_operation_id IS NOT NULL
+        """)
+        conn.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_nonce_ledger_id
+            ON checkout_report_reviews(nonce_ledger_id)
+            WHERE nonce_ledger_id IS NOT NULL
+        """)
         conn.exec_driver_sql("""
             UPDATE checkout_orders
             SET task = (
