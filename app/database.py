@@ -634,14 +634,25 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'evidence_records', 'TRIGGER'),
                        has_schema_privilege(current_user, current_schema(), 'CREATE')
             """)).one()
+            api_key_privileges = conn.execute(text("""
+                SELECT has_table_privilege(current_user, 'api_keys', 'INSERT'),
+                       has_table_privilege(current_user, 'api_keys', 'UPDATE'),
+                       has_table_privilege(current_user, 'api_keys', 'DELETE'),
+                       has_table_privilege(current_user, 'api_keys', 'TRUNCATE')
+            """)).one()
         else:
             evidence_privileges = (False, False, False, False, False, False, False, False, False)
+            api_key_privileges = (False, False, False, False)
     if applied is None or v5_guard_applied is None or api_key_lifecycle_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:7]):
         raise RuntimeError("PostgreSQL runtime role must not mutate ola_evidence_chain_modes")
+    if enforce_runtime_privileges and any(api_key_privileges):
+        raise RuntimeError(
+            "PostgreSQL runtime role must not mutate api_keys; key lifecycle writes require a dedicated admin role"
+        )
     if enforce_runtime_privileges and evidence_privileges[7]:
         raise RuntimeError("PostgreSQL runtime role must not have TRIGGER on evidence_records")
     if enforce_runtime_privileges and evidence_privileges[8]:
