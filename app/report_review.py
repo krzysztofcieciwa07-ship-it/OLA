@@ -78,6 +78,46 @@ def _verified_customer_report_digest(report):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _require_runtime_result_evidence(records, report, order, job, requester_id):
+    """Prove the customer result is the exact result in the trusted run Evidence."""
+    evidence_id = report.get("runtime_result_evidence_id") if isinstance(report, dict) else None
+    if not isinstance(evidence_id, str) or not evidence_id:
+        raise PaidReportReviewRejected(409, "customer report has no runtime-result Evidence reference")
+    matches = [row for row in records if row["id"] == evidence_id]
+    if len(matches) != 1:
+        raise PaidReportReviewRejected(409, "runtime-result Evidence reference is missing or ambiguous")
+    row = matches[0]
+    if row["record_type"] != "provenance.runtime" or not trusted_record(row):
+        raise PaidReportReviewRejected(409, "runtime-result Evidence is not a trusted provenance.runtime record")
+    try:
+        payload = json.loads(row["payload_json"])
+    except (ValueError, TypeError):
+        raise PaidReportReviewRejected(409, "runtime-result Evidence payload is invalid") from None
+    decision_report = report.get("decision_report")
+    evidence_ids = decision_report.get("evidence_ids") if isinstance(decision_report, dict) else None
+    provenance = report.get("provenance")
+    if not isinstance(provenance, dict) or not isinstance(evidence_ids, list):
+        raise PaidReportReviewRejected(409, "customer report provenance references are incomplete")
+    task = payload.get("task") if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("run_id") != report.get("run_id")
+        or payload.get("order_id") != order.id
+        or payload.get("execution_job_id") != job.id
+        or payload.get("requester_id") != requester_id
+        or not isinstance(task, str)
+        or task != order.task
+        or task != job.task
+        or hashlib.sha256(task.encode("utf-8")).hexdigest() != order.request_hash
+        or decision_report.get("task") != task
+        or payload.get("result") != report.get("runtime_result")
+        or payload.get("commit") != provenance.get("commit")
+        or evidence_id not in evidence_ids
+    ):
+        raise PaidReportReviewRejected(409, "customer runtime result is not bound to its trusted provenance Evidence record")
+    return row
+
+
 def _trusted_review_evidence(records, review, order_id):
     matches = [row for row in records if row["id"] == review.approval_evidence_id]
     if len(matches) != 1:
@@ -161,6 +201,7 @@ def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
         chain_ok, chain_reason = verify_chain(records)
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        _require_runtime_result_evidence(records, report, order, job, control.requester_id)
         if not records:
             raise PaidReportReviewRejected(409, "tenant Evidence chain is empty")
         completion = []
@@ -279,6 +320,7 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
         chain_ok, chain_reason = verify_chain(records)
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        _require_runtime_result_evidence(records, report, order, job, control.requester_id)
         if not records or records[-1]["record_hash"] != tip_hash:
             raise PaidReportReviewRejected(409, "evidence tip is stale or unknown")
         completion = []
@@ -413,6 +455,7 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         chain_ok, chain_reason = verify_chain(records)
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        _require_runtime_result_evidence(records, report, order, job, requester_id)
         if not _trusted_review_evidence(records, review, order_id):
             raise PaidReportReviewRejected(409, "trusted report approval evidence is missing or mismatched")
 
