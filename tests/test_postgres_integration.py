@@ -1171,7 +1171,7 @@ def test_postgres_runtime_rejects_public_execute_on_unrelated_procedure(postgres
     procedure_name = "ola_key_admin_unrelated_proc"
     with admin_engine.begin() as connection:
         connection.exec_driver_sql(
-            f'CREATE PROCEDURE "{schema}".{procedure_name}() LANGUAGE SQL AS $ SELECT 1 $'
+            f'CREATE PROCEDURE "{schema}".{procedure_name}() LANGUAGE plpgsql AS $ BEGIN NULL; END $'
         )
         connection.exec_driver_sql(
             f'GRANT EXECUTE ON PROCEDURE "{schema}".{procedure_name}() TO PUBLIC'
