@@ -2,9 +2,13 @@
 """Apply the additive OLA PostgreSQL schema using a dedicated migration role.
 
 Set OLA_DATABASE_MIGRATION_URL to a PostgreSQL URL whose role owns the OLA
-schema. The API and worker must use OLA_DATABASE_URL with a separate runtime
-role. This script is an explicit deployment step; application startup never
-runs PostgreSQL DDL.
+schema. Before running this migration, provision the NOLOGIN role
+ola_cockpit_key_admin_owner and grant it SET-only membership to the migration
+role; see docs/COCKPIT_READER_CREDENTIALS.md. The migrator assigns the two
+cockpit_reader SECURITY DEFINER functions to that isolated owner and grants it
+only the required api_keys column privileges. The API and worker must use
+OLA_DATABASE_URL with a separate runtime role. This script is an explicit
+deployment step; application startup never runs PostgreSQL DDL.
 """
 import os
 from pathlib import Path
