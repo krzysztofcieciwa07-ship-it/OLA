@@ -2066,13 +2066,19 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert signer_key_id in challenge["signing"]["key_ids"]
     assert other_signer_key_id not in challenge["signing"]["key_ids"]
     payload = challenge["payload"]
-    assert payload["evidence"]["records"][-2]["id"] == post_payment_tip["id"]
-    assert payload["evidence"]["records"][-2]["record_type"] == "integration.post_payment_audit_marker"
+    payment_record_ref = payload["evidence"]["records"][-2]
+    assert payment_record_ref["id"] == ctx["payment_evidence_id"]
+    assert payment_record_ref["record_type"] == "stripe.payment_confirmed"
     afe_record_ref = payload["evidence"]["records"][-1]
     assert afe_record_ref["record_type"] == "afe.vantage_decision"
     assert payload["evidence"]["tip_hash"] == afe_record_ref["record_hash"]
     assert afe_record_ref["id"] == challenge["afe_assessment"]["record_id"]
     assert afe_record_ref["record_hash"] == challenge["afe_assessment"]["record_hash"]
+    with database.SessionLocal() as db:
+        stored_afe = db.get(EvidenceRecord, afe_record_ref["id"])
+        assert stored_afe is not None
+        assert stored_afe.prev_hash == post_payment_tip["record_hash"]
+        assert stored_afe.seq == post_payment_tip["seq"] + 1
     assert vantage_calls == [(task, "risk")]
     signing_bytes = base64.urlsafe_b64decode(
         challenge["signing"]["input"]
