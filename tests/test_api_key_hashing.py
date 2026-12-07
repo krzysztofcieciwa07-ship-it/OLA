@@ -178,7 +178,6 @@ def test_active_non_reader_roles_keep_existing_authentication_behavior(monkeypat
     assert identity_from_key(raw_key) == (tenant_id, key_id)
 
 
-
 def test_api_key_lifecycle_state_is_fail_closed_for_invalid_expiry():
     now = 1_800_000_000
     assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=None), now=now) == "ACTIVE"
