@@ -971,6 +971,33 @@ def test_postgres_cockpit_key_admin_owner_is_nonlogin_and_minimally_privileged(p
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_cockpit_key_admin_owner_must_not_have_maintain(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with runtime_engine.connect() as connection:
+        server_version_num = int(
+            connection.exec_driver_sql("SHOW server_version_num").scalar_one()
+        )
+    if server_version_num < 170000:
+        pytest.skip("MAINTAIN table privilege requires PostgreSQL 17+")
+
+    owner_role = "ola_cockpit_key_admin_owner"
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT MAINTAIN ON TABLE "{schema}".api_keys TO "{owner_role}"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE MAINTAIN ON TABLE "{schema}".api_keys FROM "{owner_role}"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_runtime_cannot_set_role_to_key_admin_function_executor(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
