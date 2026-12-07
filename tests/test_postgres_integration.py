@@ -977,6 +977,26 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
         assert stored.role == "cockpit_reader"
         assert stored.revoked_at == first_revoke["revoked_at"]
 
+        # The SECURITY DEFINER function must refuse to revoke non-reader roles.
+        tenant_key_id = str(uuid.uuid4())
+        with migration_engine.begin() as connection:
+            connection.exec_driver_sql(
+                """
+                INSERT INTO api_keys
+                    (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                VALUES (%s, %s, %s, 'tenant', NULL, NULL)
+                """,
+                (tenant_key_id, tenant_id, "3" * 64),
+            )
+        with pytest.raises(DBAPIError):
+            revoke_reader_key(key_admin_engine, tenant_key_id)
+        with migration_engine.connect() as connection:
+            tenant_key_revoked_at = connection.exec_driver_sql(
+                "SELECT revoked_at FROM api_keys WHERE id = %s",
+                (tenant_key_id,),
+            ).scalar_one()
+        assert tenant_key_revoked_at is None
+
         # A caller-controlled temporary relation must not shadow the protected
         # permanent tables inside the SECURITY DEFINER issue procedure.
         shadow_key_id = str(uuid.uuid4())
