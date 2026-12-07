@@ -1907,6 +1907,9 @@ def migrate_postgres_schema(target_engine):
         """))
         Base.metadata.create_all(bind=conn)
         conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ALTER COLUMN reviewer_id DROP NOT NULL"
+        ))
+        conn.execute(text(
             "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_reviewer_principal_id VARCHAR(36)"
         ))
         conn.execute(text(
