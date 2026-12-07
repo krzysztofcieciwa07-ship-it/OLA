@@ -1167,7 +1167,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         # ownership path, effective EXECUTE privilege, or SET ROLE path to an
         # identity that can execute either SECURITY DEFINER function.
         if enforce_runtime_privileges and (
-            owner_membership or runtime_execute or function_role_escalation
+            owner_membership or function_role_escalation or (runtime_execute and not public_execute)
         ):
             raise RuntimeError(
                 "PostgreSQL runtime role must not own or execute cockpit_reader key-admin functions"
