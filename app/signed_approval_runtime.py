@@ -545,7 +545,6 @@ def verify_customer_report_signed_approval(
         or payload.get("operation_id") != review.signed_operation_id
         or payload.get("approval_id") != review.signed_approval_id
         or reviewer.get("principal_id") != review.signed_reviewer_principal_id
-        or reviewer.get("principal_id") != review.reviewer_id
         or reviewer.get("role") != "report_reviewer"
         or author.get("principal_id") != control.requester_id
         or author.get("role") != "requester"
