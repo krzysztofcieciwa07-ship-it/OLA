@@ -561,7 +561,7 @@ def verify_customer_report_signed_approval(
         or payload["policy"].get("version") != policy_version
         or payload["policy"].get("sha256") != policy_sha256
         or payload["runtime"].get("source_commit") != current_source_commit
-        or payload["runtime"].get("source_commit") != review.signed_approval_envelope_json and False
+        or payload["runtime"].get("source_commit") != approval_evidence_payload.get("source_commit")
         or review.signed_approval_envelope_sha256 != digest
         or approval_evidence_payload.get("signed_approval_envelope_sha256") != digest
         or approval_evidence_payload.get("order_id") != order.id
