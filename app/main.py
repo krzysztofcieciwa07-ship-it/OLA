@@ -32,6 +32,12 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 
 app = FastAPI(title="OLA Execution Gate")
+API_KEY_ROLES = frozenset({
+    "tenant",
+    "execution_approver",
+    "report_reviewer",
+    "cockpit_reader",
+})
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
@@ -57,6 +63,8 @@ def identity_from_key(raw_key, *, allow_cockpit_reader=False):
             raise HTTPException(status_code=401, detail="API key expired")
         if lifecycle_state != "ACTIVE":
             raise HTTPException(status_code=401, detail="API key lifecycle state invalid")
+        if key.role not in API_KEY_ROLES:
+            raise HTTPException(status_code=403, detail="API key role is not recognized")
         if key.role == "cockpit_reader" and not allow_cockpit_reader:
             raise HTTPException(status_code=403, detail="cockpit_reader key is read-only")
         return key.tenant_id, key.id
