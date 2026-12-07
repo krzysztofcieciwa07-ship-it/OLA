@@ -239,3 +239,37 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
     assert order.status == "REPORT_APPROVED"
     assert review.delivery_evidence_id is None
     assert deliveries == []
+
+
+
+def test_revoked_reviewer_cannot_deliver_previously_approved_report(monkeypatch):
+    from app.models import ApiKey
+
+    ctx = _completed_order(monkeypatch)
+    approved = _review(ctx)
+    assert approved.status_code == 200, approved.text
+
+    with SessionLocal() as db:
+        reviewer = db.get(ApiKey, ctx["reviewer_id"])
+        reviewer.revoked_at = 1
+        db.commit()
+
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report",
+        headers={"Authorization": f"Bearer {ctx['requester_key']}"},
+    )
+    assert response.status_code == 403
+    assert "report reviewer identity is no longer active" in response.text
+
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        deliveries = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+    assert review.delivery_evidence_id is None
+    assert order.status == "REPORT_APPROVED"
+    assert deliveries == []
