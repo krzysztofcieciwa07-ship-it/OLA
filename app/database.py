@@ -654,9 +654,19 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             """)).one())
             server_version_num = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
             if server_version_num >= 170000:
-                api_key_privileges += (conn.execute(text(
-                    "SELECT has_table_privilege(current_user, 'api_keys', 'MAINTAIN')"
-                )).scalar_one(),)
+                # Bind MAINTAIN to the real relation OID. Resolving the
+                # unqualified name "api_keys" can be shadowed by a session
+                # temporary table and would then inspect the wrong object.
+                maintain_privilege = conn.execute(text("""
+                    SELECT has_table_privilege(current_user, api_keys.oid, 'MAINTAIN')
+                    FROM pg_class AS api_keys
+                    JOIN pg_namespace AS api_key_schema
+                      ON api_key_schema.oid = api_keys.relnamespace
+                    WHERE api_keys.relname = 'api_keys'
+                      AND api_keys.relkind = 'r'
+                      AND api_key_schema.nspname = current_schema()
+                """)).scalar_one()
+                api_key_privileges += (maintain_privilege,)
             api_key_role_escalation = conn.execute(text("""
                 SELECT (
                     pg_has_role(current_user, c.relowner, 'MEMBER')
