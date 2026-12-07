@@ -726,6 +726,20 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                           AND has_table_privilege(:role_oid, relation.oid, 'MAINTAIN')
                     )
                 """), {"role_oid": key_admin_oid, "schema_name": schema_name}).scalar_one()
+            key_admin_unexpected_function_execute = conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_proc AS p
+                    JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                    WHERE n.nspname = :schema_name
+                      AND p.prokind = 'f'
+                      AND has_function_privilege(:role_oid, p.oid, 'EXECUTE')
+                      AND p.proname NOT IN (
+                          'ola_issue_cockpit_reader_key',
+                          'ola_revoke_cockpit_reader_key'
+                      )
+                )
+            """), {"role_oid": key_admin_oid, "schema_name": schema_name}).scalar_one()
             key_admin_function_acl = conn.execute(text("""
                 SELECT p.proname,
                        has_function_privilege(:role_oid, p.oid, 'EXECUTE') AS can_execute,
@@ -765,6 +779,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and key_admin_acl.no_table_access is True
                 and key_admin_acl.no_sequence_access is True
                 and key_admin_has_maintain is False
+                and key_admin_unexpected_function_execute is False
                 and len(key_admin_function_acl) == 2
                 and {row.proname for row in key_admin_function_acl}
                     == {"ola_issue_cockpit_reader_key", "ola_revoke_cockpit_reader_key"}
@@ -1550,6 +1565,15 @@ def migrate_postgres_schema(target_engine):
         conn.exec_driver_sql("RESET ROLE")
         conn.exec_driver_sql(
             f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM {quoted_owner_role}"
+        )
+        # PostgreSQL grants EXECUTE on new functions to PUBLIC by default.
+        # Remove that default surface across the app schema, then grant the
+        # key-admin only the two lifecycle procedures below.
+        conn.exec_driver_sql(
+            f"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA {quoted_schema} FROM PUBLIC"
+        )
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {quoted_schema} FROM {quoted_key_admin_role}"
         )
         conn.exec_driver_sql(
             f"GRANT USAGE ON SCHEMA {quoted_schema} TO {quoted_key_admin_role}"
