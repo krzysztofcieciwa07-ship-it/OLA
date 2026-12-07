@@ -697,6 +697,38 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     AND NOT has_column_privilege(:owner_oid, api_keys.oid, 'expires_at', 'UPDATE') AS update_columns_ok,
                     NOT EXISTS (
                         SELECT 1
+                        FROM pg_attribute AS api_key_column
+                        WHERE api_key_column.attrelid = api_keys.oid
+                          AND api_key_column.attnum > 0
+                          AND NOT api_key_column.attisdropped
+                          AND (
+                              (
+                                  has_column_privilege(
+                                      :owner_oid, api_keys.oid, api_key_column.attname, 'SELECT'
+                                  )
+                                  AND api_key_column.attname NOT IN ('id', 'role', 'revoked_at')
+                              )
+                              OR (
+                                  has_column_privilege(
+                                      :owner_oid, api_keys.oid, api_key_column.attname, 'INSERT'
+                                  )
+                                  AND api_key_column.attname NOT IN (
+                                      'id', 'tenant_id', 'key_hash', 'role', 'revoked_at', 'expires_at'
+                                  )
+                              )
+                              OR (
+                                  has_column_privilege(
+                                      :owner_oid, api_keys.oid, api_key_column.attname, 'UPDATE'
+                                  )
+                                  AND api_key_column.attname <> 'revoked_at'
+                              )
+                              OR has_column_privilege(
+                                  :owner_oid, api_keys.oid, api_key_column.attname, 'REFERENCES'
+                              )
+                          )
+                    ) AS exact_column_privileges,
+                    NOT EXISTS (
+                        SELECT 1
                         FROM pg_class AS other_table
                         JOIN pg_namespace AS other_schema
                           ON other_schema.oid = other_table.relnamespace
@@ -739,6 +771,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and owner_acl.select_columns_ok is True
                 and owner_acl.insert_columns_ok is True
                 and owner_acl.update_columns_ok is True
+                and owner_acl.exact_column_privileges is True
                 and owner_acl.no_other_table_grants is True
             )
             cockpit_key_admin_owner_contract_ok = safe_role and safe_acl
