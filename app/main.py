@@ -733,6 +733,12 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
     policy = NinaOrchestrator().plan(nina_task)
     if policy.status != "ALLOW":
         return {"status": "BLOCK", "reason": policy.reason, "verified": False}
+    if "llm_agent" not in policy.allowed_tools:
+        return {
+            "status": "BLOCK",
+            "reason": "workflow planning requires explicit llm_agent capability",
+            "verified": False,
+        }
     try:
         return run_nina_workflow(
             tenant_id=tenant_id,
@@ -741,6 +747,7 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
             allowed_tools=policy.allowed_tools,
             append=append_record,
             fetch_records=read_tenant_evidence,
+            dispatcher=AGENT_RUN_DISPATCHER,
         )
     except WorkflowPlanError as exc:
         return {"status": "BLOCK", "reason": "workflow plan rejected", "verified": False}

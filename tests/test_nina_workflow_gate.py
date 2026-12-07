@@ -4,7 +4,8 @@ import uuid
 
 from fastapi.testclient import TestClient
 from app.database import SessionLocal
-from app.main import app, append_record, read_tenant_evidence
+from app.main import app, append_record, read_tenant_evidence, AGENT_RUN_DISPATCHER
+import app.agent_runtime as agent_runtime
 from app.models import Tenant, ApiKey
 from app.nina_workflow import run_nina_workflow
 from app.workflow_engine import validate_plan
@@ -19,7 +20,7 @@ def setup_workflow(monkeypatch):
         workflow_gate.HumanGate, "evaluate",
         staticmethod(lambda status, decision: GateResult("VERIFIED", "test-only legacy bypass")),
     )
-    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "verified-unit-commit")
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
     tenant = str(uuid.uuid4())
     keys = [f"review-key-{uuid.uuid4()}" for _ in range(2)]
     identities = [str(uuid.uuid4()) for _ in range(2)]
@@ -30,15 +31,25 @@ def setup_workflow(monkeypatch):
             db.add(ApiKey(id=identity, tenant_id=tenant,
                           key_hash=api_key_fingerprint(key)))
         db.commit()
-    nodes = validate_plan({"nodes": [
-        {"id": "task", "tool": "safe_expression", "task": "2+2", "needs": []},
-    ]}, allowed_tools={"safe_expression"})
+    def fake_planner(agent, task, context):
+        assert agent == "nina_dag_planner"
+        return {
+            "invocation_type": "real_llm",
+            "response_id": "plan1",
+            "provider": "ollama",
+            "model": "workflow-gate-test",
+            "output": (
+                '{"nodes":[{"id":"task","tool":"safe_expression",'
+                '"task":"2+2","needs":[]}]}'
+            ),
+        }
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", fake_planner)
     result = run_nina_workflow(
         tenant_id=tenant, requester_id=identities[0], goal="2+2",
-        allowed_tools=["safe_expression"], append=append_record,
+        allowed_tools=["llm_agent", "safe_expression"], append=append_record,
         fetch_records=read_tenant_evidence,
-        planner=lambda g, tools: (nodes, {"provider": "test", "model": "test", "response_id": "plan1"}),
-        executor=lambda node, deps: "4",
+        dispatcher=AGENT_RUN_DISPATCHER,
     )
     assert result["igor"]["status"] == "VERIFIED", result
     return keys, identities, result
@@ -87,7 +98,7 @@ def test_independent_report_can_reverify_after_human_approval(monkeypatch):
         tenant_id = row.tenant_id
     evidence = read_tenant_evidence(tenant_id)
     repeated_report = verify_dag_records(evidence, tenant_id=tenant_id,
-                                         run_id=result["run_id"], expected_commit="verified-unit-commit")
+                                         run_id=result["run_id"], expected_commit="a" * 40)
     assert repeated_report["status"] == "VERIFIED", repeated_report
 
 

@@ -68,7 +68,15 @@ def _execute_sha256(*, tenant_id, task, prior_result, planner_context):
 def _execute_llm_agent(*, tenant_id, task, prior_result, planner_context):
     from . import agent_runtime
 
-    response = agent_runtime._invoke_llm("nina_capability", task, planner_context)
+    if not isinstance(planner_context, dict):
+        raise CapabilityExecutionError("llm_agent requires trusted server context")
+    agent_name = planner_context.get("agent", "nina_capability")
+    if (
+        not isinstance(agent_name, str)
+        or re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,39}", agent_name) is None
+    ):
+        raise CapabilityExecutionError("llm_agent agent identity is invalid")
+    response = agent_runtime._invoke_llm(agent_name, task, planner_context)
     if (
         not isinstance(response, dict)
         or response.get("invocation_type") != "real_llm"
