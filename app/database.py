@@ -613,7 +613,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         cockpit_key_admin_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_cockpit_reader_key_admin_v1"}).first()
-        schema_public_create = conn.execute(text("""
+        schema_create_outside_owner = conn.execute(text("""
             SELECT EXISTS (
                 SELECT 1
                 FROM pg_namespace AS schema_row
@@ -621,8 +621,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     COALESCE(schema_row.nspacl, acldefault('n', schema_row.nspowner))
                 ) AS acl
                 WHERE schema_row.nspname = current_schema()
-                  AND acl.grantee = 0
                   AND acl.privilege_type = 'CREATE'
+                  AND acl.grantee <> schema_row.nspowner
             )
         """)).scalar_one()
         cockpit_key_admin_functions = conn.execute(text("""
@@ -840,8 +840,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         or cockpit_key_admin_applied is None
     ):
         raise RuntimeError("PostgreSQL schema migration version is missing")
-    if schema_public_create:
-        raise RuntimeError("PostgreSQL application schema must not grant CREATE to PUBLIC")
+    if schema_create_outside_owner:
+        raise RuntimeError("PostgreSQL application schema CREATE must be restricted to the schema owner")
     required_key_admin_functions = {
         "ola_issue_cockpit_reader_key",
         "ola_revoke_cockpit_reader_key",
