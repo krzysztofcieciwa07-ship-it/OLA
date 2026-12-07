@@ -10,7 +10,7 @@ The only application routes that opt into this role are:
 - `GET /evidence/tip`
 - `GET /evidence/{record_id}`
 
-Every other route uses the default authentication path and returns HTTP 403 for this role. In particular it cannot call `POST /nina-run`, `POST /evidence`, `POST /audit`, `POST /agent-run`, `POST /chat`, or checkout/approval operations. New endpoints must default-deny this role; an endpoint may opt in only after confirming that it is read-only and tenant-filtered.
+The application recognizes only the explicit role registry `tenant`, `execution_approver`, `report_reviewer`, and `cockpit_reader`; any unknown or malformed role is rejected with HTTP 403 (fail-closed). Every other route uses the default authentication path and returns HTTP 403 for the `cockpit_reader` role. In particular it cannot call `POST /nina-run`, `POST /evidence`, `POST /audit`, `POST /agent-run`, `POST /chat`, or checkout/approval operations. New endpoints must default-deny this role; an endpoint may opt in only after confirming that it is read-only and tenant-filtered.
 
 The Live Cockpit telemetry endpoint is introduced by PR #370, which is currently based on a separate branch. Before that PR can use this credential, its `GET /cockpit/telemetry` handler must explicitly call `tenant_from_key(x_api_key, allow_cockpit_reader=True)`; do not infer access from the UI alone. The cockpit UI must not expose NINA execution controls when connected with this read-only credential.
 
