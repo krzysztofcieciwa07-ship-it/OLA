@@ -1135,24 +1135,12 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
 
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
     tenant_id = str(uuid.uuid4())
-    key_admin_role = "ola_key_admin_" + uuid.uuid4().hex[:12]
+    key_admin_role = "ola_key_admin"
 
     with admin_engine.begin() as connection:
-        connection.exec_driver_sql(f'CREATE ROLE "{key_admin_role}" NOLOGIN')
         connection.exec_driver_sql(
             f'INSERT INTO "{schema}".tenants (id, name) VALUES (%s, %s)',
             (tenant_id, "restricted-key-admin-test"),
-        )
-        connection.exec_driver_sql(
-            f'GRANT USAGE ON SCHEMA "{schema}" TO "{key_admin_role}"'
-        )
-        connection.exec_driver_sql(
-            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_issue_cockpit_reader_key('
-            f'character varying, character varying, character varying, bigint) TO "{key_admin_role}"'
-        )
-        connection.exec_driver_sql(
-            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_revoke_cockpit_reader_key('
-            f'character varying) TO "{key_admin_role}"'
         )
 
     key_admin_engine = create_engine(
@@ -1278,9 +1266,6 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
                 ).scalar_one()
     finally:
         key_admin_engine.dispose()
-        with admin_engine.begin() as connection:
-            connection.exec_driver_sql(f'DROP OWNED BY "{key_admin_role}"')
-            connection.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_admin_role}"')
 
 
 
