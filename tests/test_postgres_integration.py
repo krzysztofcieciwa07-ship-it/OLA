@@ -94,10 +94,6 @@ def postgres_db(monkeypatch):
         admin_engine.dispose()
 
 
-
-
-
-
 def test_postgres_on_conflict_do_nothing_does_not_advance_v5_mode(postgres_db):
     _database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     tenant_id = str(uuid.uuid4())
@@ -200,8 +196,6 @@ def test_postgres_database_trigger_blocks_v4_after_v5(postgres_db):
         insert_marker(3, "__ola_evidence_v4__")
 
 
-
-
 def test_postgres_schema_rejects_nullable_v5_sequence_state(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     with admin_engine.begin() as conn:
@@ -210,7 +204,6 @@ def test_postgres_schema_rejects_nullable_v5_sequence_state(postgres_db):
         )
     with pytest.raises(RuntimeError, match=r"ola_evidence_chain_modes.last_seq"):
         database.verify_postgres_schema(runtime_engine)
-
 
 
 def test_postgres_runtime_role_cannot_shadow_v5_guard_with_temp_table(postgres_db):
@@ -512,7 +505,6 @@ def test_postgres_concurrent_evidence_appends_are_serialized_and_immutable(postg
     database.verify_postgres_schema(runtime_engine)
 
 
-
 def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_function(postgres_db):
     database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     with admin_engine.begin() as conn:
@@ -531,7 +523,6 @@ def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_functio
         match="runtime role must not own or inherit ownership of evidence trigger functions",
     ):
         database.verify_postgres_schema(runtime_engine)
-
 
 
 def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
@@ -595,7 +586,6 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
     assert verify_chain(records) == (True, "ok")
 
 
-
 def test_postgres_api_key_lifecycle_schema_is_nullable_bigint(postgres_db):
     _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
 
@@ -615,7 +605,6 @@ def test_postgres_api_key_lifecycle_schema_is_nullable_bigint(postgres_db):
             ("ola_api_key_lifecycle_v1",),
         ).first()
     assert migration is not None
-
 
 
 def test_postgres_runtime_role_must_be_select_only_on_api_keys(postgres_db):
@@ -659,7 +648,6 @@ def test_postgres_runtime_role_must_be_select_only_on_api_keys(postgres_db):
                 f'REVOKE MAINTAIN ON TABLE "{schema}".api_keys FROM "{runtime_role}"'
             )
         verify_postgres_schema(runtime_engine)
-
 
 
 def test_postgres_runtime_role_cannot_set_role_to_any_api_keys_dml_grant(postgres_db):
