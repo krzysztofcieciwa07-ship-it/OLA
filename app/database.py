@@ -3,7 +3,7 @@ import os
 import re
 import uuid
 
-from sqlalchemy import Boolean, Integer, String, create_engine, event, inspect, select, text
+from sqlalchemy import BigInteger, Boolean, Integer, String, create_engine, event, inspect, select, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 
@@ -496,7 +496,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     """Fail closed unless the migrated schema and immutable evidence controls are present."""
     required_columns = {
         "tenants": {"id", "name"},
-        "api_keys": {"id", "tenant_id", "key_hash", "role"},
+        "api_keys": {"id", "tenant_id", "key_hash", "role", "revoked_at", "expires_at"},
         "evidence_records": {
             "id", "tenant_id", "seq", "record_type", "payload_json",
             "prev_hash", "record_hash",
@@ -535,6 +535,17 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         if absent:
             raise RuntimeError(
                 f"PostgreSQL table {table_name} is missing required columns: " + ", ".join(absent)
+            )
+
+    api_key_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("api_keys")
+    }
+    for column_name in ("revoked_at", "expires_at"):
+        column = api_key_columns[column_name]
+        if not isinstance(column["type"], BigInteger) or not column["nullable"]:
+            raise RuntimeError(
+                f"PostgreSQL api_keys.{column_name} must be nullable BIGINT"
             )
 
     mode_columns = {
@@ -596,6 +607,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         v5_guard_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
+        api_key_lifecycle_applied = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_api_key_lifecycle_v1"}).first()
         trigger_rows = conn.execute(text("""
             SELECT t.tgname, pg_get_triggerdef(t.oid), p.proname,
                    pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, t.tgenabled,
@@ -622,7 +636,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             """)).one()
         else:
             evidence_privileges = (False, False, False, False, False, False, False, False, False)
-    if applied is None or v5_guard_applied is None:
+    if applied is None or v5_guard_applied is None or api_key_lifecycle_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
@@ -701,6 +715,10 @@ def _migrate_sqlite_private_order_tasks(bind):
             conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN task TEXT")
         if "role" not in api_key_columns:
             conn.exec_driver_sql("ALTER TABLE api_keys ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'tenant'")
+        if "revoked_at" not in api_key_columns:
+            conn.exec_driver_sql("ALTER TABLE api_keys ADD COLUMN revoked_at BIGINT")
+        if "expires_at" not in api_key_columns:
+            conn.exec_driver_sql("ALTER TABLE api_keys ADD COLUMN expires_at BIGINT")
         conn.exec_driver_sql("""
             UPDATE checkout_orders
             SET task = (
@@ -747,6 +765,8 @@ def migrate_postgres_schema(target_engine):
         Base.metadata.create_all(bind=conn)
         conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS task TEXT"))
         conn.execute(text("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'tenant'"))
+        conn.execute(text("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS revoked_at BIGINT"))
+        conn.execute(text("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS expires_at BIGINT"))
         conn.execute(text("""
             UPDATE checkout_orders AS orders
             SET task = events.task
@@ -787,6 +807,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_evidence_v5_monotonic_writer_v1",
             "description": "Install database-enforced per-tenant monotonic V5 evidence writer mode",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_api_key_lifecycle_v1",
+            "description": "Add nullable API-key expiry and revocation timestamps",
         })
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
