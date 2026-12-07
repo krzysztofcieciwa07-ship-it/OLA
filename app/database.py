@@ -621,7 +621,14 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
                        WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
                    ) AS public_execute,
-                   has_function_privilege(current_user, p.oid, 'EXECUTE') AS runtime_execute
+                   has_function_privilege(current_user, p.oid, 'EXECUTE') AS runtime_execute,
+                   EXISTS (
+                       SELECT 1
+                       FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+                       WHERE acl.grantee <> 0
+                         AND acl.privilege_type = 'EXECUTE'
+                         AND pg_has_role(current_user, acl.grantee, 'MEMBER')
+                   ) AS function_role_escalation
             FROM pg_proc AS p
             JOIN pg_namespace AS n ON n.oid = p.pronamespace
             WHERE n.nspname = current_schema()
@@ -740,7 +747,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         ),
     }
     for function_row in cockpit_key_admin_functions:
-        function_name, function_def, security_definer, function_config, owner_membership, public_execute, runtime_execute = function_row
+        function_name, function_def, security_definer, function_config, owner_membership, public_execute, runtime_execute, function_role_escalation = function_row
         normalized_function = re.sub(r"\s+", " ", function_def).upper()
         search_path_config = {
             str(setting).replace(" ", "").lower()
@@ -755,7 +762,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             or not all(fragment in normalized_function for fragment in expected_fragments)
         ):
             raise RuntimeError(f"PostgreSQL cockpit_reader key-admin function is unsafe: {function_name}")
-        if enforce_runtime_privileges and (owner_membership or runtime_execute):
+        if enforce_runtime_privileges and (owner_membership or runtime_execute or function_role_escalation):
             raise RuntimeError(
                 "PostgreSQL runtime role must not own or execute cockpit_reader key-admin functions"
             )
