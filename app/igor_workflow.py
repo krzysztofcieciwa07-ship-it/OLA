@@ -220,6 +220,7 @@ def _verify_dispatcher_dag_records(
             return _result("BLOCK", "unresolvable dependencies")
 
         starts, authorized, finishes = {}, {}, {}
+        used_effect_ids = set(planner_effect_ids)
         response_ids = set(planner_response_ids)
         terminal = None
         for index, (row, event) in enumerate(relevant[plan_index + 1:], start=plan_index + 1):
@@ -256,13 +257,16 @@ def _verify_dispatcher_dag_records(
                     or event.get("tool") != node["tool"]
                     or event.get("input_digest") != starts[nid].get("input_digest")
                     or not _valid_effect_id(effect_id)
-                    or any(item.get("effect_id") == effect_id for item in authorized.values())
+                    or effect_id in used_effect_ids
                 ):
                     return _result("BLOCK", "dispatcher authorization does not match planned node")
                 authorized[nid] = event
+                used_effect_ids.add(effect_id)
             elif kind == "task.completed":
                 if nid not in authorized or nid in finishes:
                     return _result("BLOCK", "completion without dispatcher authorization")
+                if event.get("effect_id") != authorized[nid].get("effect_id"):
+                    return _result("BLOCK", "task completion effect id does not match authorization")
                 if _hash(event.get("output")) != event.get("output_digest"):
                     return _result("BLOCK", "output digest mismatch")
                 begun, ended = event.get("worker_started_ns"), event.get("worker_finished_ns")
@@ -287,6 +291,8 @@ def _verify_dispatcher_dag_records(
                     response_ids.add(output["response_id"])
                 finishes[nid] = event
             elif kind == "task.failed":
+                if nid in authorized and event.get("effect_id") != authorized[nid].get("effect_id"):
+                    return _result("BLOCK", "task failure effect id does not match authorization")
                 return _result("BLOCK", "workflow node execution failed")
             elif kind in ("workflow.completed", "workflow.failed"):
                 if index != len(relevant) - 1:

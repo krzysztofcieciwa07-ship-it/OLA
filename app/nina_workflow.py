@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import uuid
+from threading import Lock
 
 from .nina_capability_runtime import CAPABILITY_RISKS, NINA_AGENT_ID
 from .runtime_provenance import runtime_source_commit
@@ -200,6 +201,8 @@ def run_nina_workflow(
         "allowed_tools_digest": allowed_tools_digest,
     }
     evidence_ids = []
+    node_effect_ids = {}
+    node_effect_ids_lock = Lock()
     provenance_holder = {"value": None}
 
     def persist(record_type, details, *, require_hash):
@@ -220,12 +223,19 @@ def run_nina_workflow(
     def record(event):
         if not isinstance(event, dict) or not isinstance(event.get("event"), str):
             raise WorkflowPlanError("workflow engine emitted malformed evidence")
+        record_type = event["event"]
+        event_payload = dict(event)
+        node_id = event_payload.get("node_id")
+        if record_type in ("task.completed", "task.failed"):
+            with node_effect_ids_lock:
+                effect_id = node_effect_ids.get(node_id)
+            if effect_id is not None:
+                event_payload["effect_id"] = effect_id
         payload = {
-            **event,
+            **event_payload,
             **base_context,
             "planner": provenance_holder["value"],
         }
-        record_type = event["event"]
         saved = append(tenant_id, record_type, payload)
         if (
             not isinstance(saved, dict)
@@ -237,6 +247,17 @@ def run_nina_workflow(
         ):
             raise RuntimeError("workflow evidence write was not confirmed")
         evidence_ids.append(saved["id"])
+        if record_type == "task.authorized":
+            effect_id = event_payload.get("effect_id")
+            try:
+                if not isinstance(node_id, str) or not node_id or str(uuid.UUID(effect_id)) != effect_id:
+                    raise ValueError("invalid effect binding")
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise WorkflowPlanError("workflow authorization effect identity is invalid") from exc
+            with node_effect_ids_lock:
+                if node_id in node_effect_ids:
+                    raise WorkflowPlanError("workflow node was authorized more than once")
+                node_effect_ids[node_id] = effect_id
 
     if test_adapter_mode:
         planner_fn = planner

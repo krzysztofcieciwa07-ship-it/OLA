@@ -89,6 +89,7 @@ def proof():
         events.append({
             **base, "planner": planner,
             "event": "task.completed", "node_id": node.id,
+            "effect_id": effect_id,
             "output": output, "output_digest": _hash(output),
             "worker_started_ns": begun, "worker_finished_ns": ended,
         })
@@ -297,7 +298,14 @@ def test_node_effect_id_must_not_reuse_a_planner_effect_id():
     node_authorization = next(
         event for event in events if event["event"] == "task.authorized"
     )
-    node_authorization["effect_id"] = planner_start["effect_id"]
+    node_completion = next(
+        event for event in events
+        if event["event"] == "task.completed"
+        and event["node_id"] == node_authorization["node_id"]
+    )
+    reused_effect_id = planner_start["effect_id"]
+    node_authorization["effect_id"] = reused_effect_id
+    node_completion["effect_id"] = reused_effect_id
 
     report = check(rehash(events))
     assert report["status"] == "BLOCK", report
