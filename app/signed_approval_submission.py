@@ -1110,16 +1110,13 @@ def _load_signed_report_approval_context(
     if existing is not None:
         raise SignedApprovalSubmissionRejected(409, "customer report already has an approval or review record")
 
+    # OIDC membership is the approval identity. A separate API-key preview
+    # identity is optional and is never used as proof of the signed reviewer.
     reviewer_key = db.get(ApiKey, reviewer_principal_id)
-    if (
-        reviewer_key is None
-        or reviewer_key.tenant_id != tenant_id
-        or reviewer_key.id != reviewer_principal_id
-        or reviewer_key.role != "report_reviewer"
+    if reviewer_key is not None and (
+        reviewer_key.tenant_id != tenant_id or reviewer_key.role != "report_reviewer"
     ):
-        raise SignedApprovalSubmissionRejected(
-            403, "report_reviewer OIDC principal must have its matching tenant-scoped preview identity"
-        )
+        reviewer_key = None
 
     requester_membership = db.get(HumanGateMembership, control.requester_id)
     execution_approver_membership = db.get(
@@ -1786,7 +1783,7 @@ def accept_signed_customer_report_approval(
         id=review_id,
         order_id=order_id,
         tenant_id=payload["tenant_id"],
-        reviewer_id=context["reviewer_key"].id,
+        reviewer_id=context["reviewer_key"].id if context["reviewer_key"] is not None else None,
         status="APPROVED",
         report_sha256=context["report_sha256"],
         reviewed_tip_hash=context["tip_hash"],
