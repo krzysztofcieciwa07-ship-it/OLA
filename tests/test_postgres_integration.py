@@ -22,6 +22,7 @@ def postgres_db(monkeypatch):
     schema = "ola_test_" + uuid.uuid4().hex
     runtime_role = "ola_rt_" + uuid.uuid4().hex[:12]
     key_owner_role = "ola_cockpit_key_admin_owner"
+    key_admin_role = "ola_key_admin"
     with admin_engine.begin() as conn:
         migration_login = conn.exec_driver_sql("SELECT session_user").scalar_one()
         conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
@@ -32,6 +33,10 @@ def postgres_db(monkeypatch):
         )
         conn.exec_driver_sql(
             f'GRANT "{key_owner_role}" TO "{migration_login}" WITH INHERIT FALSE, SET TRUE'
+        )
+        conn.exec_driver_sql(
+            f'CREATE ROLE "{key_admin_role}" LOGIN NOSUPERUSER NOCREATEDB '
+            'NOCREATEROLE NOREPLICATION NOBYPASSRLS'
         )
 
     search_path = f"-csearch_path={schema}"
@@ -99,9 +104,11 @@ def postgres_db(monkeypatch):
             # deliberately transfer functions/triggers to test roles.
             conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
+            conn.exec_driver_sql(f'DROP OWNED BY "{key_admin_role}"')
             conn.exec_driver_sql(f'DROP OWNED BY "{key_owner_role}"')
             conn.exec_driver_sql(f'REVOKE "{key_owner_role}" FROM "{migration_login}"')
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
+            conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_admin_role}"')
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_owner_role}"')
         admin_engine.dispose()
 
