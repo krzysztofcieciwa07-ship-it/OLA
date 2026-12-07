@@ -610,6 +610,27 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         api_key_lifecycle_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_api_key_lifecycle_v1"}).first()
+        cockpit_key_admin_applied = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_cockpit_reader_key_admin_v1"}).first()
+        cockpit_key_admin_functions = conn.execute(text("""
+            SELECT p.proname, pg_get_functiondef(p.oid), p.prosecdef, p.proconfig,
+                   pg_has_role(current_user, p.proowner, 'MEMBER') AS owner_membership,
+                   EXISTS (
+                       SELECT 1
+                       FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+                       WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+                   ) AS public_execute,
+                   has_function_privilege(current_user, p.oid, 'EXECUTE') AS runtime_execute
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = current_schema()
+              AND p.proname IN (
+                  'ola_issue_cockpit_reader_key',
+                  'ola_revoke_cockpit_reader_key'
+              )
+              AND p.prokind = 'f'
+        """)).all()
         trigger_rows = conn.execute(text("""
             SELECT t.tgname, pg_get_triggerdef(t.oid), p.proname,
                    pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, t.tgenabled,
@@ -703,8 +724,41 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             evidence_privileges = (False, False, False, False, False, False, False, False, False)
             api_key_privileges = (False, False, False, False, False, False, False)
             api_key_role_escalation = False
-    if applied is None or v5_guard_applied is None or api_key_lifecycle_applied is None:
+    if (
+        applied is None or v5_guard_applied is None or api_key_lifecycle_applied is None
+        or cockpit_key_admin_applied is None
+    ):
         raise RuntimeError("PostgreSQL schema migration version is missing")
+    if len(cockpit_key_admin_functions) != 2:
+        raise RuntimeError("PostgreSQL cockpit_reader key-admin functions are missing or ambiguous")
+    function_contracts = {
+        "ola_issue_cockpit_reader_key": (
+            "INSERT INTO", "'COCKPIT_READER'", "P_TTL_SECONDS", "2592000",
+        ),
+        "ola_revoke_cockpit_reader_key": (
+            "FOR UPDATE", "'COCKPIT_READER'", "SET REVOKED_AT",
+        ),
+    }
+    for function_row in cockpit_key_admin_functions:
+        function_name, function_def, security_definer, function_config, owner_membership, public_execute, runtime_execute = function_row
+        normalized_function = re.sub(r"\\s+", " ", function_def).upper()
+        search_path_config = {
+            str(setting).replace(" ", "").lower()
+            for setting in (function_config or ())
+        }
+        expected_fragments = function_contracts.get(function_name)
+        if (
+            expected_fragments is None
+            or security_definer is not True
+            or search_path_config != {"search_path=pg_catalog"}
+            or public_execute
+            or not all(fragment in normalized_function for fragment in expected_fragments)
+        ):
+            raise RuntimeError(f"PostgreSQL cockpit_reader key-admin function is unsafe: {function_name}")
+        if enforce_runtime_privileges and (owner_membership or runtime_execute):
+            raise RuntimeError(
+                "PostgreSQL runtime role must not own or execute cockpit_reader key-admin functions"
+            )
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:7]):
@@ -892,6 +946,142 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_api_key_lifecycle_v1",
             "description": "Add nullable API-key expiry and revocation timestamps",
+        })
+
+        schema = conn.exec_driver_sql("SELECT current_schema()").scalar_one()
+        if not schema:
+            raise RuntimeError("current PostgreSQL schema is unavailable for cockpit_reader key-admin functions")
+        quoted_schema = conn.dialect.identifier_preparer.quote_schema(schema)
+        conn.exec_driver_sql(f"""
+            CREATE OR REPLACE FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(
+                p_key_id VARCHAR(36),
+                p_tenant_id VARCHAR(36),
+                p_key_hash VARCHAR(64),
+                p_ttl_seconds BIGINT
+            )
+            RETURNS BIGINT
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+            DECLARE
+                v_now BIGINT;
+                v_expires_at BIGINT;
+            BEGIN
+                IF p_ttl_seconds IS NULL OR p_ttl_seconds < 3600 OR p_ttl_seconds > 2592000 THEN
+                    RAISE EXCEPTION 'expires-in-seconds must be between 3600 and 2592000'
+                        USING ERRCODE = '22023';
+                END IF;
+                IF p_key_hash IS NULL OR p_key_hash !~ '^[0-9a-f]{{64}}
+
+
+def append_evidence_atomic(tenant_id, record_type, payload, *, producer_id="ola_runtime", deduplicate=False):
+    """Serialize a tenant append and persist V4 inside the locked transaction.
+
+    SQLite uses BEGIN IMMEDIATE; PostgreSQL uses a transaction-scoped
+    advisory lock keyed by tenant. V4 append verifies the existing chain before
+    allocating a sequence. The unique (tenant_id, seq) constraint remains the
+    final concurrency guard.
+    """
+    from .evidence_writer import append_evidence_v4_locked
+
+    with SessionLocal() as db:
+        begin_write_transaction(db, tenant_id=tenant_id)
+        result = append_evidence_v4_locked(
+            db, tenant_id, record_type, payload,
+            producer_id=producer_id, deduplicate=deduplicate,
+        )
+        if result.get("deduplicated"):
+            db.rollback()
+            return {
+                "id": result["id"],
+                "tenant_id": tenant_id,
+                "seq": result["seq"],
+                "record_hash": result["record_hash"],
+            }
+        db.commit()
+        return {
+            "id": result["id"],
+            "tenant_id": tenant_id,
+            "seq": result["seq"],
+            "record_hash": result["record_hash"],
+        }
+ THEN
+                    RAISE EXCEPTION 'key fingerprint must be a lowercase SHA-256 hex digest'
+                        USING ERRCODE = '22023';
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM {quoted_schema}.tenants AS tenant
+                    WHERE tenant.id = p_tenant_id
+                ) THEN
+                    RAISE EXCEPTION 'tenant does not exist' USING ERRCODE = '23503';
+                END IF;
+                v_now := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+                v_expires_at := v_now + p_ttl_seconds;
+                INSERT INTO {quoted_schema}.api_keys
+                    (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                VALUES
+                    (p_key_id, p_tenant_id, p_key_hash, 'cockpit_reader', NULL, v_expires_at);
+                RETURN v_expires_at;
+            END;
+            $ola$
+        """)
+        conn.exec_driver_sql(f"""
+            CREATE OR REPLACE FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(
+                p_key_id VARCHAR(36)
+            )
+            RETURNS TABLE(status TEXT, revoked_at BIGINT)
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+            DECLARE
+                v_role VARCHAR(32);
+                v_revoked_at BIGINT;
+            BEGIN
+                SELECT key_row.role, key_row.revoked_at
+                INTO v_role, v_revoked_at
+                FROM {quoted_schema}.api_keys AS key_row
+                WHERE key_row.id = p_key_id
+                FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'API key id not found' USING ERRCODE = 'P0002';
+                END IF;
+                IF v_role IS DISTINCT FROM 'cockpit_reader' THEN
+                    RAISE EXCEPTION 'refusing to revoke a key that is not cockpit_reader'
+                        USING ERRCODE = '42501';
+                END IF;
+                IF v_revoked_at IS NOT NULL THEN
+                    RETURN QUERY SELECT 'ALREADY_REVOKED'::TEXT, v_revoked_at;
+                    RETURN;
+                END IF;
+                v_revoked_at := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+                UPDATE {quoted_schema}.api_keys
+                SET revoked_at = v_revoked_at
+                WHERE id = p_key_id
+                  AND role = 'cockpit_reader'
+                  AND revoked_at IS NULL;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'cockpit_reader key revocation lost its locked row'
+                        USING ERRCODE = '40001';
+                END IF;
+                RETURN QUERY SELECT 'REVOKED'::TEXT, v_revoked_at;
+            END;
+            $ola$
+        """)
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT) FROM PUBLIC"
+        )
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(VARCHAR) FROM PUBLIC"
+        )
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_cockpit_reader_key_admin_v1",
+            "description": "Enforce cockpit_reader-only key issuance and revocation inside PostgreSQL SECURITY DEFINER functions",
         })
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
