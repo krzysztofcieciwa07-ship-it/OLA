@@ -115,7 +115,9 @@ def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
             raise PaidReportReviewRejected(403, "a tenant-scoped report_reviewer API identity is required")
         if control is None:
             raise PaidReportReviewRejected(409, "Human Gate record is missing")
-        if reviewer_id in {control.requester_id, control.approver_id}:
+        if reviewer_id in {
+            control.requester_id, control.approver_id, control.signed_approval_principal_id,
+        }:
             raise PaidReportReviewRejected(403, "report reviewer must be distinct from requester and execution approver")
         if order.status != "EXECUTED_REVIEW_REQUIRED":
             raise PaidReportReviewRejected(409, "order is not awaiting customer report review")
@@ -232,7 +234,9 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
         ).with_for_update())
         if control is None or job is None:
             raise PaidReportReviewRejected(409, "execution or Human Gate record is missing")
-        if reviewer_id in {control.requester_id, control.approver_id}:
+        if reviewer_id in {
+            control.requester_id, control.approver_id, control.signed_approval_principal_id,
+        }:
             raise PaidReportReviewRejected(403, "report reviewer must be distinct from requester and execution approver")
         if order.status != "EXECUTED_REVIEW_REQUIRED" or job.status != "EXECUTED_REVIEW_REQUIRED":
             raise PaidReportReviewRejected(409, "order is not awaiting customer report review")
