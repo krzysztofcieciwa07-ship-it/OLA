@@ -1154,10 +1154,22 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     quoted_function_schema = bind.dialect.identifier_preparer.quote_schema(schema_name)
     function_contracts = {
         "ola_issue_cockpit_reader_key": (
-            "INSERT INTO", "'COCKPIT_READER'", "P_TTL_SECONDS", "2592000",
+            "INSERT INTO",
+            "'COCKPIT_READER'",
+            "P_TTL_SECONDS IS NULL",
+            "P_TTL_SECONDS < 3600",
+            "P_TTL_SECONDS > 2592000",
+            "P_KEY_HASH IS NULL",
+            "P_KEY_HASH !~",
+            "'^[0-9A-F]{64}$'",
         ),
         "ola_revoke_cockpit_reader_key": (
-            "FOR UPDATE", "'COCKPIT_READER'", "SET REVOKED_AT",
+            "FOR UPDATE",
+            "V_ROLE IS DISTINCT FROM 'COCKPIT_READER'",
+            "IF NOT FOUND THEN",
+            "KEY_ROW.REVOKED_AT IS NULL",
+            "SET REVOKED_AT = V_REVOKED_AT",
+            "RETURN QUERY SELECT 'ALREADY_REVOKED'::TEXT",
         ),
     }
     qualified_relation_contracts = {
