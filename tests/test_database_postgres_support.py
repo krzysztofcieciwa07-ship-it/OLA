@@ -119,7 +119,6 @@ def test_database_url_rejects_unsupported_dialects():
         database.database_url_from_env({"OLA_DATABASE_URL": "mysql://ola:secret@db/ola"})
 
 
-
 def test_sqlite_existing_api_key_table_gets_lifecycle_columns():
     from sqlalchemy import create_engine, inspect
 
