@@ -228,7 +228,7 @@ def verify_nina_capability_run(
     if (
         not isinstance(provenance_task, str)
         or not provenance_task.strip()
-        or _sha256(provenance_task) != expected_task_digest
+        or hashlib.sha256(provenance_task.encode("utf-8")).hexdigest() != expected_task_digest
     ):
         return _blocked("runtime provenance task digest mismatch")
     if (
