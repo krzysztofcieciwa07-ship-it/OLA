@@ -34,7 +34,6 @@ def api_key_fingerprint(raw_key: str) -> str:
         _SCRYPT_SLOTS.release()
 
 
-
 def api_key_lifecycle_state(api_key, *, now=None):
     """Return ACTIVE, REVOKED, EXPIRED, or INVALID for a persisted API key."""
     if api_key is None:
