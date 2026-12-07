@@ -2,10 +2,17 @@ import time
 import uuid
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 from app.api_key_hashing import api_key_fingerprint
-from scripts.manage_cockpit_reader_key import issue_reader_key
+from scripts.manage_cockpit_reader_key import (
+    MAX_TTL_SECONDS,
+    issue_reader_key,
+    key_admin_engine,
+    revoke_reader_key,
+)
 
 
 def _key_management_db():
@@ -29,17 +36,48 @@ def _key_management_db():
     return engine
 
 
+def _insert_tenant(engine):
+    tenant_id = str(uuid.uuid4())
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO tenants (id) VALUES (:tenant_id)"),
+            {"tenant_id": tenant_id},
+        )
+    return tenant_id
+
+
+def test_key_admin_connection_requires_dedicated_url(monkeypatch):
+    monkeypatch.delenv("OLA_DATABASE_KEY_ADMIN_URL", raising=False)
+    monkeypatch.setenv("OLA_DATABASE_MIGRATION_URL", "postgresql+psycopg://migration:secret@db/ola")
+
+    with pytest.raises(SystemExit, match="OLA_DATABASE_KEY_ADMIN_URL is required"):
+        key_admin_engine()
+
+
+def test_key_admin_connection_uses_only_dedicated_url(monkeypatch):
+    calls = []
+    sentinel = object()
+
+    def fake_create_engine(url, **kwargs):
+        calls.append((url, kwargs))
+        return sentinel
+
+    monkeypatch.setattr("scripts.manage_cockpit_reader_key.create_engine", fake_create_engine)
+    monkeypatch.setenv("OLA_DATABASE_KEY_ADMIN_URL", "postgresql+psycopg://key_admin:secret@db/ola")
+    monkeypatch.setenv("OLA_DATABASE_MIGRATION_URL", "postgresql+psycopg://migration:secret@db/ola")
+
+    assert key_admin_engine() is sentinel
+    assert calls == [(
+        "postgresql+psycopg://key_admin:secret@db/ola",
+        {"pool_pre_ping": True},
+    )]
+
+
 def test_cockpit_reader_issuance_persists_only_scrypt_fingerprint(monkeypatch):
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
     engine = _key_management_db()
-    tenant_id = str(uuid.uuid4())
+    tenant_id = _insert_tenant(engine)
     try:
-        with engine.begin() as connection:
-            connection.execute(
-                text("INSERT INTO tenants (id) VALUES (:tenant_id)"),
-                {"tenant_id": tenant_id},
-            )
-
         before = int(time.time())
         issued = issue_reader_key(engine, tenant_id, 3600)
         after = int(time.time())
@@ -68,12 +106,122 @@ def test_cockpit_reader_issuance_persists_only_scrypt_fingerprint(monkeypatch):
         engine.dispose()
 
 
-@pytest.mark.parametrize("ttl", [0, 3599, 7776001, -1])
+def test_cockpit_reader_issuance_accepts_maximum_30_day_ttl(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    engine = _key_management_db()
+    tenant_id = _insert_tenant(engine)
+    try:
+        before = int(time.time())
+        issued = issue_reader_key(engine, tenant_id, MAX_TTL_SECONDS)
+        assert before + MAX_TTL_SECONDS <= issued["expires_at"] <= int(time.time()) + MAX_TTL_SECONDS
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("ttl", [0, 3599, MAX_TTL_SECONDS + 1, -1, 90 * 24 * 60 * 60])
 def test_cockpit_reader_issuance_rejects_unbounded_ttl(monkeypatch, ttl):
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
     engine = _key_management_db()
     try:
         with pytest.raises(SystemExit, match="expires-in-seconds"):
             issue_reader_key(engine, str(uuid.uuid4()), ttl)
+    finally:
+        engine.dispose()
+
+
+def test_cockpit_reader_issuance_rejects_unknown_tenant(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    engine = _key_management_db()
+    try:
+        with pytest.raises(SystemExit, match="tenant does not exist"):
+            issue_reader_key(engine, str(uuid.uuid4()), 3600)
+        with engine.connect() as connection:
+            count = connection.execute(text("SELECT COUNT(*) FROM api_keys")).scalar_one()
+        assert count == 0
+    finally:
+        engine.dispose()
+
+
+def test_cockpit_reader_revoke_is_idempotent_and_preserves_first_timestamp(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    engine = _key_management_db()
+    tenant_id = _insert_tenant(engine)
+    try:
+        issued = issue_reader_key(engine, tenant_id, 3600)
+        first = revoke_reader_key(engine, issued["key_id"])
+        second = revoke_reader_key(engine, issued["key_id"])
+
+        assert first["status"] == "REVOKED"
+        assert second["status"] == "ALREADY_REVOKED"
+        assert first["revoked_at"] == second["revoked_at"]
+        with engine.connect() as connection:
+            row = connection.execute(
+                text("SELECT revoked_at, role FROM api_keys WHERE id = :key_id"),
+                {"key_id": issued["key_id"]},
+            ).one()
+        assert row.role == "cockpit_reader"
+        assert row.revoked_at == first["revoked_at"]
+    finally:
+        engine.dispose()
+
+
+def test_cockpit_reader_revoke_rejects_missing_key_id():
+    engine = _key_management_db()
+    try:
+        with pytest.raises(SystemExit, match="API key id not found"):
+            revoke_reader_key(engine, str(uuid.uuid4()))
+    finally:
+        engine.dispose()
+
+
+def test_cockpit_reader_revoke_refuses_other_key_roles(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    engine = _key_management_db()
+    tenant_id = _insert_tenant(engine)
+    key_id = str(uuid.uuid4())
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("""
+                    INSERT INTO api_keys (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                    VALUES (:id, :tenant_id, :key_hash, 'tenant', NULL, NULL)
+                """),
+                {
+                    "id": key_id,
+                    "tenant_id": tenant_id,
+                    "key_hash": api_key_fingerprint("non-reader-" + uuid.uuid4().hex),
+                },
+            )
+        with pytest.raises(SystemExit, match="not cockpit_reader"):
+            revoke_reader_key(engine, key_id)
+        with engine.connect() as connection:
+            revoked_at = connection.execute(
+                text("SELECT revoked_at FROM api_keys WHERE id = :key_id"),
+                {"key_id": key_id},
+            ).scalar_one()
+        assert revoked_at is None
+    finally:
+        engine.dispose()
+
+
+def test_revocation_blocks_authentication_on_the_next_request(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    engine = _key_management_db()
+    tenant_id = _insert_tenant(engine)
+    from app import main
+
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine, autocommit=False, autoflush=False))
+    try:
+        issued = issue_reader_key(engine, tenant_id, 3600)
+        assert main.identity_from_key(issued["api_key"], allow_cockpit_reader=True) == (
+            tenant_id, issued["key_id"],
+        )
+
+        revoked = revoke_reader_key(engine, issued["key_id"])
+        assert revoked["status"] == "REVOKED"
+        with pytest.raises(HTTPException) as exc:
+            main.identity_from_key(issued["api_key"], allow_cockpit_reader=True)
+        assert exc.value.status_code == 401
+        assert exc.value.detail == "API key revoked"
     finally:
         engine.dispose()
