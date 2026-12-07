@@ -30,7 +30,7 @@ PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` migration mar
 1. Back up the database and verify the dedicated migration role.
 2. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime URL).
 3. Confirm `ola_api_key_lifecycle_v1` is present and `revoked_at` / `expires_at` are nullable BIGINT.
-4. Configure the API runtime database role with SELECT-only access to `api_keys`: revoke INSERT, UPDATE, DELETE and TRUNCATE (including inherited grants); retain SELECT. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`. Keep key issuance/revocation on the separate migration/admin identity.
+4. Configure the API runtime database role with SELECT-only access to `api_keys`: retain SELECT, revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES and TRIGGER, and remove membership in any role that has those grants. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`. Keep key issuance/revocation on the separate migration/admin identity.
 5. Only then deploy a build containing this schema verifier. Do not run the migration against production as part of this PR review.
 
 SQLite development databases add the columns idempotently at local startup.
