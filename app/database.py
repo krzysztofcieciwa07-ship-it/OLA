@@ -972,7 +972,78 @@ def migrate_postgres_schema(target_engine):
                     RAISE EXCEPTION 'expires-in-seconds must be between 3600 and 2592000'
                         USING ERRCODE = '22023';
                 END IF;
-                IF p_key_hash IS NULL OR p_key_hash !~ '^[0-9a-f]{{64}}
+                IF p_key_hash IS NULL OR p_key_hash !~ '^[0-9a-f]{64}$' THEN
+                    RAISE EXCEPTION 'key fingerprint must be a lowercase SHA-256 hex digest'
+                        USING ERRCODE = '22023';
+                END IF;
+                v_now := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+                v_expires_at := v_now + p_ttl_seconds;
+                INSERT INTO {quoted_schema}.api_keys
+                    (id, tenant_id, key_hash, role, revoked_at, expires_at)
+                VALUES
+                    (p_key_id, p_tenant_id, p_key_hash, 'cockpit_reader', NULL, v_expires_at);
+                RETURN v_expires_at;
+            END;
+            $ola$
+        """)
+        conn.exec_driver_sql(f"""
+            CREATE OR REPLACE FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(
+                p_key_id VARCHAR(36)
+            )
+            RETURNS TABLE(status TEXT, revoked_at BIGINT)
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+            DECLARE
+                v_role VARCHAR(32);
+                v_revoked_at BIGINT;
+            BEGIN
+                SELECT key_row.role, key_row.revoked_at
+                INTO v_role, v_revoked_at
+                FROM {quoted_schema}.api_keys AS key_row
+                WHERE key_row.id = p_key_id
+                FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'API key id not found' USING ERRCODE = 'P0002';
+                END IF;
+                IF v_role IS DISTINCT FROM 'cockpit_reader' THEN
+                    RAISE EXCEPTION 'refusing to revoke a key that is not cockpit_reader'
+                        USING ERRCODE = '42501';
+                END IF;
+                IF v_revoked_at IS NOT NULL THEN
+                    RETURN QUERY SELECT 'ALREADY_REVOKED'::TEXT, v_revoked_at;
+                    RETURN;
+                END IF;
+                v_revoked_at := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+                UPDATE {quoted_schema}.api_keys
+                SET revoked_at = v_revoked_at
+                WHERE id = p_key_id
+                  AND role = 'cockpit_reader'
+                  AND revoked_at IS NULL;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'cockpit_reader key revocation lost its locked row'
+                        USING ERRCODE = '40001';
+                END IF;
+                RETURN QUERY SELECT 'REVOKED'::TEXT, v_revoked_at;
+            END;
+            $ola$
+        """)
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT) FROM PUBLIC"
+        )
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(VARCHAR) FROM PUBLIC"
+        )
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_cockpit_reader_key_admin_v1",
+            "description": "Enforce cockpit_reader-only key issuance and revocation inside PostgreSQL SECURITY DEFINER functions",
+        })
+    verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
 
 def append_evidence_atomic(tenant_id, record_type, payload, *, producer_id="ola_runtime", deduplicate=False):
