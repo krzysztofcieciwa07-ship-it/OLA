@@ -1065,6 +1065,14 @@ def migrate_postgres_schema(target_engine):
     """Apply the additive ORM baseline and append-only triggers with a migration role."""
     if target_engine.dialect.name != "postgresql":
         raise RuntimeError("PostgreSQL migration URL is required")
+    with target_engine.connect() as version_connection:
+        server_version_num = int(
+            version_connection.exec_driver_sql("SHOW server_version_num").scalar_one()
+        )
+    if server_version_num < 160000:
+        raise RuntimeError(
+            "PostgreSQL 16 or newer is required for per-membership INHERIT/SET role controls"
+        )
     # Register all ORM tables before create_all.
     from . import models  # noqa: F401
 
