@@ -677,8 +677,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        WHERE candidate.oid <> app_schema.nspowner
                          AND candidate.oid <> owner_role.oid
                          AND NOT candidate.rolsuper
-                         AND pg_has_role(candidate.oid, owner_role.oid, 'SET')
-                   ) AS has_untrusted_set_member,
+                         AND pg_has_role(candidate.oid, owner_role.oid, 'MEMBER')
+                   ) AS has_untrusted_member,
                    EXISTS (
                        SELECT 1
                        FROM pg_namespace AS app_schema
@@ -806,7 +806,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and owner_row.rolbypassrls is False
                 and owner_row.has_role_memberships is False
                 and owner_row.has_schema_owner_membership is True
-                and owner_row.has_untrusted_set_member is False
+                and owner_row.has_untrusted_member is False
                 and owner_row.schema_owner_can_set is True
             )
             safe_acl = (
