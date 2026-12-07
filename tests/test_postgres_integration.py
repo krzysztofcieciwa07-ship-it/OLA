@@ -3754,6 +3754,52 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
     assert report_key_id in challenge_body["signing"]["key_ids"]
     assert execution_key_id not in challenge_body["signing"]["key_ids"]
 
+    # A new Evidence append invalidates this exact challenge snapshot.
+    # The stale signature must be rejected before the report nonce is consumed.
+    database.append_evidence_atomic(tenant_id, "audit.report_context_changed", {
+        "order_id": order_id,
+        "reason": "exercise stale Evidence tip rejection",
+    })
+    stale_report_payload = challenge_body["payload"]
+    stale_signature = base64.urlsafe_b64encode(
+        report_private_key.sign(signing_input(stale_report_payload))
+    ).rstrip(b"=").decode("ascii")
+    stale_envelope = {
+        "payload": stale_report_payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": report_key_id,
+            "value": stale_signature,
+        },
+    }
+    stale_response = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval",
+        headers=oidc_headers,
+        json={"envelope": stale_envelope},
+    )
+    assert stale_response.status_code == 409, stale_response.text
+    with database.SessionLocal() as db:
+        stale_nonce = db.scalar(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_id,
+            HumanGateApprovalNonce.approval_id == stale_report_payload["approval_id"],
+        ))
+        stale_review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id,
+        ))
+    assert stale_nonce is None
+    assert stale_review is None
+
+    # Fetch a fresh challenge over the new Evidence tip before the real approval.
+    challenge = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval/challenge",
+        headers=oidc_headers,
+        json={"reason": "Independent reviewer verified the exact customer report and its source evidence."},
+    )
+    assert challenge.status_code == 200, challenge.text
+    challenge_body = challenge.json()
+    assert challenge_body["status"] == "CHALLENGE_READY"
+    assert challenge_body["payload"]["evidence"]["tip_hash"] != stale_report_payload["evidence"]["tip_hash"]
+
     report_payload = challenge_body["payload"]
     report_signing_input = signing_input(report_payload)
     signature = base64.urlsafe_b64encode(
