@@ -27,12 +27,20 @@ The Live Cockpit telemetry endpoint is introduced by PR #370, which is currently
 
 PostgreSQL runtime startup verifies the `ola_api_key_lifecycle_v1` and `ola_cockpit_reader_key_admin_v1` migration markers, the nullable BIGINT column contract, and the two safe key-admin functions. It does not run DDL. Therefore:
 
-1. Back up the database and verify the dedicated migration role.
-2. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime URL).
-3. Confirm both migration markers (`ola_api_key_lifecycle_v1`, `ola_cockpit_reader_key_admin_v1`), nullable BIGINT lifecycle columns, and function definitions/ACL checks.
-4. Configure the API runtime database role with SELECT-only access to `api_keys`: retain SELECT, revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES and TRIGGER (and `MAINTAIN` on PostgreSQL 17+), and remove membership in any role that has those grants. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`.
-5. Provision a separate key-admin role with only schema USAGE and EXECUTE on the two functions listed below. Do not grant direct table access; revoke inherited memberships that might broaden access.
-6. Only then deploy a build containing this schema verifier. Do not run the migration against production as part of this PR review.
+1. Back up the database and verify the dedicated migration role owns the OLA schema.
+2. As a database administrator, pre-provision the isolated function-owner role and grant SET-only membership to the migration role:
+   ```sql
+   CREATE ROLE ola_cockpit_key_admin_owner
+     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   GRANT ola_cockpit_key_admin_owner TO ola_schema_owner
+     WITH INHERIT FALSE, SET TRUE;
+   ```
+   The function-owner role must have no role memberships of its own. Replace `ola_schema_owner` with the actual login used by `OLA_DATABASE_MIGRATION_URL`.
+3. Run `scripts/migrate_postgres.py` using `OLA_DATABASE_MIGRATION_URL` (never the runtime or key-admin URL). The migrator grants the function-owner role only SELECT (id, role, revoked_at), INSERT on the six required api_keys columns, and UPDATE (revoked_at). CREATE on the application schema is temporary and is revoked before commit. The functions are created/transferred under the isolated NOLOGIN owner.
+4. Confirm both migration markers (`ola_api_key_lifecycle_v1`, `ola_cockpit_reader_key_admin_v1`), nullable BIGINT lifecycle columns, and function definitions/ACL checks. The runtime verifier also confirms the function-owner role has no login/superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS attributes, no role memberships, no schema CREATE, no unrelated table privileges, and no SELECT on `api_keys.key_hash`.
+5. Configure the API runtime database role with SELECT-only access to `api_keys`: retain SELECT, revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES and TRIGGER (and `MAINTAIN` on PostgreSQL 17+), and remove membership in any role that has those grants. The schema verifier fails closed if the runtime identity can mutate this table or is a member of any role with DML grants on it, including non-inheriting memberships that still allow `SET ROLE`.
+6. Provision a separate key-admin login role with only schema USAGE and EXECUTE on the two functions listed below. Do not grant direct table access; do not make it a member of the function-owner or migration role.
+7. Only then deploy a build containing this schema verifier. Do not run the migration against production as part of this PR review.
 
 SQLite development databases add the columns idempotently at local startup.
 
@@ -40,7 +48,7 @@ SQLite development databases add the columns idempotently at local startup.
 
 Key issuance/revocation must not use `OLA_DATABASE_MIGRATION_URL`. The CLI accepts only `OLA_DATABASE_KEY_ADMIN_URL`, which must authenticate as a separate, restricted PostgreSQL role. This role is not the schema owner and must not be a member of the migration, runtime, or other privileged roles.
 
-Key-admin receives no direct table privileges. PostgreSQL owns the privilege boundary through two fixed-purpose `SECURITY DEFINER` functions created by the migration role:
+Key-admin receives no direct table privileges. PostgreSQL owns the privilege boundary through two fixed-purpose `SECURITY DEFINER` functions created and owned by the isolated `ola_cockpit_key_admin_owner` NOLOGIN role. The migration role can `SET ROLE` to this owner only for function deployment; the owner itself is not a member of any other role:
 
 - `ola_issue_cockpit_reader_key(key_id, tenant_id, key_hash, ttl_seconds)` validates tenant existence, checks the 1-hour to 30-day TTL bound, and inserts the role literal `cockpit_reader`. The caller cannot select a role.
 - `ola_revoke_cockpit_reader_key(key_id)` locks the row, confirms the role is exactly `cockpit_reader`, and performs an idempotent revocation.
@@ -50,6 +58,8 @@ Both functions use `SET search_path = pg_catalog, pg_temp` (temporary schema las
 Grant only schema USAGE and EXECUTE on these exact signatures:
 
 ```sql
+CREATE ROLE ola_key_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+  NOREPLICATION NOBYPASSRLS;
 GRANT USAGE ON SCHEMA public TO ola_key_admin;
 GRANT EXECUTE ON FUNCTION public.ola_issue_cockpit_reader_key(
   character varying, character varying, character varying, bigint
@@ -94,6 +104,7 @@ Required tests cover:
 - PostgreSQL nullable BIGINT schema and both migration markers;
 - PostgreSQL key-admin issuance/revocation only through fixed-purpose `SECURITY DEFINER` functions, while denying direct table reads/writes, elevated-role INSERT/UPDATE, Evidence reads, and DDL;
 - Runtime startup rejection when either key-admin function is PUBLIC-executable, executable/owned by the runtime role, or reachable through a direct/transitive non-inheriting `SET ROLE` membership.
+- Runtime startup rejection if the function owner is not the isolated NOLOGIN role or has any excessive table/schema/role privileges, including SELECT on `api_keys.key_hash`.
 - PostgreSQL key-admin procedure refusal to revoke a non-`cockpit_reader` key, including verification that its lifecycle row remains unchanged.
 
 A successful CI run is not proof that a real tenant key has been provisioned or used. Do not claim tenant telemetry is live until a tenant-owned read-only key is delivered securely and the authenticated route is exercised with a non-sensitive test tenant.
