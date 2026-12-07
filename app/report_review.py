@@ -407,10 +407,7 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
 
 
 def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: str) -> dict:
-    try:
-        require_human_gate_v1()
-    except HumanGateUnavailable as exc:
-        raise PaidReportReviewRejected(503, str(exc)) from exc
+    """Release only after re-verifying the distinct signed OIDC report approval."""
     with SessionLocal() as db:
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
@@ -469,13 +466,48 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
         _require_runtime_result_evidence(records, report, order, job, requester_id)
-        if not _trusted_review_evidence(records, review, order_id):
-            raise PaidReportReviewRejected(409, "trusted report approval evidence is missing or mismatched")
+        approval_evidence_payload = _trusted_review_evidence_payload(records, review, order_id)
+        if approval_evidence_payload is None:
+            raise PaidReportReviewRejected(409, "trusted signed report approval evidence is missing or mismatched")
+
+        try:
+            from .runtime_provenance import runtime_source_commit
+            from .signed_approval_runtime import (
+                SignedApprovalRuntimeRejected,
+                verify_customer_report_signed_approval,
+            )
+            verify_customer_report_signed_approval(
+                db,
+                review=review,
+                order=order,
+                control=control,
+                job=job,
+                evidence_rows=records,
+                approval_evidence_payload=approval_evidence_payload,
+                current_source_commit=runtime_source_commit(),
+            )
+        except SignedApprovalRuntimeRejected as exc:
+            raise PaidReportReviewRejected(409, f"signed report approval verification failed: {exc}") from None
 
         if review.delivery_evidence_id:
             delivery_rows = [row for row in records if row["id"] == review.delivery_evidence_id]
             if len(delivery_rows) != 1 or delivery_rows[0]["record_type"] != "revenue.report_delivered" or not trusted_record(delivery_rows[0]):
                 raise PaidReportReviewRejected(409, "trusted report delivery evidence is missing or mismatched")
+            try:
+                delivery_payload = json.loads(delivery_rows[0]["payload_json"])
+            except (ValueError, TypeError):
+                raise PaidReportReviewRejected(409, "trusted report delivery evidence payload is invalid") from None
+            if (
+                not isinstance(delivery_payload, dict)
+                or delivery_payload.get("order_id") != order_id
+                or delivery_payload.get("requester_id") != requester_id
+                or delivery_payload.get("report_sha256") != review.report_sha256
+                or delivery_payload.get("review_evidence_id") != review.approval_evidence_id
+                or delivery_payload.get("signed_approval_envelope_sha256") != review.signed_approval_envelope_sha256
+                or delivery_payload.get("approval_id") != review.signed_approval_id
+                or delivery_payload.get("nonce_ledger_id") != review.nonce_ledger_id
+            ):
+                raise PaidReportReviewRejected(409, "report delivery Evidence does not bind the signed release approval")
             evidence_id = review.delivery_evidence_id
         else:
             delivered_at = int(time.time())
@@ -484,9 +516,13 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
                 "tenant_id": tenant_id,
                 "execution_job_id": job.id,
                 "requester_id": requester_id,
-                "reviewer_id": review.reviewer_id,
+                "reviewer_id": review.signed_reviewer_principal_id,
                 "report_sha256": review.report_sha256,
                 "review_evidence_id": review.approval_evidence_id,
+                "signed_approval_envelope_sha256": review.signed_approval_envelope_sha256,
+                "approval_id": review.signed_approval_id,
+                "operation_id": review.signed_operation_id,
+                "nonce_ledger_id": review.nonce_ledger_id,
                 "delivery_channel": "authenticated_api",
                 "delivered_at": delivered_at,
             })
