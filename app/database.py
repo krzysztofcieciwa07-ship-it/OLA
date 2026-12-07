@@ -641,7 +641,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'api_keys', 'DELETE'),
                        has_table_privilege(current_user, 'api_keys', 'TRUNCATE'),
                        has_table_privilege(current_user, 'api_keys', 'REFERENCES'),
-                       has_table_privilege(current_user, 'api_keys', 'TRIGGER')
+                       has_table_privilege(current_user, 'api_keys', 'TRIGGER'),
+                       has_any_column_privilege(current_user, 'api_keys', 'INSERT'),
+                       has_any_column_privilege(current_user, 'api_keys', 'UPDATE'),
+                       has_any_column_privilege(current_user, 'api_keys', 'REFERENCES')
             """)).one())
             server_version_num = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
             if server_version_num >= 170000:
@@ -658,6 +661,19 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                           AND acl.privilege_type IN (
                               'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'
                           )
+                          AND pg_has_role(current_user, acl.grantee, 'MEMBER')
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM pg_attribute AS a
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(a.attacl, acldefault('c', c.relowner))
+                        ) AS acl
+                        WHERE a.attrelid = c.oid
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                          AND acl.grantee <> 0
+                          AND acl.privilege_type IN ('INSERT', 'UPDATE', 'REFERENCES')
                           AND pg_has_role(current_user, acl.grantee, 'MEMBER')
                     )
                 )
