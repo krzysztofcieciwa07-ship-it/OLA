@@ -25,6 +25,17 @@ from app.database import database_url_from_env
 
 MIN_TTL_SECONDS = 3600
 MAX_TTL_SECONDS = 30 * 24 * 60 * 60
+KEY_ADMIN_ROLE = "ola_key_admin"
+
+
+def _require_postgres_key_admin(connection):
+    if connection.dialect.name != "postgresql":
+        return
+    actual_role = connection.exec_driver_sql("SELECT current_user").scalar_one()
+    if actual_role != KEY_ADMIN_ROLE:
+        raise SystemExit(
+            f"database identity must be {KEY_ADMIN_ROLE}, got {actual_role}"
+        )
 
 
 def key_admin_engine():
@@ -47,6 +58,7 @@ def issue_reader_key(engine, tenant_id, expires_in_seconds):
     expires_at = None
     with engine.begin() as connection:
         if connection.dialect.name == "postgresql":
+            _require_postgres_key_admin(connection)
             schema = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
             if not schema:
                 raise SystemExit("key-admin PostgreSQL schema is unavailable")
@@ -100,6 +112,7 @@ def issue_reader_key(engine, tenant_id, expires_in_seconds):
 def revoke_reader_key(engine, key_id):
     with engine.begin() as connection:
         if connection.dialect.name == "postgresql":
+            _require_postgres_key_admin(connection)
             schema = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
             if not schema:
                 raise SystemExit("key-admin PostgreSQL schema is unavailable")
