@@ -123,9 +123,10 @@ def test_checkout_retry_never_discloses_completed_report(monkeypatch):
     assert ctx["confidential"] not in serialized
 
 
-def test_report_review_and_download_routes_are_registered():
+def test_report_review_preview_and_download_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/checkout-orders/{order_id}/review-report" in paths
+    assert "/checkout-orders/{order_id}/report/preview" in paths
     assert "/checkout-orders/{order_id}/report" in paths
 
 
@@ -337,3 +338,48 @@ def test_report_delivery_rejects_outer_package_mutation_after_approval(monkeypat
     assert review.delivery_evidence_id is None
     assert order.status == "REPORT_APPROVED"
     assert deliveries == []
+
+
+def test_reviewer_can_preview_exact_full_package_before_approval(monkeypatch):
+    ctx = _completed_order(monkeypatch)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report/preview",
+        headers={"Authorization": f"Bearer {ctx['reviewer_key']}"},
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["status"] == "REPORT_PREVIEW_READY"
+    assert preview["order_id"] == ctx["order_id"]
+    assert preview["execution_job_id"] == ctx["job_id"]
+    assert preview["report_sha256"] == ctx["report_digest"]
+    assert preview["tip_hash"] == _tip(ctx)
+    assert preview["read_only"] is True
+    assert preview["approval_created"] is False
+    assert preview["customer_delivery"] == "NOT_DELIVERED"
+    assert preview["report"]["runtime_result"] == ctx["runtime_result"]
+    assert preview["report"]["customer_report_schema"] == "ola.customer-report-package.v1"
+
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all()
+        deliveries = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+    assert review is None
+    assert approvals == []
+    assert deliveries == []
+
+
+def test_report_preview_rejects_non_reviewer_identity(monkeypatch):
+    ctx = _completed_order(monkeypatch)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report/preview",
+        headers={"Authorization": f"Bearer {ctx['requester_key']}"},
+    )
+    assert response.status_code == 403
