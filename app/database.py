@@ -634,7 +634,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'evidence_records', 'TRIGGER'),
                        has_schema_privilege(current_user, current_schema(), 'CREATE')
             """)).one()
-            api_key_privileges = conn.execute(text("""
+            api_key_privileges = tuple(conn.execute(text("""
                 SELECT has_table_privilege(current_user, 'api_keys', 'SELECT'),
                        has_table_privilege(current_user, 'api_keys', 'INSERT'),
                        has_table_privilege(current_user, 'api_keys', 'UPDATE'),
@@ -642,7 +642,12 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'api_keys', 'TRUNCATE'),
                        has_table_privilege(current_user, 'api_keys', 'REFERENCES'),
                        has_table_privilege(current_user, 'api_keys', 'TRIGGER')
-            """)).one()
+            """)).one())
+            server_version_num = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
+            if server_version_num >= 170000:
+                api_key_privileges += (conn.execute(text(
+                    "SELECT has_table_privilege(current_user, 'api_keys', 'MAINTAIN')"
+                )).scalar_one(),)
             api_key_role_escalation = conn.execute(text("""
                 SELECT (
                     pg_has_role(current_user, c.relowner, 'MEMBER')
@@ -651,7 +656,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                         FROM aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) AS acl
                         WHERE acl.grantee <> 0
                           AND acl.privilege_type IN (
-                              'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'
+                              'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'
                           )
                           AND pg_has_role(current_user, acl.grantee, 'MEMBER')
                     )
