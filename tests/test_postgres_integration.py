@@ -641,7 +641,7 @@ def test_postgres_runtime_role_cannot_set_role_to_any_api_keys_dml_grant(postgre
     _database, runtime_engine, migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
 
-    grant_role = "ola_api_key_mutator_test"
+    grant_role = "ola_api_key_mutator_" + uuid.uuid4().hex
     with admin_engine.begin() as connection:
         connection.exec_driver_sql(f'CREATE ROLE "{grant_role}" NOLOGIN')
         connection.exec_driver_sql(
