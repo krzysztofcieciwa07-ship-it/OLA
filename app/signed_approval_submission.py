@@ -370,6 +370,45 @@ def prepare_signed_paid_order_approval_challenge(
                 403,
                 "Vantage advisory returned BLOCK; OLA will not issue an execution-approval challenge",
             )
+
+        # The adapter commits the AFE receipt. That closes PostgreSQL's
+        # transaction-local Human Gate RLS setting, so re-resolve both current
+        # memberships in the new transaction before refreshing ORM objects.
+        try:
+            resolved_reviewer = resolve_human_gate_membership(
+                db,
+                verified_subject,
+                resource_tenant_id=verified_subject.tenant_id,
+                fingerprint_key=fingerprint_key,
+                fingerprint_key_id=fingerprint_key_id,
+                required_role="execution_approver",
+            )
+        except HumanGateMembershipError as exc:
+            raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+
+        author_membership = db.get(HumanGateMembership, requester_id)
+        if (
+            author_membership is None
+            or author_membership.id != requester_id
+            or author_membership.tenant_id != verified_subject.tenant_id
+            or author_membership.role != "requester"
+            or author_membership.active is not True
+            or author_membership.revoked_at is not None
+            or not isinstance(author_membership.membership_version, int)
+            or isinstance(author_membership.membership_version, bool)
+            or author_membership.membership_version < 1
+        ):
+            raise SignedApprovalSubmissionRejected(
+                403, "original requester does not have a current requester membership"
+            )
+        if author_membership.id == resolved_reviewer.principal_id:
+            raise SignedApprovalSubmissionRejected(403, "request author cannot approve their own order")
+        requester_key = db.get(ApiKey, requester_id)
+        if requester_key is None or requester_key.tenant_id != verified_subject.tenant_id:
+            raise SignedApprovalSubmissionRejected(
+                403, "original requester is not linked to the paid-order technical identity"
+            )
+
         # The AFE event append changes the tenant tip. Revalidate the checkout,
         # payment, and complete evidence chain against the new exact tip.
         tip_hash = db.scalar(
