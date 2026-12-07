@@ -1111,7 +1111,7 @@ def migrate_postgres_schema(target_engine):
         )
         for signature in (issue_signature, revoke_signature):
             existing_oid = conn.execute(
-                text("SELECT pg_catalog.to_regprocedure(:signature)"),
+                text("SELECT pg_catalog.to_regprocedure(:signature)::oid"),
                 {"signature": signature},
             ).scalar_one()
             if existing_oid is not None:
