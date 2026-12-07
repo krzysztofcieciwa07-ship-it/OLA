@@ -340,7 +340,7 @@ def _authenticate_afe_producer_api_key(raw_key: str) -> tuple[int, str, str] | N
     if key is None:
         return 401, "API_KEY_INVALID", "API key is invalid"
     if key.role != "afe_producer":
-        return 403, "API_KEY_ROLE_FORBIDDEN", "API key role is not permitted for AFE ingress"
+        return 403, "API_KEY_ROLE_FORBIDDEN", "API key role is not permitted for this endpoint"
     return None
 
 
