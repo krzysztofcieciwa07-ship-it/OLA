@@ -701,9 +701,13 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                          AND acl.privilege_type = 'EXECUTE'
                          AND pg_has_role(current_user, acl.grantee, 'MEMBER')
                    ) AS function_role_escalation,
-                   owner_role.rolname AS owner_role_name
+                   owner_role.rolname AS owner_role_name,
+                   function_language.lanname AS language_name,
+                   oidvectortypes(p.proargtypes) AS argument_types,
+                   pg_get_function_result(p.oid) AS result_type
             FROM pg_proc AS p
             JOIN pg_roles AS owner_role ON owner_role.oid = p.proowner
+            JOIN pg_language AS function_language ON function_language.oid = p.prolang
             JOIN pg_namespace AS n ON n.oid = p.pronamespace
             WHERE n.nspname = current_schema()
               AND p.proname IN (
@@ -1213,12 +1217,30 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
     quoted_function_schema = bind.dialect.identifier_preparer.quote_schema(schema_name)
     expected_function_bodies = _cockpit_reader_key_admin_function_bodies(quoted_function_schema)
+    expected_function_signatures = {
+        "ola_issue_cockpit_reader_key": (
+            "character varying, character varying, character varying, bigint",
+            "bigint",
+        ),
+        "ola_revoke_cockpit_reader_key": (
+            "character varying",
+            "table(status text, revoked_at bigint)",
+        ),
+    }
     for function_row in cockpit_key_admin_functions:
-        function_name, function_source, security_definer, function_config, owner_membership, public_execute, runtime_execute, function_role_escalation, owner_role_name = function_row
+        (
+            function_name, function_source, security_definer, function_config,
+            owner_membership, public_execute, runtime_execute,
+            function_role_escalation, owner_role_name, language_name,
+            argument_types, result_type,
+        ) = function_row
         search_path_config = {
             str(setting).replace(" ", "").lower()
             for setting in (function_config or ())
         }
+        expected_argument_types, expected_result_type = expected_function_signatures.get(
+            function_name, (None, None)
+        )
         # The database body must match the exact canonical implementation used
         # by the migration. Checking a few tokens is insufficient: an altered
         # function could retain those tokens while changing its behavior.
@@ -1231,6 +1253,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         if (
             function_name not in expected_function_bodies
             or function_source != expected_function_bodies.get(function_name)
+            or language_name != "plpgsql"
+            or argument_types.lower() != expected_argument_types
+            or (result_type or "").lower() != expected_result_type
             or security_definer is not True
             or search_path_config != {"search_path=pg_catalog,pg_temp"}
             or public_execute
