@@ -872,22 +872,23 @@ def test_postgres_cockpit_key_admin_migration_is_idempotent(postgres_db):
     assert create_privilege is False
 
 
-def test_postgres_runtime_rejects_public_create_on_application_schema(postgres_db):
-    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+def test_postgres_runtime_rejects_untrusted_create_on_application_schema(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
 
-    with admin_engine.begin() as connection:
-        connection.exec_driver_sql(
-            f'GRANT CREATE ON SCHEMA "{schema}" TO PUBLIC'
-        )
-    try:
-        with pytest.raises(RuntimeError, match="application schema must not grant CREATE to PUBLIC"):
-            verify_postgres_schema(runtime_engine)
-    finally:
+    for grantee in ("PUBLIC", f'"{runtime_role}"'):
         with admin_engine.begin() as connection:
             connection.exec_driver_sql(
-                f'REVOKE CREATE ON SCHEMA "{schema}" FROM PUBLIC'
+                f'GRANT CREATE ON SCHEMA "{schema}" TO {grantee}'
             )
+        try:
+            with pytest.raises(RuntimeError, match="application schema CREATE must be restricted to the schema owner"):
+                verify_postgres_schema(runtime_engine)
+        finally:
+            with admin_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    f'REVOKE CREATE ON SCHEMA "{schema}" FROM {grantee}'
+                )
     verify_postgres_schema(runtime_engine)
 
 
