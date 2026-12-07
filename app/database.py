@@ -1083,7 +1083,7 @@ def migrate_postgres_schema(target_engine):
         ):
             raise RuntimeError("ola_cockpit_key_admin_owner must be NOLOGIN, non-privileged, and have no role memberships")
         can_set_owner = conn.execute(
-            text("SELECT pg_has_role(current_user, :owner_oid, 'MEMBER')"),
+            text("SELECT pg_has_role(current_user, :owner_oid, 'SET')"),
             {"owner_oid": owner_role.oid},
         ).scalar_one()
         if not can_set_owner:
