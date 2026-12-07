@@ -117,3 +117,20 @@ def test_postgres_runtime_schema_only_verifies_and_never_runs_ddl(monkeypatch):
 def test_database_url_rejects_unsupported_dialects():
     with pytest.raises(ValueError, match="PostgreSQL/psycopg or SQLite"):
         database.database_url_from_env({"OLA_DATABASE_URL": "mysql://ola:secret@db/ola"})
+
+
+
+def test_sqlite_existing_api_key_table_gets_lifecycle_columns():
+    from sqlalchemy import create_engine, inspect
+
+    target = create_engine("sqlite://")
+    try:
+        with target.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE checkout_orders (payment_event_id TEXT, task TEXT)")
+            connection.exec_driver_sql("CREATE TABLE api_keys (id TEXT PRIMARY KEY, tenant_id TEXT, key_hash TEXT, role VARCHAR(32) NOT NULL DEFAULT 'tenant')")
+            connection.exec_driver_sql("CREATE TABLE stripe_events (event_id TEXT, task TEXT)")
+        database._migrate_sqlite_private_order_tasks(target)
+        columns = {column["name"] for column in inspect(target).get_columns("api_keys")}
+        assert {"revoked_at", "expires_at"}.issubset(columns)
+    finally:
+        target.dispose()
