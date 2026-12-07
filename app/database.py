@@ -750,7 +750,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         if (
             expected_fragments is None
             or security_definer is not True
-            or search_path_config != {"search_path=pg_catalog"}
+            or search_path_config != {"search_path=pg_catalog,pg_temp"}
             or public_execute
             or not all(fragment in normalized_function for fragment in expected_fragments)
         ):
@@ -961,7 +961,7 @@ def migrate_postgres_schema(target_engine):
             RETURNS BIGINT
             LANGUAGE plpgsql
             SECURITY DEFINER
-            SET search_path = pg_catalog
+            SET search_path = pg_catalog, pg_temp
             AS $ola$
             DECLARE
                 v_now BIGINT;
@@ -992,7 +992,7 @@ def migrate_postgres_schema(target_engine):
             RETURNS TABLE(status TEXT, revoked_at BIGINT)
             LANGUAGE plpgsql
             SECURITY DEFINER
-            SET search_path = pg_catalog
+            SET search_path = pg_catalog, pg_temp
             AS $ola$
             DECLARE
                 v_role VARCHAR(32);
