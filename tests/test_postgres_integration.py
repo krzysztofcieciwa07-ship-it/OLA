@@ -1220,9 +1220,16 @@ def test_postgres_schema_verifier_rejects_unqualified_cockpit_reader_issue_targe
     """
     try:
         with migration_engine.begin() as connection:
+            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
             connection.exec_driver_sql(unsafe_definition)
-        with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe: ola_issue_cockpit_reader_key"):
-            verify_postgres_schema(runtime_engine)
+            connection.exec_driver_sql("RESET ROLE")
+        with runtime_engine.connect() as runtime_connection:
+            runtime_connection.exec_driver_sql(
+                "CREATE TEMP TABLE api_keys (id VARCHAR(36), tenant_id VARCHAR(36), "
+                "key_hash VARCHAR(64), role VARCHAR(32), revoked_at BIGINT, expires_at BIGINT)"
+            )
+            with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe: ola_issue_cockpit_reader_key"):
+                verify_postgres_schema(runtime_connection)
     finally:
         _database.migrate_postgres_schema(migration_engine)
         verify_postgres_schema(runtime_engine)
@@ -1272,9 +1279,16 @@ def test_postgres_schema_verifier_rejects_unqualified_cockpit_reader_revoke_targ
     """
     try:
         with migration_engine.begin() as connection:
+            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
             connection.exec_driver_sql(unsafe_definition)
-        with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe: ola_revoke_cockpit_reader_key"):
-            verify_postgres_schema(runtime_engine)
+            connection.exec_driver_sql("RESET ROLE")
+        with runtime_engine.connect() as runtime_connection:
+            runtime_connection.exec_driver_sql(
+                "CREATE TEMP TABLE api_keys (id VARCHAR(36), tenant_id VARCHAR(36), "
+                "key_hash VARCHAR(64), role VARCHAR(32), revoked_at BIGINT, expires_at BIGINT)"
+            )
+            with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe: ola_revoke_cockpit_reader_key"):
+                verify_postgres_schema(runtime_connection)
     finally:
         _database.migrate_postgres_schema(migration_engine)
         verify_postgres_schema(runtime_engine)
