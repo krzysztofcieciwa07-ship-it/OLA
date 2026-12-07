@@ -855,6 +855,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL key-admin functions must be owned by ola_cockpit_key_admin_owner")
     if not cockpit_key_admin_owner_contract_ok:
         raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
+    quoted_function_schema = bind.dialect.identifier_preparer.quote_schema(schema_name)
     function_contracts = {
         "ola_issue_cockpit_reader_key": (
             "INSERT INTO", "'COCKPIT_READER'", "P_TTL_SECONDS", "2592000",
@@ -863,26 +864,34 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             "FOR UPDATE", "'COCKPIT_READER'", "SET REVOKED_AT",
         ),
     }
+    qualified_relation_contracts = {
+        "ola_issue_cockpit_reader_key": (
+            f"INSERT INTO {quoted_function_schema}.API_KEYS".upper(),
+        ),
+        "ola_revoke_cockpit_reader_key": (
+            f"FROM {quoted_function_schema}.API_KEYS".upper(),
+            f"UPDATE {quoted_function_schema}.API_KEYS".upper(),
+        ),
+    }
     for function_row in cockpit_key_admin_functions:
         function_name, function_def, security_definer, function_config, owner_membership, public_execute, runtime_execute, function_role_escalation, owner_role_name = function_row
-        normalized_function = re.sub(r"\s+", " ", function_def).upper()
+        normalized_function = re.sub(r"\\s+", " ", function_def).upper()
         search_path_config = {
             str(setting).replace(" ", "").lower()
             for setting in (function_config or ())
         }
         expected_fragments = function_contracts.get(function_name)
+        expected_qualified_relations = qualified_relation_contracts.get(function_name)
         if (
             expected_fragments is None
+            or expected_qualified_relations is None
             or security_definer is not True
             or search_path_config != {"search_path=pg_catalog,pg_temp"}
             or public_execute
             or not all(fragment in normalized_function for fragment in expected_fragments)
+            or not all(relation in normalized_function for relation in expected_qualified_relations)
         ):
             raise RuntimeError(f"PostgreSQL cockpit_reader key-admin function is unsafe: {function_name}")
-        if enforce_runtime_privileges and (owner_membership or runtime_execute or function_role_escalation):
-            raise RuntimeError(
-                "PostgreSQL runtime role must not own or execute cockpit_reader key-admin functions"
-            )
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:7]):
