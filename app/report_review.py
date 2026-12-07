@@ -131,6 +131,12 @@ def _trusted_review_evidence_payload(records, review, order_id):
         return None
     if not isinstance(payload, dict):
         return None
+    # The signed challenge snapshots the exact Evidence tip immediately
+    # before the approval append. Bind the approval row's predecessor to that
+    # snapshot so an unrelated append cannot be interposed between review and
+    # signed release approval.
+    if row["prev_hash"] != review.reviewed_tip_hash:
+        return None
     expected = {
         "order_id": order_id,
         "review_id": review.id,
