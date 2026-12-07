@@ -755,6 +755,22 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                   AND api_keys.relkind = 'r'
                   AND api_key_schema.nspname = :schema_name
             """), {"owner_oid": owner_oid, "schema_name": schema_name}).first()
+            server_version_num_for_owner = int(
+                conn.exec_driver_sql("SHOW server_version_num").scalar_one()
+            )
+            owner_has_maintain = False
+            if server_version_num_for_owner >= 170000:
+                owner_has_maintain = conn.execute(text("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_class AS owned_table
+                        JOIN pg_namespace AS owned_schema
+                          ON owned_schema.oid = owned_table.relnamespace
+                        WHERE owned_schema.nspname = :schema_name
+                          AND owned_table.relkind IN ('r', 'p')
+                          AND has_table_privilege(:owner_oid, owned_table.oid, 'MAINTAIN')
+                    )
+                """), {"owner_oid": owner_oid, "schema_name": schema_name}).scalar_one()
             safe_role = (
                 owner_row.rolcanlogin is False
                 and owner_row.rolsuper is False
@@ -773,6 +789,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and owner_acl.update_columns_ok is True
                 and owner_acl.exact_column_privileges is True
                 and owner_acl.no_other_table_grants is True
+                and owner_has_maintain is False
             )
             cockpit_key_admin_owner_contract_ok = safe_role and safe_acl
         trigger_rows = conn.execute(text("""
