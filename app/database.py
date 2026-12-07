@@ -1457,6 +1457,19 @@ def migrate_postgres_schema(target_engine):
             f"GRANT UPDATE (revoked_at) ON TABLE {quoted_schema}.api_keys TO {quoted_owner_role}"
         )
 
+        # These trigger functions are owned by the schema migration role.
+        # Remove their default PUBLIC EXECUTE surface before handing the
+        # lifecycle functions to their separate SECURITY DEFINER owner.
+        for trigger_function in (
+            "ola_reject_evidence_mutation",
+            "ola_reject_evidence_version_downgrade",
+            "ola_advance_evidence_chain_mode",
+        ):
+            conn.exec_driver_sql(
+                f"REVOKE ALL ON FUNCTION {quoted_schema}.{trigger_function}() "
+                f"FROM PUBLIC, {quoted_key_admin_role}"
+            )
+
         issue_signature = (
             f"{quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT)"
         )
@@ -1562,22 +1575,9 @@ def migrate_postgres_schema(target_engine):
         conn.exec_driver_sql(
             f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(VARCHAR) FROM PUBLIC"
         )
-        conn.exec_driver_sql("RESET ROLE")
-        conn.exec_driver_sql(
-            f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM {quoted_owner_role}"
-        )
-        # PostgreSQL grants EXECUTE on new functions to PUBLIC by default.
-        # Remove that default surface across the app schema, then grant the
-        # key-admin only the two lifecycle procedures below.
-        conn.exec_driver_sql(
-            f"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA {quoted_schema} FROM PUBLIC"
-        )
-        conn.exec_driver_sql(
-            f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {quoted_schema} FROM {quoted_key_admin_role}"
-        )
-        conn.exec_driver_sql(
-            f"GRANT USAGE ON SCHEMA {quoted_schema} TO {quoted_key_admin_role}"
-        )
+        # The function owner controls its two SECURITY DEFINER ACLs. Grant
+        # key-admin EXECUTE before RESET ROLE; the schema owner does not own
+        # these two functions and must not need superuser privileges.
         conn.exec_driver_sql(
             f"REVOKE ALL ON FUNCTION {quoted_schema}.ola_issue_cockpit_reader_key(VARCHAR, VARCHAR, VARCHAR, BIGINT) FROM {quoted_key_admin_role}"
         )
@@ -1589,6 +1589,13 @@ def migrate_postgres_schema(target_engine):
         )
         conn.exec_driver_sql(
             f"GRANT EXECUTE ON FUNCTION {quoted_schema}.ola_revoke_cockpit_reader_key(VARCHAR) TO {quoted_key_admin_role}"
+        )
+        conn.exec_driver_sql("RESET ROLE")
+        conn.exec_driver_sql(
+            f"REVOKE CREATE ON SCHEMA {quoted_schema} FROM {quoted_owner_role}"
+        )
+        conn.exec_driver_sql(
+            f"GRANT USAGE ON SCHEMA {quoted_schema} TO {quoted_key_admin_role}"
         )
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
