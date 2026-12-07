@@ -908,6 +908,21 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     ) AS exact_column_privileges,
                     NOT EXISTS (
                         SELECT 1
+                        FROM pg_attribute AS api_key_column
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(
+                                api_key_column.attacl,
+                                acldefault('c', api_keys.relowner)
+                            )
+                        ) AS column_acl
+                        WHERE api_key_column.attrelid = api_keys.oid
+                          AND api_key_column.attnum > 0
+                          AND NOT api_key_column.attisdropped
+                          AND column_acl.grantee = :owner_oid
+                          AND column_acl.is_grantable
+                    ) AS no_column_grant_options,
+                    NOT EXISTS (
+                        SELECT 1
                         FROM pg_class AS sequence
                         JOIN pg_namespace AS sequence_schema
                           ON sequence_schema.oid = sequence.relnamespace
@@ -1012,6 +1027,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and owner_acl.insert_columns_ok is True
                 and owner_acl.update_columns_ok is True
                 and owner_acl.exact_column_privileges is True
+                and owner_acl.no_column_grant_options is True
                 and owner_acl.no_sequence_access is True
                 and owner_acl.no_other_table_grants is True
                 and owner_has_maintain is False
