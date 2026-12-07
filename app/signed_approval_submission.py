@@ -1573,10 +1573,13 @@ def prepare_signed_customer_report_approval_challenge(
             "input_sha256": hashlib.sha256(signing_bytes).hexdigest(),
         },
         "expires_at": payload["expires_at"],
+        "authorization_status": "AWAITING_EXTERNAL_SIGNATURE",
         "requires_external_signature": True,
         "private_key_available_in_ola": False,
-        "effect_authorized": True,
-        "effect": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
+        # The signed payload describes the effect the reviewer is being asked
+        # to authorize; this unsigned challenge has not authorized it yet.
+        "effect_authorized": False,
+        "proposed_effect": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
         "execution_authorized": False,
         "deployment_authorized": False,
         "production_authorized": False,
