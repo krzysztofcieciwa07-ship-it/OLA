@@ -1763,6 +1763,7 @@ def accept_signed_customer_report_approval(
         "execution_completion_evidence_id": context["completion_record"]["id"],
         "reviewed_tip_hash": context["tip_hash"],
         "source_commit": current_source,
+        "execution_source_commit": context["original_payload"]["runtime"]["source_commit"],
         "policy_version": policy_version,
         "policy_sha256": policy_sha256,
         "reviewed_at": consumed_at,
