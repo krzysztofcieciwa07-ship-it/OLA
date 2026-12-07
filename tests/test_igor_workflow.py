@@ -274,3 +274,30 @@ def test_new_nina_route_requires_dispatcher_evidence_but_legacy_dag_remains_comp
     )
     assert legacy["status"] == "VERIFIED", legacy
     assert strict["status"] == "BLOCK", strict
+
+def test_task_completion_must_bind_the_exact_authorized_effect_id():
+    events = [json.loads(row["payload_json"]) for row in proof()]
+    authorized = next(event for event in events if event["event"] == "task.authorized")
+    completed = next(
+        event for event in events
+        if event["event"] == "task.completed"
+        and event["node_id"] == authorized["node_id"]
+    )
+    completed["effect_id"] = str(uuid.uuid4())
+
+    report = check(rehash(events))
+    assert report["status"] == "BLOCK", report
+
+
+def test_node_effect_id_must_not_reuse_a_planner_effect_id():
+    events = [json.loads(row["payload_json"]) for row in proof()]
+    planner_start = next(
+        event for event in events if event["event"] == "workflow.planner.started"
+    )
+    node_authorization = next(
+        event for event in events if event["event"] == "task.authorized"
+    )
+    node_authorization["effect_id"] = planner_start["effect_id"]
+
+    report = check(rehash(events))
+    assert report["status"] == "BLOCK", report
