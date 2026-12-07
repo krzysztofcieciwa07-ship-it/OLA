@@ -96,6 +96,7 @@ def run_nina_task(
         "provenance.runtime",
         {
             "run_id": run_id,
+            "task_id": nina_task.task_id,
             "commit": runtime_commit or "UNKNOWN",
             "task": task_text,
             "task_digest": task_digest,

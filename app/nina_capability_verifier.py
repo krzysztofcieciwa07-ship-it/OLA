@@ -95,10 +95,14 @@ def verify_nina_capability_run(
     end_record, end = selected[-1]
     if start.get("status") != "STARTED":
         return _blocked("NINA run start status is invalid")
+    task_id = start.get("task_id")
+    if not isinstance(task_id, str) or not task_id.strip():
+        return _blocked("NINA run task identity is missing")
     if start.get("tenant_id") != tenant_id:
         return _blocked("NINA run-start tenant binding mismatch")
     if (
-        start.get("source_commit") != expected_commit
+        start.get("task_id") != task_id
+        or start.get("source_commit") != expected_commit
         or start.get("task_digest") != expected_task_digest
         or start.get("requested_tools") != expected
         or start.get("requested_tools_digest") != tools_digest
@@ -107,6 +111,8 @@ def verify_nina_capability_run(
 
     effects = []
     response_ids = []
+    llm_completions = []
+    prior_result_digest = _digest(None)
     for ordinal, capability in enumerate(expected):
         started_record, started = selected[1 + ordinal * 2]
         completed_record, completed = selected[2 + ordinal * 2]
@@ -116,6 +122,7 @@ def verify_nina_capability_run(
             if (
                 payload.get("tenant_id") != tenant_id
                 or payload.get("run_id") != run_id
+                or payload.get("task_id") != task_id
                 or payload.get("source_commit") != expected_commit
                 or payload.get("task_digest") != expected_task_digest
                 or payload.get("requested_tools_digest") != tools_digest
@@ -125,6 +132,13 @@ def verify_nina_capability_run(
                 or payload.get("ordinal") != ordinal
             ):
                 return _blocked("capability event binding mismatch", capability=capability)
+
+        expected_input_digest = _digest({
+            "task_digest": expected_task_digest,
+            "prior_result_digest": prior_result_digest,
+        })
+        if started.get("input_digest") != expected_input_digest:
+            return _blocked("capability input digest does not bind prior output", capability=capability)
 
         effect_id = started.get("effect_id")
         if not isinstance(effect_id, str):
@@ -158,15 +172,18 @@ def verify_nina_capability_run(
             ):
                 return _blocked("LLM prompt digest is malformed", capability=capability)
             response_ids.append(response_id)
+            llm_completions.append(completed)
         elif invocation_type != "capability_only":
             return _blocked("non-LLM capability carries an invalid invocation type", capability=capability)
         effects.append(effect_id)
+        prior_result_digest = completed["output_digest"]
 
     if end_record["seq"] <= selected[-2][0]["seq"]:
         return _blocked("NINA run terminal event precedes capability completion")
     if (
         end.get("tenant_id") != tenant_id
         or end.get("run_id") != run_id
+        or end.get("task_id") != task_id
         or end.get("source_commit") != expected_commit
         or end.get("task_digest") != expected_task_digest
         or end.get("requested_tools") != expected
@@ -185,9 +202,58 @@ def verify_nina_capability_run(
     ):
         return _blocked("NINA terminal counters or effect set mismatch")
 
+    # A complete lifecycle is not sufficient by itself: bind its terminal
+    # value and task identity to one independently trusted runtime record.
+    provenance_rows = []
+    for record in records:
+        if record.get("record_type") != "provenance.runtime":
+            continue
+        try:
+            provenance_payload = json.loads(record.get("payload_json", ""))
+        except (TypeError, ValueError, RecursionError):
+            return _blocked("runtime provenance record is malformed")
+        if isinstance(provenance_payload, dict) and provenance_payload.get("run_id") == run_id:
+            provenance_rows.append((record, provenance_payload))
+    if len(provenance_rows) != 1:
+        return _blocked("exactly one trusted runtime provenance record is required")
+    provenance_record, provenance = provenance_rows[0]
+    if not trusted_record(provenance_record):
+        return _blocked("runtime provenance record is not trusted")
+    if (
+        provenance_record.get("seq", -1) <= end_record.get("seq", -1)
+        or provenance.get("task_id") != task_id
+    ):
+        return _blocked("runtime provenance task identity or ordering mismatch")
+    provenance_task = provenance.get("task")
+    if (
+        not isinstance(provenance_task, str)
+        or not provenance_task.strip()
+        or _sha256(provenance_task) != expected_task_digest
+    ):
+        return _blocked("runtime provenance task digest mismatch")
+    if (
+        provenance.get("commit") != expected_commit
+        or provenance.get("capabilities") != expected
+    ):
+        return _blocked("runtime provenance source or capability binding mismatch")
+    if _digest(provenance.get("result")) != prior_result_digest:
+        return _blocked("runtime provenance result does not match final capability output")
+    expected_invocation_type = "real_llm" if llm_completions else "capability_only"
+    expected_provider = llm_completions[0].get("provider") if llm_completions else None
+    expected_model = llm_completions[0].get("model") if llm_completions else None
+    if (
+        type(provenance.get("llm_invocations")) is not int
+        or provenance.get("llm_invocations") != len(llm_completions)
+        or provenance.get("invocation_type") != expected_invocation_type
+        or provenance.get("provider") != expected_provider
+        or provenance.get("model") != expected_model
+        or provenance.get("response_ids") != response_ids
+    ):
+        return _blocked("runtime provenance LLM invocation summary mismatch")
+
     return {
         "status": "VERIFIED",
-        "reason": "full tenant chain and exact NINA capability lifecycle verified",
+        "reason": "full tenant chain, capability lifecycle and runtime result provenance verified",
         "tenant_id": tenant_id,
         "run_id": run_id,
         "source_commit": expected_commit,
@@ -202,6 +268,8 @@ def verify_nina_capability_run(
         "verification_scope": [
             "full_tenant_hash_chain",
             "tenant_run_task_and_source_binding",
+            "sequential_input_output_digest_binding",
+            "trusted_runtime_task_and_result_provenance",
             "exact_capability_set_and_order",
             "unique_started_completed_effect_pairing",
             "terminal_lifecycle_and_exact_counters",

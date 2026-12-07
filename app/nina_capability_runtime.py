@@ -171,6 +171,7 @@ def run_nina_capability_task(task, *, dispatcher, append):
     failed_effects = []
     execution = []
     final_result = None
+    prior_result_digest = _canonical_digest(None)
     terminal_status = "COMPLETED"
     finalization_pending = False
 
@@ -217,7 +218,7 @@ def run_nina_capability_task(task, *, dispatcher, append):
                     "ordinal": ordinal,
                     "input_digest": _canonical_digest({
                         "task_digest": task_digest,
-                        "prior_result": final_result,
+                        "prior_result_digest": prior_result_digest,
                     }),
                 },
             )
@@ -307,6 +308,7 @@ def run_nina_capability_task(task, *, dispatcher, append):
             break
 
         completed_effects.append(effect_id)
+        prior_result_digest = output_digest
         execution.append({
             **output,
             "effect_id": effect_id,
