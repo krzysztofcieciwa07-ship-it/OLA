@@ -640,9 +640,18 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                        has_table_privilege(current_user, 'api_keys', 'DELETE'),
                        has_table_privilege(current_user, 'api_keys', 'TRUNCATE')
             """)).one()
+            api_key_owner_membership = conn.execute(text("""
+                SELECT pg_has_role(current_user, c.relowner, 'MEMBER')
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE c.relname = 'api_keys'
+                  AND n.nspname = current_schema()
+                  AND c.relkind = 'r'
+            """)).scalar_one()
         else:
             evidence_privileges = (False, False, False, False, False, False, False, False, False)
             api_key_privileges = (False, False, False, False)
+            api_key_owner_membership = False
     if applied is None or v5_guard_applied is None or api_key_lifecycle_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
@@ -652,6 +661,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     if enforce_runtime_privileges and any(api_key_privileges):
         raise RuntimeError(
             "PostgreSQL runtime role must not mutate api_keys; key lifecycle writes require a dedicated admin role"
+        )
+    if enforce_runtime_privileges and api_key_owner_membership:
+        raise RuntimeError(
+            "PostgreSQL runtime role must not be a member of the api_keys owner role"
         )
     if enforce_runtime_privileges and evidence_privileges[7]:
         raise RuntimeError("PostgreSQL runtime role must not have TRIGGER on evidence_records")
