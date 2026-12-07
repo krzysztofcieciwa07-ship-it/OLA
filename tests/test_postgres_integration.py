@@ -906,7 +906,7 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
                     VALUES (%s, %s, %s, 'execution_approver', NULL, %s)
                     """,
                     (
-                        str(uuid.uuid4()), tenant_id, "0" * 64, int(time.time()) + 3600,
+                        str(uuid.uuid4()), tenant_id, "0" * 64, 1,
                     ),
                 )
 
