@@ -436,6 +436,9 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
 
         begin_write_transaction(db, tenant_id=tenant_id)
         lock_tenant_human_gate_memberships(db, tenant_id)
+        # Re-read after the membership lock: the earlier order/control/review
+        # objects were loaded before the transaction-wide revocation barrier.
+        db.expire_all()
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
         ).with_for_update())
