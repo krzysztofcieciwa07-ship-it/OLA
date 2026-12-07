@@ -113,7 +113,7 @@ class CheckoutReportReview(Base):
     id = Column(String(36), primary_key=True)
     order_id = Column(String(36), ForeignKey("checkout_orders.id"), nullable=False, unique=True, index=True)
     tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
-    reviewer_id = Column(String(36), ForeignKey("api_keys.id"), nullable=False)
+    reviewer_id = Column(String(36), ForeignKey("api_keys.id"), nullable=True)
     status = Column(String(32), nullable=False)
     report_sha256 = Column(String(64), nullable=False)
     reviewed_tip_hash = Column(String(64), nullable=False)
