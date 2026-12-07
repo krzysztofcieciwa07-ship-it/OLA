@@ -25,6 +25,11 @@ from .approval_contract_v1 import (
     validate_approval_semantics,
     verify_signed_approval_envelope,
 )
+from .approval_nonce_ledger import (
+    ApprovalNonceLedgerUnavailable,
+    ApprovalNonceReplayError,
+    PostgresApprovalNonceLedger,
+)
 from .approval_identity import VerifiedSubject
 from .approval_membership import (
     HumanGateMembershipError,
@@ -36,8 +41,11 @@ from .igor_evidence_verifier import trusted_record
 from .models import (
     ApiKey,
     CheckoutExecutionJob,
+    CheckoutOrder,
     CheckoutOrderControl,
+    CheckoutReportReview,
     EvidenceRecord,
+    HumanGateApprovalNonce,
     HumanGateMembership,
 )
 from .order_approval import _validate_paid_order
