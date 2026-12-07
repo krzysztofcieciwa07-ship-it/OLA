@@ -12,6 +12,7 @@ from scripts.manage_cockpit_reader_key import (
     issue_reader_key,
     key_admin_engine,
     revoke_reader_key,
+    _require_postgres_key_admin,
 )
 
 
@@ -54,6 +55,30 @@ def test_key_admin_connection_requires_dedicated_url(monkeypatch):
         key_admin_engine()
 
 
+def test_postgres_key_admin_cli_refuses_migration_or_other_database_identity():
+    class FakeResult:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar_one(self):
+            return self.value
+
+    class FakeConnection:
+        dialect = type("Dialect", (), {"name": "postgresql"})()
+
+        def __init__(self, user):
+            self.user = user
+
+        def exec_driver_sql(self, statement):
+            assert statement == "SELECT current_user"
+            return FakeResult(self.user)
+
+    with pytest.raises(SystemExit, match="database identity must be ola_key_admin"):
+        _require_postgres_key_admin(FakeConnection("ola_schema_owner"))
+
+    _require_postgres_key_admin(FakeConnection("ola_key_admin"))
+
+
 def test_key_admin_connection_uses_only_dedicated_url(monkeypatch):
     calls = []
     sentinel = object()
@@ -63,12 +88,12 @@ def test_key_admin_connection_uses_only_dedicated_url(monkeypatch):
         return sentinel
 
     monkeypatch.setattr("scripts.manage_cockpit_reader_key.create_engine", fake_create_engine)
-    monkeypatch.setenv("OLA_DATABASE_KEY_ADMIN_URL", "postgresql+psycopg://key_admin:secret@db/ola")
+    monkeypatch.setenv("OLA_DATABASE_KEY_ADMIN_URL", "postgresql+psycopg://ola_key_admin:secret@db/ola")
     monkeypatch.setenv("OLA_DATABASE_MIGRATION_URL", "postgresql+psycopg://migration:secret@db/ola")
 
     assert key_admin_engine() is sentinel
     assert calls == [(
-        "postgresql+psycopg://key_admin:secret@db/ola",
+        "postgresql+psycopg://ola_key_admin:secret@db/ola",
         {"pool_pre_ping": True},
     )]
 
