@@ -98,12 +98,7 @@ def _trusted_review_evidence(records, review, order_id):
     )
 
 def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str) -> dict:
-    """Read-only preview of the exact full customer package before independent approval."""
-    try:
-        require_human_gate_v1()
-    except HumanGateUnavailable as exc:
-        raise PaidReportReviewRejected(503, str(exc)) from exc
-
+    """Read-only preview; it grants no approval or execution authority."""
     with SessionLocal() as db:
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id,
