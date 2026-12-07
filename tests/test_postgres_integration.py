@@ -826,6 +826,54 @@ def test_postgres_runtime_role_cannot_set_role_to_column_level_api_keys_dml_gran
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_runtime_cannot_set_role_to_key_admin_function_executor(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    grant_role = "ola_key_admin_exec_" + uuid.uuid4().hex[:12]
+    issue_signature = (
+        f'"{schema}".ola_issue_cockpit_reader_key('
+        "character varying, character varying, character varying, bigint)"
+    )
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(f'CREATE ROLE "{grant_role}" NOLOGIN')
+        connection.exec_driver_sql(
+            f"GRANT EXECUTE ON FUNCTION {issue_signature} TO \"{grant_role}\""
+        )
+        connection.exec_driver_sql(
+            f'GRANT "{grant_role}" TO "{runtime_role}" WITH INHERIT FALSE, SET TRUE'
+        )
+
+    try:
+        with admin_engine.connect() as connection:
+            can_execute, can_set_role = connection.exec_driver_sql(
+                """
+                SELECT has_function_privilege(%s, p.oid, 'EXECUTE'),
+                       pg_has_role(%s, %s, 'MEMBER')
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = %s
+                  AND p.proname = 'ola_issue_cockpit_reader_key'
+                """,
+                (runtime_role, runtime_role, grant_role, schema),
+            ).one()
+        assert can_execute is False
+        assert can_set_role is True
+
+        with pytest.raises(RuntimeError, match="must not own or execute cockpit_reader key-admin functions"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE "{grant_role}" FROM "{runtime_role}"'
+            )
+            connection.exec_driver_sql(
+                f"REVOKE EXECUTE ON FUNCTION {issue_signature} FROM \"{grant_role}\""
+            )
+            connection.exec_driver_sql(f'DROP ROLE IF EXISTS "{grant_role}"')
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_runtime_role_cannot_execute_cockpit_reader_key_admin_functions(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
