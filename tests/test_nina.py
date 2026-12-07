@@ -126,3 +126,9 @@ def test_nina_safe_expression_does_not_invoke_any_llm(monkeypatch):
     assert result["status"] == "COMPLETED"
     assert llm_calls == []
     assert events[-1][1]["completed_count"] == 1
+
+
+
+def test_nina_rejects_task_over_2000_characters():
+    with pytest.raises(ValueError, match="2000"):
+        NinaTask.create("tenant-1", "x" * 2001, ["safe_expression"])

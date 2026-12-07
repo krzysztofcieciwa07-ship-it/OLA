@@ -89,3 +89,49 @@ def test_nina_run_explicit_llm_does_not_promote_deterministic_fallback(monkeypat
     assert payload["status_fields"]["EXECUTION_ALLOWED"] == "BLOCK", payload
     assert payload["status"] == "BLOCK", payload
     assert payload["human_gate"]["status"] == "BLOCK", payload
+
+
+
+def test_nina_run_normalizes_task_before_lifecycle_and_runtime_provenance():
+    from sqlalchemy import select
+    import json
+    from app.models import EvidenceRecord
+
+    commit = "e" * 40
+    os.environ["OLA_RUNTIME_COMMIT"] = commit
+    tenant_id = str(uuid.uuid4())
+    api_key = "nina-normalized-" + uuid.uuid4().hex
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="nina-normalized"))
+        db.add(ApiKey(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            key_hash=api_key_fingerprint(api_key),
+        ))
+        db.commit()
+
+    response = TestClient(app).post(
+        "/nina-run",
+        headers={"X-API-Key": api_key},
+        json={
+            "task": "  Calculate 17 * 23 and return the verified result.  ",
+            "requested_tools": ["safe_expression"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["nina"]["status"] == "VERIFIED", body
+
+    with SessionLocal() as db:
+        row = db.scalar(
+            select(EvidenceRecord).where(
+                EvidenceRecord.tenant_id == tenant_id,
+                EvidenceRecord.record_type == "provenance.runtime",
+            )
+        )
+    provenance = json.loads(row.payload_json)
+    expected_task = "Calculate 17 * 23 and return the verified result."
+    assert provenance["task"] == expected_task
+    assert provenance["task_digest"] == hashlib.sha256(
+        expected_task.encode("utf-8")
+    ).hexdigest()
