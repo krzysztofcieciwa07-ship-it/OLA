@@ -354,7 +354,6 @@ def test_worker_rechecks_execution_approver_role_before_running_nina(monkeypatch
     assert order.status == "BLOCKED"
 
 
-
 def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     from app import paid_order_execution as execution_module
     from app.human_gate import require_human_gate_v1
@@ -401,7 +400,6 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     assert order.status == "PAID_PENDING_REVIEW"
     assert control.status == "APPROVED_FOR_EXECUTION"
     assert events == []
-
 
 
 @pytest.mark.parametrize("identity_field", ["requester_id", "approver_id"])
