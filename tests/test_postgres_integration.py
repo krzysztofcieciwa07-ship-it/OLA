@@ -1404,6 +1404,48 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
 
 
 
+def test_postgres_schema_verifier_rejects_changed_lifecycle_body_even_with_all_guards(postgres_db):
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    from app.database import _cockpit_reader_key_admin_function_bodies, verify_postgres_schema
+
+    quoted_schema = runtime_engine.dialect.identifier_preparer.quote_schema(schema)
+    canonical_body = _cockpit_reader_key_admin_function_bodies(quoted_schema)[
+        "ola_issue_cockpit_reader_key"
+    ]
+    tampered_body = canonical_body.replace(
+        "BEGIN\n",
+        "BEGIN\n    PERFORM 1;\n",
+        1,
+    )
+    assert tampered_body != canonical_body
+    unsafe_definition = f"""
+        CREATE OR REPLACE FUNCTION "{schema}".ola_issue_cockpit_reader_key(
+            p_key_id VARCHAR(36),
+            p_tenant_id VARCHAR(36),
+            p_key_hash VARCHAR(64),
+            p_ttl_seconds BIGINT
+        )
+        RETURNS BIGINT
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp
+        AS $ola$${tampered_body}$ola$;
+    """
+    try:
+        with migration_engine.begin() as connection:
+            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
+            connection.exec_driver_sql(unsafe_definition)
+            connection.exec_driver_sql("RESET ROLE")
+        with pytest.raises(
+            RuntimeError,
+            match="cockpit_reader key-admin function is unsafe: ola_issue_cockpit_reader_key",
+        ):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        _database.migrate_postgres_schema(migration_engine)
+        verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_schema_verifier_rejects_issue_function_without_ttl_and_fingerprint_guards(postgres_db):
     _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
