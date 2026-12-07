@@ -1139,6 +1139,41 @@ def submit_signed_checkout_order_approval(
         ) from None
 
 
+@app.get("/checkout-orders/{order_id}/signed-report-approval/preview")
+def preview_signed_customer_report_route(
+    order_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Return a read-only report preview to a step-up authenticated OIDC reviewer."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            preview_signed_customer_report,
+        )
+        with SessionLocal() as db:
+            return preview_signed_customer_report(
+                db,
+                order_id=order_id,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report preview conflicts with current state") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report preview storage is unavailable") from None
+
+
 @app.post("/checkout-orders/{order_id}/signed-report-approval/challenge")
 def prepare_signed_customer_report_approval_challenge_route(
     order_id: str,
