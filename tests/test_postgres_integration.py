@@ -5,7 +5,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import BigInteger, create_engine, event, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
@@ -587,3 +587,25 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
         "prev_hash": row.prev_hash, "record_hash": row.record_hash,
     } for row in rows]
     assert verify_chain(records) == (True, "ok")
+
+
+
+def test_postgres_api_key_lifecycle_schema_is_nullable_bigint(postgres_db):
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+
+    from sqlalchemy import inspect
+
+    columns = {
+        column["name"]: column
+        for column in inspect(runtime_engine).get_columns("api_keys")
+    }
+    for column_name in ("revoked_at", "expires_at"):
+        assert isinstance(columns[column_name]["type"], BigInteger)
+        assert columns[column_name]["nullable"] is True
+
+    with runtime_engine.connect() as connection:
+        migration = connection.exec_driver_sql(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = %s",
+            ("ola_api_key_lifecycle_v1",),
+        ).first()
+    assert migration is not None
