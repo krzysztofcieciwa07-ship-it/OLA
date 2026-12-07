@@ -653,14 +653,39 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
               AND p.prokind = 'f'
         """)).all()
         owner_row = conn.execute(text("""
-            SELECT oid, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
-                   rolreplication, rolbypassrls,
+            SELECT owner_role.oid, owner_role.rolcanlogin, owner_role.rolsuper,
+                   owner_role.rolcreatedb, owner_role.rolcreaterole,
+                   owner_role.rolreplication, owner_role.rolbypassrls,
                    EXISTS (
-                       SELECT 1 FROM pg_auth_members
-                       WHERE member = pg_roles.oid
-                   ) AS has_role_memberships
-            FROM pg_roles
-            WHERE rolname = 'ola_cockpit_key_admin_owner'
+                       SELECT 1
+                       FROM pg_auth_members AS membership
+                       WHERE membership.member = owner_role.oid
+                   ) AS has_role_memberships,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_namespace AS app_schema
+                       JOIN pg_auth_members AS membership
+                         ON membership.roleid = owner_role.oid
+                        AND membership.member = app_schema.nspowner
+                       WHERE app_schema.nspname = current_schema()
+                   ) AS has_schema_owner_membership,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_roles AS candidate
+                       JOIN pg_namespace AS app_schema
+                         ON app_schema.nspname = current_schema()
+                       WHERE candidate.oid <> app_schema.nspowner
+                         AND NOT candidate.rolsuper
+                         AND pg_has_role(candidate.oid, owner_role.oid, 'SET')
+                   ) AS has_untrusted_set_member,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_namespace AS app_schema
+                       WHERE app_schema.nspname = current_schema()
+                         AND pg_has_role(app_schema.nspowner, owner_role.oid, 'SET')
+                   ) AS schema_owner_can_set
+            FROM pg_roles AS owner_role
+            WHERE owner_role.rolname = 'ola_cockpit_key_admin_owner'
         """)).first()
         cockpit_key_admin_owner_contract_ok = False
         if owner_row is not None:
@@ -779,6 +804,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                 and owner_row.rolreplication is False
                 and owner_row.rolbypassrls is False
                 and owner_row.has_role_memberships is False
+                and owner_row.has_schema_owner_membership is True
+                and owner_row.has_untrusted_set_member is False
+                and owner_row.schema_owner_can_set is True
             )
             safe_acl = (
                 owner_acl is not None
