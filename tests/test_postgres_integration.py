@@ -1164,6 +1164,32 @@ def test_postgres_runtime_rejects_key_admin_execute_on_unrelated_function(postgr
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_runtime_rejects_public_execute_on_unrelated_procedure(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    procedure_name = "ola_key_admin_unrelated_proc"
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'CREATE PROCEDURE "{schema}".{procedure_name}() LANGUAGE SQL AS $ SELECT 1 $'
+        )
+        connection.exec_driver_sql(
+            f'GRANT EXECUTE ON PROCEDURE "{schema}".{procedure_name}() TO PUBLIC'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="ola_key_admin must be an isolated LOGIN"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE EXECUTE ON PROCEDURE "{schema}".{procedure_name}() FROM PUBLIC'
+            )
+            connection.exec_driver_sql(
+                f'DROP PROCEDURE "{schema}".{procedure_name}()'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evidence_access(
     postgres_db, monkeypatch,
 ):
