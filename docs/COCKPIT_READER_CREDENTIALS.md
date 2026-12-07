@@ -45,7 +45,7 @@ Key-admin receives no direct table privileges. PostgreSQL owns the privilege bou
 - `ola_issue_cockpit_reader_key(key_id, tenant_id, key_hash, ttl_seconds)` validates tenant existence, checks the 1-hour to 30-day TTL bound, and inserts the role literal `cockpit_reader`. The caller cannot select a role.
 - `ola_revoke_cockpit_reader_key(key_id)` locks the row, confirms the role is exactly `cockpit_reader`, and performs an idempotent revocation.
 
-Both functions use `SET search_path = pg_catalog`, fully qualified application table references, and have PUBLIC execution revoked. Runtime startup verifies their migration marker, SECURITY DEFINER flag, pinned search_path, no PUBLIC EXECUTE grant, and that the runtime role neither owns nor can execute them.
+Both functions use `SET search_path = pg_catalog, pg_temp` (temporary schema last), fully qualified application table references, and have PUBLIC execution revoked. A PostgreSQL regression test creates temporary `api_keys` and `tenants` tables before calling the procedure to prove the permanent tables cannot be shadowed. Runtime startup verifies their migration marker, SECURITY DEFINER flag, pinned search_path, no PUBLIC EXECUTE grant, and that the runtime role neither owns nor can execute them.
 
 Grant only schema USAGE and EXECUTE on these exact signatures:
 
