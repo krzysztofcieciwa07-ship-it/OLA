@@ -978,6 +978,54 @@ def test_postgres_cockpit_key_admin_owner_is_nonlogin_and_minimally_privileged(p
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_cockpit_key_admin_owner_must_not_have_sequence_access(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    owner_role = "ola_cockpit_key_admin_owner"
+    sequence_name = "ola_owner_privilege_probe"
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'CREATE SEQUENCE "{schema}".{sequence_name}'
+        )
+        connection.exec_driver_sql(
+            f'GRANT USAGE ON SEQUENCE "{schema}".{sequence_name} TO "{owner_role}"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE USAGE ON SEQUENCE "{schema}".{sequence_name} FROM "{owner_role}"'
+            )
+            connection.exec_driver_sql(
+                f'DROP SEQUENCE "{schema}".{sequence_name}'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_cockpit_key_admin_owner_must_not_execute_trigger_functions(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() '
+            'TO "ola_cockpit_key_admin_owner"'
+        )
+    try:
+        with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE EXECUTE ON FUNCTION "{schema}".ola_advance_evidence_chain_mode() '
+                'FROM "ola_cockpit_key_admin_owner"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_cockpit_key_admin_owner_rejects_untrusted_set_member(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, _schema = postgres_db
     from app.database import verify_postgres_schema
