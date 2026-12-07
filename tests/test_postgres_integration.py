@@ -694,6 +694,32 @@ def test_postgres_runtime_role_cannot_set_role_to_any_api_keys_dml_grant(postgre
     verify_postgres_schema(runtime_engine)
 
 @pytest.mark.parametrize("privilege", ["INSERT", "UPDATE", "REFERENCES"])
+def test_postgres_runtime_verifier_uses_actual_api_keys_oid(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT UPDATE (key_hash) ON TABLE "{schema}".api_keys TO PUBLIC'
+        )
+    try:
+        # Temporary relations take precedence over unqualified relation names.
+        # The verifier must inspect the real api_keys relation by OID, not this
+        # empty temporary table.
+        with runtime_engine.connect() as runtime_connection:
+            runtime_connection.exec_driver_sql(
+                "CREATE TEMP TABLE api_keys (key_hash TEXT)"
+            )
+            with pytest.raises(RuntimeError, match="runtime role must have SELECT-only on api_keys"):
+                verify_postgres_schema(runtime_connection)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE UPDATE (key_hash) ON TABLE "{schema}".api_keys FROM PUBLIC'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_runtime_role_must_not_have_column_level_dml_on_api_keys(postgres_db, privilege):
     _database, runtime_engine, _migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
