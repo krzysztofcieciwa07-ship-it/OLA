@@ -122,6 +122,14 @@ class CheckoutReportReview(Base):
     reviewed_at = Column(Integer, nullable=False, default=lambda: int(time.time()))
     delivery_evidence_id = Column(String(36), nullable=True)
     delivered_at = Column(Integer, nullable=True)
+    # OIDC/Ed25519 approval material is persisted separately from the API-key
+    # lookup identity used only for the reviewer preview route.
+    signed_reviewer_principal_id = Column(String(36), nullable=True)
+    signed_approval_envelope_json = Column(Text, nullable=True)
+    signed_approval_envelope_sha256 = Column(String(64), nullable=True)
+    signed_approval_id = Column(String(36), nullable=True, unique=True)
+    signed_operation_id = Column(String(36), nullable=True, unique=True)
+    nonce_ledger_id = Column(String(36), nullable=True, unique=True)
 
 
 class HumanGateMembership(Base):
