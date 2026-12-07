@@ -206,6 +206,51 @@ def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
         assert any(json.loads(row.payload_json).get("execution_job_id") == job_id for row in context_records)
 
 
+@pytest.mark.parametrize("invalid_state", ["reader_role", "unknown_role", "revoked", "expired"])
+def test_worker_blocks_execution_when_original_requester_is_no_longer_valid(monkeypatch, invalid_state):
+    import time
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models import ApiKey, CheckoutExecutionJob, CheckoutOrder
+    from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+    from test_paid_order_approval import _seed_paid_order, _approve
+
+    ctx = _seed_paid_order(monkeypatch)
+    approved = _approve(ctx)
+    assert approved.status_code == 200, approved.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        job_id = job.id
+        requester = db.get(ApiKey, ctx["requester_id"])
+        if invalid_state == "reader_role":
+            requester.role = "cockpit_reader"
+        elif invalid_state == "unknown_role":
+            requester.role = "unknown_requester_role"
+        elif invalid_state == "revoked":
+            requester.revoked_at = int(time.time())
+        else:
+            requester.expires_at = int(time.time()) - 1
+        db.commit()
+
+    calls = []
+    def should_not_run(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError("NINA runner must not execute for an invalidated requester")
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(job_id, runner=should_not_run)
+    assert exc.value.code == 409
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        assert job.status == "BLOCKED"
+        assert job.attempt_count == 0
+        assert order.status == "BLOCKED"
+
+
 def test_worker_blocks_changed_task_scope_before_running_nina(monkeypatch):
     from sqlalchemy import select
     from app.database import SessionLocal
