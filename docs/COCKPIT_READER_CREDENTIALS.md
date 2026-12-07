@@ -82,6 +82,7 @@ Required tests cover:
 - 1-hour to 30-day TTL bounds;
 - backward-compatible behavior for active `tenant` keys;
 - additive SQLite migration;
-- PostgreSQL nullable BIGINT schema and migration marker.
+- PostgreSQL nullable BIGINT schema and migration marker;
+- PostgreSQL key-admin issuance/revocation with column-only grants, while denying SELECT on `api_keys.key_hash`, Evidence reads, and DDL.
 
 A successful CI run is not proof that a real tenant key has been provisioned or used. Do not claim tenant telemetry is live until a tenant-owned read-only key is delivered securely and the authenticated route is exercised with a non-sensitive test tenant.
