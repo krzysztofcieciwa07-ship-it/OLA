@@ -701,6 +701,8 @@ def verify_customer_report_signed_approval(
         or original_approval_payload.get("requester_id") != control.requester_id
         or original_approval_payload.get("approver_id") != control.signed_approval_principal_id
         or original_approval_payload.get("decision") != "APPROVED_FOR_EXECUTION"
+        or original_approval_payload.get("source_commit") != original_payload.get("runtime", {}).get("source_commit")
+        or approval_evidence_payload.get("execution_source_commit") != original_payload.get("runtime", {}).get("source_commit")
     ):
         raise SignedApprovalRuntimeRejected("original execution-approval Evidence does not bind its signed envelope")
     original_nonce = db.scalar(select(HumanGateApprovalNonce).where(
