@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
-from .api_key_hashing import api_key_fingerprint
+from .api_key_hashing import api_key_fingerprint, api_key_lifecycle_state
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain
 from .agent_runtime import run_agent_task
@@ -50,11 +50,13 @@ def identity_from_key(raw_key, *, allow_cockpit_reader=False):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
-        now = int(time.time())
-        if key.revoked_at is not None:
+        lifecycle_state = api_key_lifecycle_state(key)
+        if lifecycle_state == "REVOKED":
             raise HTTPException(status_code=401, detail="API key revoked")
-        if key.expires_at is not None and key.expires_at <= now:
+        if lifecycle_state == "EXPIRED":
             raise HTTPException(status_code=401, detail="API key expired")
+        if lifecycle_state != "ACTIVE":
+            raise HTTPException(status_code=401, detail="API key lifecycle state invalid")
         if key.role == "cockpit_reader" and not allow_cockpit_reader:
             raise HTTPException(status_code=403, detail="cockpit_reader key is read-only")
         return key.tenant_id, key.id
