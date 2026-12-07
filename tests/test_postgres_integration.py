@@ -1429,7 +1429,7 @@ def test_postgres_schema_verifier_rejects_changed_lifecycle_body_even_with_all_g
         LANGUAGE plpgsql
         SECURITY DEFINER
         SET search_path = pg_catalog, pg_temp
-        AS $ola$${tampered_body}$ola$;
+        AS $ola${tampered_body}$ola$;
     """
     try:
         with migration_engine.begin() as connection:
