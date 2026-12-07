@@ -637,32 +637,45 @@ def test_postgres_runtime_role_must_not_mutate_api_keys(postgres_db):
 
 
 
-def test_postgres_runtime_role_must_not_be_member_of_api_keys_owner(postgres_db):
+def test_postgres_runtime_role_cannot_set_role_to_any_api_keys_dml_grant(postgres_db):
     _database, runtime_engine, migration_engine, admin_engine, runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
 
-    with migration_engine.connect() as connection:
-        owner_role = connection.exec_driver_sql(
-            """
-            SELECT pg_get_userbyid(c.relowner)
-            FROM pg_class AS c
-            JOIN pg_namespace AS n ON n.oid = c.relnamespace
-            WHERE c.relname = 'api_keys'
-              AND n.nspname = current_schema()
-              AND c.relkind = 'r'
-            """
-        ).scalar_one()
-
+    grant_role = "ola_api_key_mutator_test"
     with admin_engine.begin() as connection:
+        connection.exec_driver_sql(f'CREATE ROLE "{grant_role}" NOLOGIN')
         connection.exec_driver_sql(
-            f'GRANT "{owner_role}" TO "{runtime_role}"'
+            f'GRANT UPDATE ON TABLE "{schema}".api_keys TO "{grant_role}"'
         )
+        connection.exec_driver_sql(
+            f'GRANT "{grant_role}" TO "{runtime_role}" WITH INHERIT FALSE, SET TRUE'
+        )
+
     try:
-        with pytest.raises(RuntimeError, match="must not be a member of the api_keys owner role"):
+        with migration_engine.connect() as connection:
+            inherited_privilege, set_role_membership = connection.execute(
+                text("""
+                    SELECT has_table_privilege(:runtime_role, :table_name, 'UPDATE'),
+                           pg_has_role(:runtime_role, :grant_role, 'MEMBER')
+                """),
+                {
+                    "runtime_role": runtime_role,
+                    "table_name": f"{schema}.api_keys",
+                    "grant_role": grant_role,
+                },
+            ).one()
+        assert inherited_privilege is False
+        assert set_role_membership is True
+
+        with pytest.raises(RuntimeError, match="must not be a member of any api_keys DML grant role"):
             verify_postgres_schema(runtime_engine)
     finally:
         with admin_engine.begin() as connection:
             connection.exec_driver_sql(
-                f'REVOKE "{owner_role}" FROM "{runtime_role}"'
+                f'REVOKE "{grant_role}" FROM "{runtime_role}"'
             )
+            connection.exec_driver_sql(
+                f'REVOKE UPDATE ON TABLE "{schema}".api_keys FROM "{grant_role}"'
+            )
+            connection.exec_driver_sql(f'DROP ROLE "{grant_role}"')
     verify_postgres_schema(runtime_engine)
