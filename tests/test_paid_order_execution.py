@@ -236,6 +236,8 @@ def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
             and json.loads(row.payload_json).get("order_id") == ctx["order_id"]
         )
         assert result["report"]["runtime_result"] == json.loads(runtime_record.payload_json)["result"]
+        assert result["report"]["runtime_result_evidence_id"] == runtime_record.id
+        assert runtime_record.id in result["report"]["decision_report"]["evidence_ids"]
 
 
 def test_worker_blocks_changed_task_scope_before_running_nina(monkeypatch):
