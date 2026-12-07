@@ -1070,3 +1070,101 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
             connection.exec_driver_sql(f'DROP OWNED BY "{key_admin_role}"')
             connection.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_admin_role}"')
 
+
+
+def test_postgres_schema_verifier_rejects_unqualified_cockpit_reader_issue_target(postgres_db):
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    unsafe_definition = f"""
+        CREATE OR REPLACE FUNCTION "{schema}".ola_issue_cockpit_reader_key(
+            p_key_id VARCHAR(36),
+            p_tenant_id VARCHAR(36),
+            p_key_hash VARCHAR(64),
+            p_ttl_seconds BIGINT
+        )
+        RETURNS BIGINT
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp
+        AS $ola$
+        DECLARE
+            v_now BIGINT;
+            v_expires_at BIGINT;
+        BEGIN
+            IF p_ttl_seconds IS NULL OR p_ttl_seconds < 3600 OR p_ttl_seconds > 2592000 THEN
+                RAISE EXCEPTION 'expires-in-seconds must be between 3600 and 2592000';
+            END IF;
+            IF p_key_hash IS NULL OR p_key_hash !~ '^[0-9a-f]{{64}}$' THEN
+                RAISE EXCEPTION 'key fingerprint must be a lowercase SHA-256 hex digest';
+            END IF;
+            v_now := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+            v_expires_at := v_now + p_ttl_seconds;
+            INSERT INTO api_keys
+                (id, tenant_id, key_hash, role, revoked_at, expires_at)
+            VALUES
+                (p_key_id, p_tenant_id, p_key_hash, 'cockpit_reader', NULL, v_expires_at);
+            RETURN v_expires_at;
+        END;
+        $ola$;
+    """
+    try:
+        with migration_engine.begin() as connection:
+            connection.exec_driver_sql(unsafe_definition)
+        with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe: ola_issue_cockpit_reader_key"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        _database.migrate_postgres_schema(migration_engine)
+        verify_postgres_schema(runtime_engine)
+
+
+def test_postgres_schema_verifier_rejects_unqualified_cockpit_reader_revoke_target(postgres_db):
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    unsafe_definition = f"""
+        CREATE OR REPLACE FUNCTION "{schema}".ola_revoke_cockpit_reader_key(
+            p_key_id VARCHAR(36)
+        )
+        RETURNS TABLE(status TEXT, revoked_at BIGINT)
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp
+        AS $ola$
+        DECLARE
+            v_role VARCHAR(32);
+            v_revoked_at BIGINT;
+        BEGIN
+            SELECT key_row.role, key_row.revoked_at
+            INTO v_role, v_revoked_at
+            FROM api_keys AS key_row
+            WHERE key_row.id = p_key_id
+            FOR UPDATE;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'API key id not found';
+            END IF;
+            IF v_role IS DISTINCT FROM 'cockpit_reader' THEN
+                RAISE EXCEPTION 'refusing to revoke a key that is not cockpit_reader';
+            END IF;
+            IF v_revoked_at IS NOT NULL THEN
+                RETURN QUERY SELECT 'ALREADY_REVOKED'::TEXT, v_revoked_at;
+                RETURN;
+            END IF;
+            v_revoked_at := floor(extract(epoch FROM pg_catalog.clock_timestamp()))::BIGINT;
+            UPDATE api_keys AS key_row
+            SET revoked_at = v_revoked_at
+            WHERE key_row.id = p_key_id
+              AND key_row.role = 'cockpit_reader'
+              AND key_row.revoked_at IS NULL;
+            RETURN QUERY SELECT 'REVOKED'::TEXT, v_revoked_at;
+        END;
+        $ola$;
+    """
+    try:
+        with migration_engine.begin() as connection:
+            connection.exec_driver_sql(unsafe_definition)
+        with pytest.raises(RuntimeError, match="cockpit_reader key-admin function is unsafe: ola_revoke_cockpit_reader_key"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        _database.migrate_postgres_schema(migration_engine)
+        verify_postgres_schema(runtime_engine)
