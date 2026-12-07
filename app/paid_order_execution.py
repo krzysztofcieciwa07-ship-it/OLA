@@ -82,6 +82,7 @@ def _execution_context(db, job: CheckoutExecutionJob):
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
             or requester is None or requester.tenant_id != job.tenant_id
+            or requester.role not in {"tenant", "execution_approver", "report_reviewer"}
             or api_key_lifecycle_state(requester) != "ACTIVE"
             or approver is None or approver.tenant_id != job.tenant_id
             or approver.role != "execution_approver"
