@@ -7,6 +7,7 @@ import uuid
 
 from sqlalchemy import select
 
+from .api_key_hashing import api_key_lifecycle_state
 from .database import SessionLocal, begin_write_transaction
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
@@ -49,7 +50,9 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
         raise PaidOrderApprovalRejected(404, "paid order not found")
 
     approver = db.get(ApiKey, approver_id)
-    if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
+    if (approver is None or approver.tenant_id != tenant_id
+            or approver.role != "execution_approver"
+            or api_key_lifecycle_state(approver) != "ACTIVE"):
         raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
 
     control = db.scalar(select(CheckoutOrderControl).where(
