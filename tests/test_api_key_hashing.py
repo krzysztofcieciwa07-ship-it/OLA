@@ -1,12 +1,13 @@
 import hashlib
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.api_key_hashing import api_key_fingerprint
+from app.api_key_hashing import api_key_fingerprint, api_key_lifecycle_state
 from app.database import SessionLocal
 from app.main import app, identity_from_key
 from app.models import ApiKey, Tenant
@@ -142,6 +143,8 @@ def test_cockpit_reader_can_read_evidence_but_cannot_write_or_run_nina(monkeypat
 
     assert client.get("/evidence", headers=headers).status_code == 200
     assert client.get("/evidence/tip", headers=headers).status_code == 200
+    missing_record = client.get("/evidence/" + str(uuid.uuid4()), headers=headers)
+    assert missing_record.status_code == 404
     assert client.post("/evidence", headers=headers, json={"record_type": "blocked"}).status_code == 403
     assert client.post("/nina-run", headers=headers, json={"task": "must not run"}).status_code == 403
 
@@ -173,3 +176,13 @@ def test_active_non_reader_roles_keep_existing_authentication_behavior(monkeypat
     raw_key = "tenant-key-" + uuid.uuid4().hex
     tenant_id, key_id = _store_key(raw_key, role="tenant")
     assert identity_from_key(raw_key) == (tenant_id, key_id)
+
+
+
+def test_api_key_lifecycle_state_is_fail_closed_for_invalid_expiry():
+    now = 1_800_000_000
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=None), now=now) == "ACTIVE"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=now + 1), now=now) == "ACTIVE"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=now), now=now) == "EXPIRED"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=now, expires_at=now + 1), now=now) == "REVOKED"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=True), now=now) == "INVALID"
