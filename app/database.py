@@ -652,6 +652,129 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
               )
               AND p.prokind = 'f'
         """)).all()
+        schema_name = conn.exec_driver_sql("SELECT current_schema()").scalar_one()
+        key_admin_row = conn.execute(text("""
+            SELECT key_admin.oid, key_admin.rolcanlogin, key_admin.rolsuper,
+                   key_admin.rolcreatedb, key_admin.rolcreaterole,
+                   key_admin.rolreplication, key_admin.rolbypassrls,
+                   EXISTS (
+                       SELECT 1 FROM pg_auth_members AS membership
+                       WHERE membership.member = key_admin.oid
+                   ) AS has_role_memberships,
+                   EXISTS (
+                       SELECT 1 FROM pg_auth_members AS membership
+                       WHERE membership.roleid = key_admin.oid
+                   ) AS has_role_members
+            FROM pg_roles AS key_admin
+            WHERE key_admin.rolname = 'ola_key_admin'
+        """)).first()
+        key_admin_contract_ok = False
+        if key_admin_row is not None:
+            key_admin_oid = key_admin_row.oid
+            key_admin_acl = conn.execute(text("""
+                SELECT
+                    has_schema_privilege(:role_oid, :schema_name, 'USAGE')
+                    AND NOT has_schema_privilege(:role_oid, :schema_name, 'CREATE') AS schema_ok,
+                    NOT EXISTS (
+                        SELECT 1
+                        FROM pg_class AS relation
+                        JOIN pg_namespace AS relation_schema
+                          ON relation_schema.oid = relation.relnamespace
+                        WHERE relation_schema.nspname = :schema_name
+                          AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+                          AND (
+                              has_table_privilege(:role_oid, relation.oid, 'SELECT')
+                              OR has_table_privilege(:role_oid, relation.oid, 'INSERT')
+                              OR has_table_privilege(:role_oid, relation.oid, 'UPDATE')
+                              OR has_table_privilege(:role_oid, relation.oid, 'DELETE')
+                              OR has_table_privilege(:role_oid, relation.oid, 'TRUNCATE')
+                              OR has_table_privilege(:role_oid, relation.oid, 'REFERENCES')
+                              OR has_table_privilege(:role_oid, relation.oid, 'TRIGGER')
+                              OR has_any_column_privilege(:role_oid, relation.oid, 'SELECT')
+                              OR has_any_column_privilege(:role_oid, relation.oid, 'INSERT')
+                              OR has_any_column_privilege(:role_oid, relation.oid, 'UPDATE')
+                              OR has_any_column_privilege(:role_oid, relation.oid, 'REFERENCES')
+                          )
+                    ) AS no_table_access,
+                    NOT EXISTS (
+                        SELECT 1
+                        FROM pg_class AS sequence
+                        JOIN pg_namespace AS sequence_schema
+                          ON sequence_schema.oid = sequence.relnamespace
+                        WHERE sequence_schema.nspname = :schema_name
+                          AND sequence.relkind = 'S'
+                          AND (
+                              has_sequence_privilege(:role_oid, sequence.oid, 'USAGE')
+                              OR has_sequence_privilege(:role_oid, sequence.oid, 'SELECT')
+                              OR has_sequence_privilege(:role_oid, sequence.oid, 'UPDATE')
+                          )
+                    ) AS no_sequence_access
+            """), {"role_oid": key_admin_oid, "schema_name": schema_name}).first()
+            server_version_num_for_key_admin = int(
+                conn.exec_driver_sql("SHOW server_version_num").scalar_one()
+            )
+            key_admin_has_maintain = False
+            if server_version_num_for_key_admin >= 170000:
+                key_admin_has_maintain = conn.execute(text("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_class AS relation
+                        JOIN pg_namespace AS relation_schema
+                          ON relation_schema.oid = relation.relnamespace
+                        WHERE relation_schema.nspname = :schema_name
+                          AND relation.relkind IN ('r', 'p')
+                          AND has_table_privilege(:role_oid, relation.oid, 'MAINTAIN')
+                    )
+                """), {"role_oid": key_admin_oid, "schema_name": schema_name}).scalar_one()
+            key_admin_function_acl = conn.execute(text("""
+                SELECT p.proname,
+                       has_function_privilege(:role_oid, p.oid, 'EXECUTE') AS can_execute,
+                       NOT EXISTS (
+                           SELECT 1
+                           FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+                           WHERE acl.privilege_type = 'EXECUTE'
+                             AND acl.grantee NOT IN (p.proowner, :role_oid)
+                       ) AS only_function_owner_and_key_admin,
+                       NOT EXISTS (
+                           SELECT 1
+                           FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+                           WHERE acl.grantee = :role_oid
+                             AND acl.privilege_type = 'EXECUTE'
+                             AND acl.is_grantable
+                       ) AS no_execute_grant_option
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = :schema_name
+                  AND p.proname IN (
+                      'ola_issue_cockpit_reader_key',
+                      'ola_revoke_cockpit_reader_key'
+                  )
+                  AND p.prokind = 'f'
+            """), {"role_oid": key_admin_oid, "schema_name": schema_name}).all()
+            key_admin_contract_ok = (
+                key_admin_row.rolcanlogin is True
+                and key_admin_row.rolsuper is False
+                and key_admin_row.rolcreatedb is False
+                and key_admin_row.rolcreaterole is False
+                and key_admin_row.rolreplication is False
+                and key_admin_row.rolbypassrls is False
+                and key_admin_row.has_role_memberships is False
+                and key_admin_row.has_role_members is False
+                and key_admin_acl is not None
+                and key_admin_acl.schema_ok is True
+                and key_admin_acl.no_table_access is True
+                and key_admin_acl.no_sequence_access is True
+                and key_admin_has_maintain is False
+                and len(key_admin_function_acl) == 2
+                and {row.proname for row in key_admin_function_acl}
+                    == {"ola_issue_cockpit_reader_key", "ola_revoke_cockpit_reader_key"}
+                and all(
+                    row.can_execute is True
+                    and row.only_function_owner_and_key_admin is True
+                    and row.no_execute_grant_option is True
+                    for row in key_admin_function_acl
+                )
+            )
         owner_row = conn.execute(text("""
             SELECT owner_role.oid, owner_role.rolcanlogin, owner_role.rolsuper,
                    owner_role.rolcreatedb, owner_role.rolcreaterole,
@@ -921,6 +1044,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if schema_create_outside_owner:
         raise RuntimeError("PostgreSQL application schema CREATE must be restricted to the schema owner")
+    if not key_admin_contract_ok:
+        raise RuntimeError(
+            "PostgreSQL ola_key_admin must be an isolated LOGIN with only USAGE and EXECUTE on cockpit_reader functions"
+        )
     required_key_admin_functions = {
         "ola_issue_cockpit_reader_key",
         "ola_revoke_cockpit_reader_key",
