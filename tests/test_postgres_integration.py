@@ -978,6 +978,30 @@ def test_postgres_cockpit_key_admin_owner_is_nonlogin_and_minimally_privileged(p
     verify_postgres_schema(runtime_engine)
 
 
+def test_postgres_cockpit_key_admin_owner_must_not_have_column_grant_options(postgres_db):
+    _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    from app.database import verify_postgres_schema
+
+    owner_role = "ola_cockpit_key_admin_owner"
+    with admin_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT INSERT (key_hash) ON TABLE "{schema}".api_keys '
+            f'TO "{owner_role}" WITH GRANT OPTION'
+        )
+    try:
+        # A narrowly scoped column privilege is still unsafe when the
+        # SECURITY DEFINER owner can delegate it to another database role.
+        with pytest.raises(RuntimeError, match="function owner violates least-privilege ACL"):
+            verify_postgres_schema(runtime_engine)
+    finally:
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                f'REVOKE GRANT OPTION FOR INSERT (key_hash) ON TABLE "{schema}".api_keys '
+                f'FROM "{owner_role}"'
+            )
+    verify_postgres_schema(runtime_engine)
+
+
 def test_postgres_cockpit_key_admin_owner_must_not_have_sequence_access(postgres_db):
     _database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
     from app.database import verify_postgres_schema
