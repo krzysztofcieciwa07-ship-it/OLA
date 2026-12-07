@@ -1226,21 +1226,26 @@ def _load_signed_report_approval_context(
     except (ValueError, TypeError, KeyError, ApprovalContractError, SignedApprovalRuntimeRejected) as exc:
         raise SignedApprovalSubmissionRejected(409, f"persisted execution approval is invalid: {exc}") from None
     original_digest = signed_envelope_sha256(original_envelope)
+    original_signer_key_id = original_envelope["signature"]["key_id"]
+    original_key_principals = _trusted_key_principals(trusted_public_keys)
     original_approval_payload = json.loads(approval_record["payload_json"])
     original_reviewer = original_payload.get("reviewer")
     if (
-        original_payload.get("tenant_id") != tenant_id
+        original_key_principals.get(original_signer_key_id) != control.signed_approval_principal_id
+        or original_payload.get("tenant_id") != tenant_id
         or original_payload.get("request", {}).get("action") != "EXECUTE_PAID_ORDER"
         or original_payload.get("request", {}).get("resource_type") != "checkout_order"
         or original_payload.get("request", {}).get("resource_id") != order_id
         or original_payload.get("request", {}).get("sha256") != order.request_hash
         or original_payload.get("effect", {}).get("action") != "QUEUE_SINGLE_EXECUTION"
         or original_payload.get("effect", {}).get("target_id") != order_id
+        or original_payload.get("effect", {}).get("target_sha256") != order.request_hash
         or original_payload.get("operation_id") != job.id
         or original_payload.get("author", {}).get("principal_id") != control.requester_id
         or not isinstance(original_reviewer, dict)
         or original_reviewer.get("principal_id") != control.signed_approval_principal_id
         or original_reviewer.get("role") != "execution_approver"
+        or original_payload.get("runtime", {}).get("source_commit") != report["provenance"].get("commit")
         or original_approval_payload.get("signed_approval_envelope_sha256") != original_digest
         or original_approval_payload.get("approval_id") != original_payload.get("approval_id")
         or original_approval_payload.get("operation_id") != original_payload.get("operation_id")
@@ -1248,6 +1253,9 @@ def _load_signed_report_approval_context(
         or original_approval_payload.get("approver_id") != control.signed_approval_principal_id
         or original_approval_payload.get("requester_id") != control.requester_id
         or original_approval_payload.get("decision") != "APPROVED_FOR_EXECUTION"
+        or original_approval_payload.get("source_commit") != original_payload.get("runtime", {}).get("source_commit")
+        or original_approval_payload.get("approved_tip_hash") != original_payload.get("evidence", {}).get("tip_hash")
+        or approval_record.get("prev_hash") != original_payload.get("evidence", {}).get("tip_hash")
     ):
         raise SignedApprovalSubmissionRejected(409, "persisted execution approval does not match the executed order")
     original_nonce = db.scalar(select(HumanGateApprovalNonce).where(
@@ -1262,6 +1270,23 @@ def _load_signed_report_approval_context(
     ))
     if original_nonce is None:
         raise SignedApprovalSubmissionRejected(409, "original execution approval nonce was not durably consumed")
+    try:
+        original_issued_at = _parse_signed_payload_time(original_payload.get("issued_at"), "original issued_at")
+        original_expires_at = _parse_signed_payload_time(original_payload.get("expires_at"), "original expires_at")
+        original_nonce_time = datetime.fromtimestamp(
+            int(original_nonce.consumed_at), tz=timezone.utc,
+        )
+        if (
+            not original_issued_at <= original_nonce_time < original_expires_at
+            or approval_is_current(original_payload, now=original_nonce_time) is not True
+        ):
+            raise SignedApprovalSubmissionRejected(
+                409, "original execution approval nonce was not consumed during its signed validity window"
+            )
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise SignedApprovalSubmissionRejected(
+            409, f"original execution approval nonce timing is invalid: {exc}"
+        ) from None
 
     original_author_membership = db.get(HumanGateMembership, original_payload["author"]["principal_id"])
     _actor_matches_membership(
