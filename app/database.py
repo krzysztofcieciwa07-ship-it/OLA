@@ -732,7 +732,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
                     FROM pg_proc AS p
                     JOIN pg_namespace AS n ON n.oid = p.pronamespace
                     WHERE n.nspname = :schema_name
-                      AND p.prokind = 'f'
+
                       AND has_function_privilege(:role_oid, p.oid, 'EXECUTE')
                       AND p.proname NOT IN (
                           'ola_issue_cockpit_reader_key',
