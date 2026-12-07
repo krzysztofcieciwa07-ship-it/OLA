@@ -918,11 +918,14 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
         assert second_revoke["status"] == "ALREADY_REVOKED"
         assert first_revoke["revoked_at"] == second_revoke["revoked_at"]
 
+        from app.api_key_hashing import api_key_fingerprint
         with migration_engine.connect() as connection:
             stored = connection.exec_driver_sql(
-                "SELECT role, revoked_at FROM api_keys WHERE id = %s",
+                "SELECT key_hash, role, revoked_at FROM api_keys WHERE id = %s",
                 (issued["key_id"],),
             ).one()
+        assert stored.key_hash == api_key_fingerprint(issued["api_key"])
+        assert stored.key_hash != issued["api_key"]
         assert stored.role == "cockpit_reader"
         assert stored.revoked_at == first_revoke["revoked_at"]
 
@@ -940,14 +943,20 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
                 (shadow_key_id, tenant_id, "2" * 64, 3600),
             ).scalar_one()
             assert shadow_expires_at > 0
+            shadow_revoke = connection.exec_driver_sql(
+                f'SELECT status, revoked_at FROM "{schema}".ola_revoke_cockpit_reader_key(%s)',
+                (shadow_key_id,),
+            ).one()
+            assert shadow_revoke.status == "REVOKED"
             connection.exec_driver_sql("DROP TABLE pg_temp.api_keys, pg_temp.tenants")
         with migration_engine.connect() as connection:
             shadow_stored = connection.exec_driver_sql(
-                "SELECT role, expires_at FROM api_keys WHERE id = %s",
+                "SELECT role, expires_at, revoked_at FROM api_keys WHERE id = %s",
                 (shadow_key_id,),
             ).one()
         assert shadow_stored.role == "cockpit_reader"
         assert shadow_stored.expires_at == shadow_expires_at
+        assert shadow_stored.revoked_at == shadow_revoke.revoked_at
 
         denied_queries = (
             "SELECT key_hash FROM api_keys",
