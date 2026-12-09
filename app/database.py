@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import hashlib
 import os
 import re
@@ -585,12 +586,23 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
         "ola_schema_migrations": {"version", "description", "applied_at"},
     }
+    if hasattr(bind, "exec_driver_sql"):
+        schema_name = bind.exec_driver_sql("SELECT current_schema()").scalar_one()
+    else:
+        with bind.connect() as schema_connection:
+            schema_name = schema_connection.exec_driver_sql("SELECT current_schema()").scalar_one()
     inspector = inspect(bind)
-    missing = sorted(name for name in required_columns if not inspector.has_table(name))
+    missing = sorted(
+        name for name in required_columns
+        if not inspector.has_table(name, schema=schema_name)
+    )
     if missing:
         raise RuntimeError("PostgreSQL schema is not migrated; missing tables: " + ", ".join(missing))
     for table_name, expected in required_columns.items():
-        actual = {column["name"] for column in inspector.get_columns(table_name)}
+        actual = {
+            column["name"]
+            for column in inspector.get_columns(table_name, schema=schema_name)
+        }
         absent = sorted(expected - actual)
         if absent:
             raise RuntimeError(
@@ -599,7 +611,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
 
     api_key_columns = {
         column["name"]: column
-        for column in inspector.get_columns("api_keys")
+        for column in inspector.get_columns("api_keys", schema=schema_name)
     }
     for column_name in ("revoked_at", "expires_at"):
         column = api_key_columns[column_name]
@@ -610,7 +622,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
 
     mode_columns = {
         column["name"]: column
-        for column in inspector.get_columns("ola_evidence_chain_modes")
+        for column in inspector.get_columns("ola_evidence_chain_modes", schema=schema_name)
     }
     mode_contract = {
         "tenant_id": String,
@@ -630,7 +642,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "ola_evidence_chain_modes": ("tenant_id",),
     }
     for table_name, expected_columns in expected_primary_keys.items():
-        actual_columns = tuple(inspector.get_pk_constraint(table_name).get("constrained_columns") or ())
+        actual_columns = tuple(
+            inspector.get_pk_constraint(table_name, schema=schema_name).get("constrained_columns") or ()
+        )
         if actual_columns != expected_columns:
             raise RuntimeError(f"PostgreSQL table {table_name} is missing its required primary key")
 
@@ -649,18 +663,21 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     for table_name, expected in expected_unique_constraints.items():
         actual = {
             tuple(item.get("column_names") or ())
-            for item in inspector.get_unique_constraints(table_name)
+            for item in inspector.get_unique_constraints(table_name, schema=schema_name)
         }
         # SQLAlchemy models some single-column unique fields as unique indexes.
         actual.update(
             tuple(item.get("column_names") or ())
-            for item in inspector.get_indexes(table_name)
+            for item in inspector.get_indexes(table_name, schema=schema_name)
             if item.get("unique")
         )
         if not expected.issubset(actual):
             raise RuntimeError(f"PostgreSQL table {table_name} is missing required unique constraints/indexes")
 
-    with bind.connect() as conn:
+    connection_context = (
+        nullcontext(bind) if hasattr(bind, "exec_driver_sql") else bind.connect()
+    )
+    with connection_context as conn:
         applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_paid_order_report_review_v3"}).first()
@@ -1198,10 +1215,6 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if schema_create_outside_owner:
         raise RuntimeError("PostgreSQL application schema CREATE must be restricted to the schema owner")
-    if not key_admin_contract_ok:
-        raise RuntimeError(
-            "PostgreSQL ola_key_admin must be an isolated LOGIN with only USAGE and EXECUTE on cockpit_reader functions"
-        )
     required_key_admin_functions = {
         "ola_issue_cockpit_reader_key",
         "ola_revoke_cockpit_reader_key",
@@ -1213,8 +1226,6 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL cockpit_reader key-admin functions are missing or ambiguous")
     if any(row[8] != "ola_cockpit_key_admin_owner" for row in cockpit_key_admin_functions):
         raise RuntimeError("PostgreSQL key-admin functions must be owned by ola_cockpit_key_admin_owner")
-    if not cockpit_key_admin_owner_contract_ok:
-        raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
     quoted_function_schema = bind.dialect.identifier_preparer.quote_schema(schema_name)
     expected_function_bodies = _cockpit_reader_key_admin_function_bodies(quoted_function_schema)
     expected_function_signatures = {
@@ -1279,6 +1290,12 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL runtime role must not have TRIGGER on evidence_records")
     if enforce_runtime_privileges and evidence_privileges[8]:
         raise RuntimeError("PostgreSQL runtime role must not have CREATE on the application schema")
+    if not key_admin_contract_ok:
+        raise RuntimeError(
+            "PostgreSQL ola_key_admin must be an isolated LOGIN with only USAGE and EXECUTE on cockpit_reader functions"
+        )
+    if not cockpit_key_admin_owner_contract_ok:
+        raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
     definitions = {
         row[0]: (row[1], row[2], row[3], row[4], row[5], row[6], row[7])
         for row in trigger_rows

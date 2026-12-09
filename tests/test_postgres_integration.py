@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import BigInteger, create_engine, event, select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 POSTGRES_URL = os.getenv("OLA_TEST_POSTGRES_URL", "").strip()
@@ -35,8 +36,8 @@ def postgres_db(monkeypatch):
             f'GRANT "{key_owner_role}" TO "{migration_login}" WITH INHERIT FALSE, SET TRUE'
         )
         conn.exec_driver_sql(
-            f'CREATE ROLE "{key_admin_role}" LOGIN NOSUPERUSER NOCREATEDB '
-            'NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+            f'''CREATE ROLE "{key_admin_role}" LOGIN PASSWORD 'test-only-{schema}' '''
+            'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
         )
 
     search_path = f"-csearch_path={schema}"
@@ -111,6 +112,20 @@ def postgres_db(monkeypatch):
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_admin_role}"')
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{key_owner_role}"')
         admin_engine.dispose()
+
+
+def _replace_cockpit_key_admin_function_for_test(migration_engine, schema, statement):
+    """Temporarily grant schema CREATE only while a test owner mutates its own function."""
+    with migration_engine.begin() as connection:
+        connection.exec_driver_sql(
+            f'GRANT CREATE ON SCHEMA "{schema}" TO "ola_cockpit_key_admin_owner"'
+        )
+        connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
+        connection.exec_driver_sql(statement)
+        connection.exec_driver_sql("RESET ROLE")
+        connection.exec_driver_sql(
+            f'REVOKE CREATE ON SCHEMA "{schema}" FROM "ola_cockpit_key_admin_owner"'
+        )
 
 
 def test_postgres_on_conflict_do_nothing_does_not_advance_v5_mode(postgres_db):
@@ -301,7 +316,7 @@ def test_postgres_runtime_role_cannot_create_triggers_or_schema_objects(postgres
 
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f'GRANT CREATE ON SCHEMA "{schema}" TO "{runtime_role}"')
-    with pytest.raises(RuntimeError, match="must not have CREATE on the application schema"):
+    with pytest.raises(RuntimeError, match="application schema CREATE must be restricted to the schema owner"):
         database.verify_postgres_schema(runtime_engine)
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f'REVOKE CREATE ON SCHEMA "{schema}" FROM "{runtime_role}"')
@@ -1278,18 +1293,15 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
             (tenant_id, "restricted-key-admin-test"),
         )
 
+    key_admin_url = make_url(POSTGRES_URL).set(
+        username=key_admin_role,
+        password=f"test-only-{schema}",
+    )
     key_admin_engine = create_engine(
-        POSTGRES_URL,
+        key_admin_url,
         pool_pre_ping=True,
         connect_args={"options": f"-csearch_path={schema}"},
     )
-
-    @event.listens_for(key_admin_engine, "connect")
-    def assume_restricted_key_admin(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute(f'SET ROLE "{key_admin_role}"')
-        cursor.close()
-        dbapi_connection.commit()
 
     try:
         issued = issue_reader_key(key_admin_engine, tenant_id, 3600)
@@ -1335,7 +1347,7 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
         # A caller-controlled temporary relation must not shadow the protected
         # permanent tables inside the SECURITY DEFINER issue procedure.
         shadow_key_id = str(uuid.uuid4())
-        with key_admin_engine.connect() as connection:
+        with key_admin_engine.begin() as connection:
             connection.exec_driver_sql(
                 "CREATE TEMP TABLE api_keys (id VARCHAR(36), tenant_id VARCHAR(36), "
                 "key_hash VARCHAR(64), role VARCHAR(32), revoked_at BIGINT, expires_at BIGINT)"
@@ -1432,10 +1444,9 @@ def test_postgres_schema_verifier_rejects_changed_lifecycle_body_even_with_all_g
         AS $ola${tampered_body}$ola$;
     """
     try:
-        with migration_engine.begin() as connection:
-            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
-            connection.exec_driver_sql(unsafe_definition)
-            connection.exec_driver_sql("RESET ROLE")
+        _replace_cockpit_key_admin_function_for_test(
+            migration_engine, schema, unsafe_definition,
+        )
         with pytest.raises(
             RuntimeError,
             match="cockpit_reader key-admin function is unsafe: ola_issue_cockpit_reader_key",
@@ -1480,10 +1491,9 @@ def test_postgres_schema_verifier_rejects_issue_function_without_ttl_and_fingerp
         $ola$;
     """
     try:
-        with migration_engine.begin() as connection:
-            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
-            connection.exec_driver_sql(unsafe_definition)
-            connection.exec_driver_sql("RESET ROLE")
+        _replace_cockpit_key_admin_function_for_test(
+            migration_engine, schema, unsafe_definition,
+        )
         with pytest.raises(
             RuntimeError,
             match="cockpit_reader key-admin function is unsafe: ola_issue_cockpit_reader_key",
@@ -1534,10 +1544,9 @@ def test_postgres_schema_verifier_rejects_revoke_function_without_role_guard(pos
         $ola$;
     """
     try:
-        with migration_engine.begin() as connection:
-            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
-            connection.exec_driver_sql(unsafe_definition)
-            connection.exec_driver_sql("RESET ROLE")
+        _replace_cockpit_key_admin_function_for_test(
+            migration_engine, schema, unsafe_definition,
+        )
         with pytest.raises(
             RuntimeError,
             match="cockpit_reader key-admin function is unsafe: ola_revoke_cockpit_reader_key",
@@ -1585,10 +1594,9 @@ def test_postgres_schema_verifier_rejects_unqualified_cockpit_reader_issue_targe
         $ola$;
     """
     try:
-        with migration_engine.begin() as connection:
-            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
-            connection.exec_driver_sql(unsafe_definition)
-            connection.exec_driver_sql("RESET ROLE")
+        _replace_cockpit_key_admin_function_for_test(
+            migration_engine, schema, unsafe_definition,
+        )
         with runtime_engine.connect() as runtime_connection:
             runtime_connection.exec_driver_sql(
                 "CREATE TEMP TABLE api_keys (id VARCHAR(36), tenant_id VARCHAR(36), "
@@ -1644,10 +1652,9 @@ def test_postgres_schema_verifier_rejects_unqualified_cockpit_reader_revoke_targ
         $ola$;
     """
     try:
-        with migration_engine.begin() as connection:
-            connection.exec_driver_sql('SET ROLE "ola_cockpit_key_admin_owner"')
-            connection.exec_driver_sql(unsafe_definition)
-            connection.exec_driver_sql("RESET ROLE")
+        _replace_cockpit_key_admin_function_for_test(
+            migration_engine, schema, unsafe_definition,
+        )
         with runtime_engine.connect() as runtime_connection:
             runtime_connection.exec_driver_sql(
                 "CREATE TEMP TABLE api_keys (id VARCHAR(36), tenant_id VARCHAR(36), "
