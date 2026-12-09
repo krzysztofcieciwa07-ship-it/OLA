@@ -129,7 +129,8 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
             "order_id", "execution_job_id", "approval_record_hash",
             "started_evidence_id", "run_id", "status",
             "runtime_result_evidence_id", "business_result_sha256",
-            "igor_status", "decision_report_sha256", "error_code", V4_META_KEY,
+            "customer_report_sha256", "igor_status", "decision_report_sha256",
+            "error_code", V4_META_KEY,
         }
         completion_meta = completion_payload[V4_META_KEY]
         assert completion_meta["version"] == 4
