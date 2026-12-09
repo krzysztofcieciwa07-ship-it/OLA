@@ -164,10 +164,10 @@
         375
       ],
       "candidate": {
-        "head_sha": "59a5e01236302910c277be8a18f4e49b040c2894",
-        "ci_run": 47749185073,
-        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47749185073",
-        "ci_result": "FAILURE"
+        "head_sha": "3c25cc4f023fd0e95eef0d71ece55bb0999d02eb",
+        "ci_run": 48412036944,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48412036944",
+        "ci_result": "PARTIAL"
       },
       "acceptance_criteria": [
         "Define or correctly import InvoiceVerificationRejected for all six references in app/business_runtime.py.",
@@ -175,7 +175,7 @@
         "Application tests and offline signed-approval contract tests execute; neither is skipped.",
         "The tests prove the invoice.verify/1.0.0 contract, real-model requirement, Decimal recalculation, model provenance and paid-worker preflight."
       ],
-      "scope_note": "Current exact-head CI failed during lint with six F821 errors; application and signed-approval tests were skipped. PR #375 is Draft and is based on PR #372's branch, not main. Do not declare the fix complete from another branch's green checks."
+      "scope_note": "Updated 2026-12-09. Current exact B5 head 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb: Python package CI passed, including lint, full application tests, and offline signed-approval contract tests (runs 48412036944 and 48412031194). The original six F821 references were fixed by importing the existing InvoiceVerificationRejected type in run_invoice_verify_task. Report-review tests now use a signed V4 legacy-state fixture and do not claim worker-to-report E2E; the worker test asserts the V4 evidence envelope. Merge remains blocked by 12 failures in OLA paid-order PostgreSQL contract inherited from parent PR #372 at base SHA c7d570fdc53772149693c34869788c8e6bb51117 (run 47740974459), including schema/role verifier expectation mismatches, permission denied when replacing functions in non-owned test schemas, and key-admin authenticated-session mismatch. PR #375 remains Draft and stacked on #372. Do not mark T2 DONE until the parent dependency is resolved and the full exact-head matrix is green. Real Ollama invoice runs, Windows evidence, original-PDF identity, IGOR business result and end-to-end report release remain UNVERIFIED for their later T3-T9 tasks."
     },
     {
       "id": "T3",
