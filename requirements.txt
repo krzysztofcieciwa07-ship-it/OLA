@@ -3,7 +3,7 @@ fastapi==0.142.2
 # Keep the compatible API until FastAPI updates its native telemetry caller.
 opentelemetry-api==1.45.3
 sqlalchemy==2.1.1
-httpx==0.28.1
+httpx==0.29.0
 pytest==9.0.3
 uvicorn==0.54.0
 msgpack==1.2.3
