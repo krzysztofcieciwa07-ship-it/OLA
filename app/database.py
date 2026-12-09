@@ -621,7 +621,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
 
     mode_columns = {
         column["name"]: column
-        for column in inspector.get_columns("ola_evidence_chain_modes")
+        for column in inspector.get_columns("ola_evidence_chain_modes", schema=schema_name)
     }
     mode_contract = {
         "tenant_id": String,
