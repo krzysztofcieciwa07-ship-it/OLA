@@ -260,13 +260,15 @@
       "id": "T6",
       "title": "Integrate paid-order execution, invoice.verify, Evidence and IGOR",
       "priority": 0,
-      "state": "TODO",
-      "verification": "UNVERIFIED",
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
       "related_prs": [
         368,
         372,
+        373,
+        374,
         375
       ],
       "dependencies": [
@@ -284,7 +286,13 @@
         "Execute the worker only through the real signed Human Gate; never replace or bypass require_human_gate_v1().",
         "Prove the contract on exact SHA with full paid-order integration tests, including wrong tenant, wrong task hash, stale approval and replay cases."
       ],
-      "scope_note": "PR #375 contains an invoice.verify-specific worker preflight, but still invokes the fail-closed Human Gate guard and is not integrated into a complete paid flow. The old invoice verifier's six-record SQLite assumption must be removed from the relevant invoice acceptance path. Sequencing issue: T6's final criterion requires the working Human Gate built in T7. Perform T6 integration preparation after T2/T5, complete T7 without bypass, then return to T6 for final worker acceptance before T8/T9. No task is accepted on a test-only Human Gate replacement."
+      "scope_note": "Updated 2026-12-09 read-only integration audit. PR #375 exact head 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb does now claim one-use worker job, fail-closed require_human_gate_v1(), pinned invoice.verify parser/NINA allow decision, real model invocation, Decimal result, task/order/requester/job bindings, business-result digest and model evidence. Worker calls run_invoice_verify_task(..., [invoice.verify]) and accepts only BUSINESS_RESULT_READY (not safe_expression). However final completion only appends revenue.execution_completed containing run/status/run_id and a few hashes; no dedicated trusted provenance.runtime record carries the full business result/result digest for the report verifier. The paid worker does not invoke an independent IGOR business-result verification; its verify_chain check authenticates the tenant evidence chain, while business digest/model evidence are checked in the same worker process. New report-review package in PR #373 expects provenance.runtime and rejects missing/unbound runtime-result Evidence. Legacy scripts/verify_business_invoice.py still requires exactly six agent records and is not suitable for this invoice.verify path; tests/test_business_invoice.py continues to prove that legacy six-agent contract only. T5 original-PDF intake/store/hash/version is absent and T7 live signed approval/report release is not accepted. T6 is therefore PARTIAL, with final acceptance blocked by T5/T7 and explicit result-Evidence + independent IGOR integration.",
+      "candidate": {
+        "head_sha": "3c25cc4f023fd0e95eef0d71ece55bb0999d02eb",
+        "ci_run": 48412036944,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48412036944",
+        "ci_result": "PARTIAL"
+      }
     },
     {
       "id": "T7",
