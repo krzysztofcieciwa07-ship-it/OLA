@@ -198,24 +198,26 @@
         "Provide a sample JSON case file containing invoice_text and owner-supplied expected values.",
         "Execute the instructions from a clean PowerShell session on Windows without interface errors and retain the output log."
       ],
-      "scope_note": "Updated 2026-12-09. Draft PR #383 is stacked on T2 PR #375 at base SHA 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb. It corrects the actual spike CLI exit status (nonzero on mismatch/failed/empty run), tests the exit contract, documents Windows PowerShell execution with exact --cases/--output flags and SHA-256 receipt, and adds fictional-only JSON sample data. Python package CI run 48413344680 is pending. No PowerShell process has been run on the owner's Windows machine; actual Windows execution/output log remains UNVERIFIED. T3 cannot be DONE until owner-run PowerShell receipt and report hashes are reviewed. T4 real invoice run remains separate.",
+      "scope_note": "Updated 2026-12-09. Draft PR #383 is stacked on T2 PR #375 at base SHA 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb. It corrects the actual spike CLI exit status (nonzero on mismatch/failed/empty run), tests the exit contract, documents Windows PowerShell execution with exact --cases/--output flags and SHA-256 receipt, and adds fictional-only JSON sample data. Python package CI run 48413344680 passed lint, full application tests, and offline signed-approval contract tests on exact T3 SHA ecc4f91f9bdbb5765ce1bffbe60eaa9254975839. Full PR matrix has 8 checks still in progress and 1 skipped. No PowerShell process has been run on the owner's Windows machine; actual Windows execution/output log remains UNVERIFIED. T3 cannot be DONE until owner-run PowerShell receipt and report hashes are reviewed.",
       "candidate": {
         "head_sha": "ecc4f91f9bdbb5765ce1bffbe60eaa9254975839",
         "ci_run": 48413344680,
         "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48413344680",
-        "ci_result": "PENDING"
+        "ci_result": "PARTIAL"
       }
     },
     {
       "id": "T4",
       "title": "Prove the local model on one real invoice and then 24 invoices",
       "priority": 0,
-      "state": "TODO",
-      "verification": "UNVERIFIED",
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
       "related_prs": [
-        375
+        375,
+        383,
+        384
       ],
       "dependencies": [
         "T2",
@@ -227,14 +229,20 @@
         "Repeat on 24 invoices and produce a consolidated comparison report.",
         "Preserve raw model invocation evidence, input SHA-256, business-result SHA-256 and --output artifacts."
       ],
-      "scope_note": "A local model response was reported previously, but it is not an invoice.verify acceptance artifact. Do not blame the model before T2/T3 are corrected; do not interpret this task as completion of the paid service."
+      "scope_note": "Updated 2026-12-09. Draft PR #384 is stacked on T3 PR #383. It preserves per-invoice run_id, input SHA-256, business-result SHA-256, payment_action and real_llm model evidence (provider/model/profile/prompt/response digests, response reference and reference kind) in each report row; missing real-model evidence fails closed. A deterministic 24-case synthetic test verifies distinct invocation IDs and digests only; it is not acceptance evidence for real invoices. Python package CI run 48414124445 is pending. No owner-supplied real invoices or local Ollama qwen3.5:4b execution artifact is present, so the one-real-invoice plus 24-real-invoice proof remains UNVERIFIED. Requires T3 owner-run PowerShell evidence and private owner-verified invoice cases.",
+      "candidate": {
+        "head_sha": "7ed8560cb49ff564dc3da86b5f2da4cb29e1aa62",
+        "ci_run": 48414124445,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48414124445",
+        "ci_result": "PENDING"
+      }
     },
     {
       "id": "T5",
       "title": "Bind original PDF identity, document version and extracted text",
       "priority": 0,
-      "state": "TODO",
-      "verification": "UNVERIFIED",
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
       "dependencies": [
@@ -246,7 +254,7 @@
         "Detect any source-file substitution or mutation before a result can be accepted.",
         "Provide an automated integrity/tamper regression and one sample record that independently resolves to the exact source PDF."
       ],
-      "scope_note": "PR #375 explicitly excludes PDF intake, document storage and source-document integrity binding. No original-PDF acceptance proof is currently established."
+      "scope_note": "Read-only audit on B5 exact candidate 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb: app/main.py has no PDF upload/multipart/application-pdf route; app/models.py has no invoice/document/PDF entity; app/database.py has no document-store schema/migration or document-object immutability trigger; repository tree has no document/object-store adapter. CheckoutOrder.task and CheckoutExecutionJob.task are plain Text fields, and B5 docs explicitly warn that task/outbox storage is not an encrypted document store. T5 is blocked until an approved persistent storage and encryption/key-retention contract is selected. Do not persist original PDFs or extracted invoice text in unencrypted task/evidence JSON or invent a production key. No source code or production database was changed for this audit."
     },
     {
       "id": "T6",
