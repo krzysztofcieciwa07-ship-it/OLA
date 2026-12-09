@@ -118,3 +118,75 @@ def test_missing_optional_invoice_fields_are_reported_as_unresolved():
     assert any("supplier" in item for item in result["unresolved_items"])
     assert any("invoice_number" in item for item in result["unresolved_items"])
     assert any("issue_date" in item for item in result["unresolved_items"])
+
+
+
+def test_independent_igor_verifies_invoice_result_and_rejects_recomputed_arithmetic_tampering():
+    context = {
+        "tenant_id": "tenant-1",
+        "order_id": "order-1",
+        "execution_job_id": "job-1",
+        "requester_id": "requester-1",
+        "request_hash": "e" * 64,
+    }
+    source_sha = hashlib.sha256(b"invoice sample").hexdigest()
+    result, digest = build_business_result(
+        parse_invoice_verify_task(contract("invoice sample")),
+        parse_invoice_model_output(canonical_json(extraction())),
+        model_evidence(),
+        execution_context=context,
+        run_id="igor-run-1",
+        invoice_text_sha256=source_sha,
+    )
+    from app.igor_evidence_verifier import verify_invoice_business_result
+
+    ok, reason = verify_invoice_business_result(
+        result,
+        digest,
+        expected_bindings=context,
+        expected_invoice_text_sha256=source_sha,
+    )
+    assert ok, reason
+
+    # Recompute the public digest after tampering: IGOR must still reject the
+    # arithmetic, not merely rely on the result hash.
+    tampered = {**result, "calculation": {**result["calculation"], "gross": "999.99"}}
+    tampered_digest = hashlib.sha256(canonical_json(tampered).encode("utf-8")).hexdigest()
+    ok, reason = verify_invoice_business_result(
+        tampered,
+        tampered_digest,
+        expected_bindings=context,
+        expected_invoice_text_sha256=source_sha,
+    )
+    assert not ok
+    assert "independent Decimal recomputation" in reason
+
+
+def test_independent_igor_rejects_wrong_invoice_bindings_even_with_valid_digest():
+    context = {
+        "tenant_id": "tenant-1",
+        "order_id": "order-1",
+        "execution_job_id": "job-1",
+        "requester_id": "requester-1",
+        "request_hash": "e" * 64,
+    }
+    source_sha = hashlib.sha256(b"invoice sample").hexdigest()
+    result, digest = build_business_result(
+        parse_invoice_verify_task(contract("invoice sample")),
+        parse_invoice_model_output(canonical_json(extraction())),
+        model_evidence(),
+        execution_context=context,
+        run_id="igor-run-2",
+        invoice_text_sha256=source_sha,
+    )
+    from app.igor_evidence_verifier import verify_invoice_business_result
+
+    wrong_bindings = {**context, "order_id": "different-order"}
+    ok, reason = verify_invoice_business_result(
+        result,
+        digest,
+        expected_bindings=wrong_bindings,
+        expected_invoice_text_sha256=source_sha,
+    )
+    assert not ok
+    assert "bindings do not match" in reason
