@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import pytest
 
@@ -190,3 +191,107 @@ def test_independent_igor_rejects_wrong_invoice_bindings_even_with_valid_digest(
     )
     assert not ok
     assert "bindings do not match" in reason
+
+
+
+def test_service_specific_evidence_verifier_has_no_six_record_limit(monkeypatch):
+    from app.igor_evidence_verifier import canonical_json as _unused
+    import scripts.verify_business_invoice as invoice_evidence_verifier
+
+    context = {
+        "tenant_id": "tenant-1",
+        "order_id": "order-1",
+        "execution_job_id": "job-1",
+        "requester_id": "requester-1",
+        "request_hash": "e" * 64,
+    }
+    source_sha = hashlib.sha256(b"invoice sample").hexdigest()
+    result, digest = build_business_result(
+        parse_invoice_verify_task(contract("invoice sample")),
+        parse_invoice_model_output(canonical_json(extraction())),
+        model_evidence(),
+        execution_context=context,
+        run_id="verify-run-1",
+        invoice_text_sha256=source_sha,
+    )
+    payload = {
+        "schema": "ola.invoice-runtime-result-evidence.v1",
+        "run_id": "verify-run-1",
+        "order_id": context["order_id"],
+        "execution_job_id": context["execution_job_id"],
+        "requester_id": context["requester_id"],
+        "request_hash": context["request_hash"],
+        "task_sha256": context["request_hash"],
+        "service_id": SERVICE_ID,
+        "service_version": SERVICE_VERSION,
+        "invoice_text_sha256": source_sha,
+        "result": result,
+        "result_sha256": digest,
+        "model_evidence": result["model_evidence"],
+        "source_commit": "a" * 40,
+        "igor_verification": {
+            "status": "VERIFIED",
+            "verifier": "app.igor_evidence_verifier.verify_invoice_business_result",
+        },
+    }
+    rows = [{
+        "id": f"other-{index}",
+        "tenant_id": context["tenant_id"],
+        "seq": index,
+        "record_type": "revenue.execution_started",
+        "payload_json": "{}",
+        "prev_hash": "0" * 64,
+        "record_hash": f"{index:064x}",
+    } for index in range(9)]
+    runtime_row = {
+        "id": "runtime-evidence-1",
+        "tenant_id": context["tenant_id"],
+        "seq": 9,
+        "record_type": "provenance.runtime",
+        "payload_json": json.dumps(payload, sort_keys=True),
+        "prev_hash": "0" * 64,
+        "record_hash": "f" * 64,
+    }
+    rows.append(runtime_row)
+    monkeypatch.setattr(invoice_evidence_verifier, "verify_chain", lambda _rows: (True, "ok"))
+    monkeypatch.setattr(invoice_evidence_verifier, "trusted_record", lambda _row: True)
+
+    ok, proof = invoice_evidence_verifier.verify_invoice_runtime_evidence(
+        rows,
+        tenant_id=context["tenant_id"],
+        execution_job_id=context["execution_job_id"],
+        run_id="verify-run-1",
+    )
+    assert ok, proof
+    assert proof["status"] == "VERIFIED"
+    assert proof["tenant_evidence_record_count"] == 10
+    assert proof["independent_igor"] == "VERIFIED"
+    assert proof["raw_invoice_text_emitted"] is False
+    assert "invoice_text" not in payload
+
+
+def test_service_specific_evidence_verifier_rejects_duplicate_matching_runtime_records(monkeypatch):
+    import scripts.verify_business_invoice as invoice_evidence_verifier
+
+    payload = {
+        "run_id": "duplicate-run",
+        "execution_job_id": "job-1",
+    }
+    row = {
+        "id": "runtime-duplicate",
+        "tenant_id": "tenant-1",
+        "seq": 0,
+        "record_type": "provenance.runtime",
+        "payload_json": json.dumps(payload),
+        "prev_hash": "0" * 64,
+        "record_hash": "1" * 64,
+    }
+    monkeypatch.setattr(invoice_evidence_verifier, "verify_chain", lambda _rows: (True, "ok"))
+    ok, proof = invoice_evidence_verifier.verify_invoice_runtime_evidence(
+        [row, {**row, "id": "runtime-duplicate-2", "seq": 1}],
+        tenant_id="tenant-1",
+        execution_job_id="job-1",
+        run_id="duplicate-run",
+    )
+    assert not ok
+    assert proof["matching_runtime_records"] == 2
