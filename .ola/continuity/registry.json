@@ -229,11 +229,11 @@
         "Repeat on 24 invoices and produce a consolidated comparison report.",
         "Preserve raw model invocation evidence, input SHA-256, business-result SHA-256 and --output artifacts."
       ],
-      "scope_note": "Updated 2026-12-09. Draft PR #384 is stacked on T3 PR #383. It preserves per-invoice run_id, input SHA-256, business-result SHA-256, payment_action and real_llm model evidence (provider/model/profile/prompt/response digests, response reference and reference kind) in each report row; missing real-model evidence fails closed. A deterministic 24-case synthetic test verifies distinct invocation IDs and digests only; it is not acceptance evidence for real invoices. Python package CI run 48414124445 is pending. No owner-supplied real invoices or local Ollama qwen3.5:4b execution artifact is present, so the one-real-invoice plus 24-real-invoice proof remains UNVERIFIED. Requires T3 owner-run PowerShell evidence and private owner-verified invoice cases.",
+      "scope_note": "Updated 2026-12-09. Draft PR #384 is stacked on T3 PR #383. It preserves per-invoice run_id, input SHA-256, canonical business-result SHA-256, payment_action and real_llm model evidence. The spike independently checks exact input hash, canonical business-result digest, provider/model profile digest, prompt/response hashes and both payment_action=NONE guards before counting a case as read correctly. Initial CI caught and exposed an ordering defect where a match incremented read_correctly before the evidence checks; this was fixed. Corrected exact head is 6ee4471a568d869d7bdc3a32867f5efd6fb3590e; fresh Python package CI run 48414528245 is pending. A 24-case synthetic test verifies distinct run IDs and digests only; it is not acceptance evidence for real invoices. No owner-supplied real invoices or local Ollama qwen3.5:4b execution artifact is present, so one-real-invoice plus 24-real-invoice proof remains UNVERIFIED. Requires T3 owner-run PowerShell evidence and private owner-verified invoice cases.",
       "candidate": {
-        "head_sha": "7ed8560cb49ff564dc3da86b5f2da4cb29e1aa62",
-        "ci_run": 48414124445,
-        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48414124445",
+        "head_sha": "6ee4471a568d869d7bdc3a32867f5efd6fb3590e",
+        "ci_run": 48414528245,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48414528245",
         "ci_result": "PENDING"
       }
     },
