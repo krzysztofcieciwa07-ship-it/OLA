@@ -1,378 +1,438 @@
 {
   "schema_version": 1,
   "project": "OLA-DI-OS",
+  "master_plan_version": "2026-12-09",
+  "master_plan_status": "IN_PROGRESS",
+  "canonical_registry": ".ola/continuity/registry.json",
   "bootstrap_inventory_incomplete": true,
-  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation.",
   "source_repository": "https://github.com/krzysztofcieciwa07-ship-it/OLA",
+  "notes": "This file is the single canonical task registry and master checklist for the T1-T9 paid invoice-verification milestone. Do not create a parallel checklist or task registry. The repository-wide historical inventory remains incomplete; keep bootstrap_inventory_incomplete=true until the full repository, PR, archive and runtime inventory is reconciled. CI success, PR merge, local model response and test-only guard replacement are not production/customer acceptance.",
+  "operating_rules": [
+    "At every session start, fetch the current main SHA, relevant PR heads, exact-SHA workflow runs and current registry before acting.",
+    "Every task, PR and commit must reference its T-number (T1-T9).",
+    "T1-T9 are the only active product-delivery scope. No new modules, agents or frontend rebuilds before T9 is accepted.",
+    "A task is DONE/VERIFIED only with exact source SHA, successful exact-SHA CI URL, test result and SHA-256 watched-file digests. Merge or lint success alone is insufficient.",
+    "Change task state only through a PR carrying current evidence. Never infer completion from memory or stale reports.",
+    "Never bypass or disable require_human_gate_v1(), OIDC, MFA, Ed25519 signatures, membership checks or one-use nonce controls.",
+    "Use READ-ONLY inspection unless a task explicitly authorizes a scoped change. No payment, deployment, production migration, secret provisioning or transaction without separate explicit authorization.",
+    "Unconfirmed Windows, Replit, model, payment or staging results must remain UNVERIFIED; do not guess.",
+    "PowerShell instructions must match the exact current script and arguments. Distinguish source-level interface verification from a successful Windows execution.",
+    "Respect the sequence T1 through T9. The existing continuity CLI does not enforce task dependencies; GPT must enforce the dependencies and sequence stated here."
+  ],
+  "baseline": {
+    "observed_at": "2026-12-09",
+    "main_sha": "dc01c8fa96845b8e072f0ba7121162285d06842a",
+    "main_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/commit/dc01c8fa96845b8e072f0ba7121162285d06842a",
+    "latest_main_observation": "No commit newer than dc01c8fa96845b8e072f0ba7121162285d06842a was returned by the repository commit/ref checks on 2026-12-09.",
+    "latest_main_ci": [
+      {
+        "run": 48367057742,
+        "name": "OLA CodeQL",
+        "conclusion": "success",
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48367057742"
+      },
+      {
+        "run": 48294923969,
+        "name": "OLA 12h Autonomous Evidence Flow",
+        "conclusion": "success",
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48294923969"
+      },
+      {
+        "run": 48254153163,
+        "name": "OLA 12h Autonomous Evidence Flow",
+        "conclusion": "success",
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48254153163"
+      },
+      {
+        "run": 48176291558,
+        "name": "OLA 12h Autonomous Evidence Flow",
+        "conclusion": "failure",
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48176291558",
+        "note": "Failure on 2026-12-08; cause not re-verified in this checklist update."
+      },
+      {
+        "run": 47466026962,
+        "name": "OLA FINAL PRODUCTION GATE",
+        "conclusion": "failure",
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026962",
+        "note": "Exact main SHA dc01c8fa. Release-image build and source attestations completed, but independent SPDX SBOM verification failed with RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; finalizer failed closed."
+      }
+    ],
+    "evidence_v5": "PR #356 merged on main. This is the ID-bound V5 foundation, not proof of complete production V5 writer cutover; the current business writer path still requires separate migration, key provisioning and writer integration evidence.",
+    "human_gate": {
+      "pr": 368,
+      "state": "OPEN_DRAFT",
+      "head_sha": "79757b9e23bb8eb9642adae5c9ed0cebd54711b3",
+      "exact_head_workflows": "25/25 successful in the PR-context run set inspected on 2026-12-09.",
+      "review": "One approval by repository owner; no independent authorized reviewer approval found."
+    },
+    "invoice_b5": {
+      "pr": 375,
+      "state": "OPEN_DRAFT",
+      "head_sha": "59a5e01236302910c277be8a18f4e49b040c2894",
+      "base_branch": "security/cockpit-reader-key-lifecycle-20261207",
+      "base_sha": "c7d570fdc53772149693c34869788c8e6bb51117",
+      "ci_run": 47749185073,
+      "ci_conclusion": "failure",
+      "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47749185073",
+      "failure": "flake8 F821: six references to undefined InvoiceVerificationRejected in app/business_runtime.py; application tests and offline signed-approval contract tests were skipped."
+    },
+    "customer_report": [
+      {
+        "pr": 373,
+        "state": "OPEN_DRAFT",
+        "head_sha": "d5a390b1baa425a6be6cc4e5a1d5a7a28b9217ee",
+        "base_branch": "afe/tenant-evidence-ingress-preview-20261205",
+        "note": "Full runtime result package and reviewer preview candidate; approval remains fail-closed."
+      },
+      {
+        "pr": 374,
+        "state": "OPEN_DRAFT",
+        "head_sha": "a5b6dec3b1e6246574363555fd6685743ac68310",
+        "base_branch": "feature/customer-report-package-v1-20261207",
+        "note": "Signed report-release candidate. Its PostgreSQL integration test starts from an already paid/executed order; it does not prove Stripe-to-invoice-to-report end-to-end."
+      }
+    ],
+    "release_candidates": [
+      {
+        "pr": 359,
+        "state": "OPEN_DRAFT",
+        "head_sha": "cc3fc1d220af77d1e7c4167d151cd2fb30dc8bcd",
+        "purpose": "Explicit SPDX predicate verification fix."
+      },
+      {
+        "pr": 365,
+        "state": "OPEN_DRAFT",
+        "head_sha": "7b1b939d9edca69467f91d20185b5e555d900cef",
+        "purpose": "Integrated release-attestation and PostgreSQL Evidence V5 hardening candidate."
+      }
+    ],
+    "main_ruleset": {
+      "id": 25853037,
+      "name": "SECURITY.md",
+      "observed_rules": [
+        "deletion",
+        "non_fast_forward"
+      ],
+      "missing_requirements": [
+        "independent pull-request approval",
+        "CODEOWNERS approval",
+        "required status checks"
+      ],
+      "url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/rulesets/25853037",
+      "note": "Branch-protection endpoint itself returned 403 in the connected read; conclusions above are limited to the ruleset read-back."
+    },
+    "windows_ollama": "Previous context reports that qwen3.5:4b responds locally, but no reproducible invoice.verify single-invoice or 24-invoice output artifact has been verified.",
+    "replit": "UNVERIFIED. Replit inspection attempts did not return a usable workspace response on 2026-12-09."
+  },
   "tasks": [
     {
-      "id": "OLA-CONT-001",
-      "title": "Implement durable Git-tracked continuity ledger, duplicate-prevention CLI and CI guard",
+      "id": "T1",
+      "title": "One canonical master checklist and reconciled registry",
       "priority": 0,
-      "state": "DONE",
-      "verification": "VERIFIED",
-      "proof": {
-        "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
-        "verification_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026966",
-        "recorded_at": "2026-12-05T11:30:00+01:00",
-        "additional_runs": [
-          "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059"
-        ],
-        "acceptance": "PR #108 merged 2026-11-24; exact-main Project Continuity Guard SUCCESS; 8/8 continuity tests PASS; status/next CLI commands executed."
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        363
+      ],
+      "candidate": {
+        "branch": "docs/continuity-ledger-reconciliation-20261205",
+        "observed_head_sha_before_this_update": "4878504b04b3f5d06cce3b8fc5c4a8abf0d7a362",
+        "status": "OPEN_DRAFT",
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/363"
       },
-      "watched_files": {
-        "scripts/project_continuity.py": "a7f2e3d45892cf1df8b31b3789e0a4a5975663492ccb0789c61fccdb9ec33c6a",
-        "tests/test_project_continuity.py": "5a88585b15d290f5db295523669e389cf617a166889339d6ce4340beb6c10cc0",
-        "docs/PROJECT_CONTINUITY.md": "1673b4c39c0dcd1715ab9e2b0d25214228d776fcc3d08b582aaa2b46c919740b",
-        "docs/CHATGPT_PROJECT_INSTRUCTIONS.md": "29e7a9c74314ba8066ac83e09de7f8d433dbe9cba1dfad6cd4dd46aced94840d",
-        ".github/workflows/project-continuity.yml": "b3e706257c56d2e79228dbd524591af1cdadd8d7a0446ea1223352cc7e450b2c"
+      "acceptance_criteria": [
+        "The existing .ola/continuity/registry.json is the sole canonical task registry and contains exactly the active T1-T9 delivery checklist.",
+        "Every T1-T9 entry records purpose, dependencies, related PRs, acceptance criteria and verifiable evidence references.",
+        "Existing verified subcomponents and out-of-scope workstreams are preserved as notes/deferred work, not lost or turned into competing registries.",
+        "The update is merged to main through a PR; the merge SHA and exact-SHA continuity/registry CI result are recorded.",
+        "bootstrap_inventory_incomplete remains true until historical repositories, PRs, archives and runtime inventory are actually reconciled; do not clear it merely because T1-T9 are listed."
+      ],
+      "scope_note": "Reuse PR #363, which already changes only .ola/continuity/registry.json. Do not create a second checklist PR or a second register. Its current head has no formal review; its prior exact-head CI included a failed OLA FINAL PRODUCTION GATE. This task remains IN_PROGRESS until the updated registry is reviewed, passes exact-SHA checks and is merged. The repository continuity CLI schema_version=1 must remain compatible."
+    },
+    {
+      "id": "T2",
+      "title": "Repair B5 invoice.verify code and obtain full exact-head CI",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        375
+      ],
+      "candidate": {
+        "head_sha": "59a5e01236302910c277be8a18f4e49b040c2894",
+        "ci_run": 47749185073,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47749185073",
+        "ci_result": "FAILURE"
       },
-      "scope_note": "Core task ledger, CLI, anti-duplicate behavior, CI guard and cross-chat instructions are merged on main via PR #108. Exact-main run 47466026966 passed all 8 continuity tests; the same 8 tests were independently re-run from the full main source snapshot locally. This DONE state covers the repository implementation only. Installing docs/CHATGPT_PROJECT_INSTRUCTIONS.md into a ChatGPT Project remains a separate operator-side action; global inventory remains incomplete.",
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026966",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/PROJECT_CONTINUITY.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
-      ]
+      "acceptance_criteria": [
+        "Define or correctly import InvoiceVerificationRejected for all six references in app/business_runtime.py.",
+        "Python package CI passes on the exact current B5 head.",
+        "Application tests and offline signed-approval contract tests execute; neither is skipped.",
+        "The tests prove the invoice.verify/1.0.0 contract, real-model requirement, Decimal recalculation, model provenance and paid-worker preflight."
+      ],
+      "scope_note": "Current exact-head CI failed during lint with six F821 errors; application and signed-approval tests were skipped. PR #375 is Draft and is based on PR #372's branch, not main. Do not declare the fix complete from another branch's green checks."
     },
     {
-      "id": "OLA-CONT-002",
-      "title": "Reconcile existing tasks and artefacts from GitHub, CI and runtime into ledger without re-executing",
+      "id": "T3",
+      "title": "Make the Windows PowerShell instructions match the checked-in B5 interface",
       "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "proof": null,
-      "watched_files": {},
-      "scope_note": "Current full-source snapshot obtained from Final Production Gate input artifact 15909756869 for exact main SHA dc01c8fa96845b8e072f0ba7121162285d06842a: 255 tree entries = 230 files + 25 directories. Current GitHub inventory: 23 open non-PR issues and 32 open PRs; only #359/#361/#362 currently base directly on dc01c8fa, while 29 other open PRs are on older base SHAs and require ancestry/diff review before any integration. docs/REPOSITORY_CATALOG.json lists 9 canonical public repositories plus 4 second-account repositories; the linked account has 40 accessible repositories, not all OLA products. New secondary candidates found: OLA-Agent-Firewall (private, 2 files only: README/workflow) and Ola-ai-plugins (public, README-only). Vantage main is a 62-file prototype, not production. Full historical issue/PR/repository reconciliation is not complete. Keep bootstrap_inventory_incomplete=true.",
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/19",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/continuity/SOURCE_ENVIRONMENT_DEDUP_AUDIT_2026-10-17.md"
-      ]
-    },
-    {
-      "id": "OLA-RELEASE-001",
-      "title": "Repair trusted-main SPDX SBOM attestation verification and obtain source/image/SBOM release attestations",
-      "priority": 0,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "proof": null,
-      "watched_files": {},
-      "scope_note": "Current main Final Production Gate run 47466026962: final-production passed, but release-attestation failed with RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; finalizer failed closed. Downloaded attestation artifact 15909098352 contains image provenance predicate https://slsa.dev/provenance/v1 but no independent SPDX Document v2.3 attestation result. PR #359 introduces explicit --predicate-type https://spdx.dev/Document/v2.3 verification; its current head is cc3fc1d220af77d1e7c4167d151cd2fb30dc8bcd and its fresh exact-SHA matrix has not completed yet. PR-context release-attestation is intentionally SKIPPED, so the real fix can only be verified on a trusted main push after governed merge. No production attestation or release approval exists.",
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026962",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70"
-      ]
-    },
-    {
-      "id": "OLA-GOV-001",
-      "title": "Enforce protected main with required checks, signed-commit policy and independent write-enabled CODEOWNER review",
-      "priority": 0,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/150",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/CODEOWNERS",
-        "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/rulesets/25853037"
-      ],
-      "scope_note": "Current main branch API reports protected=false at SHA dc01c8fa. Active ruleset #25853037 (SECURITY.md) has empty ref_name.include/exclude and only deletion + non_fast_forward rules; it does not require PR review, CODEOWNERS approval or status checks. Issues #296 and #150 remain open. The three current candidate PRs #359/#361/#362 have zero formal reviews and zero review threads. Last commit signature verification is valid, but that does not protect the branch or require future signatures. Branch-protection read endpoint returned an access limitation; branch metadata and ruleset read-back are explicit."
-    },
-    {
-      "id": "OLA-EVIDENCE-002",
-      "title": "Complete approved Evidence V5 production cutover: migration, projections, secrets, writer call sites and downgrade safety",
-      "priority": 0,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/EVIDENCE_CRYPTOGRAPHY_V5.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/356",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/78"
-      ],
-      "scope_note": "PR #356 merged the ID-bound Evidence V5 foundation and monotonic database guard; docs/EVIDENCE_CRYPTOGRAPHY_V5.md remains explicit: reader-first and opt-in, active business writer remains V4, no production V5 secret is provisioned, and V5 is not connected to append_evidence_atomic or business execution paths. Production cutover still requires approved PostgreSQL migration with the migration role, EvidenceRecord.id preservation in all projections, secret-manager keyring/active key provisioning, writer call-site transaction/concurrency/downgrade tests, exact-source Final Production Gate, independent review and explicit release approval. PR #361 is only a Draft preflight candidate (47 PASS on PostgreSQL 17 exact SHA f184d50a...), not a production migration or writer cutover."
-    },
-    {
-      "id": "OLA-IGOR-002",
-      "title": "Reject contradictory source/provider/model provenance within one IGOR run",
-      "priority": 0,
-      "state": "DONE",
-      "verification": "VERIFIED",
-      "proof": {
-        "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
-        "verification_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059",
-        "recorded_at": "2026-12-05T11:30:00+01:00",
-        "additional_runs": [
-          "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026917",
-          "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027100"
-        ],
-        "acceptance": "Current main contains the fail-closed provenance implementation and regression suite; exact-main Python package CI and independent provenance/runtime workflows completed SUCCESS."
-      },
-      "watched_files": {
-        "app/igor.py": "0aa9ef5b5773c0feed613a0553d8d03a30590cb848eec8ec444bce8ef5098fc9",
-        "app/igor_evidence_verifier.py": "188463ac640adec6a7fb424499df41773f4fb7374f133b239e13c2e14a1a11f5",
-        "app/hashchain.py": "a19ed4bf8d3d4fc41490a8f3454f9b8217b4735734ed74bc0fcf54f2232120c2",
-        "tests/test_igor_current_run_provenance_fail_closed.py": "2e9a50300c30c77d0070fe9f452e3666ce4c911ebc8625c2b932fe553b80258c"
-      },
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/326",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026917",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027100",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/igor.py",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/tests/test_igor_current_run_provenance_fail_closed.py"
-      ],
-      "scope_note": "P0 #326 is technically resolved on current main: the IGOR source requires a coherent commit/provider/model tuple across the run and its regression test covers contradictory, missing and null provenance fields. Exact-main Python package CI 47466027059, Provenance Gate 47466026917 and 12h runtime/independent IGOR flow 47466027100 completed SUCCESS. This task's DONE status refers to current-main implementation and exact-source verification only. GitHub Issue #326 remains OPEN; do not close it automatically or equate technical fix with administrative issue closure."
-    },
-    {
-      "id": "OLA-RUNTIME-002",
-      "title": "Inventory current six-agent runtime and persistent evidence checkpoints",
-      "priority": 1,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/state_continuity_runtime.py",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/state-continuity.yml",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/20"
-      ],
-      "scope_note": "Current main exact-source 12h workflow 47466027100 completed NINA/Ollama full flow and independent IGOR: six real_llm invocations on qwen2.5:0.5b-instruct, six evidence records, hash-chain/replay VERIFIED and tamper BLOCK. The verifier explicitly records execution_boundary=in_process; isolated per-agent process identity/context and semantic correctness of registered capabilities are NOT ESTABLISHED. The workflow name denotes twice-daily cadence, not a 12-hour continuous soak. State-continuity test is ~30 seconds; runtime stress is 120 requests at concurrency 12 against /health, not NINA workload execution. No 391-agent proof."
-    },
-    {
-      "id": "OLA-AURORA-002",
-      "title": "Validate and integrate existing AURORA ZBook API/Ollama live proof, without recreating UI",
-      "priority": 1,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/99",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/106",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
-      ],
-      "scope_note": "AI STUDIO/AURORA candidate remains separate from the current main core. Open PR #99 is a WIP console integration with base SHA 1aadf7d2..., not current main dc01c8fa. Older PR references #106/#107 are not current direct-main candidates. No verified physical ZBook deployment or integrated live API/Ollama proof on current main is established. Do not recreate the UI; reconcile original artifacts and branch ancestry first."
-    },
-    {
-      "id": "OLA-REVENUE-002",
-      "title": "Confirm real Stripe payment-to-evidence customer transaction",
-      "priority": 1,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/24",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/38",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/revenue-marketing-flow.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/paid-order-human-gate.md"
-      ],
-      "scope_note": "LIVE_PAYMENT_NOT_PROVEN. docs/revenue-marketing-flow.md states the connected Stripe account was sandbox mode with 0 products, 0 prices, 0 payment links and 0 checkout sessions at the 2026-11-05 read; no LIVE account proof. Public Vercel page is a separate static email-enquiry page, not source-bound to OLA main and not online checkout. Backend tests use synthetic webhook payloads/test secret and return customer_delivery=NOT_DELIVERED. No real payment/customer delivery evidence."
-    },
-    {
-      "id": "OLA-RELEASE-002",
-      "title": "Reconcile current release candidates and historical open PR stack with main; preserve unique work and avoid duplicate execution",
-      "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296"
-      ],
-      "scope_note": "Current open PR inventory: 32 open PRs. #359/#361/#362 are the only three current direct-main Draft candidates (base dc01c8fa); their heads at this checkpoint are #359 cc3fc1d2..., #361 f184d50a..., #362 4c7cae93.... The other 29 open PRs use older base SHAs (including 1aadf7d2..., 7941bb8f..., 5df5e5de..., ae76f51b...) and are not merge-ready by metadata alone. Local exact-source merge simulation: #361/#362 automatically combine app/database.py, but both appended tests to tests/test_postgres_integration.py causing a content conflict; retaining all 17 #361 preflight additions plus all 9 #362 runtime additions resolves the test-file conflict; #359 then merges cleanly in the simulation. No integration branch or combined PostgreSQL 17 run exists yet. Review/branch protection is still blocked."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47511110713"
-      ],
-      "id": "OLA-POSTGRES-PRODUCER-001",
-      "title": "Run the PostgreSQL 17 producer contract on every pull request targeting main",
-      "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "Issue #301 acceptance requires no pull_request path filter. PR #359 now updates .github/workflows/paid-order-postgres.yml on head cc3fc1d220af77d1e7c4167d151cd2fb30dc8bcd: pull_request is branches:[main] with no paths; push remains main + scoped paths. Regression test added. Fresh producer run 47511110713 is QUEUED at this checkpoint; no PASS claim yet. Issue #301 remains open and no production DB action is authorized."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47500502292",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47500502369",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47500502554",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/EVIDENCE_CRYPTOGRAPHY_V5.md"
-      ],
-      "id": "OLA-EVIDENCE-V5-PREFLIGHT-001",
-      "title": "Prove Evidence V5 migration preflight against PostgreSQL 17 on exact SHA",
-      "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "Draft PR #361 head f184d50a1c899971239e82109b8f7299fc530943: PostgreSQL 17.11 exact run 47500502292 = 47 PASS / 0 FAIL; 12h flow 47500502369 and independent IGOR succeeded; Final Production Gate 47500502554 produced PREMERGE_CI_PASSED final manifest. V5 writer remains opt-in and V4 active. PR is unmerged, has no formal review, and its tests conflict with PR #362 additions until combined."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47502887561",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47502887474",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47502887399",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301"
-      ],
-      "id": "OLA-PG-TRIGGER-VERIFIER-001",
-      "title": "Enforce exact PostgreSQL evidence trigger, index, primary-key and column contracts at runtime",
-      "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "Draft PR #362 head 4c7cae938193648f18bf774722dd6305ebd317d7: PostgreSQL 17.11 = 32 PASS / 0 FAIL; 24/24 exact-SHA workflows SUCCESS; NINA/Ollama + independent IGOR and Final Production Gate premerge manifest succeeded. Runtime verifier now rejects unexpected triggers, invalid/partial unique indexes, noncanonical evidence PK and type/nullability drift. PR remains unmerged with zero formal reviews. Product Gate ran deterministic mode and skipped its own real-LLM substeps; separate Ollama flow supplies real-LLM proof."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362"
-      ],
-      "id": "OLA-PR-INTEGRATION-001",
-      "title": "Resolve #361/#362 test-file conflict and verify one combined exact-SHA candidate",
-      "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "Local merge simulation used full Final Production Gate source snapshots for #359/#361/#362, each based on main dc01c8fa. app/database.py auto-merged; tests/test_postgres_integration.py conflicted because both PRs appended new tests. The conflict was resolvable by retaining both disjoint test sets (17 V5 preflight additions + 9 runtime-trigger/schema additions); PR #359 then merged cleanly in simulation. This is only a local content merge simulation, not a GitHub integration branch or actual PostgreSQL 17 run. Next proof must run the combined file on one exact SHA."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/paid-order-human-gate.md"
-      ],
-      "id": "OLA-HUMAN-GATE-001",
-      "title": "Deliver operator-facing externally signed Human Gate and disposable staging acceptance",
-      "priority": 0,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "scope_note": "Canonical Issue #292 remains open P0. Acceptance still requires immutable order/task/evidence digest UI, requester/reviewer separation, active tenant execution_approver membership and version, fresh OIDC step-up claims, signer outside OLA custody, signed envelope, replay/expiry/revocation/stale-tip tests and a controlled run.start→run.end staging rehearsal. docs/paid-order-human-gate.md explicitly limits current flow to Stripe test mode; no production migration, live payment or customer delivery is authorized."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/304",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/98"
-      ],
-      "id": "OLA-NETWORK-ALLOWLIST-001",
-      "title": "Complete LLM endpoint host:port allowlist and redirect-bypass hardening under Human Gate governance",
-      "priority": 1,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "scope_note": "Canonical Issue #304 remains open P1. Historical candidate PR #298 head 87d365e5... reported 35 SUCCESS / 2 SKIPPED but has no artifact or current-head independent review; linked #285 was separately required for conversational /chat provider path and had older base dependencies. Re-fetch exact heads and current code before reusing. Acceptance needs HTTPS host/port allowlist, local loopback Ollama exception, redirect-disabled POST, default/non-default port, IPv4/IPv6 and malformed URL tests, exact-SHA CI and independent authorized CODEOWNER review. Main governance #296 is an upstream blocker. No provider/secret mutation."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/specs/2026-09-15-autonomous-agent-ecosystem.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/plans/2026-09-15-autonomous-agent-ecosystem.md"
-      ],
-      "id": "OLA-AUTONOMY-391-001",
-      "title": "Prove worker-backed agent process boundaries and 391 unique cooperating executions",
-      "priority": 1,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "docs/superpowers/plans/2026-09-15-autonomous-agent-ecosystem.md Tasks 1–8 remain unchecked. Current main/runtime proof has six role executions in_process, not isolated worker processes. No evidence proves 391 unique agent IDs + 391 executions + dependency/communication graph + 391 evidence records + independent verifier. Do not infer this from six role labels or deterministic/real-LLM runs."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/state-continuity.yml",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/stress_runtime.py",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/ola-12h-autoflow.yml"
-      ],
-      "id": "OLA-SOAK-001",
-      "title": "Add sustained workload-level stability and recovery evidence beyond short health checks",
-      "priority": 1,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "Current evidence is narrower than a 12h soak: the OLA 12h workflow is scheduled twice daily; state-continuity stable-health window is 30 polls with one-second sleeps (~30 seconds); scripts/stress_runtime.py runs 120 requests at concurrency 12 against /health only. No continuous 12h health window, NINA workload soak, worker-failure recovery/MTTR or blast-radius measurement has been proven."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/REPOSITORY_CATALOG.json",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/FORK_RECOVERY_MAP.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/vantage",
-        "https://github.com/krzys167-crypto/OLA-Agent-Firewall",
-        "https://github.com/krzys167-crypto/Ola-ai-plugins"
-      ],
-      "id": "OLA-PORTFOLIO-001",
-      "title": "Reconcile all product repositories, prototypes, vertical modules and commercial assets",
-      "priority": 1,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "scope_note": "Canonical OLA tree snapshot: 230 files / 25 directories at dc01c8fa. docs/REPOSITORY_CATALOG.json is a 2026-11-12 snapshot with 9 canonical public repos and 4 second-account repos; 40 repositories are visible on linked owner account krzys167-crypto, but many are forks/references, not products. Additional candidates: canonical Vantage (main SHA 991445100a3ddfae85bef0d0f9f7680373658d5f; README explicitly PROTOTYPE/PARTIAL, 62 files, includes AFE + CFR-18); private OLA-Agent-Firewall (2 files only: README/workflow); public Ola-ai-plugins (README only, evidence-layer description); OLA Evidence Gateway spec-only; quantum-ai-chatbot separate experiment. LegalMesh/SentinelOps are vertical modules in architecture spec but app/products adapters are not present on main. Inventory and ownership/licensing review not complete."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/FORK_RECOVERY_MAP.md",
-        "https://github.com/krzys167-crypto/OLA"
-      ],
-      "id": "OLA-FORK-RECOVERY-001",
-      "title": "Reconcile divergent secondary OLA fork without wholesale merge or private-data leakage",
-      "priority": 1,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "scope_note": "docs/FORK_RECOVERY_MAP.md records secondary fork krzys167-crypto/OLA at 235 commits ahead / 54 behind canonical, 179 unique paths, 217 changed files in aggregate comparison, with CFR/identity, Certificate Apocalypse, ola_pipeline, Decision Fabric and security modules tightly coupled. Sales prospects/sample artifacts are privacy-held; related credential-shaped values were observed in a separate chatbot repo's tracked .env.example and must be treated as potentially exposed. No wholesale merge, branch deletion or bulk recovery. Require credential rotation/owner authorization, file provenance and isolated PRs."
-    },
-    {
-      "proof": null,
-      "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/specs/2026-09-15-autonomous-agent-ecosystem.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/plans/2026-09-15-autonomous-agent-ecosystem.md"
-      ],
-      "id": "OLA-PRODUCT-MODULES-001",
-      "title": "Implement and verify LegalMesh/SentinelOps vertical adapters on shared OLA core",
-      "priority": 2,
       "state": "TODO",
       "verification": "UNVERIFIED",
-      "scope_note": "Architecture spec defines OLA-di-OS as shared core with LegalMesh and SentinelOps as vertical modules. The current main source tree does not contain app/products/legalmesh.py or app/products/sentinelops.py; autonomous-agent ecosystem plan Task 6 is unchecked. Treat as product architecture plan, not an available product or deployed module."
-    },
-    {
       "proof": null,
       "watched_files": {},
-      "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/CHATGPT_PROJECT_INSTRUCTIONS.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/PROJECT_CONTINUITY.md"
+      "related_prs": [
+        375
       ],
-      "id": "OLA-CHATGPT-PROJECT-001",
-      "title": "Install the repository's cross-chat continuity instructions in the OLA ChatGPT Project",
-      "priority": 2,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "scope_note": "docs/CHATGPT_PROJECT_INSTRUCTIONS.md exists and is merged on main. The repository and CI cannot install it into the user's ChatGPT Project settings; that final UI action is outside GitHub connector access. Do not treat file presence as proof of Project installation."
+      "dependencies": [
+        "T2"
+      ],
+      "acceptance_criteria": [
+        "Remove obsolete references to scripts/invoice_spike.py --mode real.",
+        "Document the actual scripts/spike_invoice_verify.py interface with --cases and --output.",
+        "Provide a sample JSON case file containing invoice_text and owner-supplied expected values.",
+        "Execute the instructions from a clean PowerShell session on Windows without interface errors and retain the output log."
+      ],
+      "scope_note": "The checked-in spike script exposes --cases and --output. A source-level argument match is not a Windows execution proof. The actual Windows run remains UNVERIFIED and no command should be advertised as tested until the log exists."
+    },
+    {
+      "id": "T4",
+      "title": "Prove the local model on one real invoice and then 24 invoices",
+      "priority": 0,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        375
+      ],
+      "dependencies": [
+        "T2",
+        "T3"
+      ],
+      "acceptance_criteria": [
+        "Run one real invoice through invoice.verify using local Ollama and qwen3.5:4b, without payment or other side effects.",
+        "Compare extracted fields and independently supplied expected values, including net, VAT, gross, discrepancies and unresolved fields.",
+        "Repeat on 24 invoices and produce a consolidated comparison report.",
+        "Preserve raw model invocation evidence, input SHA-256, business-result SHA-256 and --output artifacts."
+      ],
+      "scope_note": "A local model response was reported previously, but it is not an invoice.verify acceptance artifact. Do not blame the model before T2/T3 are corrected; do not interpret this task as completion of the paid service."
+    },
+    {
+      "id": "T5",
+      "title": "Bind original PDF identity, document version and extracted text",
+      "priority": 0,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "proof": null,
+      "watched_files": {},
+      "dependencies": [
+        "T2"
+      ],
+      "acceptance_criteria": [
+        "Introduce a controlled document store for original invoice PDFs.",
+        "Bind document ID, original PDF SHA-256, immutable object/version identity, extraction version, extracted-text SHA-256 and analysis result.",
+        "Detect any source-file substitution or mutation before a result can be accepted.",
+        "Provide an automated integrity/tamper regression and one sample record that independently resolves to the exact source PDF."
+      ],
+      "scope_note": "PR #375 explicitly excludes PDF intake, document storage and source-document integrity binding. No original-PDF acceptance proof is currently established."
+    },
+    {
+      "id": "T6",
+      "title": "Integrate paid-order execution, invoice.verify, Evidence and IGOR",
+      "priority": 0,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        368,
+        372,
+        375
+      ],
+      "dependencies": [
+        "T2",
+        "T5"
+      ],
+      "final_acceptance_after": [
+        "T7"
+      ],
+      "acceptance_criteria": [
+        "Bind checkout/order/payment/task/document/worker/run/business-result/IGOR/report to one stable identifier and immutable evidence chain.",
+        "Dispatch only the pinned invoice.verify/1.0.0 capability; no fallback to safe_expression or unrelated tools.",
+        "Verify the original PDF source identity and all extracted/result bindings.",
+        "Run IGOR as an independent verifier of the complete business result and its source/provenance evidence.",
+        "Execute the worker only through the real signed Human Gate; never replace or bypass require_human_gate_v1().",
+        "Prove the contract on exact SHA with full paid-order integration tests, including wrong tenant, wrong task hash, stale approval and replay cases."
+      ],
+      "scope_note": "PR #375 contains an invoice.verify-specific worker preflight, but still invokes the fail-closed Human Gate guard and is not integrated into a complete paid flow. The old invoice verifier's six-record SQLite assumption must be removed from the relevant invoice acceptance path. Sequencing issue: T6's final criterion requires the working Human Gate built in T7. Perform T6 integration preparation after T2/T5, complete T7 without bypass, then return to T6 for final worker acceptance before T8/T9. No task is accepted on a test-only Human Gate replacement."
+    },
+    {
+      "id": "T7",
+      "title": "Integrate independently reviewed signed Human Gate and customer report release",
+      "priority": 0,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        368,
+        373,
+        374
+      ],
+      "dependencies": [
+        "T6-integration-preparation"
+      ],
+      "acceptance_criteria": [
+        "Integrate execution approval using OIDC subject verification, current tenant membership and role, fresh step-up MFA claims, externally held Ed25519 signing and atomic one-use nonce consumption.",
+        "Enforce requester, execution approver and report reviewer separation, live membership/revocation checks, expiry, stale-tip rejection and replay protection.",
+        "Bind approval to exact order, task hash, payment evidence, source commit, policy version and evidence tip.",
+        "Bind customer report approval to the complete customer-report package and deliver only to the original requester.",
+        "Obtain an independent authorized reviewer approval; repository-owner self-approval is not sufficient.",
+        "Prove the flow on staging from a newly created paid test order through signed execution approval, execution, reviewer preview, signed report approval and requester-only delivery."
+      ],
+      "scope_note": "PR #368 is Draft at 79757b9e23bb8eb9642adae5c9ed0cebd54711b3 with 25 successful PR-context workflows, but the only visible approval is from the repository owner. PRs #373 and #374 are Draft and stacked through #369; their report-release tests start from an already paid/executed order and do not prove the full business path. These candidates require one coherent dependency-resolved integration and independent review."
+    },
+    {
+      "id": "T8",
+      "title": "Repair Final Production Gate and enforce main governance",
+      "priority": 0,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        359,
+        365
+      ],
+      "dependencies": [
+        "T7"
+      ],
+      "acceptance_criteria": [
+        "Fix SPDX SBOM attestation verification with an explicit predicate and verify the actual release-image SPDX attestation, not just provenance.",
+        "Bind required evidence collection to the target branch and exact source SHA so another branch's run cannot satisfy main's release gate.",
+        "Configure main rules requiring independent PR approval, CODEOWNERS review and exact required checks; prevent author self-approval and stale approvals after new commits.",
+        "Verify the effective ruleset by reading it back after authorized configuration.",
+        "Obtain a successful OLA FINAL PRODUCTION GATE on a trusted main push with source/image/SBOM attestations and final manifest tied to the exact same SHA."
+      ],
+      "scope_note": "On main SHA dc01c8fa, run 47466026962 failed because RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; finalization failed closed. PR #359 is the explicit SPDX fix; PR #365 is the combined release/PostgreSQL candidate. The active ruleset 25853037 contains only deletion and non_fast_forward rules; it does not require independent review, CODEOWNERS or status checks. PR #296 is the governance issue. Do not treat PR-context skipped attestations as trusted-main release proof."
+    },
+    {
+      "id": "T9",
+      "title": "Complete one end-to-end paid invoice order and deliver its verified report",
+      "priority": 0,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "proof": null,
+      "watched_files": {},
+      "related_prs": [
+        368,
+        373,
+        374,
+        375
+      ],
+      "dependencies": [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "acceptance_criteria": [
+        "Start with a newly created Stripe test checkout/order and verify payment webhook/evidence binding.",
+        "Associate the exact original PDF and its immutable SHA-256 identity with the paid order.",
+        "Run the real invoice.verify capability through the signed Human Gate and preserve model/source provenance.",
+        "Verify the resulting business result and evidence chain independently with IGOR.",
+        "Obtain a distinct signed customer-report approval and deliver the exact approved report only to the original requester.",
+        "Produce one audit package containing order ID, test payment/session/event IDs, document ID and SHA-256, execution job/run ID, evidence IDs and hashes, report digest, approval ID/nonce reference, delivery evidence and exact source SHA."
+      ],
+      "scope_note": "No complete Stripe test-order → original PDF → real invoice runtime → independent IGOR → signed report approval → requester delivery execution is currently proven. A production payment is not required for this acceptance; a controlled Stripe test-mode run is sufficient. No live charge, payout, deployment or customer data transaction is authorized by this checklist."
     }
-  ]
+  ],
+  "verified_components_not_equal_to_milestone_acceptance": [
+    {
+      "name": "Repository continuity CLI and CI guard",
+      "result": "DONE on main for its own narrower scope",
+      "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
+      "verification_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026966",
+      "detail": "Existing continuity implementation and eight CLI contract tests are verified. This does not mean the T1-T9 invoice milestone or complete historical inventory is done."
+    },
+    {
+      "name": "IGOR mixed-provenance rejection",
+      "result": "DONE on main for this subcomponent",
+      "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
+      "verification_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059",
+      "detail": "Existing provenance regression is verified. T6 remains open because invoice business-result and PDF provenance are not yet bound end-to-end."
+    },
+    {
+      "name": "Evidence V5 ID-bound foundation",
+      "result": "Merged foundation; production cutover not established",
+      "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
+      "detail": "PR #356 merged. Do not claim all invoice/business writers use production V5 until migration, key custody and writer call sites are independently accepted."
+    }
+  ],
+  "deferred_scope": {
+    "afe_prs": [
+      {
+        "pr": 369,
+        "title": "Opt-in tenant-bound AFE evidence ingress",
+        "state": "OPEN_DRAFT",
+        "decision": "OUT_OF_SCOPE_UNTIL_T9",
+        "reason": "AFE ingress is an evidence event intake feature, not the invoice customer acceptance checklist."
+      },
+      {
+        "pr": 371,
+        "title": "Authenticate AFE producer before request body parsing",
+        "state": "OPEN_DRAFT",
+        "decision": "OUT_OF_SCOPE_UNTIL_T9",
+        "reason": "Security hardening for PR #369; preserve its dependency on #369 and do not merge it into the invoice workstream merely to increase activity."
+      }
+    ],
+    "other_prs_to_reconcile_separately": [
+      {
+        "pr": 370,
+        "reason": "Cockpit telemetry / frontend-adjacent work; no expansion before T9."
+      },
+      {
+        "pr": 372,
+        "reason": "cockpit_reader key lifecycle; PR #375 currently uses this branch as its base and that ancestry must be preserved/reconciled, not silently rebased."
+      },
+      {
+        "pr": 376,
+        "reason": "PostgreSQL worker-session test fixture; inspect whether it is a test prerequisite for T6/T8 before reusing."
+      },
+      {
+        "prs": [
+          377,
+          378,
+          379,
+          380,
+          381,
+          382
+        ],
+        "reason": "Dependency update PRs; review security/compatibility independently, do not confuse them with T1-T9 milestone completion."
+      }
+    ],
+    "legacy_workstreams_not_deleted": [
+      "OLA-CONT-002: full archive/repository/runtime reconciliation (T1; inventory remains incomplete).",
+      "OLA-EVIDENCE-002 and OLA-EVIDENCE-V5-PREFLIGHT-001: complete approved Evidence V5 cutover (T6/T8 subwork).",
+      "OLA-POSTGRES-PRODUCER-001, OLA-PG-TRIGGER-VERIFIER-001 and OLA-PR-INTEGRATION-001: PostgreSQL producer/verifier and exact-SHA integration (T6/T8 subwork).",
+      "OLA-NETWORK-ALLOWLIST-001: LLM endpoint allowlist hardening; reassess as a safety prerequisite before T4 live model invocation.",
+      "OLA-RUNTIME-002: six-agent runtime inventory; do not equate role records with isolated agent processes.",
+      "OLA-AURORA-002: ZBook/AURORA live proof.",
+      "OLA-AUTONOMY-391-001: 391-process/agent proof.",
+      "OLA-SOAK-001: sustained workload-level soak and recovery proof.",
+      "OLA-PORTFOLIO-001 and OLA-FORK-RECOVERY-001: portfolio and secondary fork reconciliation.",
+      "OLA-PRODUCT-MODULES-001: LegalMesh/SentinelOps vertical adapters; explicitly deferred until after T9.",
+      "OLA-CHATGPT-PROJECT-001: manual installation of project continuity instructions; repository presence does not prove UI installation."
+    ]
+  },
+  "sequencing_note": "T6 contains a real dependency on T7 because its final acceptance requires a functioning signed Human Gate. Preserve the numbered order by completing T6 integration preparation after T2/T5, implementing and independently reviewing T7, then returning to T6 final execution acceptance before T8 and T9. This is a sequencing dependency, not permission to bypass the gate."
 }
