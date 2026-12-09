@@ -512,14 +512,18 @@ def verify_invoice_business_result(
         invoice = result.get("invoice")
         if not isinstance(invoice, dict):
             return reject("invoice fields are missing")
+        missing_identity_fields = []
+        for field in ("supplier", "invoice_number", "issue_date"):
+            value = invoice.get(field)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                missing_identity_fields.append(field)
+            elif not isinstance(value, str):
+                return reject(f"invoice {field} has an invalid type")
         if (
-            not isinstance(invoice.get("supplier"), str) or not invoice["supplier"].strip()
-            or not isinstance(invoice.get("invoice_number"), str) or not invoice["invoice_number"].strip()
-            or not isinstance(invoice.get("currency"), str)
+            not isinstance(invoice.get("currency"), str)
             or re.fullmatch(r"[A-Z]{3}", invoice["currency"]) is None
-            or not isinstance(invoice.get("issue_date"), str) or not invoice["issue_date"].strip()
         ):
-            return reject("required invoice identity fields are incomplete")
+            return reject("invoice currency is invalid")
 
         line_items = invoice.get("line_items")
         if not isinstance(line_items, list) or not line_items or len(line_items) > 1000:
@@ -610,6 +614,11 @@ def verify_invoice_business_result(
             or any(not isinstance(item, str) or not item.strip() for item in unresolved)
         ):
             return reject("invoice discrepancies or unresolved-items collection is malformed")
+        if any(f"invoice {field} was not extracted" not in unresolved for field in missing_identity_fields):
+            return reject("missing invoice identity fields are not disclosed as unresolved")
+        if any(stated[field] is None and f"invoice stated {field} total was not extracted" not in unresolved
+               for field in ("net", "vat", "gross")):
+            return reject("missing stated invoice totals are not disclosed as unresolved")
         discrepancy_fields = {item.get("field") for item in discrepancies}
         if not set(total_mismatches).issubset(discrepancy_fields):
             return reject("invoice stated-total mismatches are absent from discrepancy evidence")
