@@ -392,6 +392,28 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             public_result["runtime_result_evidence_id"] = runtime_result_record["id"]
             public_result["runtime_result_evidence_sha256"] = runtime_result_record["record_hash"]
 
+            from .invoice_verify import canonical_json
+            customer_report = {
+                "customer_report_schema": "ola.customer-report-package.v1",
+                "order_id": order_id,
+                "execution_job_id": job_id,
+                "run_id": public_result["run_id"],
+                "runtime_result_evidence_id": runtime_result_record["id"],
+                "runtime_result_evidence_sha256": runtime_result_record["record_hash"],
+                "runtime_result": business_result,
+                "runtime_result_sha256": business_digest,
+                "model_evidence": model_evidence,
+                "source_commit": runtime_payload["source_commit"],
+                "igor_status": "VERIFIED",
+                "payment_action": "NONE",
+                "customer_delivery": "NOT_DELIVERED",
+            }
+            public_result["report"] = customer_report
+            public_result["customer_report_sha256"] = hashlib.sha256(
+                canonical_json(customer_report).encode("utf-8")
+            ).hexdigest()
+            public_result["next_gate"] = "SIGNED_REPORT_REVIEW_REQUIRED"
+
         evidence_type = "revenue.execution_completed" if result is not None else "revenue.execution_failed"
         completion_record = _append_locked(db, job.tenant_id, evidence_type, {
             "order_id": order_id, "execution_job_id": job_id,
@@ -404,6 +426,9 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             ),
             "business_result_sha256": (
                 public_result.get("business_result_sha256") if result is not None else None
+            ),
+            "customer_report_sha256": (
+                public_result.get("customer_report_sha256") if result is not None else None
             ),
             "igor_status": public_result.get("igor_status"),
             "decision_report_sha256": public_result.get("decision_report_sha256"),
