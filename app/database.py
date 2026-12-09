@@ -1211,10 +1211,6 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if schema_create_outside_owner:
         raise RuntimeError("PostgreSQL application schema CREATE must be restricted to the schema owner")
-    if not key_admin_contract_ok:
-        raise RuntimeError(
-            "PostgreSQL ola_key_admin must be an isolated LOGIN with only USAGE and EXECUTE on cockpit_reader functions"
-        )
     required_key_admin_functions = {
         "ola_issue_cockpit_reader_key",
         "ola_revoke_cockpit_reader_key",
@@ -1292,6 +1288,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL runtime role must not have TRIGGER on evidence_records")
     if enforce_runtime_privileges and evidence_privileges[8]:
         raise RuntimeError("PostgreSQL runtime role must not have CREATE on the application schema")
+    if not key_admin_contract_ok:
+        raise RuntimeError(
+            "PostgreSQL ola_key_admin must be an isolated LOGIN with only USAGE and EXECUTE on cockpit_reader functions"
+        )
     definitions = {
         row[0]: (row[1], row[2], row[3], row[4], row[5], row[6], row[7])
         for row in trigger_rows
