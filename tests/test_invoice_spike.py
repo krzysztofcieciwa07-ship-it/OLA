@@ -127,3 +127,16 @@ def test_spike_exit_status_fails_closed_for_mismatches_and_empty_runs():
     assert spike_exit_code({"invoice_count": 1, "incorrect_or_failed": 1}) == 1
     assert spike_exit_code({"invoice_count": 1, "incorrect_or_failed": 2}) == 1
     assert spike_exit_code({"invoice_count": 0, "incorrect_or_failed": 0}) == 1
+
+
+def test_spike_rejects_non_real_llm_invocation_type():
+    output = _output()
+    output["model_evidence"]["invocation_type"] = "mock"
+    report = run_spike([{
+        "case_id": "invoice-mock-model",
+        "invoice_text": "private invoice body",
+        "expected": {"gross": "121.00"},
+    }], verifier=lambda _text: output)
+    assert report["incorrect_or_failed"] == 1
+    assert report["read_correctly"] == 0
+    assert "complete real-model invocation evidence" in report["results"][0]["error"]
