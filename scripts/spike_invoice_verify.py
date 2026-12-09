@@ -64,13 +64,14 @@ def run_spike(cases, verifier=run_invoice_verify_text):
                 raise ValueError("business_result is missing")
             model_evidence = output.get("model_evidence")
             required_model_evidence = {
-                "real_llm_invoked", "provider", "model", "profile_sha256",
+                "real_llm_invoked", "invocation_type", "provider", "model", "profile_sha256",
                 "prompt_sha256", "response_sha256", "response_id",
                 "response_id_is_provider_native", "provider_response_id_kind",
             }
             if (
                 not isinstance(model_evidence, dict)
                 or model_evidence.get("real_llm_invoked") is not True
+                or model_evidence.get("invocation_type") != "real_llm"
                 or not required_model_evidence.issubset(model_evidence)
             ):
                 raise ValueError("complete real-model invocation evidence is missing")
