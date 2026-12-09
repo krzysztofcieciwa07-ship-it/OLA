@@ -290,8 +290,8 @@
       "id": "T7",
       "title": "Integrate independently reviewed signed Human Gate and customer report release",
       "priority": 0,
-      "state": "TODO",
-      "verification": "UNVERIFIED",
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
       "related_prs": [
@@ -310,14 +310,20 @@
         "Obtain an independent authorized reviewer approval; repository-owner self-approval is not sufficient.",
         "Prove the flow on staging from a newly created paid test order through signed execution approval, execution, reviewer preview, signed report approval and requester-only delivery."
       ],
-      "scope_note": "PR #368 is Draft at 79757b9e23bb8eb9642adae5c9ed0cebd54711b3 with 25 successful PR-context workflows, but the only visible approval is from the repository owner. PRs #373 and #374 are Draft and stacked through #369; their report-release tests start from an already paid/executed order and do not prove the full business path. These candidates require one coherent dependency-resolved integration and independent review."
+      "scope_note": "Updated 2026-12-09. PR #368 on main exact base dc01c8fa... contains OIDC RS256/JWKS verification, tenant-scoped current HumanGateMembership and role resolution, step-up auth_time/acr/amr/sid checks (max 300s), externally held Ed25519 signature verification, and PostgreSQL one-use atomic nonce ledger. Its exact head 79757b9e23bb8eb9642adae5c9ed0cebd54711b3 has 39 successful checks, 4 skipped, 1 cancelled, no failures; final-production PR-context workflow run 47571821988 succeeded. Only review is repository-owner self-approval; no independent authorized review. No live OIDC issuer/JWKS/step-up session, external signer/KMS, live nonce consumption, or staging order proof is established. Report-release PRs #373/#374 are stacked on deferred AFE PR #369; #374 exact head a5b6dec3b1e6246574363555fd6685743ac68310 has 15 success, 6 failure, 1 skipped, 1 cancelled; it starts from an already paid/executed order, not invoice end-to-end. T7 remains PARTIAL; do not merge/report as production-ready.",
+      "candidate": {
+        "head_sha": "79757b9e23bb8eb9642adae5c9ed0cebd54711b3",
+        "ci_run": 47571821988,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47571821988",
+        "ci_result": "PARTIAL"
+      }
     },
     {
       "id": "T8",
       "title": "Repair Final Production Gate and enforce main governance",
       "priority": 0,
-      "state": "TODO",
-      "verification": "UNVERIFIED",
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
       "related_prs": [
@@ -334,7 +340,13 @@
         "Verify the effective ruleset by reading it back after authorized configuration.",
         "Obtain a successful OLA FINAL PRODUCTION GATE on a trusted main push with source/image/SBOM attestations and final manifest tied to the exact same SHA."
       ],
-      "scope_note": "On main SHA dc01c8fa, run 47466026962 failed because RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; finalization failed closed. PR #359 is the explicit SPDX fix; PR #365 is the combined release/PostgreSQL candidate. The active ruleset 25853037 contains only deletion and non_fast_forward rules; it does not require independent review, CODEOWNERS or status checks. PR #296 is the governance issue. Do not treat PR-context skipped attestations as trusted-main release proof."
+      "scope_note": "Updated 2026-12-09. PR #359 exact head cc3fc1d220af77d1e7c4167d151cd2fb30dc8bcd has 39 successful checks and 4 skipped; PR-context OLA FINAL PRODUCTION GATE run 47511110790 succeeded. PR #365 exact head 7b1b939d9edca69467f91d20185b5e555d900cef also has 39 successful checks and 4 skipped; PR-context final gate run 47520051916 succeeded. These are PR-context runs and are not trusted-main push/release evidence; main remains dc01c8fa... and its prior final gate failed with RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED (run 47466026962). No independent PR review for #359/#365; #365 review request is only to repo owner. Active ruleset 25853037 currently lacks independent approval, CODEOWNERS and required status checks. T8 remains PARTIAL and is sequenced after T7; do not change main/ruleset or merge until authorized and dependencies are resolved.",
+      "candidate": {
+        "head_sha": "7b1b939d9edca69467f91d20185b5e555d900cef",
+        "ci_run": 47520051916,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47520051916",
+        "ci_result": "PARTIAL"
+      }
     },
     {
       "id": "T9",
