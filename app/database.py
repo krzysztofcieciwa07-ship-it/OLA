@@ -412,7 +412,7 @@ def verify_sqlite_evidence_guards(bind):
 
     columns = {
         column["name"]: column
-        for column in inspector.get_columns("ola_evidence_chain_modes")
+        for column in inspector.get_columns("ola_evidence_chain_modes", schema=schema_name)
     }
     expected_types = {
         "tenant_id": String,
@@ -585,12 +585,23 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
         "ola_schema_migrations": {"version", "description", "applied_at"},
     }
+    if hasattr(bind, "exec_driver_sql"):
+        schema_name = bind.exec_driver_sql("SELECT current_schema()").scalar_one()
+    else:
+        with bind.connect() as schema_connection:
+            schema_name = schema_connection.exec_driver_sql("SELECT current_schema()").scalar_one()
     inspector = inspect(bind)
-    missing = sorted(name for name in required_columns if not inspector.has_table(name))
+    missing = sorted(
+        name for name in required_columns
+        if not inspector.has_table(name, schema=schema_name)
+    )
     if missing:
         raise RuntimeError("PostgreSQL schema is not migrated; missing tables: " + ", ".join(missing))
     for table_name, expected in required_columns.items():
-        actual = {column["name"] for column in inspector.get_columns(table_name)}
+        actual = {
+            column["name"]
+            for column in inspector.get_columns(table_name, schema=schema_name)
+        }
         absent = sorted(expected - actual)
         if absent:
             raise RuntimeError(
@@ -599,7 +610,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
 
     api_key_columns = {
         column["name"]: column
-        for column in inspector.get_columns("api_keys")
+        for column in inspector.get_columns("api_keys", schema=schema_name)
     }
     for column_name in ("revoked_at", "expires_at"):
         column = api_key_columns[column_name]
@@ -630,7 +641,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "ola_evidence_chain_modes": ("tenant_id",),
     }
     for table_name, expected_columns in expected_primary_keys.items():
-        actual_columns = tuple(inspector.get_pk_constraint(table_name).get("constrained_columns") or ())
+        actual_columns = tuple(
+            inspector.get_pk_constraint(table_name, schema=schema_name).get("constrained_columns") or ()
+        )
         if actual_columns != expected_columns:
             raise RuntimeError(f"PostgreSQL table {table_name} is missing its required primary key")
 
@@ -649,12 +662,12 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
     for table_name, expected in expected_unique_constraints.items():
         actual = {
             tuple(item.get("column_names") or ())
-            for item in inspector.get_unique_constraints(table_name)
+            for item in inspector.get_unique_constraints(table_name, schema=schema_name)
         }
         # SQLAlchemy models some single-column unique fields as unique indexes.
         actual.update(
             tuple(item.get("column_names") or ())
-            for item in inspector.get_indexes(table_name)
+            for item in inspector.get_indexes(table_name, schema=schema_name)
             if item.get("unique")
         )
         if not expected.issubset(actual):
