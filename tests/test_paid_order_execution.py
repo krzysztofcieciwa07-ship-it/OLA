@@ -142,6 +142,24 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
         assert completion_payload["business_result_sha256"] == response.json()["business_result_sha256"]
         assert response.json()["igor_status"] == "VERIFIED"
         assert response.json()["runtime_result_evidence_id"] == runtime_record.id
+        report_package = response.json()["report"]
+        from app.invoice_verify import canonical_json
+        import hashlib
+        report_digest = hashlib.sha256(
+            canonical_json(report_package).encode("utf-8")
+        ).hexdigest()
+        assert report_package["customer_report_schema"] == "ola.customer-report-package.v1"
+        assert report_package["order_id"] == ctx["order_id"]
+        assert report_package["execution_job_id"] == job_id
+        assert report_package["run_id"] == response.json()["run_id"]
+        assert report_package["runtime_result_evidence_id"] == runtime_record.id
+        assert report_package["runtime_result"] == response.json()["business_result"]
+        assert report_package["runtime_result_sha256"] == response.json()["business_result_sha256"]
+        assert report_package["model_evidence"] == response.json()["model_evidence"]
+        assert response.json()["customer_report_sha256"] == report_digest
+        assert completion_payload["customer_report_sha256"] == report_digest
+        assert response.json()["customer_delivery"] == "NOT_DELIVERED"
+        assert response.json()["next_gate"] == "SIGNED_REPORT_REVIEW_REQUIRED"
 
         assert set(runtime_payload) == {
             "schema", "run_id", "order_id", "execution_job_id", "requester_id",
