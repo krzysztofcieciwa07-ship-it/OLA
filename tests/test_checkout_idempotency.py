@@ -404,3 +404,29 @@ def test_checkout_keeps_task_in_private_order_not_payment_evidence(monkeypatch):
         assert all(task not in row.payload_json for row in records)
         stripe_rows = db.scalars(select(StripeEvent)).all()
         assert all(row.task is None for row in stripe_rows)
+
+
+def test_checkout_blocks_inline_invoice_verify_text_before_order_reservation_or_stripe(monkeypatch):
+    client, key = _client_and_key()
+    stripe_calls = []
+    monkeypatch.setattr(
+        main,
+        "create_checkout",
+        lambda *args, **kwargs: stripe_calls.append((args, kwargs)),
+    )
+    task = json.dumps({
+        "service_id": "invoice.verify",
+        "service_version": "1.0.0",
+        "invoice_text": "CONFIDENTIAL TEST INVOICE BODY",
+    }, sort_keys=True, separators=(",", ":"))
+    response = _checkout(client, key, "request-invoice-inline-123", task)
+
+    assert response.status_code == 503
+    assert "encrypted PDF" in response.json()["detail"]
+    assert stripe_calls == []
+    with SessionLocal() as db:
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.idempotency_key_hash
+            == hashlib.sha256(b"request-invoice-inline-123").hexdigest()
+        ))
+    assert order is None
