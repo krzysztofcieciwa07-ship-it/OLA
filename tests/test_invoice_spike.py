@@ -19,3 +19,12 @@ def test_spike_compares_owner_expected_values_and_reports_no_invoice_text():
     assert report["read_correctly"] == 1
     assert report["incorrect_or_failed"] == 0
     assert "private invoice body" not in str(report)
+
+
+def test_spike_cli_exit_status_fails_closed_for_mismatches_and_empty_runs():
+    from scripts.spike_invoice_verify import spike_exit_code
+
+    assert spike_exit_code({"invoice_count": 1, "incorrect_or_failed": 0}) == 0
+    assert spike_exit_code({"invoice_count": 1, "incorrect_or_failed": 1}) == 1
+    assert spike_exit_code({"invoice_count": 1, "incorrect_or_failed": 2}) == 1
+    assert spike_exit_code({"invoice_count": 0, "incorrect_or_failed": 0}) == 1
