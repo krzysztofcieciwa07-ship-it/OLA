@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "case_id": "synthetic-example-2026-001",
+      "invoice_text": "SYNTHETIC TEST INVOICE\nSupplier: Example Supplier BV\nInvoice number: DEMO-2026-001\nIssue date: 2026-12-01\nCurrency: EUR\nDescription: IT consulting services\nNet amount: 100.00 EUR\nVAT rate: 21%\nVAT amount: 21.00 EUR\nGross total: 121.00 EUR\nThis is fictional data created only to test the invoice.verify spike.",
+      "expected": {
+        "supplier": "Example Supplier BV",
+        "invoice_number": "DEMO-2026-001",
+        "currency": "EUR",
+        "issue_date": "2026-12-01",
+        "net": "100.00",
+        "vat": "21.00",
+        "gross": "121.00",
+        "payment_action": "NONE"
+      }
+    }
+  ]
+}
