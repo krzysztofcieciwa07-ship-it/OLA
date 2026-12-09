@@ -1347,7 +1347,7 @@ def test_postgres_restricted_key_admin_can_issue_and_revoke_without_hash_or_evid
         # A caller-controlled temporary relation must not shadow the protected
         # permanent tables inside the SECURITY DEFINER issue procedure.
         shadow_key_id = str(uuid.uuid4())
-        with key_admin_engine.connect() as connection:
+        with key_admin_engine.begin() as connection:
             connection.exec_driver_sql(
                 "CREATE TEMP TABLE api_keys (id VARCHAR(36), tenant_id VARCHAR(36), "
                 "key_hash VARCHAR(64), role VARCHAR(32), revoked_at BIGINT, expires_at BIGINT)"
