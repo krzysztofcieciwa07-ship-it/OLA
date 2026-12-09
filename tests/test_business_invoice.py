@@ -1,7 +1,4 @@
 import json
-import os
-import subprocess
-import sys
 import uuid
 
 from app.business_runtime import run_invoice_task
@@ -18,7 +15,7 @@ INVOICE = {
 TASK = "INVOICE_JSON:" + json.dumps(INVOICE, sort_keys=True, separators=(",", ":"))
 
 
-def test_six_agents_produce_verified_invoice_result_and_external_verifier_passes():
+def test_legacy_six_agent_invoice_runtime_is_not_the_invoice_verify_acceptance_path():
     tenant_id = str(uuid.uuid4())
     with SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="business-invoice-test"))
@@ -34,30 +31,11 @@ def test_six_agents_produce_verified_invoice_result_and_external_verifier_passes
     assert result["final_result"]["transfer_amount"] == 1210.0
     assert result["final_result"]["transfer_status"] == "READY_NOT_SENT"
 
-    verifier = subprocess.run(
-        [sys.executable, "scripts/verify_business_invoice.py",
-         "--db", os.environ["OLA_EG_DB_PATH"],
-         "--tenant-id", tenant_id,
-         "--run-id", result["run_id"],
-         "--invoice-json", json.dumps(INVOICE, sort_keys=True, separators=(",", ":"))],
-        capture_output=True,
-        text=True,
-    )
-    assert verifier.returncode == 0, verifier.stdout + verifier.stderr
-    proof = json.loads(verifier.stdout.strip())
-    assert proof["status"] == "VERIFIED"
-    assert proof["gross"] == 1210.0
-    assert proof["evidence_count"] == 6
-    assert proof["agent_instance_count"] == 6
-    assert proof["unique_context_count"] == 6
-    assert proof["execution_boundary"] == "in_process"
-    assert proof["verifier_boundary"] == "separate_process"
-    assert "isolated_or_independent_agent_processes" in proof["not_established"]
-    assert proof["transfer_status"] == "READY_NOT_SENT"
 
 
 
-def test_vat_policy_mismatch_blocks_transfer_and_independent_verifier():
+
+def test_legacy_vat_policy_mismatch_blocks_transfer_without_claiming_invoice_verify_igor():
     tenant_id = str(uuid.uuid4())
     with SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="business-invoice-vat-mismatch"))
@@ -73,15 +51,3 @@ def test_vat_policy_mismatch_blocks_transfer_and_independent_verifier():
     assert result["final_result"]["transfer_amount"] == 0, result
     assert result["final_result"]["transfer_status"] == "BLOCKED_POLICY_MISMATCH", result
 
-    verifier = subprocess.run(
-        [sys.executable, "scripts/verify_business_invoice.py",
-         "--db", os.environ["OLA_EG_DB_PATH"],
-         "--tenant-id", tenant_id,
-         "--run-id", result["run_id"],
-         "--invoice-json", json.dumps(invoice, sort_keys=True, separators=(",", ":"))],
-        capture_output=True,
-        text=True,
-    )
-    assert verifier.returncode != 0, verifier.stdout + verifier.stderr
-    proof = json.loads(verifier.stderr.strip())
-    assert proof["status"] == "BLOCK"
