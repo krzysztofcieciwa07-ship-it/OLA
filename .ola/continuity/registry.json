@@ -181,12 +181,13 @@
       "id": "T3",
       "title": "Make the Windows PowerShell instructions match the checked-in B5 interface",
       "priority": 0,
-      "state": "TODO",
-      "verification": "UNVERIFIED",
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
       "related_prs": [
-        375
+        375,
+        383
       ],
       "dependencies": [
         "T2"
@@ -197,7 +198,13 @@
         "Provide a sample JSON case file containing invoice_text and owner-supplied expected values.",
         "Execute the instructions from a clean PowerShell session on Windows without interface errors and retain the output log."
       ],
-      "scope_note": "The checked-in spike script exposes --cases and --output. A source-level argument match is not a Windows execution proof. The actual Windows run remains UNVERIFIED and no command should be advertised as tested until the log exists."
+      "scope_note": "Updated 2026-12-09. Draft PR #383 is stacked on T2 PR #375 at base SHA 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb. It corrects the actual spike CLI exit status (nonzero on mismatch/failed/empty run), tests the exit contract, documents Windows PowerShell execution with exact --cases/--output flags and SHA-256 receipt, and adds fictional-only JSON sample data. Python package CI run 48413344680 is pending. No PowerShell process has been run on the owner's Windows machine; actual Windows execution/output log remains UNVERIFIED. T3 cannot be DONE until owner-run PowerShell receipt and report hashes are reviewed. T4 real invoice run remains separate.",
+      "candidate": {
+        "head_sha": "ecc4f91f9bdbb5765ce1bffbe60eaa9254975839",
+        "ci_run": 48413344680,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48413344680",
+        "ci_result": "PENDING"
+      }
     },
     {
       "id": "T4",
