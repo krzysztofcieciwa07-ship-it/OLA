@@ -96,6 +96,13 @@ def run_spike(cases, verifier=run_invoice_verify_text):
     }
 
 
+def spike_exit_code(report):
+    """Return a failing process status when any invoice mismatches or errors."""
+    if report.get("invoice_count", 0) < 1 or report.get("incorrect_or_failed") != 0:
+        return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", required=True, help="JSON file containing owner-provided invoice text and expected values")
@@ -107,7 +114,7 @@ def main():
     if args.output:
         Path(args.output).write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
-    return 0
+    return spike_exit_code(report)
 
 
 if __name__ == "__main__":
