@@ -195,7 +195,6 @@ def test_independent_igor_rejects_wrong_invoice_bindings_even_with_valid_digest(
 
 
 def test_service_specific_evidence_verifier_has_no_six_record_limit(monkeypatch):
-    from app.igor_evidence_verifier import canonical_json as _unused
     import scripts.verify_business_invoice as invoice_evidence_verifier
 
     context = {
