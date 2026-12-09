@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import hashlib
 import os
 import re
@@ -673,7 +674,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         if not expected.issubset(actual):
             raise RuntimeError(f"PostgreSQL table {table_name} is missing required unique constraints/indexes")
 
-    with bind.connect() as conn:
+    connection_context = (
+        nullcontext(bind) if hasattr(bind, "exec_driver_sql") else bind.connect()
+    )
+    with connection_context as conn:
         applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_paid_order_report_review_v3"}).first()
@@ -1222,8 +1226,6 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError("PostgreSQL cockpit_reader key-admin functions are missing or ambiguous")
     if any(row[8] != "ola_cockpit_key_admin_owner" for row in cockpit_key_admin_functions):
         raise RuntimeError("PostgreSQL key-admin functions must be owned by ola_cockpit_key_admin_owner")
-    if not cockpit_key_admin_owner_contract_ok:
-        raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
     quoted_function_schema = bind.dialect.identifier_preparer.quote_schema(schema_name)
     expected_function_bodies = _cockpit_reader_key_admin_function_bodies(quoted_function_schema)
     expected_function_signatures = {
@@ -1292,6 +1294,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError(
             "PostgreSQL ola_key_admin must be an isolated LOGIN with only USAGE and EXECUTE on cockpit_reader functions"
         )
+    if not cockpit_key_admin_owner_contract_ok:
+        raise RuntimeError("PostgreSQL cockpit key-admin function owner violates least-privilege ACL")
     definitions = {
         row[0]: (row[1], row[2], row[3], row[4], row[5], row[6], row[7])
         for row in trigger_rows
