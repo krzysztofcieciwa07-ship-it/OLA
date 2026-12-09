@@ -412,7 +412,7 @@ def verify_sqlite_evidence_guards(bind):
 
     columns = {
         column["name"]: column
-        for column in inspector.get_columns("ola_evidence_chain_modes", schema=schema_name)
+        for column in inspector.get_columns("ola_evidence_chain_modes")
     }
     expected_types = {
         "tenant_id": String,
