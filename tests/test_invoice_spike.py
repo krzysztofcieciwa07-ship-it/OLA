@@ -66,11 +66,19 @@ def test_spike_summarizes_24_cases_and_keeps_each_model_proof_separate():
         "invoice_text": f"fictional invoice text {index}",
         "expected": {"currency": "EUR", "net": "100.00", "vat": "21.00", "gross": "121.00"},
     } for index in range(1, 25)]
-    report = run_spike(cases, verifier=lambda _text: _output())
+    invocation = iter(range(1, 25))
+
+    def verifier(_text):
+        output = _output()
+        output["run_id"] = f"run-{next(invocation)}"
+        output["business_result_sha256"] = f"{next(iter([output['business_result_sha256']]))}"
+        return output
+
+    report = run_spike(cases, verifier=verifier)
     assert report["invoice_count"] == 24
     assert report["read_correctly"] == 24
     assert report["incorrect_or_failed"] == 0
-    assert len({row["run_id"] for row in report["results"]}) == 1
+    assert len({row["run_id"] for row in report["results"]}) == 24
     assert all(row["model_evidence"]["real_llm_invoked"] is True for row in report["results"])
     assert all("fictional invoice text" not in str(row) for row in report["results"])
 
