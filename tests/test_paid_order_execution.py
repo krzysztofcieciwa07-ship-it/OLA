@@ -119,11 +119,17 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
         assert len(worker_events) == 2
         completion = next(row for row in worker_events if row.record_type == "revenue.execution_completed")
         completion_payload = json.loads(completion.payload_json)
+        from app.evidence_v4 import V4_META_KEY
         assert set(completion_payload) == {
             "order_id", "execution_job_id", "approval_record_hash",
             "started_evidence_id", "run_id", "status",
-            "decision_report_sha256", "error_code",
+            "decision_report_sha256", "error_code", V4_META_KEY,
         }
+        evidence_meta = completion_payload[V4_META_KEY]
+        assert set(evidence_meta) == {"version", "key_id", "record_type", "producer"}
+        assert evidence_meta["version"] == 4
+        assert evidence_meta["record_type"] == "revenue.execution_completed"
+        assert evidence_meta["producer"] == "ola_runtime"
         assert completion_payload["status"] == "BUSINESS_RESULT_READY"
         assert completion_payload["decision_report_sha256"] is None
         assert all(trusted_record({
