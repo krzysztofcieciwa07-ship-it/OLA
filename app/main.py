@@ -254,6 +254,17 @@ def create_checkout_session(
     if not isinstance(task, str) or not task.strip():
         raise HTTPException(status_code=400, detail="task is required")
     task = task.strip()
+    # Invoice text must never be persisted in CheckoutOrder.task. Until the
+    # approved encrypted original-PDF document store is available, reject this
+    # service before reserving an order or contacting Stripe.
+    if '"invoice.verify"' in task:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "invoice.verify checkout is disabled until approved encrypted PDF "
+                "document intake/storage is available; do not submit invoice text as task"
+            ),
+        )
     if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
         raise HTTPException(status_code=400, detail="a valid Idempotency-Key header is required")
 
