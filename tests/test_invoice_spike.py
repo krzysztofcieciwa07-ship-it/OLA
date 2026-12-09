@@ -69,9 +69,13 @@ def test_spike_summarizes_24_cases_and_keeps_each_model_proof_separate():
     invocation = iter(range(1, 25))
 
     def verifier(_text):
+        index = next(invocation)
         output = _output()
-        output["run_id"] = f"run-{next(invocation)}"
-        output["business_result_sha256"] = f"{next(iter([output['business_result_sha256']]))}"
+        output["run_id"] = f"run-{index}"
+        output["business_result_sha256"] = f"{index:064x}"
+        output["business_result"]["invoice_text_sha256"] = f"{index + 100:064x}"
+        output["model_evidence"]["prompt_sha256"] = f"{index + 200:064x}"
+        output["model_evidence"]["response_sha256"] = f"{index + 300:064x}"
         return output
 
     report = run_spike(cases, verifier=verifier)
