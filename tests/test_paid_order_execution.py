@@ -116,26 +116,69 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
         worker_events = [row for row in records if row.record_type in {
             "revenue.execution_started", "revenue.execution_completed"
         }]
+        runtime_records = [row for row in records if row.record_type == "provenance.runtime"]
         assert len(worker_events) == 2
+        assert len(runtime_records) == 1
         completion = next(row for row in worker_events if row.record_type == "revenue.execution_completed")
         completion_payload = json.loads(completion.payload_json)
+        runtime_record = runtime_records[0]
+        runtime_payload = json.loads(runtime_record.payload_json)
         from app.evidence_v4 import V4_META_KEY
+
         assert set(completion_payload) == {
             "order_id", "execution_job_id", "approval_record_hash",
             "started_evidence_id", "run_id", "status",
-            "decision_report_sha256", "error_code", V4_META_KEY,
+            "runtime_result_evidence_id", "business_result_sha256",
+            "igor_status", "decision_report_sha256", "error_code", V4_META_KEY,
         }
-        evidence_meta = completion_payload[V4_META_KEY]
-        assert set(evidence_meta) == {"version", "key_id", "record_type", "producer"}
-        assert evidence_meta["version"] == 4
-        assert evidence_meta["record_type"] == "revenue.execution_completed"
-        assert evidence_meta["producer"] == "ola_runtime"
+        completion_meta = completion_payload[V4_META_KEY]
+        assert completion_meta["version"] == 4
+        assert completion_meta["record_type"] == "revenue.execution_completed"
+        assert completion_meta["producer"] == "ola_runtime"
         assert completion_payload["status"] == "BUSINESS_RESULT_READY"
+        assert completion_payload["igor_status"] == "VERIFIED"
         assert completion_payload["decision_report_sha256"] is None
+        assert completion_payload["runtime_result_evidence_id"] == runtime_record.id
+        assert completion_payload["business_result_sha256"] == response.json()["business_result_sha256"]
+        assert response.json()["igor_status"] == "VERIFIED"
+        assert response.json()["runtime_result_evidence_id"] == runtime_record.id
+
+        assert set(runtime_payload) == {
+            "schema", "run_id", "order_id", "execution_job_id", "requester_id",
+            "request_hash", "task_sha256", "service_id", "service_version",
+            "invoice_text_sha256", "result", "result_sha256", "model_evidence",
+            "source_commit", "igor_verification", V4_META_KEY,
+        }
+        runtime_meta = runtime_payload[V4_META_KEY]
+        assert runtime_meta["version"] == 4
+        assert runtime_meta["record_type"] == "provenance.runtime"
+        assert runtime_meta["producer"] == "ola_runtime"
+        runtime_application_payload = {
+            key: value for key, value in runtime_payload.items() if key != V4_META_KEY
+        }
+        assert runtime_application_payload["result"] == response.json()["business_result"]
+        assert runtime_application_payload["result_sha256"] == response.json()["business_result_sha256"]
+        assert runtime_application_payload["run_id"] == response.json()["run_id"]
+        assert runtime_application_payload["task_sha256"] == runtime_application_payload["request_hash"]
+        assert runtime_application_payload["service_id"] == "invoice.verify"
+        assert runtime_application_payload["service_version"] == "1.0.0"
+        assert runtime_application_payload["igor_verification"]["status"] == "VERIFIED"
+        assert "task" not in runtime_application_payload
+        assert "invoice_text" not in runtime_application_payload
+        assert "invoice_text" not in runtime_application_payload["result"]
+
+        from app.igor_evidence_verifier import verify_chain
+        chain_rows = [{
+            "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+            "record_type": row.record_type, "payload_json": row.payload_json,
+            "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+        } for row in records]
+        chain_ok, chain_reason = verify_chain(chain_rows)
+        assert chain_ok, chain_reason
         assert all(trusted_record({
             "record_type": row.record_type,
             "payload_json": row.payload_json,
-        }) for row in worker_events)
+        }) for row in [*worker_events, *runtime_records])
 
 
 def test_worker_rejects_missing_or_wrong_token(monkeypatch):
@@ -592,3 +635,56 @@ def test_worker_invalid_model_invoice_output_never_becomes_review_required(monke
     assert job.status == "FAILED"
     assert job.attempt_count == 1
     assert order.status == "FAILED"
+
+
+
+def test_worker_igor_rejects_tampered_invoice_arithmetic_even_with_recomputed_digest(monkeypatch):
+    import hashlib
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+    from app.main import app
+    from app.database import SessionLocal
+    from app.invoice_verify import canonical_json
+    from app.models import CheckoutExecutionJob, CheckoutOrder, EvidenceRecord
+    from test_paid_order_approval import _seed_paid_order, _approve
+    import app.business_runtime as business_runtime
+
+    ctx = _seed_paid_order(monkeypatch)
+    assert _approve(ctx).status_code == 200
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        job_id = job.id
+    token = "worker-secret-" + "w" * 40
+    monkeypatch.setenv("OLA_EXECUTION_WORKER_TOKEN", token)
+
+    def tampering_runner(tenant_id, requester_id, task, requested_tools, *, execution_context=None):
+        output = _invoice_runner_result(
+            tenant_id, requester_id, task, requested_tools,
+            execution_context=execution_context,
+        )
+        output["business_result"]["calculation"]["gross"] = "999.99"
+        output["business_result_sha256"] = hashlib.sha256(
+            canonical_json(output["business_result"]).encode("utf-8")
+        ).hexdigest()
+        return output
+
+    monkeypatch.setattr(business_runtime, "run_invoice_verify_task", tampering_runner)
+    response = TestClient(app).post(
+        f"/internal/checkout-execution/{job_id}/run",
+        headers={"X-OLA-Worker-Token": token},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "FAILED"
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        records = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"]
+        )).all()
+    assert job.status == "FAILED"
+    assert job.attempt_count == 1
+    assert order.status == "FAILED"
+    assert sum(row.record_type == "provenance.runtime" for row in records) == 0
+    assert sum(row.record_type == "revenue.execution_failed" for row in records) == 1
