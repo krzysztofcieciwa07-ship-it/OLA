@@ -199,6 +199,40 @@ def test_worker_runs_paid_order_once_and_replays_completed_response(monkeypatch)
             "payload_json": row.payload_json,
         }) for row in [*worker_events, *runtime_records])
 
+    # Exercise the actual CLI in a separate process against the Evidence just
+    # written by the worker. This verifies the CLI contract and the DB read path;
+    # the worker runner above is deliberately mocked, so this is not a real-LLM proof.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    verification = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "verify_business_invoice.py"),
+            "--tenant-id", ctx["tenant_id"],
+            "--execution-job-id", job_id,
+            "--run-id", response.json()["run_id"],
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert verification.returncode == 0, (
+        f"stdout={verification.stdout}\\nstderr={verification.stderr}"
+    )
+    proof = json.loads(verification.stdout)
+    assert proof["status"] == "VERIFIED", proof
+    assert proof["execution_job_id"] == job_id, proof
+    assert proof["run_id"] == response.json()["run_id"], proof
+    assert proof["runtime_evidence_id"] == response.json()["runtime_result_evidence_id"], proof
+    assert proof["business_result_sha256"] == response.json()["business_result_sha256"], proof
+    assert proof["independent_igor"] == "VERIFIED", proof
+    assert proof["payment_action"] == "NONE", proof
+    assert proof["raw_invoice_text_emitted"] is False, proof
+
 
 def test_worker_rejects_missing_or_wrong_token(monkeypatch):
     from fastapi.testclient import TestClient
