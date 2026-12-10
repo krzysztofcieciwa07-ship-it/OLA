@@ -240,18 +240,22 @@
         "branch": "docs/continuity-ledger-reconciliation-20261205",
         "status": "OPEN_DRAFT",
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/363",
-        "last_observed_head_before_this_registry_edit": "67f47d7ac4f2a11df3dcd9cd4c0928dcab7fef17",
-        "last_observed_registry_blob_sha": "58e687918d485c4216e0aee6e2cde84004f4fd6c",
+        "last_observed_head_before_this_registry_edit": "dfc06fd6a4d9105c2dece2e43c9b22246c789ead",
+        "last_observed_registry_blob_sha": "a422d92f8ab62dc9973d195654312434fd1f0f1c",
         "exact_head_ci_at_observation": {
-          "total": 31,
-          "success": 5,
+          "head_sha": "dfc06fd6a4d9105c2dece2e43c9b22246c789ead",
+          "total": 33,
+          "success": 10,
           "skipped": [
+            "igor-independent",
             "scorecard"
           ],
+          "neutral": 1,
           "failure": 0,
           "cancelled": 0,
-          "pending": 25,
-          "last_checked": "2026-12-10"
+          "pending": 20,
+          "last_checked": "2026-12-10",
+          "checks_url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/dfc06fd6a4d9105c2dece2e43c9b22246c789ead/check-runs"
         },
         "current_head_source": "Read the live PR #363 head/branch ref before each resumed task. Updating this registry advances the PR head, so the registry must not claim to contain its own final commit SHA.",
         "signature": {
@@ -267,7 +271,7 @@
         "The update is merged to main through a PR; the merge SHA and exact-SHA continuity/registry CI result are recorded.",
         "bootstrap_inventory_incomplete remains true until historical repositories, PRs, archives and runtime inventory are actually reconciled; do not clear it merely because T1-T9 are listed."
       ],
-      "scope_note": "Updated 2026-12-10. This remains the sole canonical registry in .ola/continuity/registry.json; no parallel checklist exists. Immediately before this registry edit, PR #363 head was 78e1ab12309ac938765f36738673b28905074039 and the registry blob was 58e687918d485c4216e0aee6e2cde84004f4fd6c. The edit itself advances the PR head; resolve the live SHA from PR #363 at every session start rather than storing a self-referential SHA. CI on the preceding head had 5 success, 1 skipped (scorecard), 25 in progress/queued, 0 failure and 0 cancelled. One APPROVED review exists from GitHub login krzysztofcieciwa07-ship-it while the PR author is krzys167-crypto; human identity, independence and review authority are not established. T1 remains IN_PROGRESS/PARTIAL pending exact-head CI completion, independent authorized review, trusted signed commit, merge and post-merge exact-SHA verification. bootstrap_inventory_incomplete remains true."
+      "scope_note": "Updated 2026-12-10. This remains the sole canonical registry in .ola/continuity/registry.json; no parallel checklist exists. Immediately before this registry edit, PR #363 head was dfc06fd6a4d9105c2dece2e43c9b22246c789ead and the registry blob was a422d92f8ab62dc9973d195654312434fd1f0f1c. Exact-head GitHub check-runs at that observation: 33 total; 10 success, 2 skipped (igor-independent, scorecard), 1 neutral (CodeQL; not counted as PASS), 20 pending, 0 failure and 0 cancelled. The edit itself advances the PR head; resolve the live SHA from PR #363 at every session start rather than storing a self-referential SHA. One APPROVED review exists from GitHub login krzysztofcieciwa07-ship-it while the PR author is krzys167-crypto; human identity, independence and review authority are not established. T1 remains IN_PROGRESS/PARTIAL pending exact-head CI completion, independent authorized review, trusted signed commit, merge and post-merge exact-SHA verification. bootstrap_inventory_incomplete remains true."
     },
     {
       "id": "T2",
@@ -318,17 +322,18 @@
         "Provide a sample JSON case file containing invoice_text and owner-supplied expected values.",
         "Execute the instructions from a clean PowerShell session on Windows without interface errors and retain the output log."
       ],
-      "scope_note": "Updated 2026-12-10. PR #383 is stacked directly on current #375 head 3f22e6dd50c8e835d116599048fe19c9f130f2a7; the PR base was synchronized from old B5 head 3c25cc4... and the four-file diff remains limited to the spike script, its tests, the synthetic sample and documentation. Current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999. Fresh exact-head matrix: 16 success, 1 skipped (igor-independent), 5 in progress, 0 failure, 0 cancelled. Python package, build, staging rehearsal, E2E (still running at last read), provenance, V4/V5 and continuity-related checks are in progress/success as shown by exact-head checks; do not mark complete while 5 remain pending. The PowerShell instructions use scripts/spike_invoice_verify.py --cases/--output, Python 3.12 and Ollama qwen3.5:4b. No actual Windows PowerShell execution or owner-generated receipt/report has been supplied. All GitHub API-created commits in this stack are unsigned. T3 remains IN_PROGRESS/PARTIAL.",
+      "scope_note": "Updated 2026-12-10. PR #383 is stacked directly on current #375 head 3f22e6dd50c8e835d116599048fe19c9f130f2a7; the PR base was synchronized from old B5 head 3c25cc4... and the four-file diff remains limited to the spike script, its tests, the synthetic sample and documentation. Current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999; exact-head check-runs: 22 total, 21 success, 1 skipped (igor-independent), 0 failure, 0 cancelled, 0 pending. The exact-head E2E run 48644500527 succeeded. The Ollama gate is a GitHub-hosted generic runtime, not an owner-local Windows invoice execution. The PowerShell instructions use scripts/spike_invoice_verify.py --cases/--output, Python 3.12 and Ollama qwen3.5:4b. No actual Windows PowerShell execution or owner-generated receipt/report has been supplied. All GitHub API-created commits in this stack are unsigned. T3 remains IN_PROGRESS/PARTIAL.",
       "candidate": {
         "head_sha": "8c583ba2086bf13364e3d51ace78357c95f2f999",
         "pr": 383,
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383",
         "base_branch": "feature/b5-paid-invoice-e2e-20261207",
         "base_sha": "3f22e6dd50c8e835d116599048fe19c9f130f2a7",
-        "check_runs": "16 success, 1 skipped (igor-independent), 5 in progress; 0 failure, 0 cancelled",
+        "check_runs": "22 total: 21 success, 1 skipped (igor-independent), 0 failure, 0 cancelled, 0 pending.",
         "ci_run": 48644500527,
         "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48644500527",
-        "stack_status": "BASE_SYNCHRONIZED_TO_CURRENT_T2"
+        "stack_status": "BASE_SYNCHRONIZED_TO_CURRENT_T2",
+        "check_runs_url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/8c583ba2086bf13364e3d51ace78357c95f2f999/check-runs"
       }
     },
     {
@@ -354,16 +359,18 @@
         "Repeat on 24 invoices and produce a consolidated comparison report.",
         "Preserve raw model invocation evidence, input SHA-256, business-result SHA-256 and --output artifacts."
       ],
-      "scope_note": "Updated 2026-12-10. PR #384 now targets current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999 and is mergeable. A documentation conflict from parallel end-of-file sections was resolved without runtime-code changes: a merge-coordination commit 642c230cef3b931e04e2f7e5c940e8906e137fe3 has T3 as first parent and former T4 head f08493667cb138727e32268588c08162fc48d230 as second parent, preserving T4 history; compare now shows behind_by=0 and the diff remains three T4 files. Current T4 exact-head matrix: 8 success, 1 skipped (igor-independent), 13 in progress, 0 failure, 0 cancelled. Real invoice acceptance remains UNVERIFIED: one real invoice and 24 owner-supplied invoices have not been run with local Ollama qwen3.5:4b, and no receipt/report hashes exist. T4 remains IN_PROGRESS/PARTIAL. Commit is unsigned; trusted signature required.",
+      "scope_note": "Updated 2026-12-10. PR #384 targets current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999 and is mergeable. A documentation conflict from parallel end-of-file sections was resolved without runtime-code changes: merge-coordination commit 642c230cef3b931e04e2f7e5c940e8906e137fe3 has T3 as first parent and former T4 head f08493667cb138727e32268588c08162fc48d230 as second parent, preserving T4 history; compare shows behind_by=0 and the diff remains three T4 files. Current T4 exact-head check-runs: 22 total, 21 success, 1 skipped (igor-independent), 0 failure, 0 cancelled, 0 pending. Exact-head E2E run 48645215239 succeeded. The generic Ollama workflow is not an owner-local Windows run on one real invoice and 24 owner-supplied invoices; neither real run has occurred and no owner receipt/report SHA exists. T4 remains IN_PROGRESS/PARTIAL. Commit is unsigned; trusted signature required.",
       "candidate": {
         "head_sha": "642c230cef3b931e04e2f7e5c940e8906e137fe3",
         "pr": 384,
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/384",
         "base_branch": "feature/t3-windows-invoice-spike-20261209",
         "base_sha": "8c583ba2086bf13364e3d51ace78357c95f2f999",
-        "check_runs": "8 success, 1 skipped (igor-independent), 13 in progress; 0 failure, 0 cancelled",
+        "check_runs": "22 total: 21 success, 1 skipped (igor-independent), 0 failure, 0 cancelled, 0 pending.",
         "ci_run": 48645215228,
-        "stack_status": "MERGED_REF_REFRESHED_T3_FIRST_PARENT"
+        "stack_status": "MERGED_REF_REFRESHED_T3_FIRST_PARENT",
+        "check_runs_url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/642c230cef3b931e04e2f7e5c940e8906e137fe3/check-runs",
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48645215239"
       }
     },
     {
@@ -612,5 +619,6 @@
       "OLA-CHATGPT-PROJECT-001: manual installation of project continuity instructions; repository presence does not prove UI installation."
     ]
   },
-  "sequencing_note": "T6 contains a real dependency on T7 because its final acceptance requires a functioning signed Human Gate. Preserve the numbered order by completing T6 integration preparation after T2/T5, implementing and independently reviewing T7, then returning to T6 final execution acceptance before T8 and T9. This is a sequencing dependency, not permission to bypass the gate."
+  "sequencing_note": "T6 contains a real dependency on T7 because its final acceptance requires a functioning signed Human Gate. Preserve the numbered order by completing T6 integration preparation after T2/T5, implementing and independently reviewing T7, then returning to T6 final execution acceptance before T8 and T9. This is a sequencing dependency, not permission to bypass the gate.",
+  "windows_ollama": "T3 exact candidate 8c583ba2086bf13364e3d51ace78357c95f2f999: 21 success, 1 skipped (igor-independent), 0 failure/cancelled/pending. T4 exact candidate 642c230cef3b931e04e2f7e5c940e8906e137fe3: same 21/1/0/0/0. Generic GitHub-hosted Ollama runtime gates passed; they do not prove owner-local Windows PowerShell execution, one real invoice or 24 real qwen3.5:4b invoices. These owner runs and receipt/report hashes remain UNVERIFIED."
 }
