@@ -72,11 +72,15 @@ def run_spike(cases, verifier=run_invoice_verify_text):
                 **comparison,
             })
         except Exception as exc:
+            # Provider/parser exception text may echo invoice content or prompts.
+            # Persist a stable code and exception class only; never serialize the
+            # raw message into a report that may be shared with reviewers.
             results.append({
                 "case_id": case_id,
                 "status": "ERROR",
+                "error_code": "INVOICE_VERIFICATION_FAILED",
                 "error_type": type(exc).__name__,
-                "error": str(exc)[:300],
+                "diagnostic": "details_withheld_to_protect_invoice_content",
                 "matches": False,
                 "mismatched_fields": ["model_or_parse_error"],
             })
