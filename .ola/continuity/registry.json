@@ -330,7 +330,7 @@
         "base_branch": "feature/b5-paid-invoice-e2e-20261207",
         "base_sha": "3f22e6dd50c8e835d116599048fe19c9f130f2a7",
         "check_runs": "21 total: 0 success, 0 skipped, 0 neutral, 0 failure, 0 cancelled, 21 queued/pending at latest exact-head read; results not yet available.",
-        "ci_run": 48644500527,
+        "ci_run": 48648307012,
         "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48648307012",
         "stack_status": "BASE_SYNCHRONIZED_TO_CURRENT_T2",
         "check_runs_url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/a14b2871c443904695631959df626c3d2db68d2a/check-runs"
