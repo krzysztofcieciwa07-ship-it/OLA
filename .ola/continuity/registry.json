@@ -322,18 +322,18 @@
         "Provide a sample JSON case file containing invoice_text and owner-supplied expected values.",
         "Execute the instructions from a clean PowerShell session on Windows without interface errors and retain the output log."
       ],
-      "scope_note": "Updated 2026-12-10. PR #383 is stacked directly on current #375 head 3f22e6dd50c8e835d116599048fe19c9f130f2a7; the PR base was synchronized from old B5 head 3c25cc4... and the four-file diff remains limited to the spike script, its tests, the synthetic sample and documentation. Current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999; exact-head check-runs: 22 total, 21 success, 1 skipped (igor-independent), 0 failure, 0 cancelled, 0 pending. The exact-head E2E run 48644500527 succeeded. The Ollama gate is a GitHub-hosted generic runtime, not an owner-local Windows invoice execution. The PowerShell instructions use scripts/spike_invoice_verify.py --cases/--output, Python 3.12 and Ollama qwen3.5:4b. No actual Windows PowerShell execution or owner-generated receipt/report has been supplied. All GitHub API-created commits in this stack are unsigned. T3 remains IN_PROGRESS/PARTIAL.",
+      "scope_note": "Updated 2026-12-10. PR #383 remains stacked on T2 branch feature/b5-paid-invoice-e2e-20261207 at base SHA 3f22e6dd50c8e835d116599048fe19c9f130f2a7; PR is open/draft and GitHub reports mergeable=true. Current T3 head a14b2871c443904695631959df626c3d2db68d2a contains a focused privacy fix: the spike no longer stores raw provider/parser exception messages (which could echo invoice text or prompt fragments) in reports; failures carry only a stable error code, exception class and fixed redaction diagnostic. Regression test injects a confidential marker into an exception message and asserts the marker/message are absent from serialized report output. Exact-head matrix currently 21 queued/pending with 0 success, 0 skipped, 0 failure, 0 cancelled; no test result is claimed until these checks complete. Prior T3 exact-head result 21 success/1 skipped on SHA 8c583... is historical and does not apply to the new SHA. Owner-local Windows PowerShell run and generated receipt/report remain UNVERIFIED. Commits 376285f1c81dc2fd23cc1f8fe32653733fb16b9f and a14b2871c443904695631959df626c3d2db68d2a are GitHub Contents API commits and unsigned; trusted owner signing required before merge. T3 remains IN_PROGRESS/PARTIAL.",
       "candidate": {
-        "head_sha": "8c583ba2086bf13364e3d51ace78357c95f2f999",
+        "head_sha": "a14b2871c443904695631959df626c3d2db68d2a",
         "pr": 383,
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383",
         "base_branch": "feature/b5-paid-invoice-e2e-20261207",
         "base_sha": "3f22e6dd50c8e835d116599048fe19c9f130f2a7",
-        "check_runs": "22 total: 21 success, 1 skipped (igor-independent), 0 failure, 0 cancelled, 0 pending.",
+        "check_runs": "21 total: 0 success, 0 skipped, 0 neutral, 0 failure, 0 cancelled, 21 queued/pending at latest exact-head read; results not yet available.",
         "ci_run": 48644500527,
-        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48644500527",
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48648307012",
         "stack_status": "BASE_SYNCHRONIZED_TO_CURRENT_T2",
-        "check_runs_url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/8c583ba2086bf13364e3d51ace78357c95f2f999/check-runs"
+        "check_runs_url": "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/a14b2871c443904695631959df626c3d2db68d2a/check-runs"
       }
     },
     {
@@ -620,5 +620,5 @@
     ]
   },
   "sequencing_note": "T6 contains a real dependency on T7 because its final acceptance requires a functioning signed Human Gate. Preserve the numbered order by completing T6 integration preparation after T2/T5, implementing and independently reviewing T7, then returning to T6 final execution acceptance before T8 and T9. This is a sequencing dependency, not permission to bypass the gate.",
-  "windows_ollama": "T3 exact candidate 8c583ba2086bf13364e3d51ace78357c95f2f999: 21 success, 1 skipped (igor-independent), 0 failure/cancelled/pending. T4 exact candidate 642c230cef3b931e04e2f7e5c940e8906e137fe3: same 21/1/0/0/0. Generic GitHub-hosted Ollama runtime gates passed; they do not prove owner-local Windows PowerShell execution, one real invoice or 24 real qwen3.5:4b invoices. These owner runs and receipt/report hashes remain UNVERIFIED."
+  "windows_ollama": "T3 latest exact head a14b2871c443904695631959df626c3d2db68d2a: 21 checks queued/pending, 0 completed; privacy regression fix added and CI has not yet reported a result. Prior T3 SHA 8c583ba... had 21 success and 1 skipped (igor-independent); this historical result does not transfer to the new head. T4 exact candidate 642c230cef3b931e04e2f7e5c940e8906e137fe3: 21 success, 1 skipped, 0 failures/cancellations/pending. Generic GitHub-hosted Ollama runtime gates do not prove owner-local Windows PowerShell execution, one real invoice or 24 real qwen3.5:4b invoices. These owner runs and receipt/report hashes remain UNVERIFIED."
 }
