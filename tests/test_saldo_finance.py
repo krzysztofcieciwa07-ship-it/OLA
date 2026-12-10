@@ -456,3 +456,20 @@ def test_saldo_context_rejects_clean_sync_assurance_when_run_history_is_not_clea
     monkeypatch.setattr(saldo_finance.httpx, "Client", lambda **kwargs: _capture_options(fake, kwargs))
     with pytest.raises(SaldoFinanceUpstreamError, match="sync integrity clean"):
         get_saldo_finance_context("tenant-owner")
+
+
+
+@pytest.mark.parametrize("remote_url", [
+    "https://169.254.169.254",
+    "https://[fe80::1]",
+    "https://[::ffff:169.254.169.254]",
+    "https://224.0.0.1",
+])
+def test_saldo_context_rejects_dangerous_literal_addresses_even_with_tls(monkeypatch, remote_url):
+    from app.saldo_finance import _validate_base_url
+
+    host = urlsplit(remote_url).hostname
+    assert host
+    monkeypatch.setenv("OLA_SALDO_ALLOWED_HOSTS", host)
+    with pytest.raises(SaldoFinanceNotConfigured):
+        _validate_base_url(remote_url)
