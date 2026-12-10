@@ -649,6 +649,8 @@ def get_saldo_finance_summary(tenant_id: str) -> dict[str, Any]:
         "currency_policy": "All totals use integer minor units and stay separated by currency and scope.",
         "totals": context["totals"],
         "by_provider": context["by_provider"],
+        "monthly_window_days": context["monthly_window_days"],
+        "monthly_totals": context["monthly_totals"],
         "transaction_count": context["total_records"],
         "bank_balances": context["bank_balances"],
         "assurance": context["assurance"],
