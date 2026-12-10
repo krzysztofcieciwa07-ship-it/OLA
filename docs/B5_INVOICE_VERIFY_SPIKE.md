@@ -144,6 +144,7 @@ The current paid-order path persists task text in existing order/outbox fields; 
 
 Human Gate, approval identity checks, and payment controls remain unchanged. The spike performs no payment, no report delivery, and no customer-facing action.
 
+
 ## 6. Stack and verification coordinates — 2026-12-10
 
 This PR is stacked directly on the current B5 implementation branch:
