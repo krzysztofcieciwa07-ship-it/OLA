@@ -4,6 +4,9 @@ No implicit deterministic fallback: planning requires a real configured LLM.
 All executable capabilities are already allowlisted by NINA.
 """
 import json
+import ipaddress
+import os
+from urllib.parse import urlsplit
 
 from .runtime_provenance import runtime_source_commit
 from .workflow_engine import WorkflowEngine, WorkflowPlanError, validate_plan
@@ -23,6 +26,15 @@ def model_plan(goal, tools, *, independent_only=False):
         'same plan; for independent nodes use needs:[]. '
         'No code fences, no prose. Never request tools outside allowed_tools.'
     )
+    if "saldo.finance_context" in tools:
+        contract += (
+            " The saldo.finance_context capability is a read-only source for "
+            "the explicitly authorized owner's finance summary. If you use it, "
+            "create at most one such node and set its task to the exact string "
+            "'summary'. Do not request descriptions, transaction identifiers, "
+            "raw records, or audit details. Never infer that this capability "
+            "was invoked unless its node actually executes."
+        )
     if independent_only:
         contract += (
             " The user needs independent work only: create TWO to FOUR "
@@ -97,7 +109,7 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
                       planner=model_plan, executor=execute_registered_node,
                       fetch_records=None, require_overlap=False, expected_provider=None):
     # The route checks NINA policy before calling this service. Defence in depth.
-    supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"}
+    supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent", "saldo.finance_context"}
     if not set(allowed_tools) <= supported:
         raise WorkflowPlanError("unregistered workflow tool")
     source_commit = runtime_source_commit()
@@ -107,7 +119,33 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
     nodes = validate_plan({"nodes": [
         {"id": n.id, "tool": n.tool, "task": n.task, "needs": list(n.needs)}
         for n in nodes]}, allowed_tools=set(allowed_tools))
+    finance_nodes = [node for node in nodes if node.tool == "saldo.finance_context"]
+    if len(finance_nodes) > 1:
+        raise WorkflowPlanError("only one Saldo finance summary node is permitted per workflow")
+    if finance_nodes and finance_nodes[0].task != "summary":
+        raise WorkflowPlanError("saldo.finance_context task must be exactly 'summary'")
     evidence_ids = []
+    # Mark the finance node and every transitive dependent as sensitive. This
+    # prevents a downstream LLM from receiving financial context indirectly
+    # through an intermediate node.
+    sensitive_node_ids = {node.id for node in finance_nodes}
+    changed = True
+    while changed:
+        changed = False
+        for node in nodes:
+            if node.id not in sensitive_node_ids and set(node.needs) & sensitive_node_ids:
+                sensitive_node_ids.add(node.id)
+                changed = True
+
+    def _local_ollama_for_finance() -> bool:
+        if os.getenv("OLA_LLM_PROVIDER", "openai").strip().lower() != "ollama":
+            return False
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip()
+        try:
+            host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+            return host == "localhost" or ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
 
     def record(event):
         payload = {**event, "requester_id": requester_id, "planner": provenance,
@@ -117,7 +155,22 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
             raise RuntimeError("evidence write was not confirmed")
         evidence_ids.append(saved["id"])
 
-    result = WorkflowEngine(max_workers=4).run(nodes, executor, record)
+    def execute_with_tenant_binding(node, deps):
+        if node.tool == "saldo.finance_context":
+            # This capability is not delegated to an LLM-supplied URL or
+            # arbitrary tool call. It uses only the tenant already authenticated
+            # by OLA and the pinned owner/workspace binding in private config.
+            from .saldo_finance import get_saldo_finance_summary
+            return get_saldo_finance_summary(tenant_id)
+        if node.tool == "llm_agent" and set(node.needs) & sensitive_node_ids:
+            remote_opt_in = os.getenv("OLA_SALDO_ALLOW_REMOTE_LLM", "0") == "1"
+            if not remote_opt_in and not _local_ollama_for_finance():
+                raise WorkflowPlanError(
+                    "financial context may only be sent to local Ollama unless OLA_SALDO_ALLOW_REMOTE_LLM=1"
+                )
+        return executor(node, deps)
+
+    result = WorkflowEngine(max_workers=4).run(nodes, execute_with_tenant_binding, record)
     from .igor_workflow import verify_dag_records
     igor = {"status": "UNKNOWN", "reason": "independent evidence reader not configured"}
     if fetch_records is not None:

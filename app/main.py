@@ -20,7 +20,7 @@ from .agent_runtime import run_agent_task
 from .agent_registry import build_agent_registry
 from .execution_safety_gate import ExecutionDecision, ExecutionSafetyGate
 from .business_runtime import run_invoice_task
-from .nina import NinaOrchestrator, NinaTask, REGISTERED_TOOLS
+from .nina import NinaOrchestrator, NinaTask, REGISTERED_TOOLS, REGISTERED_WORKFLOW_TOOLS
 from .nina_workflow import run_nina_workflow
 from .nina_workflow_gate import approve_workflow, approve_nina_candidate, WorkflowApprovalRejected
 from .workflow_engine import WorkflowPlanError
@@ -30,6 +30,7 @@ from .stripe_webhook import process_checkout_event
 from .order_approval import approve_paid_order, PaidOrderApprovalRejected
 from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
+from .saldo_finance import (get_saldo_finance_context, SaldoFinanceNotConfigured, SaldoFinanceTenantDenied, SaldoFinanceUpstreamError)
 
 app = FastAPI(title="OLA Execution Gate")
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
@@ -147,6 +148,22 @@ def run_controlled_audit(tenant_id, task, scenario):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/integrations/saldo/finance-context")
+def saldo_finance_context_endpoint(x_api_key: str | None = Header(default=None)):
+    """Read the configured Saldo workspace for its one explicitly bound OLA tenant."""
+    tenant_id = tenant_from_key(x_api_key)
+    try:
+        return get_saldo_finance_context(tenant_id)
+    except SaldoFinanceNotConfigured:
+        raise HTTPException(status_code=503, detail="Saldo finance integration is not configured") from None
+    except SaldoFinanceTenantDenied:
+        raise HTTPException(status_code=403, detail="Saldo finance integration is not enabled for this tenant") from None
+    except SaldoFinanceUpstreamError:
+        raise HTTPException(status_code=502, detail="Saldo finance source is unavailable or failed validation") from None
+
+
 
 
 @app.get("/readyz")
@@ -709,10 +726,10 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
         raise HTTPException(status_code=400, detail="requested_tools must be nonempty strings")
     # Bound provider prompt size and prevent duplicate capability amplification.
     # This must happen before NINA or the LLM planner is invoked.
-    if len(requested_tools) > len(REGISTERED_TOOLS) or len(set(requested_tools)) != len(requested_tools):
+    if len(requested_tools) > len(REGISTERED_WORKFLOW_TOOLS) or len(set(requested_tools)) != len(requested_tools):
         raise HTTPException(status_code=400, detail="requested_tools must be unique and bounded")
     nina_task = NinaTask.create(tenant_id, task_text, requested_tools)
-    policy = NinaOrchestrator().plan(nina_task)
+    policy = NinaOrchestrator(registered_tools=REGISTERED_WORKFLOW_TOOLS).plan(nina_task)
     if policy.status != "ALLOW":
         return {"status": "BLOCK", "reason": policy.reason, "verified": False}
     try:

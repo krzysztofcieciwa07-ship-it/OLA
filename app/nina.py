@@ -5,6 +5,8 @@ from .agent_runtime import run_agent_task
 
 
 REGISTERED_TOOLS = ("safe_expression", "local_mcp_tool_registry.sha256", "llm_agent")
+# Finance access is available only through the feature-gated, tenant-bound DAG path.
+REGISTERED_WORKFLOW_TOOLS = REGISTERED_TOOLS + ("saldo.finance_context",)
 
 
 @dataclass(frozen=True)
