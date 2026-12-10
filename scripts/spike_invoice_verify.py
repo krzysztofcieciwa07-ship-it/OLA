@@ -5,7 +5,10 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import hashlib
+
 from app.business_runtime import run_invoice_verify_text
+from app.invoice_verify import canonical_json, validate_business_result_digest
 
 
 _FIELD_PATHS = {
@@ -59,6 +62,51 @@ def run_spike(cases, verifier=run_invoice_verify_text):
             business = output.get("business_result")
             if not isinstance(business, dict):
                 raise ValueError("business_result is missing")
+            model_evidence = output.get("model_evidence")
+            required_model_evidence = {
+                "real_llm_invoked", "invocation_type", "provider", "model", "profile_sha256",
+                "prompt_sha256", "response_sha256", "response_id",
+                "response_id_is_provider_native", "provider_response_id_kind",
+            }
+            if (
+                not isinstance(model_evidence, dict)
+                or model_evidence.get("real_llm_invoked") is not True
+                or model_evidence.get("invocation_type") != "real_llm"
+                or not required_model_evidence.issubset(model_evidence)
+            ):
+                raise ValueError("complete real-model invocation evidence is missing")
+            run_id = output.get("run_id")
+            result_sha256 = output.get("business_result_sha256")
+            if not isinstance(run_id, str) or not run_id:
+                raise ValueError("runtime run_id is missing")
+            if not _is_sha256(result_sha256):
+                raise ValueError("business_result_sha256 is missing or invalid")
+            input_sha256 = hashlib.sha256(invoice_text.encode("utf-8")).hexdigest()
+            if business.get("invoice_text_sha256") != input_sha256:
+                raise ValueError("business result is not bound to the exact input text")
+            if not validate_business_result_digest(business, result_sha256):
+                raise ValueError("business_result_sha256 does not match the canonical result")
+            provider = model_evidence.get("provider")
+            model = model_evidence.get("model")
+            if not isinstance(provider, str) or not provider or not isinstance(model, str) or not model:
+                raise ValueError("model provider or model name is missing")
+            profile = {"provider": provider, "model": model, "invocation_type": "real_llm"}
+            expected_profile_sha256 = hashlib.sha256(
+                canonical_json(profile).encode("utf-8")
+            ).hexdigest()
+            if model_evidence.get("profile_sha256") != expected_profile_sha256:
+                raise ValueError("model profile digest does not match the provider/model")
+            for digest_name in ("prompt_sha256", "response_sha256"):
+                if not _is_sha256(model_evidence.get(digest_name)):
+                    raise ValueError(f"{digest_name} is missing or invalid")
+            if not isinstance(model_evidence.get("response_id"), str) or not model_evidence["response_id"]:
+                raise ValueError("model response reference is missing")
+            if not isinstance(model_evidence.get("response_id_is_provider_native"), bool):
+                raise ValueError("model response-reference kind is missing")
+            if not isinstance(model_evidence.get("provider_response_id_kind"), str) or not model_evidence["provider_response_id_kind"]:
+                raise ValueError("provider response-reference kind is missing")
+            if output.get("payment_action") != "NONE" or business.get("payment_action") != "NONE":
+                raise ValueError("invoice spike must not authorize payment")
             comparison = compare_expected(business, expected)
             if comparison["matches"]:
                 read_ok += 1
@@ -66,9 +114,15 @@ def run_spike(cases, verifier=run_invoice_verify_text):
                 mismatch_fields[field] += 1
             results.append({
                 "case_id": case_id,
+                "run_id": run_id,
                 "input_sha256": business.get("invoice_text_sha256"),
-                "business_result_sha256": output.get("business_result_sha256"),
+                "business_result_sha256": result_sha256,
                 "status": business.get("verification_status"),
+                "payment_action": business.get("payment_action"),
+                "model_evidence": {
+                    key: model_evidence[key]
+                    for key in sorted(required_model_evidence)
+                },
                 **comparison,
             })
         except Exception as exc:
@@ -94,6 +148,14 @@ def run_spike(cases, verifier=run_invoice_verify_text):
         "systematic": any(n >= 2 for n in mismatch_fields.values()),
         "results": results,
     }
+
+
+def _is_sha256(value):
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
 
 
 def spike_exit_code(report):

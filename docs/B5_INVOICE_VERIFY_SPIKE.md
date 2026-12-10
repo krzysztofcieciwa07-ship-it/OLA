@@ -119,6 +119,10 @@ if ($SpikeExitCode -ne 0 -or $Report.incorrect_or_failed -ne 0) {
 }
 ```
 
+Before a case can count as correctly read, the spike independently checks that the reported input digest matches the exact input text, recomputes the canonical business-result digest, validates the provider/model profile digest and prompt/response SHA-256 values, and verifies that the output and business result both say `payment_action: NONE`. Missing or inconsistent proof is recorded as a failed case and makes the CLI exit non-zero.
+
+The JSON report stores per-case `run_id`, input SHA-256, canonical business-result SHA-256, `payment_action`, and the verified real-model evidence metadata: provider, pinned model, `invocation_type=real_llm`, profile digest, prompt digest, response digest, response reference, response-reference kind, and whether the reference is provider-native. It intentionally does not store raw invoice text or the provider's raw response body. Each invoice invocation must have its own run ID and digest set; the 24-case report therefore preserves 24 independently traceable invocations.
+
 The report and receipt are written even when a case mismatches. The CLI returns exit code `1` when any invoice mismatches or fails to parse, so PowerShell/CI cannot silently treat an incorrect read as a successful run. Keep both JSON outputs with the run evidence; do not share the original invoice text.
 
 ## 4. Evidence required for T3 acceptance
@@ -153,3 +157,16 @@ This PR is stacked directly on the current B5 implementation branch:
 The previous T3 base commit `3c25cc4f023fd0e95eef0d71ece55bb0999d02eb` is an ancestor of the refreshed parent. The PR base now points to the current B5 branch; the four-file T3 diff remains limited to the invoice spike script, its tests, the synthetic example and this document.
 
 The refreshed base does not prove a Windows run. The owner-generated PowerShell receipt and report remain required for T3 acceptance. Any later change to the B5 parent head requires another T3 stack refresh and exact-head CI run.
+
+## 7. T4 stack and evidence boundary — 2026-12-10
+
+T4 is stacked on the refreshed T3 branch:
+
+- Parent PR: [#383](https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383)
+- Parent branch: `feature/t3-windows-invoice-spike-20261209`
+- Parent exact source at this stack refresh: `8c583ba2086bf13364e3d51ace78357c95f2f999`
+- T4 branch: `feature/t4-invoice-model-evidence-20261209`
+
+The previous T3 head `ecc4f91f9bdbb5765ce1bffbe60eaa9254975839` is an ancestor of the refreshed parent. The refreshed T3 change adds only stack documentation; T4's model-evidence implementation remains unchanged. This stack refresh does not establish a Windows execution or a real-invoice batch run.
+
+T4 acceptance still requires owner-generated evidence from one real invoice and then 24 real invoices using the pinned `ollama / qwen3.5:4b` profile, with exact source SHA, case/report/receipt hashes, and zero incorrect or failed cases. Synthetic fixtures and CI tests do not satisfy that requirement.
