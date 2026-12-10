@@ -143,3 +143,17 @@ Do not insert a receipt into this repository until the run actually happens. Unt
 The current paid-order path persists task text in existing order/outbox fields; those fields are not an encrypted document store. Use the standalone spike for genuine invoices first. Do not submit sensitive pilot invoices through the persistent paid-order worker until invoice-text storage, access, retention, and deletion controls are explicitly approved.
 
 Human Gate, approval identity checks, and payment controls remain unchanged. The spike performs no payment, no report delivery, and no customer-facing action.
+
+
+## 7. T4 stack and evidence boundary — 2026-12-10
+
+T4 is stacked on the refreshed T3 branch:
+
+- Parent PR: [#383](https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383)
+- Parent branch: `feature/t3-windows-invoice-spike-20261209`
+- Parent exact source at this stack refresh: `8c583ba2086bf13364e3d51ace78357c95f2f999`
+- T4 branch: `feature/t4-invoice-model-evidence-20261209`
+
+The previous T3 head `ecc4f91f9bdbb5765ce1bffbe60eaa9254975839` is an ancestor of the refreshed parent. The refreshed T3 change adds only stack documentation; T4's model-evidence implementation remains unchanged. This stack refresh does not establish a Windows execution or a real-invoice batch run.
+
+T4 acceptance still requires owner-generated evidence from one real invoice and then 24 real invoices using the pinned `ollama / qwen3.5:4b` profile, with exact source SHA, case/report/receipt hashes, and zero incorrect or failed cases. Synthetic fixtures and CI tests do not satisfy that requirement.
