@@ -238,7 +238,7 @@
       ],
       "candidate": {
         "branch": "docs/continuity-ledger-reconciliation-20261205",
-        "head_sha": "a2572b9bb76541e85be529399d7571784f624b63",
+        "head_sha": "67f47d7ac4f2a11df3dcd9cd4c0928dcab7fef17",
         "status": "OPEN_DRAFT",
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/363",
         "exact_head_ci": {
@@ -259,7 +259,7 @@
         "signature": {
           "verified": false,
           "reason": "unsigned",
-          "note": "PR contents API commits need the owner's trusted signing procedure before merge."
+          "note": "GitHub API Contents commits require trusted owner signing before merge."
         }
       },
       "acceptance_criteria": [
@@ -269,7 +269,7 @@
         "The update is merged to main through a PR; the merge SHA and exact-SHA continuity/registry CI result are recorded.",
         "bootstrap_inventory_incomplete remains true until historical repositories, PRs, archives and runtime inventory are actually reconciled; do not clear it merely because T1-T9 are listed."
       ],
-      "scope_note": "Updated 2026-12-10. This remains the sole canonical registry in .ola/continuity/registry.json; no parallel checklist exists. Current PR #363 head a2572b9bb76541e85be529399d7571784f624b63. Latest exact-head CI read: 36 checks; 32 success, 2 skipped (igor-independent, scorecard), 0 failure, 0 cancelled, 2 pending (real_ollama_flow/nina-igor-ollama-full-flow and final-production). PR remains open/draft and unmerged. One APPROVED review came from a different GitHub login than the PR author; identity/independence and authority of that reviewer are not established by available evidence. The latest registry update records current T2 #375 exact-head results. T1 remains IN_PROGRESS/PARTIAL pending exact-head CI completion, independent authorized review, trusted signed commit, merge and post-merge exact-SHA verification. bootstrap_inventory_incomplete remains true."
+      "scope_note": "Updated 2026-12-10. This remains the sole canonical registry in .ola/continuity/registry.json; no parallel checklist exists. Current PR #363 head 67f47d7ac4f2a11df3dcd9cd4c0928dcab7fef17. Latest exact-head CI: 36 checks; 32 success, 2 skipped (igor-independent, scorecard), 0 failure, 0 cancelled, 2 pending (real_ollama_flow/nina-igor-ollama-full-flow and final-production). PR remains open/draft and unmerged. One APPROVED review came from a different GitHub login than the PR author; independent human identity and reviewer authorization are not established. The registry includes refreshed current T2–T4 stack SHAs and CI states. T1 remains IN_PROGRESS/PARTIAL pending exact-head CI completion, independent authorized review, trusted signed commit, merge and post-merge exact-SHA verification. bootstrap_inventory_incomplete remains true."
     },
     {
       "id": "T2",
@@ -289,7 +289,7 @@
         "base_sha": "3f1f39d592478297f5df965b072e15f63350c406",
         "ci_run": 48642390561,
         "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48642390561",
-        "ci_result": "EXACT-HEAD MATRIX COMPLETE: 22 success, 1 skipped, 0 failure, 0 cancelled. The skipped check is igor-independent (optional real-LLM provenance workflow); do not count as pass."
+        "ci_result": "COMPLETED: 22 success, 1 skipped (igor-independent), 0 failure, 0 cancelled."
       },
       "acceptance_criteria": [
         "Define or correctly import InvoiceVerificationRejected for all six references in app/business_runtime.py.",
@@ -297,7 +297,7 @@
         "Application tests and offline signed-approval contract tests execute; neither is skipped.",
         "The tests prove the invoice.verify/1.0.0 contract, real-model requirement, Decimal recalculation, model provenance and paid-worker preflight."
       ],
-      "scope_note": "Updated 2026-12-10. Parent PR #372 exact head 3f1f39d592478297f5df965b072e15f63350c406 has a successful PostgreSQL 17 contract (49 passed) and Python package CI. PR #375 targets that exact parent. Current exact B5 head 3f22e6dd50c8e835d116599048fe19c9f130f2a7 exact-head matrix finished 22 success, 1 skipped (igor-independent), 0 failed, 0 cancelled. Python package CI completed lint, full application tests and offline signed-approval contract tests; PostgreSQL 17 contract completed 49 passed; E2E passed. The old /business-invoice-run test is now a clearly labeled legacy deterministic smoke and emits invoice_verify_acceptance=false; no transfer or delivery is performed. A separate-process integration assertion invokes scripts/verify_business_invoice.py against the exact worker-created SQLite Evidence chain using tenant_id, execution_job_id and run_id. This test uses a mocked runner; it is DB/Evidence/CLI contract evidence, not proof of a real model invocation or a real invoice. The optional igor-independent workflow was skipped, not passed. New Contents-API commits are unsigned and cannot be merged without the trusted signing process. New invoice checkout remains fail-closed pending T5 PDF storage and document_ref dispatch. T2 remains IN_PROGRESS/PARTIAL."
+      "scope_note": "Updated 2026-12-10. Parent PR #372 exact head 3f1f39d592478297f5df965b072e15f63350c406 has successful PostgreSQL 17 contract (49 passed) and Python package CI. PR #375 targets that exact parent. Current exact B5 head 3f22e6dd50c8e835d116599048fe19c9f130f2a7 matrix: 22 success, 1 skipped (igor-independent), 0 failed, 0 cancelled. Python package CI completed lint, application tests and offline signed-approval contract tests; PostgreSQL 17 completed 49 passed; E2E passed. The old /business-invoice-run test is explicitly a legacy-only smoke and emits invoice_verify_acceptance=false; no transfer or delivery is performed. A separate-process integration assertion invokes scripts/verify_business_invoice.py against the worker-created SQLite Evidence chain using tenant_id, execution_job_id and run_id. That test uses a mocked runner; it is DB/Evidence/CLI contract evidence, not proof of a real model invocation or a real invoice. The optional igor-independent workflow was skipped, not passed. New invoice checkout remains fail-closed pending T5 PDF storage and document_ref dispatch. Commit created through GitHub Contents API is unsigned; trusted signature required before merge. T2 remains IN_PROGRESS/PARTIAL."
     },
     {
       "id": "T3",
@@ -320,14 +320,17 @@
         "Provide a sample JSON case file containing invoice_text and owner-supplied expected values.",
         "Execute the instructions from a clean PowerShell session on Windows without interface errors and retain the output log."
       ],
-      "scope_note": "Updated 2026-12-10. Correct PR URL is https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383 (owner name krzysztofcieciwa07-ship-it). Current exact T3 head ecc4f91f9bdbb5765ce1bffbe60eaa9254975839; matrix 21 success, 1 skipped and 1 cancelled (build-linux cancelled, not failed). The code/docs use scripts/spike_invoice_verify.py with --cases and --output; PowerShell sample targets Python 3.12 and Ollama qwen3.5:4b. PR #383 still uses old parent B5 base SHA 3c25cc4f023fd0e95eef0d71ece55bb0999d02eb, not current #375 head c0ddd197434b1e730ee09b561546eab64d9f15ff; stack synchronization remains unverified. No Windows PowerShell execution or receipt supplied; remain IN_PROGRESS/PARTIAL.",
+      "scope_note": "Updated 2026-12-10. PR #383 is stacked directly on current #375 head 3f22e6dd50c8e835d116599048fe19c9f130f2a7; the PR base was synchronized from old B5 head 3c25cc4... and the four-file diff remains limited to the spike script, its tests, the synthetic sample and documentation. Current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999. Fresh exact-head matrix: 16 success, 1 skipped (igor-independent), 5 in progress, 0 failure, 0 cancelled. Python package, build, staging rehearsal, E2E (still running at last read), provenance, V4/V5 and continuity-related checks are in progress/success as shown by exact-head checks; do not mark complete while 5 remain pending. The PowerShell instructions use scripts/spike_invoice_verify.py --cases/--output, Python 3.12 and Ollama qwen3.5:4b. No actual Windows PowerShell execution or owner-generated receipt/report has been supplied. All GitHub API-created commits in this stack are unsigned. T3 remains IN_PROGRESS/PARTIAL.",
       "candidate": {
-        "head_sha": "ecc4f91f9bdbb5765ce1bffbe60eaa9254975839",
+        "head_sha": "8c583ba2086bf13364e3d51ace78357c95f2f999",
         "pr": 383,
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383",
         "base_branch": "feature/b5-paid-invoice-e2e-20261207",
-        "base_sha": "3c25cc4f023fd0e95eef0d71ece55bb0999d02eb",
-        "check_runs": "21 success, 1 skipped, 1 cancelled"
+        "base_sha": "3f22e6dd50c8e835d116599048fe19c9f130f2a7",
+        "check_runs": "16 success, 1 skipped (igor-independent), 5 in progress; 0 failure, 0 cancelled",
+        "ci_run": 48644500527,
+        "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48644500527",
+        "stack_status": "BASE_SYNCHRONIZED_TO_CURRENT_T2"
       }
     },
     {
@@ -353,14 +356,16 @@
         "Repeat on 24 invoices and produce a consolidated comparison report.",
         "Preserve raw model invocation evidence, input SHA-256, business-result SHA-256 and --output artifacts."
       ],
-      "scope_note": "Updated 2026-12-10. PR #384 exact head baecec4619ad805480cf788c6b1f90d7ee8c7519 has 21 success and 1 skipped. Synthetic 24-case tests only prove accounting/provenance aggregation. One true invoice and 24 owner-supplied real invoices processed with local Ollama qwen3.5:4b and independently owner-verified expected values remain UNVERIFIED; required report and receipt artifacts have not been supplied. Remain IN_PROGRESS/PARTIAL.",
+      "scope_note": "Updated 2026-12-10. PR #384 now targets current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999 and is mergeable. A documentation conflict from parallel end-of-file sections was resolved without runtime-code changes: a merge-coordination commit 642c230cef3b931e04e2f7e5c940e8906e137fe3 has T3 as first parent and former T4 head f08493667cb138727e32268588c08162fc48d2d30 as second parent, preserving T4 history; compare now shows behind_by=0 and the diff remains three T4 files. Current T4 exact-head matrix: 8 success, 1 skipped (igor-independent), 13 in progress, 0 failure, 0 cancelled. Real invoice acceptance remains UNVERIFIED: one real invoice and 24 owner-supplied invoices have not been run with local Ollama qwen3.5:4b, and no receipt/report hashes exist. T4 remains IN_PROGRESS/PARTIAL. Commit is unsigned; trusted signature required.",
       "candidate": {
-        "head_sha": "baecec4619ad805480cf788c6b1f90d7ee8c7519",
+        "head_sha": "642c230cef3b931e04e2f7e5c940e8906e137fe3",
         "pr": 384,
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/384",
         "base_branch": "feature/t3-windows-invoice-spike-20261209",
-        "base_sha": "ecc4f91f9bdbb5765ce1bffbe60eaa9254975839",
-        "check_runs": "21 success, 1 skipped"
+        "base_sha": "8c583ba2086bf13364e3d51ace78357c95f2f999",
+        "check_runs": "8 success, 1 skipped (igor-independent), 13 in progress; 0 failure, 0 cancelled",
+        "ci_run": 48645215228,
+        "stack_status": "MERGED_REF_REFRESHED_T3_FIRST_PARENT"
       }
     },
     {
@@ -423,14 +428,14 @@
         "Execute the worker only through the real signed Human Gate; never replace or bypass require_human_gate_v1().",
         "Prove the contract on exact SHA with full paid-order integration tests, including wrong tenant, wrong task hash, stale approval and replay cases."
       ],
-      "scope_note": "Updated 2026-12-10. PR #375 current candidate adds a trusted V4 provenance.runtime record containing the structured business result, model evidence, task/request/order/job bindings and source commit; the worker independently recomputes the business-result digest and calls IGOR Decimal/result-binding verification. It creates ola.customer-report-package.v1 and sets customer_delivery=NOT_DELIVERED. A subprocess CLI integration test has been added to tests/test_paid_order_execution.py to verify the exact worker-created Evidence chain through scripts/verify_business_invoice.py; it uses a mocked runner and awaits exact-head CI. This CLI check is separate-process evidence verification, not real-LMM execution or production signer proof. Remaining blockers: T5 PDF identity/document_ref, and T7 preview/approval still expects the old EXECUTED_REVIEW_REQUIRED + decision_report/provenance/task shape, not BUSINESS_RESULT_READY + customer-report-package.v1. The worker's runtime payload uses task_sha256 and source_commit, not plaintext task and commit. Human Gate remains fail-closed. T6 remains IN_PROGRESS/PARTIAL.",
+      "scope_note": "Updated 2026-12-10. PR #375 current candidate persists a trusted V4 provenance.runtime record containing structured business result, model evidence, task/request/order/job bindings and source_commit; worker recomputes business-result digest and calls IGOR Decimal/result-binding verification. It creates ola.customer-report-package.v1 and sets customer_delivery=NOT_DELIVERED. A subprocess CLI integration assertion runs scripts/verify_business_invoice.py against the worker-created SQLite Evidence chain using tenant_id, execution_job_id and run_id. CI on exact current SHA 3f22e6... passed 22 checks with 1 skipped (igor-independent), including E2E, application tests, offline signed-approval tests and 49 PostgreSQL 17 tests. The CLI test uses a mocked runner, so it is Evidence/DB/process-contract proof, not real-LLM proof. Remaining blockers: T5 PDF identity/document_ref; T7 signed OIDC review package/status contract; no real customer invoice or payment-to-delivery acceptance. T6 remains IN_PROGRESS/PARTIAL.",
       "candidate": {
         "head_sha": "3f22e6dd50c8e835d116599048fe19c9f130f2a7",
         "pr": 375,
         "base_sha": "3f1f39d592478297f5df965b072e15f63350c406",
         "ci_run": 48642390561,
         "ci_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48642390561",
-        "ci_result": "IN_PROGRESS — current exact head 3f22e6dd50c8e835d116599048fe19c9f130f2a7 has queued checks."
+        "ci_result": "COMPLETED: 22 success, 1 skipped (igor-independent), 0 failure, 0 cancelled; mocked-runner subprocess verifier test included."
       }
     },
     {
@@ -457,7 +462,7 @@
         "Obtain an independent authorized reviewer approval; repository-owner self-approval is not sufficient.",
         "Prove the flow on staging from a newly created paid test order through signed execution approval, execution, reviewer preview, signed report approval and requester-only delivery."
       ],
-      "scope_note": "Updated 2026-12-10. PR #368 remains OPEN_DRAFT with 39 success, 4 skipped, 1 cancelled; review approval is by repository-owner login and does not establish independent authorized reviewer, live OIDC/JWKS, external Ed25519 signer, MFA step-up, live nonce consumption, or staging release. PRs #373/#374 are stacked through PR #369 (AFE), explicitly deferred until T9; do not bring that AFE branch into the invoice flow wholesale. They also expect legacy EXECUTED_REVIEW_REQUIRED + decision_report/provenance and plaintext task in Evidence, while current #375 produces BUSINESS_RESULT_READY + ola.customer-report-package.v1 and stores task_sha256/source_commit instead of plaintext task/commit. New finding in #374: the legacy API-key POST /review-report path can create a CheckoutReportReview row with status APPROVED under a test-only Human Gate bypass. Signed report delivery correctly rejects that record because it lacks the OIDC/Ed25519 envelope, but the signed challenge loader also rejects any pre-existing review row. Therefore, if the legacy API route is ever enabled alongside signed Human Gate, an API-key reviewer could create an unreleasable review row that prevents the legitimate signed OIDC challenge from being started (review-lock/DoS). In the current code require_human_gate_v1() always raises, so this is not a currently reachable production exploit; it is a latent integration hazard that must be regression-tested and the API-key approval route must remain disabled/retired for the signed path. Keep signed OIDC step-up, current tenant membership, external Ed25519, nonce, distinct requester/approver/reviewer, source/report/evidence binding and requester-only delivery. No gate bypass is allowed.",
+      "scope_note": "Updated 2026-12-10. PR #368 remains OPEN_DRAFT with 39 success, 4 skipped, 1 cancelled; review approval is by repository-owner login and does not establish independent authorized reviewer, live OIDC/JWKS, external Ed25519 signer, MFA step-up, live nonce consumption, or staging release. PRs #373/#374 stack through PR #369 (AFE), explicitly deferred until T9; do not bring that AFE branch into the invoice flow wholesale. They expect EXECUTED_REVIEW_REQUIRED + legacy decision_report/provenance and plaintext task in Evidence, while #375 produces BUSINESS_RESULT_READY + ola.customer-report-package.v1 and stores task_sha256/source_commit. Latent T7 hazard found in #374: legacy API-key POST /review-report can create a CheckoutReportReview status APPROVED under a test-only Human Gate bypass. Signed report delivery correctly rejects this unsigned legacy approval, but signed challenge setup rejects any existing review row; if the API-key path is ever enabled alongside signed Human Gate, it can create an unreleasable review row and prevent the real signed OIDC challenge (review-lock/DoS). In current code require_human_gate_v1() always raises, so this is not a reachable production exploit now; it is a latent integration hazard. The signed OIDC/Ed25519 path must remain the only approval writer for production report release; add regression tests to prevent an API-key reviewer from occupying the unique review row. Keep current tenant membership, external Ed25519, nonce, distinct requester/approver/reviewer, source/report/evidence binding and requester-only delivery. No gate bypass allowed.",
       "candidate": {
         "head_sha": "79757b9e23bb8eb9642adae5c9ed0cebd54711b3",
         "ci_run": 47571821988,
