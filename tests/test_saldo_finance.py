@@ -368,6 +368,8 @@ def test_saldo_nina_summary_excludes_records_and_untrusted_text(monkeypatch):
     assert summary["transaction_count"] == 1
     assert summary["monthly_window_days"] == 400
     assert summary["monthly_totals"][0]["period"] == "2026-11"
+    assert summary["decision_support"]["business"]["EUR"]["monthly_coverage"]["required_periods"] == ["2026-09", "2026-10", "2026-11"]
+    assert summary["decision_support"]["business"]["EUR"]["monthly_coverage"]["status"] == "INSUFFICIENT"
     assert summary["source"]["version"] == "1.4.0"
     assert summary["source"]["database"] == "connected"
     assert "workspace_id" not in summary["source"]
