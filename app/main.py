@@ -291,6 +291,16 @@ def create_checkout_session(
             CheckoutOrder.idempotency_key_hash == key_hash,
         ))
         if order is None:
+            # Never persist raw invoice text in CheckoutOrder.task. Reject a
+            # new invoice order before reservation or any Stripe API call.
+            if '"invoice.verify"' in task:
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "invoice.verify checkout is disabled until approved encrypted PDF "
+                        "document intake/storage is available; do not submit invoice text as task"
+                    ),
+                )
             order = CheckoutOrder(
                 id=str(uuid.uuid4()),
                 tenant_id=tenant_id,
@@ -331,6 +341,17 @@ def create_checkout_session(
             raise HTTPException(status_code=403, detail="checkout order belongs to another API-key identity")
         if order.request_hash != request_hash:
             raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different task")
+        # A legacy pending invoice checkout may contain plaintext. Do not expose
+        # its existing Stripe URL or retry payment; only terminal status retries
+        # continue through the read-only response path below.
+        if '"invoice.verify"' in task and order.status in {"CREATING", "CHECKOUT_CREATED"}:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "pending invoice.verify checkout is blocked until approved encrypted PDF "
+                    "document intake/storage is available; manual reconciliation is required"
+                ),
+            )
         if not order.task:
             # Existing reservations may be backfilled only by the original
             # requester and only when the caller's request matches the stored hash.

@@ -141,6 +141,27 @@ def _execution_context(db, job: CheckoutExecutionJob):
     return order, control, evidence
 
 
+def _validate_invoice_verify_task(tenant_id: str, task: str):
+    """Reject unsupported paid-order tasks before nonce consumption or dispatch."""
+    from .invoice_verify import InvoiceVerificationRejected, parse_invoice_verify_task
+    from .nina import NinaOrchestrator, NinaTask
+    from .business_runtime import validate_invoice_model_configuration
+
+    try:
+        parse_invoice_verify_task(task)
+    except InvoiceVerificationRejected as exc:
+        raise PaidOrderExecutionRejected(409, "paid worker accepts only the pinned invoice.verify/1.0.0 task") from exc
+    nina_task = NinaTask.create(tenant_id, task, ["invoice.verify"])
+    decision = NinaOrchestrator(registered_tools=("invoice.verify",)).plan(nina_task)
+    if decision.status != "ALLOW" or decision.allowed_tools != ("invoice.verify",):
+        raise PaidOrderExecutionRejected(409, "NINA did not allow the invoice.verify capability")
+    try:
+        validate_invoice_model_configuration()
+    except InvoiceVerificationRejected as exc:
+        raise PaidOrderExecutionRejected(503, "required real invoice model is not configured") from exc
+    return decision
+
+
 def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
                             stale_after_seconds: int = 900) -> dict:
     """Claim and run one approved order once. Stale RUNNING jobs are never auto-replayed."""
@@ -148,10 +169,10 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         require_human_gate_v1()
     except HumanGateUnavailable as exc:
         raise PaidOrderExecutionRejected(503, str(exc)) from exc
-    from .nina_execution import run_nina_task
+    from .business_runtime import run_invoice_verify_task
 
     run_now = int(time.time()) if now is None else int(now)
-    execute = runner or run_nina_task
+    execute = runner or run_invoice_verify_task
     claim_token = str(uuid.uuid4())
     with SessionLocal() as db:
         if db.bind.dialect.name == "sqlite":
@@ -170,7 +191,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         if job is None:
             raise PaidOrderExecutionRejected(404, "execution job not found")
         lock_tenant_evidence_chain(db, job.tenant_id)
-        if job.status in {"EXECUTED_REVIEW_REQUIRED", "EXECUTED_BLOCKED"} and job.result_json:
+        if job.status in {"BUSINESS_RESULT_READY", "EXECUTED_REVIEW_REQUIRED", "EXECUTED_BLOCKED"} and job.result_json:
             return json.loads(job.result_json)
         if job.status == "RUNNING":
             if job.started_at is not None and job.started_at <= run_now - stale_after_seconds:
@@ -189,6 +210,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             raise PaidOrderExecutionRejected(409, "execution job is terminal or already attempted")
         try:
             order, control, _ = _execution_context(db, job)
+            nina_decision = _validate_invoice_verify_task(job.tenant_id, job.task)
         except PaidOrderExecutionRejected as exc:
             if exc.code == 409:
                 job.status = "BLOCKED"
@@ -236,51 +258,78 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         requester_id = control.requester_id
         task = job.task
         order_id = job.order_id
+        request_hash = order.request_hash
 
-    execution_context = {"order_id": order_id, "execution_job_id": job_id}
+    execution_context = {
+        "tenant_id": tenant_id,
+        "order_id": order_id,
+        "execution_job_id": job_id,
+        "requester_id": requester_id,
+        "request_hash": request_hash,
+    }
     try:
         result = execute(
-            tenant_id, requester_id, task, ["safe_expression"],
+            tenant_id, requester_id, task, ["invoice.verify"],
             execution_context=execution_context,
         )
-        if not isinstance(result, dict):
-            raise RuntimeError("NINA executor returned a non-object result")
-        # Do not report a verified deliverable unless every independent check passed.
-        checks_ok = (
-            result.get("nina", {}).get("status") == "VERIFIED"
-            and result.get("igor", {}).get("status") == "VERIFIED"
-            and result.get("provenance", {}).get("status") == "VERIFIED"
-            and result.get("replay_verification", {}).get("status") == "VERIFIED"
+        if not isinstance(result, dict) or result.get("status") != "BUSINESS_RESULT_READY":
+            raise RuntimeError("invoice.verify did not produce BUSINESS_RESULT_READY")
+        business_result = result.get("business_result")
+        business_digest = result.get("business_result_sha256")
+        from .invoice_verify import (
+            SERVICE_ID, SERVICE_VERSION, parse_invoice_verify_task,
+            validate_business_result_digest, _validate_model_evidence,
         )
-        final_status = "EXECUTED_REVIEW_REQUIRED" if checks_ok else "EXECUTED_BLOCKED"
-        report = result.get("decision_report") if isinstance(result.get("decision_report"), dict) else {}
-        provenance = result.get("provenance") if isinstance(result.get("provenance"), dict) else {}
-        invocation_type = provenance.get("invocation_type")
-        llm_invocations = provenance.get("llm_invocations", 0)
-        response_ids = provenance.get("response_ids", [])
-        real_llm_invoked = (
-            invocation_type == "real_llm"
-            and isinstance(llm_invocations, int) and llm_invocations > 0
-            and isinstance(response_ids, list) and len(response_ids) == llm_invocations
-            and all(isinstance(value, str) and value for value in response_ids)
+        from .igor_evidence_verifier import verify_invoice_business_result
+        if not validate_business_result_digest(business_result, business_digest):
+            raise RuntimeError("business_result digest is invalid")
+        expected_bindings = {
+            "tenant_id": tenant_id, "order_id": order_id,
+            "execution_job_id": job_id, "requester_id": requester_id,
+            "request_hash": request_hash,
+        }
+        if (business_result.get("service_id") != SERVICE_ID
+                or business_result.get("service_version") != SERVICE_VERSION
+                or business_result.get("run_id") != result.get("run_id")
+                or business_result.get("bindings") != expected_bindings
+                or business_result.get("payment_action") != "NONE"
+                or "invoice_text" in business_result):
+            raise RuntimeError("business_result is not bound to the approved invoice task")
+        invoice_contract = parse_invoice_verify_task(task)
+        expected_invoice_text_sha256 = hashlib.sha256(
+            invoice_contract["invoice_text"].encode("utf-8")
+        ).hexdigest()
+        model_evidence = result.get("model_evidence")
+        if not isinstance(model_evidence, dict):
+            raise RuntimeError("business_result model evidence is missing")
+        _validate_model_evidence(model_evidence)
+        if model_evidence != business_result.get("model_evidence"):
+            raise RuntimeError("business_result model evidence does not match the runner proof")
+        igor_ok, igor_reason = verify_invoice_business_result(
+            business_result,
+            business_digest,
+            expected_bindings=expected_bindings,
+            expected_invoice_text_sha256=expected_invoice_text_sha256,
         )
+        if not igor_ok:
+            raise RuntimeError(f"IGOR rejected invoice business result: {igor_reason}")
+        final_status = "BUSINESS_RESULT_READY"
         public_result = {
             "status": final_status,
             "order_id": order_id,
             "execution_job_id": job_id,
-            "execution": "COMPLETED",
+            "execution": "BUSINESS_RESULT_READY",
             "run_id": result.get("run_id"),
-            "nina_status": result.get("nina", {}).get("status"),
-            "igor_status": result.get("igor", {}).get("status"),
-            "provenance_status": provenance.get("status"),
-            "invocation_type": invocation_type,
-            "real_llm_invoked": real_llm_invoked,
-            "llm_invocations": llm_invocations,
-            "replay_status": result.get("replay_verification", {}).get("status"),
-            "decision_report_sha256": report.get("report_sha256"),
-            "report": result,
+            "nina_status": nina_decision.status,
+            "service_id": SERVICE_ID,
+            "service_version": SERVICE_VERSION,
+            "real_llm_invoked": True,
+            "model_evidence": model_evidence,
+            "business_result": business_result,
+            "business_result_sha256": business_digest,
+            "igor_status": "VERIFIED",
             "customer_delivery": "NOT_DELIVERED",
-            "next_gate": "CUSTOMER_REPORT_REVIEW" if checks_ok else "MANUAL_REMEDIATION",
+            "next_gate": "IGOR_BUSINESS_RESULT_VERIFICATION_THEN_MANUAL_REVIEW",
         }
         error_code = None
     except Exception as exc:
@@ -314,18 +363,101 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         job.status = final_status
         job.finished_at = int(time.time())
         job.run_id = public_result.get("run_id")
-        job.result_json = json.dumps(public_result, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         job.error_code = error_code
+        runtime_result_record = None
+        if result is not None:
+            runtime_payload = {
+                "schema": "ola.invoice-runtime-result-evidence.v1",
+                "run_id": public_result["run_id"],
+                "order_id": order_id,
+                "execution_job_id": job_id,
+                "requester_id": requester_id,
+                "request_hash": request_hash,
+                "task_sha256": hashlib.sha256(task.encode("utf-8")).hexdigest(),
+                "service_id": public_result["service_id"],
+                "service_version": public_result["service_version"],
+                "invoice_text_sha256": business_result["invoice_text_sha256"],
+                "result": business_result,
+                "result_sha256": business_digest,
+                "model_evidence": model_evidence,
+                "source_commit": runtime_source_commit(),
+                "igor_verification": {
+                    "status": "VERIFIED",
+                    "verifier": "app.igor_evidence_verifier.verify_invoice_business_result",
+                },
+            }
+            runtime_result_record = _append_locked(
+                db, job.tenant_id, "provenance.runtime", runtime_payload,
+            )
+            public_result["runtime_result_evidence_id"] = runtime_result_record["id"]
+            public_result["runtime_result_evidence_sha256"] = runtime_result_record["record_hash"]
+
+            from .invoice_verify import canonical_json
+            customer_report = {
+                "customer_report_schema": "ola.customer-report-package.v1",
+                "order_id": order_id,
+                "execution_job_id": job_id,
+                "run_id": public_result["run_id"],
+                "runtime_result_evidence_id": runtime_result_record["id"],
+                "runtime_result_evidence_sha256": runtime_result_record["record_hash"],
+                "runtime_result": business_result,
+                "runtime_result_sha256": business_digest,
+                "model_evidence": model_evidence,
+                "source_commit": runtime_payload["source_commit"],
+                "igor_status": "VERIFIED",
+                "payment_action": "NONE",
+                "customer_delivery": "NOT_DELIVERED",
+            }
+            public_result["report"] = customer_report
+            public_result["customer_report_sha256"] = hashlib.sha256(
+                canonical_json(customer_report).encode("utf-8")
+            ).hexdigest()
+            public_result["next_gate"] = "SIGNED_REPORT_REVIEW_REQUIRED"
+
         evidence_type = "revenue.execution_completed" if result is not None else "revenue.execution_failed"
-        _append_locked(db, job.tenant_id, evidence_type, {
+        completion_record = _append_locked(db, job.tenant_id, evidence_type, {
             "order_id": order_id, "execution_job_id": job_id,
             "approval_record_hash": job.approval_record_hash,
             "started_evidence_id": start_evidence["id"],
             "run_id": public_result.get("run_id"),
             "status": final_status,
+            "runtime_result_evidence_id": (
+                runtime_result_record["id"] if runtime_result_record is not None else None
+            ),
+            "business_result_sha256": (
+                public_result.get("business_result_sha256") if result is not None else None
+            ),
+            "customer_report_sha256": (
+                public_result.get("customer_report_sha256") if result is not None else None
+            ),
+            "igor_status": public_result.get("igor_status"),
             "decision_report_sha256": public_result.get("decision_report_sha256"),
             "error_code": error_code,
         })
+        evidence_rows = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == job.tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+        evidence_records = [{
+            "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+            "record_type": row.record_type, "prev_hash": row.prev_hash,
+            "record_hash": row.record_hash, "payload_json": row.payload_json,
+        } for row in evidence_rows]
+        chain_ok, chain_reason = verify_chain(evidence_records)
+        if not chain_ok:
+            raise PaidOrderExecutionRejected(409, f"post-execution Evidence chain failed IGOR: {chain_reason}")
+        for evidence_id, expected_type in (
+            (runtime_result_record["id"], "provenance.runtime")
+            if runtime_result_record is not None else (None, None),
+            (completion_record["id"], evidence_type),
+        ):
+            if evidence_id is None:
+                continue
+            matched = [row for row in evidence_records if row["id"] == evidence_id]
+            if len(matched) != 1 or matched[0]["record_type"] != expected_type or not trusted_record(matched[0]):
+                raise PaidOrderExecutionRejected(409, "post-execution Evidence record is not trusted")
+        job.result_json = json.dumps(public_result, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         order = db.get(CheckoutOrder, job.order_id)
         if order is not None:
             order.status = final_status

@@ -152,41 +152,23 @@ def test_agent_runtime_verifier_projects_and_authenticates_the_v5_record_id(monk
     assert valid is False
 
 
-def test_business_invoice_cli_verifies_the_stored_v5_record_ids(tmp_path):
-    records = _business_records()
-    db_path = tmp_path / "ola-v5-business.sqlite"
-    _write_sqlite(db_path, records)
-    env = os.environ.copy()
-    env.update(_environment())
-
+def test_business_invoice_cli_uses_service_runtime_identifiers():
     result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/verify_business_invoice.py",
-            "--db", str(db_path),
-            "--tenant-id", TENANT,
-            "--run-id", RUN_ID,
-            "--invoice-json", json.dumps(INVOICE, sort_keys=True, separators=(",", ":")),
-        ],
+        [sys.executable, "scripts/verify_business_invoice.py", "--help"],
         capture_output=True,
         text=True,
-        env=env,
         cwd=Path(__file__).resolve().parents[1],
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    proof = json.loads(result.stdout.strip())
-    assert proof["status"] == "VERIFIED"
-    assert proof["evidence_count"] == 6
+    assert "--tenant-id" in result.stdout
+    assert "--execution-job-id" in result.stdout
+    assert "--run-id" in result.stdout
+    assert "--db" not in result.stdout
+    assert "--invoice-json" not in result.stdout
 
 
-def test_business_invoice_cli_blocks_a_substituted_v5_record_id(tmp_path):
-    records = _business_records()
-    records[2]["id"] = str(uuid.uuid4())
-    db_path = tmp_path / "ola-v5-business-mutated.sqlite"
-    _write_sqlite(db_path, records)
-    env = os.environ.copy()
-    env.update(_environment())
-
+def test_business_invoice_cli_rejects_the_legacy_six_agent_sqlite_contract(tmp_path):
+    db_path = tmp_path / "legacy-six-agent.sqlite"
     result = subprocess.run(
         [
             sys.executable,
@@ -198,11 +180,11 @@ def test_business_invoice_cli_blocks_a_substituted_v5_record_id(tmp_path):
         ],
         capture_output=True,
         text=True,
-        env=env,
         cwd=Path(__file__).resolve().parents[1],
     )
     assert result.returncode != 0
-    assert "record hash mismatch" in result.stderr
+    assert "--execution-job-id" in result.stderr
+    assert "--db" not in result.stdout
 
 
 def _agent_runtime_records():

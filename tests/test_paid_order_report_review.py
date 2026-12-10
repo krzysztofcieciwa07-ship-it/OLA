@@ -13,16 +13,36 @@ from test_paid_order_approval import _seed_paid_order, _approve
 
 
 def _completed_order(monkeypatch):
-    from app import nina_execution
+    """Seed an already-completed legacy report for report_review API contract tests.
+
+    This deliberately does not invoke the current invoice worker: its accepted
+    result is BUSINESS_RESULT_READY, while report_review currently reviews the
+    older EXECUTED_REVIEW_REQUIRED report contract. The production worker has
+    its own dedicated tests in test_paid_order_execution.py. Full worker-to-IGOR-
+    to-report integration remains a separate T6 acceptance requirement.
+    """
+    import time
+    from app.database import begin_write_transaction
+    from app.evidence_writer import append_evidence_v4_locked
+    from app.models import CheckoutOrderControl
 
     ctx = _seed_paid_order(monkeypatch)
     approved = _approve(ctx)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(
-            CheckoutExecutionJob.order_id == ctx["order_id"]
+            CheckoutExecutionJob.order_id == ctx["order_id"],
+            CheckoutExecutionJob.tenant_id == ctx["tenant_id"],
         ))
+        assert job is not None
         job_id = job.id
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"],
+            CheckoutOrderControl.tenant_id == ctx["tenant_id"],
+        ))
+        assert order is not None and control is not None
+        assert control.approver_id and job.approval_record_hash
 
     confidential = "CONFIDENTIAL_REPORT_BODY_" + ctx["order_id"]
     report_body = {"summary": confidential, "report_id": ctx["order_id"]}
@@ -30,21 +50,87 @@ def _completed_order(monkeypatch):
         json.dumps(report_body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
     decision_report = {**report_body, "report_sha256": report_digest}
-    def runner(*args, **kwargs):
-        return {
-            "run_id": "run-" + ctx["order_id"],
-            "nina": {"status": "VERIFIED"},
-            "igor": {"status": "VERIFIED"},
-            "provenance": {"status": "VERIFIED"},
-            "replay_verification": {"status": "VERIFIED"},
-            "decision_report": decision_report,
-            "status": "REVIEW",
-        }
-    result = execute_paid_order_job(job_id, runner=runner)
-    assert result["status"] == "EXECUTED_REVIEW_REQUIRED"
+    report = {"decision_report": decision_report}
+    run_id = "legacy-report-fixture-" + ctx["order_id"]
+    now = int(time.time())
+
+    # Persist a fully signed V4 completion fixture so this module's tests still
+    # exercise IGOR chain verification, report digest binding and reviewer identity.
+    with SessionLocal() as db:
+        begin_write_transaction(db, tenant_id=ctx["tenant_id"])
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.id == job_id,
+            CheckoutExecutionJob.tenant_id == ctx["tenant_id"],
+        ).with_for_update())
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.id == ctx["order_id"],
+            CheckoutOrder.tenant_id == ctx["tenant_id"],
+        ).with_for_update())
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"],
+            CheckoutOrderControl.tenant_id == ctx["tenant_id"],
+        ).with_for_update())
+        assert job is not None and order is not None and control is not None
+
+        started = append_evidence_v4_locked(
+            db, ctx["tenant_id"], "revenue.execution_started", {
+                "order_id": ctx["order_id"],
+                "execution_job_id": job_id,
+                "approval_record_hash": job.approval_record_hash,
+                "request_hash": order.request_hash,
+                "requester_id": control.requester_id,
+                "approver_id": control.approver_id,
+                "attempt": 1,
+                "source_commit": "a" * 40,
+            }, producer_id="ola_runtime",
+        )
+        job.status = "EXECUTED_REVIEW_REQUIRED"
+        job.attempt_count = 1
+        job.started_at = now
+        job.finished_at = now
+        job.run_id = run_id
+        job.error_code = None
+        job.result_json = json.dumps({
+            "status": "EXECUTED_REVIEW_REQUIRED",
+            "order_id": ctx["order_id"],
+            "execution_job_id": job_id,
+            "execution": "EXECUTED_REVIEW_REQUIRED",
+            "run_id": run_id,
+            "nina_status": "VERIFIED",
+            "igor_status": "VERIFIED",
+            "provenance_status": "VERIFIED",
+            "replay_status": "VERIFIED",
+            "decision_report_sha256": report_digest,
+            "report": report,
+            "customer_delivery": "NOT_DELIVERED",
+        }, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        order.status = "EXECUTED_REVIEW_REQUIRED"
+        payment = json.loads(order.payment_result_json or "{}")
+        payment.update({
+            "status": "EXECUTED_REVIEW_REQUIRED",
+            "execution_job_id": job_id,
+            "execution": "COMPLETED",
+            "ola_run_id": run_id,
+            "customer_delivery": "NOT_DELIVERED",
+        })
+        order.payment_result_json = json.dumps(payment, sort_keys=True)
+
+        append_evidence_v4_locked(
+            db, ctx["tenant_id"], "revenue.execution_completed", {
+                "order_id": ctx["order_id"],
+                "execution_job_id": job_id,
+                "approval_record_hash": job.approval_record_hash,
+                "started_evidence_id": started["id"],
+                "run_id": run_id,
+                "status": "EXECUTED_REVIEW_REQUIRED",
+                "decision_report_sha256": report_digest,
+                "error_code": None,
+            }, producer_id="ola_runtime",
+        )
+        db.commit()
+
     ctx.update({"job_id": job_id, "report_digest": report_digest, "confidential": confidential})
     return ctx
-
 
 def _tip(ctx):
     response = TestClient(app).get("/evidence/tip", headers={"X-API-Key": ctx["requester_key"]})

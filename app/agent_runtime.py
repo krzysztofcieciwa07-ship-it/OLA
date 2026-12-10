@@ -144,6 +144,55 @@ def _mcp_tool_call(name, arguments):
 
 
 
+def _invoice_verify_json_schema():
+    return {
+        "type": "object",
+        "properties": {
+            "supplier": {"type": ["string", "null"], "maxLength": 256},
+            "invoice_number": {"type": ["string", "null"], "maxLength": 256},
+            "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+            "issue_date": {"type": ["string", "null"], "maxLength": 64},
+            "line_items": {
+                "type": "array", "minItems": 1, "maxItems": 1000,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "description": {"type": "string", "minLength": 1, "maxLength": 500},
+                        "net_amount": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]{1,4})?$"},
+                        "vat_rate_percent": {"type": "string", "pattern": "^[0-9]+([.][0-9]{1,4})?$"},
+                    },
+                    "required": ["description", "net_amount", "vat_rate_percent"],
+                    "additionalProperties": False,
+                },
+            },
+            "stated_totals": {
+                "type": "object",
+                "properties": {
+                    "net": {"type": ["string", "null"]},
+                    "vat": {"type": ["string", "null"]},
+                    "gross": {"type": ["string", "null"]},
+                },
+                "required": ["net", "vat", "gross"],
+                "additionalProperties": False,
+            },
+            "unresolved_items": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 1000}},
+            "model_discrepancies": {
+                "type": "array", "maxItems": 100,
+                "items": {
+                    "type": "object",
+                    "properties": {"code": {"type": "string"}, "detail": {"type": "string"}},
+                    "required": ["code", "detail"], "additionalProperties": False,
+                },
+            },
+        },
+        "required": [
+            "supplier", "invoice_number", "currency", "issue_date", "line_items",
+            "stated_totals", "unresolved_items", "model_discrepancies",
+        ],
+        "additionalProperties": False,
+    }
+
+
 def _invoke_llm(agent, task, context):
     """Invoke the configured real LLM provider; fail closed when required but unavailable."""
     provider = os.getenv("OLA_LLM_PROVIDER", "openai").strip().lower()
@@ -157,6 +206,12 @@ def _invoke_llm(agent, task, context):
         "You are one agent in OLA di-OS. Return concise JSON-compatible reasoning output. "
         "Do not claim tools or evidence you did not actually use."
     )
+    if agent == "invoice.verify":
+        system_message = (
+            "Extract invoice facts only. Do not calculate totals, authorize payment, or infer missing values. "
+            "Return only the requested JSON schema. Use decimal strings; mark uncertainty in unresolved_items. "
+            "Do not invent supplier, invoice number, dates, currency, line items, VAT rates, or totals."
+        )
     import httpx
 
     if provider == "openai":
@@ -193,6 +248,15 @@ def _invoke_llm(agent, task, context):
                 {"role": "user", "content": prompt},
             ],
         }
+        if agent == "invoice.verify":
+            payload["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": "invoice_verification",
+                    "strict": True,
+                    "schema": _invoice_verify_json_schema(),
+                }
+            }
         response = httpx.post(
             endpoint,
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -220,6 +284,7 @@ def _invoke_llm(agent, task, context):
             "prompt_digest": _digest(prompt),
             "output": output,
             "response_id": body.get("id"),
+            "response_id_kind": "provider_response_id",
         }
 
     if provider == "ollama":
@@ -241,6 +306,9 @@ def _invoke_llm(agent, task, context):
             "stream": False,
             "options": options,
         }
+        if agent == "invoice.verify":
+            payload["format"] = _invoice_verify_json_schema()
+            options["num_predict"] = max(options.get("num_predict", 0), 512)
         if agent == "nina_dag_planner":
             # A JSON DAG needs more room than short worker answers. Ollama's
             # structured JSON mode keeps the plan machine-readable; validation
@@ -301,6 +369,7 @@ def _invoke_llm(agent, task, context):
             "prompt_digest": _digest(prompt),
             "output": output,
             "response_id": response_id,
+            "response_id_kind": "provider_response_id" if body.get("id") else "body_sha256_reference",
         }
 
     if mode == "required":
