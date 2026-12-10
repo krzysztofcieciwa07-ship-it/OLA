@@ -4,6 +4,9 @@ import json
 import os
 import sqlite3
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 ROLES = ["codeact", "react", "agentic_rag", "mcp_tool_use", "self_reflection", "multi_agent"]
 EXPECTED_CAPABILITIES = {
@@ -19,55 +22,23 @@ EXPECTED_INVOCATION = {
     "model": "deterministic-runtime-v1",
     "invocation_type": "local_deterministic_model",
 }
-GENESIS_HASH = "0" * 64
-
-
-def compute_record_hash(tenant_id, seq, prev_hash, payload_json):
-    return hashlib.sha256(
-        f"{tenant_id}|{seq}|{prev_hash}|{payload_json}".encode("utf-8")
-    ).hexdigest()
-
-
-V2_KEY = "__ola_evidence_v2__"
-
-
-def independent_record_hash(tenant_id, seq, record_type, payload_json, prev_hash):
-    """Independent hash protocol implementation; no app/hashchain imports."""
-    payload = json.loads(payload_json)
-    if not isinstance(payload, dict):
-        return None
-    metadata = payload.get(V2_KEY)
-    if metadata is None:
-        return compute_record_hash(tenant_id, seq, prev_hash, payload_json)
-    if (not isinstance(metadata, dict)
-            or metadata != {"version": 2, "record_type": record_type,
-                            "producer": metadata.get("producer")}
-            or metadata.get("producer") not in ("ola_runtime", "tenant_api")
-            or (record_type.startswith(("agent.", "workflow.", "task.", "human.",
-                                        "provenance.", "decision.", "execution.", "verification."))
-                and metadata.get("producer") != "ola_runtime")):
-        return None
-    material = json.dumps({
-        "domain": "OLA-EVIDENCE-CHAIN-V2",
-        "tenant_id": tenant_id, "seq": seq, "prev_hash": prev_hash,
-        "record_type": record_type, "producer": metadata["producer"],
-        "payload_json": payload_json,
-    }, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(material).hexdigest()
+from app.igor_evidence_verifier import (
+    evidence_version,
+    trusted_record,
+    verify_chain as verify_evidence_chain,
+)
 
 
 def verify_hash_chain(rows):
-    expected_prev = GENESIS_HASH
-    for expected_seq, row in enumerate(rows):
-        tenant_id, seq, record_type, payload_json, prev_hash, record_hash = row
-        if seq != expected_seq or prev_hash != expected_prev:
-            return False, "sequence or predecessor mismatch"
-        expected = independent_record_hash(tenant_id, seq, record_type,
-                                           payload_json, prev_hash)
-        if record_hash != expected:
-            return False, "record hash mismatch"
-        expected_prev = record_hash
-    return True, "ok"
+    records = [{
+        "tenant_id": row[0],
+        "seq": row[1],
+        "record_type": row[2],
+        "payload_json": row[3],
+        "prev_hash": row[4],
+        "record_hash": row[5],
+    } for row in rows]
+    return verify_evidence_chain(records)
 
 
 def fail(reason, **extra):
@@ -121,25 +92,40 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
     for row in run_rows:
         payload = json.loads(row[3])
         payloads.append(payload)
-        if payload.get(V2_KEY) != {"version": 2, "record_type": row[2],
-                                   "producer": "ola_runtime"}:
+        record = {
+            "tenant_id": row[0], "seq": row[1], "record_type": row[2],
+            "payload_json": row[3], "prev_hash": row[4], "record_hash": row[5],
+        }
+        if evidence_version(record) not in (2, 3, 4) or not trusted_record(record):
             return fail("legacy or unbound agent evidence")
         agent = payload.get("agent")
         required = {
             "capability", "tool", "tool_output", "result", "status",
             "agent_instance_id", "execution_boundary", "context_digest",
-            "invocation_type", "model", "provider",
+            "invocation_type", "model", "provider", "task_digest",
+            "input_digest", "model_output_digest", "model_output_role",
+            "action_result_source",
         }
         if not required.issubset(payload):
             return fail(f"execution evidence incomplete for {agent}")
         if payload.get("commit") != expected_commit:
             return fail(f"runtime commit provenance mismatch for {agent}")
-        if payload.get("status") != "VERIFIED":
-            return fail(f"execution not verified for {agent}")
+        if payload.get("status") != "RECORDED":
+            return fail(f"agent evidence was not producer-recorded for {agent}")
+        if (payload.get("model_output_role") != "advisory_only"
+                or payload.get("action_result_source") != "registered_capability"):
+            return fail(f"model/action provenance is ambiguous for {agent}")
+        for digest_key in ("context_digest", "task_digest", "input_digest", "model_output_digest"):
+            digest_value = payload.get(digest_key)
+            if (not isinstance(digest_value, str) or len(digest_value) != 64
+                    or any(character not in "0123456789abcdef" for character in digest_value)):
+                return fail(f"invalid {digest_key} for {agent}")
+        if agent == "self_reflection" and payload.get("tool_output") != "PASS":
+            return fail("self-reflection did not pass")
         if payload.get("capability") != EXPECTED_CAPABILITIES.get(agent):
             return fail(f"unexpected capability for {agent}")
-        if payload.get("execution_boundary") != "independent":
-            return fail(f"non-independent execution boundary for {agent}")
+        if payload.get("execution_boundary") != "in_process":
+            return fail(f"unexpected agent execution boundary for {agent}")
         invocation = {
             "provider": payload["provider"],
             "model": payload["model"],
@@ -159,8 +145,15 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
     if len(context_digests) != len(ROLES):
         return fail("agent contexts are not unique")
 
-    if expected_task is not None and any(payload.get("task") != expected_task for payload in payloads):
-        return fail("task mismatch in execution evidence")
+    if expected_task is not None:
+        expected_task_digest = hashlib.sha256(expected_task.encode("utf-8")).hexdigest()
+        for payload in payloads:
+            # New evidence stores a commitment, not plaintext task content.
+            if payload.get("task_digest") is not None:
+                if payload.get("task_digest") != expected_task_digest:
+                    return fail("task digest mismatch in execution evidence")
+            elif payload.get("task") != expected_task:
+                return fail("task mismatch in legacy execution evidence")
 
     final_result = payloads[-1].get("final_result")
     if expected_result is not None and final_result != expected_result:
@@ -180,11 +173,26 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         "final_result": final_result,
         "agents": ROLES,
         "capabilities": capabilities,
-        "independent_instance_count": len(instance_ids),
-        "independent_context_count": len(context_digests),
+        "agent_instance_count": len(instance_ids),
+        "unique_context_count": len(context_digests),
+        "execution_boundary": "in_process",
+        "verifier_boundary": "separate_process",
         "invocations": invocations,
         "evidence_count": len(run_rows),
-        "reason": "standalone verifier recomputed source SHA binding, roles, capabilities, invocation metadata, result, identities, contexts and hash chain without importing runtime verification code",
+        "verification_scope": [
+            "runtime_source_commit_binding",
+            "agent_role_order_and_record_structure",
+            "capability_labels_and_invocation_metadata",
+            "unique_agent_instance_and_context_labels",
+            "tenant_evidence_hash_chain_integrity",
+            "external_expected_result_match" if expected_result is not None else "no_external_expected_result_supplied",
+        ],
+        "not_established": [
+            "isolated_or_independent_agent_processes",
+            "semantic_correctness_of_registered_capabilities",
+            "model_generated_action_results",
+        ],
+        "reason": "separate-process verifier checked source binding, record structure, invocation metadata and evidence integrity; it does not isolate agent execution or prove capability semantics",
     }
 
 

@@ -13,7 +13,14 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             ".github/workflows/supply-chain-evidence.yml",
         ):
             with self.subTest(workflow=filename):
-                lines = (ROOT / filename).read_text(encoding="utf-8").splitlines()
+                content = (ROOT / filename).read_text(encoding="utf-8")
+                scan_content = content
+                attest_content = None
+                if filename.endswith("supply-chain-evidence.yml") and "\n  attest-main:\n" in content:
+                    scan_content, attest_content = content.split("\n  attest-main:\n", 1)
+                    attest_content = "  attest-main:\n" + attest_content
+
+                lines = scan_content.splitlines()
                 count = 0
                 for index, line in enumerate(lines):
                     if "uses: actions/checkout@" not in line:
@@ -23,6 +30,23 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                     self.assertIn("ref: " + SOURCE, block)
                     self.assertIn("persist-credentials: false", block)
                 self.assertGreater(count, 0)
+
+                # The attestation job is deliberately main-only and therefore
+                # must pin the exact workflow commit, not the PR/head fallback.
+                if attest_content is not None:
+                    self.assertIn(
+                        "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'",
+                        attest_content,
+                    )
+                    attest_lines = attest_content.splitlines()
+                    attest_checkouts = [
+                        "\n".join(attest_lines[index + 1:index + 9])
+                        for index, line in enumerate(attest_lines)
+                        if "uses: actions/checkout@" in line
+                    ]
+                    self.assertEqual(len(attest_checkouts), 1)
+                    self.assertIn("ref: ${{ github.sha }}", attest_checkouts[0])
+                    self.assertIn("persist-credentials: false", attest_checkouts[0])
 
     def test_scan_producers_check_actual_git_head(self):
         for filename in (
@@ -35,6 +59,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                 self.assertIn('git rev-parse HEAD', content)
                 self.assertIn('if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then', content)
                 self.assertIn('exit 1', content)
+
+    def test_final_gate_requires_v4_and_runtime_contract_gates(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        start = content.index("required_exact = [")
+        end = content.index("required_reference =", start)
+        required = content[start:end]
+        for gate in (
+            "Evidence Cryptography V4 Contract",
+            "OLA paid-order PostgreSQL contract",
+            "Python package CI",
+            "OLA Local Staging Rehearsal",
+        ):
+            with self.subTest(gate=gate):
+                self.assertIn('"' + gate + '"', required)
 
     def test_release_manifest_never_calls_green_ci_production_verified(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
@@ -74,13 +112,105 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('assert d["human_gate"]=="PENDING"', igor)
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_runtime_workflows_pin_exact_source_and_image_revision(self):
+        contracts = {
+            ".github/workflows/e2e.yml": "ref: ${{ env.OLA_SOURCE_SHA }}",
+            ".github/workflows/ola-product-gate.yml": "ref: ${{ env.OLA_SOURCE_SHA }}",
+            ".github/workflows/provenance-gate-final.yml": "ref: ${{ env.OLA_SOURCE_SHA }}",
+            ".github/workflows/provenance-mutation.yml": "ref: ${{ env.OLA_SOURCE_SHA }}",
+            ".github/workflows/runtime-stress.yml": "ref: ${{ env.OLA_SOURCE_SHA }}",
+            ".github/workflows/state-continuity.yml": "ref: ${{ env.OLA_SOURCE_SHA }}",
+            ".github/workflows/nina-real-runtime-provenance.yml": "ref: ${{ env.EXPECTED_COMMIT }}",
+            ".github/workflows/ollama-real-runtime.yml": "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+            ".github/workflows/igor-independent-evidence.yml": "ref: ${{ env.SOURCE_COMMIT }}",
+            ".github/workflows/nina-igor-ollama.yml": "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+        }
+        for filename, checkout_ref in contracts.items():
+            with self.subTest(workflow=filename):
+                content = (ROOT / filename).read_text(encoding="utf-8")
+                self.assertIn(checkout_ref, content)
+                self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
+                self.assertIn("org.opencontainers.image.revision", content)
+                self.assertIn("OLA_RUNTIME_COMMIT", content)
 
+    def test_e2e_fault_recovery_waits_for_docker_healthcheck_healthy(self):
+        content = (ROOT / ".github/workflows/e2e.yml").read_text(encoding="utf-8")
+        recovery = content.split(
+            "      - name: Real runtime fault injection and recovery", 1
+        )[1].split("      - name: Capture runtime proof artifact", 1)[0]
+        self.assertIn("docker inspect --format '{{.State.Health.Status}}' ola-e2e", recovery)
+        self.assertIn('[ "$docker_health" = "healthy" ]', recovery)
+        self.assertIn("for i in $(seq 1 60)", recovery)
+        self.assertIn("REAL_RUNTIME_FAULT_RECOVERY=VERIFIED", recovery)
 
+    def test_independent_igor_uses_the_same_legacy_pepper_source_as_nina(self):
+        nina = (ROOT / ".github/workflows/nina-real-runtime-provenance.yml").read_text(encoding="utf-8")
+        igor = (ROOT / ".github/workflows/igor-independent-evidence.yml").read_text(encoding="utf-8")
+        self.assertIn("OLA_API_KEY_PEPPER: ${{ github.event.pull_request.head.sha || github.sha }}", nina)
+        self.assertIn("SOURCE_COMMIT: ${{ inputs.source_commit }}", igor)
+        self.assertIn("OLA_API_KEY_PEPPER: ${{ inputs.source_commit }}", igor)
+        self.assertNotIn("OLA_API_KEY_PEPPER: ${{ github.sha }}", igor)
+        ollama_igor = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
+        self.assertIn("OLA_API_KEY_PEPPER: ${{ inputs.source_commit }}", ollama_igor)
+        self.assertIn("ref: ${{ inputs.source_commit }}", ollama_igor)
+
+    def test_nina_ollama_exports_runtime_image_revision_for_igor(self):
+        workflow = (ROOT / ".github/workflows/nina-igor-ollama.yml").read_text(encoding="utf-8")
+        self.assertIn("EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+        self.assertIn("docker image inspect --format", workflow)
+        self.assertIn('test "$(cat runtime-image-revision.txt)" = "$EXPECTED_SOURCE_SHA"', workflow)
+        self.assertIn('OLA_BUILD_EXPECTED_SHA="$EXPECTED_SOURCE_SHA"', workflow)
+        self.assertIn("source_commit: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
     def test_pull_request_manifest_never_claims_attestation(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && success()", content)
-        self.assertIn('source_attestation="NOT_PERFORMED"', content)
-        self.assertIn('image_attestation="NOT_PERFORMED"', content)
-        self.assertIn('status="PREMERGE_CI_PASSED"', content)
+        release_job = content.split("  final-production:", 1)[1].split("  attest-production:", 1)[0]
+        self.assertIn('source_attestation="NOT_PERFORMED"', release_job)
+        self.assertIn('image_attestation="NOT_PERFORMED"', release_job)
+        self.assertIn('status="PREMERGE_CI_PASSED"', release_job)
+        self.assertNotIn("attestations: write", release_job)
+        self.assertNotIn("id-token: write", release_job)
+
+        attestation_job = content.split("  attest-production:", 1)[1]
+        self.assertIn(
+            "if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success' }}",
+            attestation_job,
+        )
+        self.assertIn("attestations: write", attestation_job)
+        self.assertIn("id-token: write", attestation_job)
+
+
+    def test_release_gate_producer_workflows_run_for_every_candidate_sha(self):
+        # The final gate requires these exact-SHA proofs on every PR and main
+        # push. Path filters can silently suppress a producer while the
+        # consumer still waits for it, yielding a false release-gate failure.
+        for filename in (
+            ".github/workflows/evidence-cryptography-v4.yml",
+            ".github/workflows/paid-order-postgres.yml",
+        ):
+            with self.subTest(workflow=filename):
+                content = (ROOT / filename).read_text(encoding="utf-8")
+                self.assertNotIn("    paths:", content)
+
+
+    def test_staging_rehearsal_runs_on_main_push_and_binds_exact_source(self):
+        workflow = (ROOT / ".github/workflows/staging-rehearsal.yml").read_text(encoding="utf-8")
+        workflow_lines = workflow.splitlines()
+        push_index = workflow_lines.index("  push:")
+        self.assertEqual(
+            workflow_lines[push_index + 1 : push_index + 3],
+            ["    branches:", "      - main"],
+        )
+        self.assertIn("OLA_RUNTIME_COMMIT: " + SOURCE, workflow)
+        self.assertIn("ref: " + SOURCE, workflow)
+
+
+    def test_final_gate_push_lookup_is_scoped_to_main(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn('pull_request) event_filter="&event=pull_request" ;;', content)
+        self.assertIn('push) event_filter="&event=push&branch=main" ;;', content)
+        self.assertNotIn('pull_request|push)', content)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

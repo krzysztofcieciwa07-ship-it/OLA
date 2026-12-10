@@ -9,8 +9,9 @@ import uuid
 from sqlalchemy import select
 
 from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain
-from .hashchain import GENESIS_HASH, compute_record_hash_v2, sealed_payload_json, trusted_record, verify_chain
-from .models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .evidence_writer import append_evidence_v4_locked
+from .igor_evidence_verifier import trusted_record, verify_chain
+from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
 
 
@@ -31,26 +32,10 @@ def verify_worker_token(token: str | None) -> None:
 
 
 def _append_locked(db, tenant_id: str, record_type: str, payload: dict) -> dict:
-    """Append trusted evidence under the caller's tenant-chain transaction lock."""
-    rows = db.scalars(
-        select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_id)
-        .order_by(EvidenceRecord.seq.desc()).limit(1)
-    ).all()
-    latest = rows[0] if rows else None
-    seq = latest.seq + 1 if latest else 0
-    previous_hash = latest.record_hash if latest else GENESIS_HASH
-    raw = sealed_payload_json(record_type, payload)
-    digest = compute_record_hash_v2(
-        tenant_id, seq, previous_hash, record_type, "ola_runtime", raw,
+    """Append trusted V4 evidence under the caller's tenant-chain transaction lock."""
+    return append_evidence_v4_locked(
+        db, tenant_id, record_type, payload, producer_id="ola_runtime",
     )
-    row = EvidenceRecord(
-        id=str(uuid.uuid4()), tenant_id=tenant_id, seq=seq,
-        record_type=record_type, payload_json=raw,
-        prev_hash=previous_hash, record_hash=digest,
-    )
-    db.add(row)
-    db.flush()
-    return {"id": row.id, "record_hash": digest, "seq": seq}
 
 
 def _execution_context(db, job: CheckoutExecutionJob):
@@ -90,9 +75,13 @@ def _execution_context(db, job: CheckoutExecutionJob):
         payment_result = json.loads(order.payment_result_json or "")
     except (ValueError, TypeError):
         raise PaidOrderExecutionRejected(409, "Human Gate or payment evidence is invalid") from None
+    approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
     current_source = runtime_source_commit()
-    if (not isinstance(current_source, str) or len(current_source) != 40
-            or not isinstance(approval_payload, dict)
+    if (not isinstance(approval_payload, dict)
+            or approver is None or approver.tenant_id != job.tenant_id
+            or approver.role != "execution_approver"
+            or approval_payload.get("approver_role") != "execution_approver"
+            or not isinstance(current_source, str) or len(current_source) != 40
             or approval_payload.get("source_commit") != current_source
             or approval_payload.get("order_id") != job.order_id
             or approval_payload.get("tenant_id") != job.tenant_id

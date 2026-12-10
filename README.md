@@ -4,6 +4,30 @@ OLA is a Python/FastAPI application for controlled agent execution, tenant-scope
 
 This repository is the canonical OLA runtime source. A successful test or CI workflow proves only the checks that actually ran; it does not, by itself, establish production readiness or a live customer transaction.
 
+## Features
+
+- **Controlled agent execution** — registered agents run through explicit execution and risk controls.
+- **NINA orchestration** — bounded task planning and execution through registered capabilities.
+- **IGOR verification** — independent checks over runtime results and evidence records.
+- **Tenant isolation** — API-key-based tenant identity and tenant-scoped evidence access.
+- **Evidence integrity** — append-only SQLite records with per-tenant sequence numbers and a SHA-256 hash chain.
+- **Replay and decision reports** — reconstruction and verification of recorded execution events.
+- **Human Gate** — second-identity review paths bound to the evidence-chain tip; approval is not deployment authorization.
+- **Business workflows** — controlled invoice processing and Stripe Checkout/webhook handling.
+- **Operational verification** — Docker health checks, automated tests, and GitHub Actions security, runtime, and provenance gates.
+
+## Technology stack
+
+- **Language:** Python 3.11+ (the Docker image currently uses Python 3.13).
+- **API:** FastAPI, served by Uvicorn.
+- **Persistence:** SQLAlchemy with SQLite for the current application database.
+- **Runtime packaging:** Docker on Debian 13 slim, running as an unprivileged user.
+- **Testing:** pytest and HTTPX.
+- **Payments:** Stripe Checkout and signed webhook integration.
+- **CI/CD and assurance:** GitHub Actions, CodeQL, runtime tests, and provenance/evidence workflows.
+
+The repository does not currently declare PostgreSQL, Supabase, NumPy, or OpenTelemetry as runtime dependencies. Do not infer those technologies from the broader product roadmap.
+
 ## Repository scope
 
 The current source tree contains:
@@ -36,13 +60,21 @@ The inspected application source defines these HTTP routes:
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/` | Serves the static web entry page. |
-| GET | `/health` | Basic process health response. |
+| GET | `/health` | Basic process health response used by the container health check. |
 | POST | `/chat` | Tenant-authenticated chat surface. |
 | POST | `/checkout` | Creates a Stripe Checkout Session when configured. |
 | GET | `/payment-success` | Retrieves and checks a Checkout Session and its matching webhook execution. |
+| POST | `/stripe/webhook` | Verifies the Stripe signature and processes the checkout event. |
 | POST | `/evidence` | Appends tenant-submitted evidence, while rejecting reserved internal evidence types. |
+| GET | `/evidence/{record_id}` | Reads one evidence record within the authenticated tenant boundary. |
 | POST | `/audit` | Runs the currently supported controlled fault-and-recovery audit scenario. |
-| POST | `/agent-run` | Requests an agent execution through the execution safety controls. |
+| POST | `/agent-run` | Requests a registered agent execution through the execution safety controls. |
+| POST | `/nina-run` | Runs the bounded NINA orchestration path and returns IGOR, provenance, replay, policy, and Human Gate results. |
+| POST | `/nina-run/{run_id}/approve` | Records a second-identity approval bound to the current evidence-chain tip. |
+| POST | `/nina-workflow` | Starts the opt-in bounded parallel workflow path; disabled unless explicitly enabled by configuration. |
+| GET | `/nina-workflow/{run_id}/report` | Refreshes a read-only, tenant-scoped IGOR report bound to the runtime commit and evidence tip. |
+| POST | `/nina-workflow/{run_id}/approve` | Records explicit second-identity workflow review; does not authorize deployment or PR merge. |
+| POST | `/business-invoice-run` | Runs the controlled invoice-processing workflow for tenant-submitted invoice JSON. |
 
 Check `app/main.py` for the complete route contract and current request/response details.
 
@@ -146,3 +178,10 @@ Until all required evidence is present, describe production readiness as `UNKNOW
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before reporting vulnerabilities or preparing a release. Never commit API keys, Stripe secrets, signing keys, customer data, or production evidence containing sensitive information.
+
+
+## Repository governance
+
+Engineering rules, contribution steps, and the pull-request evidence format are maintained in docs/ENGINEERING_STANDARD.md, CONTRIBUTING.md, and .github/PULL_REQUEST_TEMPLATE.md. Security reporting and release-evidence requirements are defined in SECURITY.md. Dependency update checks are configured through Dependabot.
+
+Portfolio ownership and fork provenance: [Repository Catalog](docs/REPOSITORY_CATALOG.md), [machine-readable catalog](docs/REPOSITORY_CATALOG.json), [fork recovery map](docs/FORK_RECOVERY_MAP.md), and [metadata plan](docs/REPOSITORY_METADATA_PLAN.md). These are inventory records, not release-readiness claims.
