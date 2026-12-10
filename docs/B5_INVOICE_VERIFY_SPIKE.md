@@ -139,3 +139,17 @@ Do not insert a receipt into this repository until the run actually happens. Unt
 The current paid-order path persists task text in existing order/outbox fields; those fields are not an encrypted document store. Use the standalone spike for genuine invoices first. Do not submit sensitive pilot invoices through the persistent paid-order worker until invoice-text storage, access, retention, and deletion controls are explicitly approved.
 
 Human Gate, approval identity checks, and payment controls remain unchanged. The spike performs no payment, no report delivery, and no customer-facing action.
+
+
+## 6. Stack and verification coordinates — 2026-12-10
+
+This PR is stacked directly on the current B5 implementation branch:
+
+- Parent PR: [#375](https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/375)
+- Parent branch: `feature/b5-paid-invoice-e2e-20261207`
+- Parent exact source at this stack refresh: `3f22e6dd50c8e835d116599048fe19c9f130f2a7`
+- T3 branch: `feature/t3-windows-invoice-spike-20261209`
+
+The previous T3 base commit `3c25cc4f023fd0e95eef0d71ece55bb0999d02eb` is an ancestor of the refreshed parent. The PR base now points to the current B5 branch; the four-file T3 diff remains limited to the invoice spike script, its tests, the synthetic example and this document.
+
+The refreshed base does not prove a Windows run. The owner-generated PowerShell receipt and report remain required for T3 acceptance. Any later change to the B5 parent head requires another T3 stack refresh and exact-head CI run.
