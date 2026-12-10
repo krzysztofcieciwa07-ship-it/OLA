@@ -151,7 +151,7 @@ def test_saldo_context_is_tenant_bound_and_uses_read_only_gets(monkeypatch):
     assert context["bank_balances"]["balances"]["business"]["EUR"]["age_hours"] is not None
     assert context["bank_balances"]["connected_accounts"] == 2
     assert context["bank_balances"]["accounts_with_balances"] == 2
-    assert "accounts" not in json.dumps(context["bank_balances"])
+    assert "accounts" not in context["bank_balances"]
     assert "must-not-be-exported" not in json.dumps(context["bank_balances"])
     assert "transactions" not in context
     assert "description" not in json.dumps(context)
