@@ -74,6 +74,18 @@ def _validate_base_url(base_url: str) -> None:
 
     try:
         ip_address = ipaddress.ip_address(host)
+        # Normalize IPv4-mapped IPv6 before checking special-purpose ranges.
+        # Link-local, multicast, unspecified and reserved literal targets are
+        # never valid finance API destinations, even when HTTPS and allowlisted.
+        effective_ip = getattr(ip_address, "ipv4_mapped", None) or ip_address
+        if (
+            effective_ip.is_link_local
+            or effective_ip.is_multicast
+            or effective_ip.is_unspecified
+            or effective_ip.is_reserved
+        ):
+            raise SaldoFinanceNotConfigured("Saldo API host is a prohibited special-purpose address")
+        ip_address = effective_ip
         loopback = ip_address.is_loopback
         if ip_address.version == 4:
             private_network = any(
