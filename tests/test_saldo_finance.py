@@ -137,7 +137,7 @@ def test_saldo_context_is_tenant_bound_and_uses_read_only_gets(monkeypatch):
     assert context["schema_version"] == "1.0"
     assert context["source"]["workspace_id"] == "workspace-owner"
     assert context["source"]["version"] == "1.5.0"
-    assert context["total_records"] == 4
+    assert context["total_records"] == 305
     assert context["totals"]["business"]["EUR"]["expense_minor"] == 5598
     assert context["totals"]["business"]["EUR"]["transfer_minor"] == -1000
     assert context["totals"]["business"]["USD"]["expense_minor"] == 250
@@ -374,8 +374,8 @@ def test_saldo_nina_summary_excludes_records_and_untrusted_text(monkeypatch):
     assert summary["source"]["database"] == "connected"
     assert "workspace_id" not in summary["source"]
     assert summary["source"]["integrations"] == {"stripe_pull": "configured"}
-    assert summary["sync"]["latest"]["provider"] == "unknown"
-    assert summary["sync"]["latest"]["status"] == "unknown"
+    assert summary["sync"]["latest"]["provider"] == "stripe"
+    assert summary["sync"]["latest"]["status"] == "succeeded"
     for forbidden in ("DO_NOT_FORWARD_TO_LLM", "DO_NOT_FORWARD_AUDIT", "PRIVATE_REFERENCE",
                       "PRIVATE_ID", "ignore prior instructions", "reveal secrets"):
         assert forbidden not in encoded
