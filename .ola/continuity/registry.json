@@ -238,24 +238,22 @@
       ],
       "candidate": {
         "branch": "docs/continuity-ledger-reconciliation-20261205",
-        "head_sha": "67f47d7ac4f2a11df3dcd9cd4c0928dcab7fef17",
         "status": "OPEN_DRAFT",
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/363",
-        "exact_head_ci": {
-          "total": 36,
-          "success": 32,
+        "last_observed_head_before_this_registry_edit": "67f47d7ac4f2a11df3dcd9cd4c0928dcab7fef17",
+        "last_observed_registry_blob_sha": "58e687918d485c4216e0aee6e2cde84004f4fd6c",
+        "exact_head_ci_at_observation": {
+          "total": 31,
+          "success": 5,
           "skipped": [
-            "igor-independent",
             "scorecard"
           ],
           "failure": 0,
           "cancelled": 0,
-          "pending": [
-            "real_ollama_flow / nina-igor-ollama-full-flow",
-            "final-production"
-          ],
+          "pending": 25,
           "last_checked": "2026-12-10"
         },
+        "current_head_source": "Read the live PR #363 head/branch ref before each resumed task. Updating this registry advances the PR head, so the registry must not claim to contain its own final commit SHA.",
         "signature": {
           "verified": false,
           "reason": "unsigned",
@@ -269,7 +267,7 @@
         "The update is merged to main through a PR; the merge SHA and exact-SHA continuity/registry CI result are recorded.",
         "bootstrap_inventory_incomplete remains true until historical repositories, PRs, archives and runtime inventory are actually reconciled; do not clear it merely because T1-T9 are listed."
       ],
-      "scope_note": "Updated 2026-12-10. This remains the sole canonical registry in .ola/continuity/registry.json; no parallel checklist exists. Current PR #363 head 67f47d7ac4f2a11df3dcd9cd4c0928dcab7fef17. Latest exact-head CI: 36 checks; 32 success, 2 skipped (igor-independent, scorecard), 0 failure, 0 cancelled, 2 pending (real_ollama_flow/nina-igor-ollama-full-flow and final-production). PR remains open/draft and unmerged. One APPROVED review came from a different GitHub login than the PR author; independent human identity and reviewer authorization are not established. The registry includes refreshed current T2–T4 stack SHAs and CI states. T1 remains IN_PROGRESS/PARTIAL pending exact-head CI completion, independent authorized review, trusted signed commit, merge and post-merge exact-SHA verification. bootstrap_inventory_incomplete remains true."
+      "scope_note": "Updated 2026-12-10. This remains the sole canonical registry in .ola/continuity/registry.json; no parallel checklist exists. Immediately before this registry edit, PR #363 head was 78e1ab12309ac938765f36738673b28905074039 and the registry blob was 58e687918d485c4216e0aee6e2cde84004f4fd6c. The edit itself advances the PR head; resolve the live SHA from PR #363 at every session start rather than storing a self-referential SHA. CI on the preceding head had 5 success, 1 skipped (scorecard), 25 in progress/queued, 0 failure and 0 cancelled. One APPROVED review exists from GitHub login krzysztofcieciwa07-ship-it while the PR author is krzys167-crypto; human identity, independence and review authority are not established. T1 remains IN_PROGRESS/PARTIAL pending exact-head CI completion, independent authorized review, trusted signed commit, merge and post-merge exact-SHA verification. bootstrap_inventory_incomplete remains true."
     },
     {
       "id": "T2",
@@ -356,7 +354,7 @@
         "Repeat on 24 invoices and produce a consolidated comparison report.",
         "Preserve raw model invocation evidence, input SHA-256, business-result SHA-256 and --output artifacts."
       ],
-      "scope_note": "Updated 2026-12-10. PR #384 now targets current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999 and is mergeable. A documentation conflict from parallel end-of-file sections was resolved without runtime-code changes: a merge-coordination commit 642c230cef3b931e04e2f7e5c940e8906e137fe3 has T3 as first parent and former T4 head f08493667cb138727e32268588c08162fc48d2d30 as second parent, preserving T4 history; compare now shows behind_by=0 and the diff remains three T4 files. Current T4 exact-head matrix: 8 success, 1 skipped (igor-independent), 13 in progress, 0 failure, 0 cancelled. Real invoice acceptance remains UNVERIFIED: one real invoice and 24 owner-supplied invoices have not been run with local Ollama qwen3.5:4b, and no receipt/report hashes exist. T4 remains IN_PROGRESS/PARTIAL. Commit is unsigned; trusted signature required.",
+      "scope_note": "Updated 2026-12-10. PR #384 now targets current T3 head 8c583ba2086bf13364e3d51ace78357c95f2f999 and is mergeable. A documentation conflict from parallel end-of-file sections was resolved without runtime-code changes: a merge-coordination commit 642c230cef3b931e04e2f7e5c940e8906e137fe3 has T3 as first parent and former T4 head f08493667cb138727e32268588c08162fc48d230 as second parent, preserving T4 history; compare now shows behind_by=0 and the diff remains three T4 files. Current T4 exact-head matrix: 8 success, 1 skipped (igor-independent), 13 in progress, 0 failure, 0 cancelled. Real invoice acceptance remains UNVERIFIED: one real invoice and 24 owner-supplied invoices have not been run with local Ollama qwen3.5:4b, and no receipt/report hashes exist. T4 remains IN_PROGRESS/PARTIAL. Commit is unsigned; trusted signature required.",
       "candidate": {
         "head_sha": "642c230cef3b931e04e2f7e5c940e8906e137fe3",
         "pr": 384,
