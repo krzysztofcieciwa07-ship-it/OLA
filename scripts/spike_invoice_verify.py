@@ -72,11 +72,15 @@ def run_spike(cases, verifier=run_invoice_verify_text):
                 **comparison,
             })
         except Exception as exc:
+            # Provider/parser exception text may echo invoice content or prompts.
+            # Persist a stable code and exception class only; never serialize the
+            # raw message into a report that may be shared with reviewers.
             results.append({
                 "case_id": case_id,
                 "status": "ERROR",
+                "error_code": "INVOICE_VERIFICATION_FAILED",
                 "error_type": type(exc).__name__,
-                "error": str(exc)[:300],
+                "diagnostic": "details_withheld_to_protect_invoice_content",
                 "matches": False,
                 "mismatched_fields": ["model_or_parse_error"],
             })
@@ -96,6 +100,13 @@ def run_spike(cases, verifier=run_invoice_verify_text):
     }
 
 
+def spike_exit_code(report):
+    """Return a failing process status when any invoice mismatches or errors."""
+    if report.get("invoice_count", 0) < 1 or report.get("incorrect_or_failed") != 0:
+        return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", required=True, help="JSON file containing owner-provided invoice text and expected values")
@@ -107,7 +118,7 @@ def main():
     if args.output:
         Path(args.output).write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
-    return 0
+    return spike_exit_code(report)
 
 
 if __name__ == "__main__":
