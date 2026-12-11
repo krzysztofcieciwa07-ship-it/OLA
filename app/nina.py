@@ -68,7 +68,9 @@ class NinaOrchestrator:
                 "status": "BLOCK",
                 "reason": decision.reason,
             }
-        runtime = run_agent_task(task.tenant_id, task.task)
+        # The planner decision is the authorization source; pass its immutable
+        # allowlist to the runtime so enforcement happens at each capability dispatch.
+        runtime = run_agent_task(task.tenant_id, task.task, allowed_tools=decision.allowed_tools)
         status = runtime.get("status", "UNKNOWN")
         # The legacy six-agent executor can fall back to a deterministic model.
         # That trace may be internally consistent, but is not evidence that an
