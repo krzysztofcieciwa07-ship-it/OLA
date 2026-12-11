@@ -293,6 +293,7 @@ async def execute(request: Request):
                 canonical_json(payload["previous_output"]).encode("utf-8")
             ).hexdigest(),
             "profile": "ola-agent-worker-unprivileged-v1",
+            "allowed_capabilities": payload["allowed_capabilities"],
             "result": result,
         }).encode("utf-8")
         if len(response_body) > MAX_RESPONSE_BYTES:
