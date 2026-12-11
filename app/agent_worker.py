@@ -147,6 +147,67 @@ def health():
             "profile": "ola-agent-worker-unprivileged-v1"}
 
 
+@app.post("/v1/health")
+async def authenticated_health(request: Request):
+    content_length = request.headers.get("content-length", "")
+    if content_length:
+        if not content_length.isascii() or not content_length.isdecimal():
+            return JSONResponse({"detail": "invalid content length"}, status_code=400)
+        if int(content_length) > 1024:
+            return JSONResponse({"detail": "health request too large"}, status_code=413)
+    body = await request.body()
+    if len(body) > 1024:
+        return JSONResponse({"detail": "health request too large"}, status_code=413)
+    timestamp_text = request.headers.get("X-OLA-Worker-Timestamp", "")
+    request_id = request.headers.get("X-OLA-Worker-Request-ID", "")
+    signature = request.headers.get("X-OLA-Worker-Signature", "")
+    if (not timestamp_text.isascii() or not timestamp_text.isdecimal()
+            or len(timestamp_text) > 12 or not signature):
+        return JSONResponse({"detail": "worker authentication required"}, status_code=401)
+    try:
+        uuid.UUID(request_id)
+        timestamp = int(timestamp_text)
+        key = _channel_key()
+    except (ValueError, RuntimeError):
+        return JSONResponse({"detail": "worker authentication required"}, status_code=401)
+    now = int(time.time())
+    if abs(now - timestamp) > MAX_CLOCK_SKEW_SECONDS:
+        return JSONResponse({"detail": "worker request expired"}, status_code=401)
+    expected_mac = _mac(key, "health_request", timestamp_text, request_id, body)
+    if not hmac.compare_digest(expected_mac, signature):
+        return JSONResponse({"detail": "worker authentication required"}, status_code=401)
+    if not _remember_request(request_id, now):
+        return JSONResponse({"detail": "worker request replay rejected"}, status_code=409)
+    try:
+        payload = json.loads(body.decode("utf-8"), object_pairs_hook=_reject_duplicate_pairs)
+    except (UnicodeDecodeError, ValueError):
+        return JSONResponse({"detail": "invalid health request"}, status_code=400)
+    if (not isinstance(payload, dict)
+            or set(payload) != {"schema", "request_id"}
+            or payload.get("schema") != "ola.agent-worker-health-request.v1"
+            or payload.get("request_id") != request_id):
+        return JSONResponse({"detail": "invalid health request"}, status_code=400)
+
+    response_body = canonical_json({
+        "schema": "ola.agent-worker-health-response.v1",
+        "request_id": request_id,
+        "status": "READY",
+        "protocol": "ola.agent-worker.v1",
+        "profile": "ola-agent-worker-unprivileged-v1",
+    }).encode("utf-8")
+    response_signature = _mac(
+        key, "health_response", timestamp_text, request_id, response_body
+    )
+    return JSONResponse(
+        content=json.loads(response_body),
+        headers={
+            "X-OLA-Worker-Response-Signature": response_signature,
+            "X-OLA-Worker-Timestamp": timestamp_text,
+            "X-OLA-Worker-Request-ID": request_id,
+        },
+    )
+
+
 @app.post("/v1/execute")
 async def execute(request: Request):
     content_length = request.headers.get("content-length", "")
