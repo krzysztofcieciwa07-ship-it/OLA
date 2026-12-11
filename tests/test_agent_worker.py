@@ -261,3 +261,43 @@ def test_container_runtime_fails_closed_when_isolated_worker_is_unconfigured(mon
     assert types == [
         "execution.run.start", "execution.run.error", "execution.run.end"
     ]
+
+
+
+def test_supervisor_health_challenge_authenticates_channel_before_provider(monkeypatch):
+    from app.agent_worker_client import check_worker_health
+    import httpx
+
+    server = TestClient(agent_worker.app)
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+
+    def fake_post(url, **kwargs):
+        assert url == "http://ola-agent-worker:8090/v1/health"
+        return server.post(url, content=kwargs["content"], headers=kwargs["headers"])
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("supervisor must use authenticated health challenge")
+        ),
+    )
+    check_worker_health()
+
+
+def test_supervisor_health_challenge_fails_on_channel_key_mismatch(monkeypatch):
+    from app.agent_worker_client import check_worker_health
+    import httpx
+
+    server = TestClient(agent_worker.app)
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+    monkeypatch.setattr(agent_worker, "_channel_key", lambda: bytes.fromhex("cd" * 32))
+
+    def fake_post(url, **kwargs):
+        return server.post(url, content=kwargs["content"], headers=kwargs["headers"])
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    with pytest.raises(RuntimeError, match="authenticated health check failed"):
+        check_worker_health()
