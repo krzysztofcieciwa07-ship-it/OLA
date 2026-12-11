@@ -591,6 +591,7 @@ def test_linux_parent_protection_can_be_enabled_in_short_lived_process():
         text=True,
         timeout=5,
         check=False,
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     )
     assert result.returncode == 0, result.stderr
 
