@@ -603,6 +603,11 @@
           382
         ],
         "reason": "Dependency update PRs; review security/compatibility independently, do not confuse them with T1-T9 milestone completion."
+      },
+      {
+        "pr": 388,
+        "title": "Read-only Saldo Finance Hub context adapter",
+        "reason": "Separate internal finance-context/NINA capability; not one of the active T1-T9 invoice.verify delivery tasks. Keep isolated as Draft. Do not merge into the active delivery path before T9 is accepted or the owner explicitly revises scope. The 24/24 exact-head PR CI and PREMERGE_CI_PASSED manifest prove pre-merge engineering checks only; Saldo v1.5.0 backend/runtime, real bank data, original-PDF flow, paid customer execution, release attestations and Human Gate remain unproven."
       }
     ],
     "legacy_workstreams_not_deleted": [
