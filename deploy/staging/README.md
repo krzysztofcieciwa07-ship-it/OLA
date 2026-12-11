@@ -9,10 +9,11 @@ Wymagane: Docker Engine + Compose v2, Python 3.12+, Git.
 ```bash
 export OLA_RUNTIME_COMMIT="$(git rev-parse HEAD)"
 export OLA_API_KEY_PEPPER="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+export OLA_AGENT_WORKER_CHANNEL_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 export OLA_EVIDENCE_V4_ACTIVE_KEY_ID="staging-local-ephemeral"
 export OLA_EVIDENCE_V4_KEYRING_JSON="$(python -c 'import base64,json,secrets; print(json.dumps({"staging-local-ephemeral":base64.b64encode(secrets.token_bytes(32)).decode()}))')"
 python scripts/staging_rehearsal.py
-unset OLA_API_KEY_PEPPER OLA_EVIDENCE_V4_KEYRING_JSON OLA_EVIDENCE_V4_ACTIVE_KEY_ID
+unset OLA_API_KEY_PEPPER OLA_AGENT_WORKER_CHANNEL_KEY OLA_EVIDENCE_V4_KEYRING_JSON OLA_EVIDENCE_V4_ACTIVE_KEY_ID
 ```
 
 Pepper i klucz V4 są jednorazowe, losowe i przeznaczone wyłącznie do lokalnego stagingu; nie trafiają do artefaktu. Nie używaj ich w produkcji. Skrypt sprawdza czysty checkout, dokładny SHA, build-info w obrazie, /readyz, auth 401, syntetyczny audit, pełny hash-chain, blokadę mutacji, restart, backup SQLite do snapshotu, restore do osobnej bazy, integrity_check i stabilność health przez 12 sekund. Wynik PASS powstaje dopiero po poprawnym usunięciu testowego wolumenu.
@@ -20,3 +21,13 @@ Pepper i klucz V4 są jednorazowe, losowe i przeznaczone wyłącznie do lokalneg
 ## Granice
 
 `READY` oznacza wyłącznie gotowość lokalnego CORE. `system_acceptance` pozostaje `NOT_VERIFIED`. Nie jest to dowód TLS/public DNS, hostingu produkcyjnego, zewnętrznego backupu, MFA, monitoringu SLO, rollbacku produkcji ani realnego obciążenia klientów.
+
+## Izolowany worker agentów
+
+Compose uruchamia osobny `ola-agent-worker` na prywatnej sieci Docker `internal: true`, bez publikowanego portu i bez wolumenu Evidence. API oraz płatny worker są nadzorcami i mają dostęp do prywatnej sieci; sam agent-worker nie ma sieci domyślnej/Internetu. Worker działa jako UID 10001, z read-only rootfs, bez capabilities, no-new-privileges, limitem 384 MiB RAM, 0.5 CPU i 32 PID. Każda rola uruchamiana jest w nowym procesie potomnym z limitem CPU, pamięci, plików i czasu.
+
+Worker nie dostaje tenant ID, poświadczeń bazy, kluczy Evidence, API key pepper, Stripe ani klucza LLM. Otrzymuje wyłącznie dedykowany klucz kanału, ograniczony JSON zadania, kontekst i allowlistę capabilities. Klucz kanału jest unikalny dla tej próby i musi mieć 32 bajty losowego materiału (64 znaki hex).
+
+Staging wykonuje rzeczywisty sześciu-agentowy przepływ `/nina-run` z trybem `isolated_worker`, a następnie uruchamia niezależny `scripts/verify_agent_runtime.py`. Testuje również konfigurację Dockera: brak mountów/portów, sieć wewnętrzną, UID, read-only, cap-drop, no-new-privileges i limity zasobów.
+
+**Granica:** role są osobnymi procesami w jednym kontenerze worker, a nie osobnymi kontenerami/VM. Procesy nie są niezależnymi domenami zaufania wobec siebie. Kontener worker jest granicą oddzielającą je od OLA API, Evidence DB i płatności. `PASS` w tym stagingu nie jest produkcyjną akceptacją ani atestacją.
