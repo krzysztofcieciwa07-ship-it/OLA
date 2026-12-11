@@ -225,10 +225,16 @@ def test_worker_child_environment_excludes_supervisor_credentials(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-be-forwarded")
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "must-not-be-forwarded")
     monkeypatch.setenv("DATABASE_URL", "must-not-be-forwarded")
+    protection_calls = []
+    monkeypatch.setattr(
+        "app.agent_worker._protect_worker_process",
+        lambda: protection_calls.append(True),
+    )
     monkeypatch.setattr("app.agent_worker.subprocess.run", fake_run)
     result = _run_child(_payload())
 
     child_env = captured["kwargs"]["env"]
+    assert protection_calls == [True]
     assert result == {"capability": "not_invoked"}
     assert captured["kwargs"]["shell"] is False
     assert captured["kwargs"]["close_fds"] is True
@@ -561,3 +567,22 @@ def test_worker_rejects_signed_request_from_previous_instance(client, monkeypatc
     response = _post(client, payload)
     assert response.status_code == 400
     assert response.json()["detail"] == "invalid worker request"
+
+
+
+def test_linux_parent_protection_can_be_enabled_in_short_lived_process():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.agent_worker import _protect_worker_process; _protect_worker_process()",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
