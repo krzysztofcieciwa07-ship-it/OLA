@@ -173,6 +173,8 @@ def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
     assert metadata["execution_boundary"] == "isolated_worker_container_v1"
     assert metadata["worker_protocol"] == "ola.agent-worker.v1"
     uuid.UUID(metadata["worker_request_id"])
+    assert len(metadata["worker_response_digest"]) == 64
+    assert all(char in "0123456789abcdef" for char in metadata["worker_response_digest"])
 
 
 def test_supervisor_rejects_unallowlisted_worker_endpoint(monkeypatch):
