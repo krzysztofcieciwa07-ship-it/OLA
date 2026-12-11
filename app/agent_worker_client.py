@@ -60,6 +60,19 @@ def _worker_url():
     return value.rstrip("/") + "/v1/execute"
 
 
+def _reject_duplicate_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _reject_non_finite(value):
+    raise ValueError("non-finite JSON value")
+
+
 def _mac(key, direction, timestamp, request_id, body):
     body_digest = hashlib.sha256(body).hexdigest()
     message = f"{direction}\n{timestamp}\n{request_id}\n{body_digest}".encode("ascii")
@@ -168,7 +181,11 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
     if not hmac.compare_digest(expected, actual):
         raise RuntimeError("isolated worker response authentication failed")
     try:
-        body_data = json.loads(raw.decode("utf-8"))
+        body_data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=_reject_non_finite,
+        )
     except (UnicodeDecodeError, ValueError):
         raise RuntimeError("isolated worker response is not valid JSON") from None
     expected_keys = {
