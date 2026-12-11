@@ -95,12 +95,13 @@ class NinaOrchestrator:
         # call. Every agent must carry its own real response when llm_agent was
         # explicitly granted; deterministic fallback fails closed.
         if "llm_agent" in task.requested_tools:
-            if any(
-                event.get("invocation_type") != "real_llm"
+            if (not isinstance(events, list) or any(
+                not isinstance(event, dict)
+                or event.get("invocation_type") != "real_llm"
                 or not isinstance(event.get("response_id"), str)
                 or not event.get("response_id")
-                for event in events if isinstance(event, dict)
-            ):
+                for event in events
+            )):
                 status = "BLOCK"
         return {
             "task_id": task.task_id,
