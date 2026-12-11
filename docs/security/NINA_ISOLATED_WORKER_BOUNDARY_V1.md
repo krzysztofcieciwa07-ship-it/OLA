@@ -1,0 +1,89 @@
+# NINA isolated worker boundary v1 — design and acceptance contract
+
+**Status:** implementation plan on an isolated branch; not implemented or production-approved.  
+**Parent baseline:** `d273c46cad5700cffde1a9de7fd2d5719406c9ca` (PR #389 head).  
+**Purpose:** replace the current in-process agent execution path with a separately contained worker boundary without moving tenant evidence, authorization, payment, or release authority into the worker.
+
+## 1. Verified baseline
+
+At the parent baseline:
+- `app/agent_runtime.py` executes the six roles sequentially in the API process.
+- Agent evidence explicitly records `execution_boundary: in_process`.
+- `scripts/verify_agent_runtime.py` requires `in_process` and reports that isolated agent processes are not established.
+- The OLA container runs as the non-root `ola` user, with `/app` read-only and `/data` writable.
+- The staging Compose stack has an OLA API and a paid-order worker sharing the evidence volume. It does not yet define an isolated agent worker service.
+
+## 2. Security decision
+
+Use a separate, unprivileged agent-worker container reachable only over a dedicated internal Compose network. Do not treat Python threads, asyncio tasks, or an ordinary child process in the API container as an isolation boundary.
+
+The OLA API remains the trusted supervisor and sole authority for:
+- tenant identity and API-key authentication;
+- NINA capability policy and allowlist validation;
+- Human Gate and every external/financial effect decision;
+- all database access and append-only evidence writes;
+- provider credentials and allowlisted outbound LLM requests;
+- independent verification and final verdict.
+
+The agent worker is a constrained computation service. It must not receive database paths/volumes, tenant API credentials, payment credentials, Evidence encryption keys, OpenAI/Ollama secrets, Docker socket access, or host mounts.
+
+## 3. Topology and containment
+
+The staging/runtime topology must have:
+- `ola` connected to its normal application network and a dedicated `internal: true` worker network;
+- `ola-agent-worker` connected only to the dedicated internal worker network;
+- no published host port for the worker;
+- worker filesystem read-only, `/tmp` as bounded tmpfs, `cap_drop: [ALL]`, `no-new-privileges:true`, non-root UID, bounded CPU/memory/PIDs, and a health check;
+- no shared volume between OLA API and agent worker;
+- no privileged mode, host network, host PID namespace, Docker socket, `SYS_ADMIN`, or added capabilities.
+
+The worker service must have no external network route. The OLA API may broker a configured, explicitly allowlisted LLM call, then pass the returned model text and provenance to the worker as untrusted advisory data. No provider request originates from the worker.
+
+## 4. Worker protocol
+
+- Accept only a strict, versioned JSON envelope with a bounded body size, timestamp, request ID, known agent role, known operation, task/input digests, and an explicitly validated capability subset.
+- Authenticate supervisor requests with a dedicated, high-entropy worker-channel key; this key grants access only to the pure worker protocol and is not an application, tenant, database, or payment credential.
+- Reject unknown fields, duplicate JSON keys, malformed digests, unknown roles/operations, oversized values, stale requests, and invalid authentication.
+- Expose only fixed operations implemented in repository code. Never accept Python source, shell commands, executable paths, module names, dynamic imports, URLs, or arbitrary tool names.
+- Worker subprocesses, when used, must be created with a fixed executable and argument vector, `shell=False`, a sanitized environment, closed inherited file descriptors, bounded input/output, CPU/memory/file-size limits, a strict timeout, and process-group termination on timeout.
+- The worker returns data only. It cannot append Evidence, read tenant data, approve an action, or trigger payments.
+- OLA independently validates the response schema, request/agent binding, digests, expected capability, response size, and protocol version before recording evidence.
+
+## 5. Failure behavior
+
+The production execution path must fail closed when:
+- worker URL/key is absent or malformed;
+- worker health/connection fails or a request times out;
+- authentication, replay/timestamp, protocol, schema, size, or digest checks fail;
+- the worker response references a different request/role/operation;
+- the worker returns an unknown or unauthorized capability.
+
+There must be no automatic in-process fallback. No successful/verified lifecycle record may be produced after a worker failure or partial six-agent run; persist a bounded failure record through the OLA supervisor if possible.
+
+## 6. Evidence contract
+
+Replace the existing `in_process` assertion only after the actual runtime boundary exists. Each agent evidence record must bind:
+- `execution_boundary = isolated_worker_container_v1`;
+- worker protocol/version and fixed sandbox profile identifier;
+- run ID, request ID, role, task digest, input digest, output digest, source commit, and exact capability allowlist;
+- a supervisor-verified worker response digest and the supervisor's successful containment/configuration checks.
+
+Do not claim independent trust domains merely because requests crossed HTTP. Evidence must distinguish container separation from additional per-role child-process separation, and explicitly list any limits that remain.
+
+## 7. Required verification before Task 2 can close
+
+1. Unit/contract tests for strict request and response schemas, HMAC authentication, timestamp/replay behavior, capability allowlists, and digest binding.
+2. Negative tests proving worker cannot access the Evidence DB, API/payment secrets, Docker socket, or non-allowlisted network; tests must exercise the actual built container, not just mocks.
+3. Container inspection proving non-root UID, read-only root, no capabilities, no-new-privileges, no data volume, no published worker port, internal-only network, and configured resource limits.
+4. Integration tests for all six roles through the worker, exact source/task/capability provenance, and independent IGOR verification.
+5. Fault injection for unavailable worker, timeout, worker crash, malformed/oversized response, bad MAC, replay, and evidence-write failure. Every case must fail closed and must not report VERIFIED.
+6. Existing API, Ollama, E2E, staging, paid-order, provenance, CodeQL, Trivy, and final production gates must pass on the exact new SHA.
+7. A new exact-SHA manifest must state only what was actually tested. Attestations and human approval remain separate release requirements.
+
+## 8. Scope exclusions
+
+This task does not add arbitrary code execution, shell access, browser/network tools, user-uploaded plugins, container management from the API, direct worker database access, automated Human Gate approval, payment execution, production deployment, or a claim of VM/hardware isolation.
+
+## 9. Rollback
+
+Keep the implementation on this branch and behind a fail-closed feature/configuration boundary until the full suite passes. Roll back by reverting the worker integration commits and returning to the previously reviewed PR #389 baseline. Do not edit `main` or merge PR #389 as part of this task.
