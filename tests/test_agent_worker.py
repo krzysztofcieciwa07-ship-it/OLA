@@ -549,3 +549,15 @@ def test_independent_worker_attestation_rejects_incomplete_signed_role_result(mo
     ok, reason = verify_worker_attestation(evidence, "codeact")
     assert not ok
     assert reason == "worker result is missing required fields"
+
+
+
+def test_worker_rejects_signed_request_from_previous_instance(client, monkeypatch):
+    payload = _payload()
+    old_instance = payload["worker_instance_id"]
+    new_instance = str(uuid.uuid4())
+    assert old_instance != new_instance
+    monkeypatch.setattr(agent_worker, "WORKER_INSTANCE_ID", new_instance)
+    response = _post(client, payload)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "invalid worker request"
