@@ -119,6 +119,12 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                         or not isinstance(response_digest, str) or len(response_digest) != 64
                         or any(character not in "0123456789abcdef" for character in response_digest)):
                     return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete", "event_count": len(records)}
+                attestation_ok, attestation_reason = verify_worker_attestation(
+                    payload, payload.get("agent")
+                )
+                if not attestation_ok:
+                    return {"status": "BLOCK", "reason": attestation_reason,
+                            "event_count": len(records)}
             if (payload.get("model_output_role") != "advisory_only"
                     or payload.get("action_result_source") != "registered_capability"):
                 return {"status": "BLOCK", "reason": "ambiguous model/action provenance", "event_count": len(records)}
