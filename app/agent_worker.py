@@ -2,6 +2,7 @@
 
 No tenant database, payment, provider, host, or Docker API access belongs here.
 """
+import ctypes
 import hashlib
 import hmac
 import json
@@ -97,7 +98,19 @@ def _validate_payload(payload, request_id):
         raise ValueError("worker request too large")
 
 
+def _protect_worker_process():
+    # Children share the container UID. Mark the parent non-dumpable so a
+    # same-UID child cannot inspect its /proc/<ppid>/environ or ptrace it.
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("isolated worker requires Linux process protections")
+    libc = ctypes.CDLL(None, use_errno=True)
+    result = libc.prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE = 4, dumpable = 0
+    if result != 0:
+        raise RuntimeError("worker parent process protection could not be enabled")
+
+
 def _run_child(payload):
+    _protect_worker_process()
     app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     child_input = {
         "role": payload["role"],
