@@ -1,0 +1,149 @@
+"""Supervisor-side authenticated client for the isolated agent worker."""
+import hashlib
+import hmac
+import json
+import os
+import re
+import time
+import uuid
+from urllib.parse import urlsplit
+
+import httpx
+
+from .agent_worker_runtime import MAX_OUTPUT_CHARS, canonical_json
+
+_CHANNEL_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+MAX_REQUEST_BYTES = 32768
+MAX_RESPONSE_BYTES = 16384
+WORKER_PROFILE = "ola-agent-worker-unprivileged-v1"
+
+
+def _key():
+    value = os.getenv("OLA_AGENT_WORKER_CHANNEL_KEY", "")
+    if not _CHANNEL_KEY_RE.fullmatch(value):
+        raise RuntimeError("isolated agent worker channel key is unavailable")
+    return bytes.fromhex(value)
+
+
+def _worker_url():
+    value = os.getenv("OLA_AGENT_WORKER_URL", "").strip()
+    if not value:
+        raise RuntimeError("isolated agent worker URL is unavailable")
+    try:
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError:
+        raise RuntimeError("isolated agent worker URL is invalid") from None
+    if (not host or parsed.username or parsed.password or parsed.query
+            or parsed.fragment or parsed.path not in ("", "/")):
+        raise RuntimeError("isolated agent worker URL is invalid")
+    if parsed.scheme == "http":
+        allowed = {
+            item.strip().lower().rstrip(".")
+            for item in os.getenv("OLA_AGENT_WORKER_ALLOWED_HTTP_HOSTS",
+                                  "ola-agent-worker").split(",")
+            if item.strip()
+        }
+        if host not in allowed or port != 8090:
+            raise RuntimeError("HTTP worker URL is not an explicitly allowed internal endpoint")
+    elif parsed.scheme == "https":
+        allowed = {
+            item.strip().lower().rstrip(".")
+            for item in os.getenv("OLA_AGENT_WORKER_ALLOWED_HTTPS_HOSTS", "").split(",")
+            if item.strip()
+        }
+        if host not in allowed or port not in (None, 443):
+            raise RuntimeError("HTTPS worker URL is not explicitly allowlisted")
+    else:
+        raise RuntimeError("isolated agent worker URL must use internal HTTP or allowlisted HTTPS")
+    return value.rstrip("/") + "/v1/execute"
+
+
+def _mac(key, direction, timestamp, request_id, body):
+    body_digest = hashlib.sha256(body).hexdigest()
+    message = f"{direction}\n{timestamp}\n{request_id}\n{body_digest}".encode("ascii")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_capabilities):
+    if not isinstance(task, str) or not task.strip() or len(task) > 4096:
+        raise ValueError("isolated worker task is invalid")
+    request_id = str(uuid.uuid4())
+    timestamp = str(int(time.time()))
+    payload = {
+        "schema": "ola.agent-worker-request.v1",
+        "request_id": request_id,
+        "role": role,
+        "task": task,
+        "previous_output": previous_output,
+        "prior_execution": [
+            {
+                "agent": item.get("agent"),
+                "capability": item.get("capability"),
+                "tool_output": item.get("tool_output"),
+            }
+            for item in prior_execution
+        ],
+        "allowed_capabilities": list(allowed_capabilities),
+    }
+    body = canonical_json(payload).encode("utf-8")
+    if len(body) > MAX_REQUEST_BYTES:
+        raise ValueError("isolated worker request exceeds size limit")
+    key = _key()
+    signature = _mac(key, "request", timestamp, request_id, body)
+    response = httpx.post(
+        _worker_url(),
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-OLA-Worker-Timestamp": timestamp,
+            "X-OLA-Worker-Request-ID": request_id,
+            "X-OLA-Worker-Signature": signature,
+        },
+        timeout=httpx.Timeout(6.0, connect=2.0),
+        follow_redirects=False,
+        trust_env=False,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"isolated worker returned HTTP {response.status_code}")
+    raw = response.content
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise RuntimeError("isolated worker response exceeds size limit")
+    if (response.headers.get("X-OLA-Worker-Request-ID") != request_id
+            or response.headers.get("X-OLA-Worker-Timestamp") != timestamp):
+        raise RuntimeError("isolated worker response identity mismatch")
+    expected = _mac(key, "response", timestamp, request_id, raw)
+    actual = response.headers.get("X-OLA-Worker-Response-Signature", "")
+    if not hmac.compare_digest(expected, actual):
+        raise RuntimeError("isolated worker response authentication failed")
+    try:
+        body_data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise RuntimeError("isolated worker response is not valid JSON") from None
+    expected_keys = {
+        "schema", "request_id", "role", "task_digest",
+        "input_digest", "profile", "result",
+    }
+    if not isinstance(body_data, dict) or set(body_data) != expected_keys:
+        raise RuntimeError("isolated worker response schema mismatch")
+    task_digest = hashlib.sha256(task.encode("utf-8")).hexdigest()
+    input_digest = hashlib.sha256(
+        canonical_json(previous_output).encode("utf-8")
+    ).hexdigest()
+    if (body_data["schema"] != "ola.agent-worker-response.v1"
+            or body_data["request_id"] != request_id
+            or body_data["role"] != role
+            or body_data["task_digest"] != task_digest
+            or body_data["input_digest"] != input_digest
+            or body_data["profile"] != WORKER_PROFILE
+            or not isinstance(body_data["result"], dict)):
+        raise RuntimeError("isolated worker response binding mismatch")
+    if len(canonical_json(body_data["result"]).encode("utf-8")) > MAX_OUTPUT_CHARS:
+        raise RuntimeError("isolated worker result exceeds size limit")
+    return body_data["result"], {
+        "worker_request_id": request_id,
+        "worker_protocol": "ola.agent-worker.v1",
+        "worker_profile": WORKER_PROFILE,
+        "execution_boundary": "isolated_worker_container_v1",
+    }
