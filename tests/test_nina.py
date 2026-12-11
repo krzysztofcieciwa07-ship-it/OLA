@@ -76,3 +76,79 @@ def test_nina_non_llm_task_keeps_existing_deterministic_contract(monkeypatch):
     })
     task = NinaTask.create("tenant-1", "2+2", ["safe_expression"])
     assert NinaOrchestrator().execute(task)["status"] == "VERIFIED"
+
+
+def test_nina_rejects_malformed_and_duplicate_capability_requests():
+    with pytest.raises(ValueError, match="only non-empty strings"):
+        NinaTask.create("tenant-1", "task", ["safe_expression", ["shell"]])
+    with pytest.raises(ValueError, match="must not contain duplicates"):
+        NinaTask.create("tenant-1", "task", ["safe_expression", "safe_expression"])
+
+
+def test_nina_passes_exact_planner_allowlist_to_runtime(monkeypatch):
+    import app.nina as nina_module
+    observed = {}
+
+    def fake_runtime(tenant, task, *, allowed_tools):
+        observed["tenant"] = tenant
+        observed["task"] = task
+        observed["allowed_tools"] = allowed_tools
+        return {"status": "VERIFIED", "execution": []}
+
+    monkeypatch.setattr(nina_module, "run_agent_task", fake_runtime)
+    task = NinaTask.create("tenant-1", "2+2", ["safe_expression"])
+    result = NinaOrchestrator().execute(task)
+    assert result["status"] == "VERIFIED"
+    assert observed == {
+        "tenant": "tenant-1",
+        "task": "2+2",
+        "allowed_tools": ("safe_expression",),
+    }
+
+
+def test_nina_dispatch_blocks_unrequested_rag_mcp_and_llm(monkeypatch):
+    import app.agent_runtime as runtime
+
+    called = []
+    monkeypatch.setattr(runtime, "_safe_expression", lambda task: called.append("safe_expression") or "4")
+    monkeypatch.setattr(runtime, "_run_rag", lambda *args: called.append("evidence_retriever"))
+    monkeypatch.setattr(runtime, "_mcp_tool_call", lambda *args: called.append("sha256"))
+    monkeypatch.setattr(runtime, "_invoke_llm", lambda *args: called.append("llm_agent"))
+
+    allowed = ("safe_expression",)
+    previous = {"tool_output": "seed"}
+    execution = []
+
+    runtime._execute_agent("codeact", "tenant-1", "2+2", previous, execution, allowed)
+    rag = runtime._execute_agent("agentic_rag", "tenant-1", "find prior records", previous, execution, allowed)
+    mcp = runtime._execute_agent("mcp_tool_use", "tenant-1", "hash this", previous, execution, allowed)
+    runtime._execute_agent("react", "tenant-1", "reason", previous, execution, allowed)
+
+    assert called == ["safe_expression"]
+    assert rag["capability"] == "not_invoked"
+    assert mcp["capability"] == "not_invoked"
+
+
+def test_nina_dispatch_blocks_safe_expression_when_not_authorized(monkeypatch):
+    import app.agent_runtime as runtime
+
+    called = []
+    monkeypatch.setattr(runtime, "_safe_expression", lambda task: called.append(task))
+    result = runtime._execute_agent(
+        "codeact", "tenant-1", "2+2", {"tool_output": "seed"}, [], ()
+    )
+    assert called == []
+    assert result["capability"] == "not_invoked"
+    assert result["tool_output"] == "NOT_REQUESTED"
+
+
+def test_runtime_rejects_unhashable_or_unknown_allowlist_before_execution(monkeypatch):
+    from app.agent_runtime import run_agent_task
+
+    monkeypatch.setattr("app.agent_runtime._runtime_source_commit", lambda: "a" * 40)
+    monkeypatch.setattr("app.agent_runtime.append_evidence_atomic",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("execution started")))
+    malformed = run_agent_task("tenant-1", "task", allowed_tools=["safe_expression", ["shell"]])
+    unknown = run_agent_task("tenant-1", "task", allowed_tools=["shell"])
+    assert malformed["status"] == "BLOCK"
+    assert unknown["status"] == "BLOCK"
