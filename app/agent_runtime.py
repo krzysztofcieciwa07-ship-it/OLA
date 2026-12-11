@@ -519,6 +519,7 @@ def run_agent_task(tenant_id, task, *, allowed_tools=None):
                 "agents": AGENT_ROLES, "evidence_count": 0, "evidence_ids": [], "execution": []}
     if allowed_tools is not None:
         if (not isinstance(allowed_tools, (list, tuple))
+                or not allowed_tools
                 or any(not isinstance(tool, str) or not tool for tool in allowed_tools)
                 or len(set(allowed_tools)) != len(allowed_tools)
                 or not set(allowed_tools).issubset({
