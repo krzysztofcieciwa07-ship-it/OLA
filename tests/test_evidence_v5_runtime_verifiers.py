@@ -320,7 +320,7 @@ def test_agent_runtime_cli_rejects_missing_terminal_lifecycle(tmp_path):
     assert proof["reason"] == "complete run lifecycle evidence is required"
 
 
-def _nina_agent_runtime_records():
+def _nina_agent_runtime_records(*, real_llm=True):
     expected_commit = "e" * 40
     task = "Calculate 17 * 23 and return the exact verified result 391."
     authorized = ["safe_expression", "llm_agent"]
@@ -363,10 +363,10 @@ def _nina_agent_runtime_records():
             "agent_instance_id": str(uuid.uuid4()),
             "execution_boundary": "in_process",
             "context_digest": hashlib.sha256(f"nina-context-{role}".encode()).hexdigest(),
-            "invocation_type": "real_llm",
-            "model": "qwen2.5:0.5b-instruct",
-            "provider": "ollama",
-            "response_id": f"ollama-response-{role}",
+            "invocation_type": "real_llm" if real_llm else "local_deterministic_model",
+            "model": "qwen2.5:0.5b-instruct" if real_llm else "deterministic-runtime-v1",
+            "provider": "ollama" if real_llm else "local",
+            "response_id": f"ollama-response-{role}" if real_llm else None,
             "task_digest": hashlib.sha256(task.encode()).hexdigest(),
             "input_digest": hashlib.sha256(f"nina-input-{role}".encode()).hexdigest(),
             "model_output_digest": hashlib.sha256(f"nina-output-{role}".encode()).hexdigest(),
@@ -387,6 +387,38 @@ def _nina_agent_runtime_records():
     }, len(ROLES) + 1, previous)
     records.append(end)
     return records, expected_commit, task
+
+
+def test_agent_runtime_cli_rejects_fallback_when_llm_is_authorized(tmp_path):
+    records, expected_commit, task = _nina_agent_runtime_records(real_llm=False)
+    db_path = tmp_path / "ola-v5-nina-agent-runtime-fallback.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-nina-allowlist-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-task", task,
+            "--expected-result", "391",
+            "--expected-provider", "local",
+            "--expected-model", "deterministic-runtime-v1",
+            "--expected-invocation-type", "local_deterministic_model",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode != 0
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "BLOCK"
+    assert "did not produce a real response" in proof["reason"]
 
 
 def test_agent_runtime_cli_verifies_real_llm_under_nina_allowlist(tmp_path):
