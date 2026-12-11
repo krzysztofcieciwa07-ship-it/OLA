@@ -182,7 +182,6 @@ def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
     assert len(metadata["worker_response_signature"]) == 64
     assert len(metadata["worker_response_body"].encode("utf-8")) <= 16384
     assert len(metadata["worker_response_digest"]) == 64
-    assert len(metadata["worker_response_digest"]) == 64
     assert all(char in "0123456789abcdef" for char in metadata["worker_response_digest"])
 
 
@@ -192,7 +191,7 @@ def test_supervisor_rejects_unallowlisted_worker_endpoint(monkeypatch):
         _worker_url()
 
 
-def test_worker_health_discloses_only_protocol_profile():
+def test_worker_health_discloses_protocol_profile_and_instance_id():
     response = TestClient(agent_worker.app).get("/health")
     assert response.status_code == 200
     body = response.json()
