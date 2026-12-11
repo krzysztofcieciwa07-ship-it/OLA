@@ -148,9 +148,20 @@ def health():
 
 @app.post("/v1/execute")
 async def execute(request: Request):
-    body = await request.body()
-    if len(body) > MAX_REQUEST_BYTES:
-        return JSONResponse({"detail": "request too large"}, status_code=413)
+    content_length = request.headers.get("content-length", "")
+    if content_length:
+        if not content_length.isascii() or not content_length.isdecimal():
+            return JSONResponse({"detail": "invalid content length"}, status_code=400)
+        if int(content_length) > MAX_REQUEST_BYTES:
+            return JSONResponse({"detail": "request too large"}, status_code=413)
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_REQUEST_BYTES:
+            return JSONResponse({"detail": "request too large"}, status_code=413)
+        chunks.append(chunk)
+    body = b"".join(chunks)
     timestamp_text = request.headers.get("X-OLA-Worker-Timestamp", "")
     request_id = request.headers.get("X-OLA-Worker-Request-ID", "")
     signature = request.headers.get("X-OLA-Worker-Signature", "")
