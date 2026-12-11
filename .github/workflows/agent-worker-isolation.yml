@@ -1,0 +1,104 @@
+name: OLA Agent Worker Isolation
+
+on:
+  push:
+    branches:
+      - security/agent-process-isolation-20261212
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ola-agent-worker-isolation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  worker-contract-and-container-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout exact candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install project and test dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Worker protocol, replay, fail-closed and runtime regression tests
+        run: |
+          python -m pytest -q \
+            tests/test_agent_worker.py \
+            tests/test_agent_runtime.py \
+            tests/test_agent_capabilities.py \
+            tests/test_agent_run_safety_gate.py \
+            tests/test_replay.py \
+            tests/test_real_task_final_result.py \
+            tests/test_evidence_v5_runtime_verifiers.py
+
+      - name: Create ephemeral staging-only credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, json, os, secrets, subprocess
+          values = {
+              "OLA_RUNTIME_COMMIT": subprocess.check_output(
+                  ["git", "rev-parse", "HEAD"], text=True
+              ).strip(),
+              "OLA_API_KEY_PEPPER": secrets.token_hex(32),
+              "OLA_AGENT_WORKER_CHANNEL_KEY": secrets.token_hex(32),
+              "OLA_EVIDENCE_V4_ACTIVE_KEY_ID": "ci-agent-worker-ephemeral",
+              "OLA_EVIDENCE_V4_KEYRING_JSON": json.dumps({
+                  "ci-agent-worker-ephemeral":
+                      base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+              }),
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              for name, value in values.items():
+                  print(f"::{ 'add-mask' }::{value}")
+                  handle.write(f"{name}={value}\n")
+          PY
+
+      - name: Validate isolated staging Compose configuration
+        run: docker compose -p ola-worker-ci -f deploy/staging/compose.yaml config --quiet
+
+      - name: Build, inspect and exercise isolated worker in real Docker staging
+        run: python scripts/staging_rehearsal.py
+
+      - name: Confirm staging proof states remain non-production
+        run: |
+          python - <<'PY'
+          import json
+          proof=json.load(open("staging-proof.json", encoding="utf-8"))
+          assert proof["status"]=="PASS", proof
+          assert proof["environment"]=="LOCAL_CI_ONLY", proof
+          assert proof["publicly_deployed"] is False, proof
+          assert proof["system_acceptance"]=="NOT_VERIFIED", proof
+          assert proof["worker_container"]["status"]=="VERIFIED", proof
+          assert proof["isolated_agent_run"]["execution_boundary"]=="isolated_worker_container_v1", proof
+          assert proof["isolated_agent_run"]["agent_evidence_count"]==6, proof
+          assert proof["isolated_agent_run"]["human_gate"]=="BLOCK", proof
+          print("ISOLATED_WORKER_STAGING=PASS; PRODUCTION_APPROVAL=NOT_GRANTED")
+          PY
+
+      - name: Upload bounded staging proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ola-agent-worker-staging-${{ github.sha }}
+          path: staging-proof.json
+          if-no-files-found: error
+          retention-days: 14
