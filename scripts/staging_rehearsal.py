@@ -111,7 +111,12 @@ def verify_worker_container(project):
         raise RuntimeError("worker is not attached to the dedicated network")
     if set(networks) != {network_name} or network.get("Internal") is not True:
         raise RuntimeError("worker network is not internal-only")
-    if worker.get("Mounts") or host.get("Binds"):
+    mounts = worker.get("Mounts") or []
+    unexpected_mounts = [
+        mount for mount in mounts
+        if not (mount.get("Type") == "tmpfs" and mount.get("Destination") == "/tmp")
+    ]
+    if unexpected_mounts or host.get("Binds"):
         raise RuntimeError("worker must not have data or host mounts")
     if host.get("PortBindings") not in (None, {}):
         raise RuntimeError("worker must not publish host ports")
@@ -149,7 +154,8 @@ def verify_worker_container(project):
         "nano_cpus": host.get("NanoCpus"),
         "pids_limit": host.get("PidsLimit"),
         "network_internal": network.get("Internal"),
-        "worker_mount_count": len(worker.get("Mounts") or []),
+        "worker_data_mount_count": len(unexpected_mounts),
+        "worker_tmpfs_mount_count": len(mounts) - len(unexpected_mounts),
         "published_ports": bool(host.get("PortBindings")),
         "supervisor_only_credentials_absent": True,
         "profile": "ola-agent-worker-unprivileged-v1",
