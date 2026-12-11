@@ -19,6 +19,11 @@ def test_nina_rejects_empty_task():
         NinaTask.create("tenant-1", "", [])
 
 
+def test_nina_rejects_empty_requested_tools():
+    with pytest.raises(ValueError, match="requested_tools must not be empty"):
+        NinaTask.create("tenant-1", "task", [])
+
+
 def test_nina_denies_unknown_tool():
     orchestrator = NinaOrchestrator()
     task = NinaTask.create("tenant-1", "Calculate 17 * 23", ["shell"])
