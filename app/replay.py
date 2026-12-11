@@ -77,10 +77,17 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
         if record.get("record_type") == "execution.run.start"
         and json.loads(record["payload_json"]).get("run_id") == expected_run_id
     ]
-    if len(run_starts) != 1:
-        return {"status": "BLOCK", "reason": "exactly one run-start record is required",
+    if len(run_starts) > 1:
+        return {"status": "BLOCK", "reason": "duplicate run-start records",
                 "event_count": len(records)}
-    execution_boundary = run_starts[0].get("execution_boundary", "in_process")
+    # Older replay-only records did not always include lifecycle start events.
+    # Preserve that legacy path as in-process only; isolated-worker evidence
+    # requires a matching explicit start record and cannot use this fallback.
+    has_run_start = len(run_starts) == 1
+    execution_boundary = (
+        run_starts[0].get("execution_boundary", "in_process")
+        if has_run_start else "in_process"
+    )
     if execution_boundary not in {"in_process", "isolated_worker_container_v1"}:
         return {"status": "BLOCK", "reason": "unknown agent execution boundary",
                 "event_count": len(records)}
@@ -96,7 +103,8 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                 return {"status": "BLOCK", "reason": "run record type mismatch", "event_count": len(records)}
             if payload.get("status") != "RECORDED":
                 return {"status": "BLOCK", "reason": "producer record must be RECORDED, not self-verified", "event_count": len(records)}
-            if payload.get("execution_boundary") != execution_boundary:
+            if (payload.get("execution_boundary", "in_process") != execution_boundary
+                    or (execution_boundary == "isolated_worker_container_v1" and not has_run_start)):
                 return {"status": "BLOCK", "reason": "agent execution boundary does not match run start", "event_count": len(records)}
             if execution_boundary == "isolated_worker_container_v1":
                 try:
@@ -121,7 +129,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
         "verification_scope": [
             "raw_record_structure",
             "producer_status_is_recorded",
-            "execution_boundary_matches_run_start",
+            "execution_boundary_matches_run_start" if has_run_start else "legacy_replay_without_run_start",
             "worker_request_and_protocol_binding" if execution_boundary == "isolated_worker_container_v1" else "legacy_in_process_boundary",
             "model_and_action_result_sources_are_distinguished",
             "tenant_hash_chain_integrity",
