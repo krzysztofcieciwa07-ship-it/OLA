@@ -67,40 +67,53 @@ def _mac(key, direction, timestamp, request_id, body):
 
 
 def check_worker_health():
-    # Validate the channel key before touching a provider or dispatching a role.
-    _key()
-    health_url = _worker_url().removesuffix("/v1/execute") + "/health"
-    response = httpx.get(
+    # Challenge the worker with the channel key before any provider call.
+    key = _key()
+    request_id = str(uuid.uuid4())
+    timestamp = str(int(time.time()))
+    payload = {
+        "schema": "ola.agent-worker-health-request.v1",
+        "request_id": request_id,
+    }
+    raw = canonical_json(payload).encode("utf-8")
+    health_url = _worker_url().removesuffix("/v1/execute") + "/v1/health"
+    signature = _mac(key, "health_request", timestamp, request_id, raw)
+    response = httpx.post(
         health_url,
+        content=raw,
+        headers={
+            "Content-Type": "application/json",
+            "X-OLA-Worker-Timestamp": timestamp,
+            "X-OLA-Worker-Request-ID": request_id,
+            "X-OLA-Worker-Signature": signature,
+        },
         timeout=httpx.Timeout(3.0, connect=1.5),
         follow_redirects=False,
         trust_env=False,
     )
     if response.status_code != 200 or len(response.content) > 1024:
-        raise RuntimeError("isolated worker health check failed")
+        raise RuntimeError("isolated worker authenticated health check failed")
+    if (response.headers.get("X-OLA-Worker-Request-ID") != request_id
+            or response.headers.get("X-OLA-Worker-Timestamp") != timestamp):
+        raise RuntimeError("isolated worker health identity mismatch")
+    expected = _mac(
+        key, "health_response", timestamp, request_id, response.content
+    )
+    actual = response.headers.get("X-OLA-Worker-Response-Signature", "")
+    if not hmac.compare_digest(expected, actual):
+        raise RuntimeError("isolated worker health authentication failed")
     try:
         body = response.json()
     except ValueError:
         raise RuntimeError("isolated worker health response is invalid") from None
     if body != {
+        "schema": "ola.agent-worker-health-response.v1",
+        "request_id": request_id,
         "status": "READY",
         "protocol": "ola.agent-worker.v1",
         "profile": WORKER_PROFILE,
     }:
         raise RuntimeError("isolated worker health contract mismatch")
-    # Prove that the worker has the same channel key before any provider call.
-    # This one-shot pure role request is authenticated end-to-end and bounded.
-    result, metadata = execute_agent_role(
-        role="self_reflection",
-        task="isolated worker authenticated preflight",
-        previous_output={"tool_output": "preflight"},
-        prior_execution=[],
-        allowed_capabilities=("safe_expression",),
-    )
-    if (result.get("capability") != "checked_previous_output"
-            or result.get("tool_output") != "PASS"
-            or metadata.get("execution_boundary") != "isolated_worker_container_v1"):
-        raise RuntimeError("isolated worker authenticated preflight failed")
 
 
 def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_capabilities):
