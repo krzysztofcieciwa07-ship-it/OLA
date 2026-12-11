@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/nina-dispatch-capability-enforcement-20261211
 
 permissions:
   contents: read
