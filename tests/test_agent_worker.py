@@ -463,7 +463,7 @@ def _attested_worker_evidence(*, allowed=("safe_expression",)):
     }
     body = canonical_json(response).encode()
     digest = hashlib.sha256(body).hexdigest()
-    message = f"response\\n{timestamp}\\n{request_id}\\n{digest}".encode("ascii")
+    message = f"response\n{timestamp}\n{request_id}\n{digest}".encode("ascii")
     signature = hmac.new(bytes.fromhex(CHANNEL_KEY), message, hashlib.sha256).hexdigest()
     evidence = {
         "worker_request_id": request_id,
