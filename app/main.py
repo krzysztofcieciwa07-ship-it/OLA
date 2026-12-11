@@ -690,7 +690,7 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
         raise HTTPException(status_code=403, detail="gate evidence unavailable") from exc
     if not allowed:
         raise HTTPException(status_code=403, detail=reason)
-    return run_agent_task(tenant_id, task)
+    return run_agent_task(tenant_id, task, allowed_tools=("safe_expression",))
 
 
 
