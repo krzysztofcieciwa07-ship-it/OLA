@@ -227,6 +227,20 @@ def test_nina_evidence_verifier_accepts_consistent_allowlist(monkeypatch):
     assert result["status"] == "VERIFIED"
 
 
+def test_nina_evidence_verifier_rejects_deterministic_fallback_when_llm_authorized(monkeypatch):
+    import app.agent_runtime as runtime
+
+    rows, selected = _fake_nina_evidence_rows(["safe_expression", "llm_agent"])
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "c" * 40)
+    monkeypatch.setattr(runtime, "_run_evidence_rows", lambda tenant, run: (rows, selected))
+    monkeypatch.setattr(runtime, "verify_chain", lambda chain: (True, "ok"))
+    monkeypatch.setattr(runtime, "trusted_record", lambda record: True)
+
+    result = runtime.verify_agent_run("tenant-1", "run-1")
+    assert result["status"] == "BLOCK"
+    assert "did not produce a real response" in result["reason"]
+
+
 def test_nina_evidence_verifier_rejects_unauthorized_mcp_record(monkeypatch):
     import app.agent_runtime as runtime
 
