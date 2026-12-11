@@ -134,7 +134,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         return fail("run-start task digest is invalid")
     if authorization_mode == "NINA_ALLOWLIST":
         start_authorized = start_payload.get("authorized_capabilities")
-        if (not isinstance(start_authorized, list)
+        if (not isinstance(start_authorized, list) or not start_authorized
                 or any(not isinstance(tool, str) or not tool for tool in start_authorized)
                 or len(set(start_authorized)) != len(start_authorized)
                 or not set(start_authorized).issubset({
