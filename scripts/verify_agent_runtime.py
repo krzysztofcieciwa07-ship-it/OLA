@@ -128,6 +128,9 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         return fail("unknown authorization mode in run-start evidence")
     if first_payload.get("authorization_mode", "LEGACY_UNSCOPED") != authorization_mode:
         return fail("run-start authorization mode does not match agent evidence")
+    execution_boundary = start_payload.get("execution_boundary", "in_process")
+    if execution_boundary not in ("in_process", "isolated_worker_container_v1"):
+        return fail("unknown execution boundary in run-start evidence")
     start_task_digest = start_payload.get("task_digest")
     if (not isinstance(start_task_digest, str) or len(start_task_digest) != 64
             or any(character not in "0123456789abcdef" for character in start_task_digest)):
@@ -229,8 +232,16 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             return fail("self-reflection did not pass")
         if payload.get("capability") != expected_capability:
             return fail(f"unexpected capability for {agent}")
-        if payload.get("execution_boundary") != "in_process":
-            return fail(f"unexpected agent execution boundary for {agent}")
+        if payload.get("execution_boundary") != execution_boundary:
+            return fail(f"agent execution boundary does not match run start for {agent}")
+        if execution_boundary == "isolated_worker_container_v1":
+            try:
+                uuid.UUID(payload.get("worker_request_id", ""))
+            except (ValueError, TypeError, AttributeError):
+                return fail(f"isolated worker request identity is invalid for {agent}")
+            if (payload.get("worker_protocol") != "ola.agent-worker.v1"
+                    or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"):
+                return fail(f"isolated worker provenance is incomplete for {agent}")
         invocation = {
             "provider": payload["provider"],
             "model": payload["model"],
@@ -280,7 +291,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         "capabilities": capabilities,
         "agent_instance_count": len(instance_ids),
         "unique_context_count": len(context_digests),
-        "execution_boundary": "in_process",
+        "execution_boundary": execution_boundary,
         "verifier_boundary": "separate_process",
         "invocations": invocations,
         "evidence_count": len(run_rows),
@@ -294,7 +305,9 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             "external_expected_result_match" if expected_result is not None else "no_external_expected_result_supplied",
         ],
         "not_established": [
-            "isolated_or_independent_agent_processes",
+            ("worker_compromise_resistance_between_roles"
+             if execution_boundary == "isolated_worker_container_v1"
+             else "isolated_or_independent_agent_processes"),
             "semantic_correctness_of_registered_capabilities",
             "model_generated_action_results",
         ],
