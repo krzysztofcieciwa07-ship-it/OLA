@@ -88,6 +88,19 @@ def check_worker_health():
         "profile": WORKER_PROFILE,
     }:
         raise RuntimeError("isolated worker health contract mismatch")
+    # Prove that the worker has the same channel key before any provider call.
+    # This one-shot pure role request is authenticated end-to-end and bounded.
+    result, metadata = execute_agent_role(
+        role="self_reflection",
+        task="isolated worker authenticated preflight",
+        previous_output={"tool_output": "preflight"},
+        prior_execution=[],
+        allowed_capabilities=("safe_expression",),
+    )
+    if (result.get("capability") != "checked_previous_output"
+            or result.get("tool_output") != "PASS"
+            or metadata.get("execution_boundary") != "isolated_worker_container_v1"):
+        raise RuntimeError("isolated worker authenticated preflight failed")
 
 
 def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_capabilities):
