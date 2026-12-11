@@ -105,7 +105,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                 return {"status": "BLOCK", "reason": "producer record must be RECORDED, not self-verified", "event_count": len(records)}
             if (payload.get("execution_boundary", "in_process") != execution_boundary
                     or (execution_boundary == "isolated_worker_container_v1" and not has_run_start)):
-                return {"status": "BLOCK", "reason": "agent execution boundary does not match run start", "event_count": len(records)}
+                return {"status": "BLOCK", "reason": "unexpected agent execution boundary", "event_count": len(records)}
             if execution_boundary == "isolated_worker_container_v1":
                 try:
                     import uuid
