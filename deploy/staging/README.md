@@ -24,7 +24,7 @@ Pepper i klucz V4 są jednorazowe, losowe i przeznaczone wyłącznie do lokalneg
 
 ## Izolowany worker agentów
 
-Compose uruchamia osobny `ola-agent-worker` na prywatnej sieci Docker `internal: true`, bez publikowanego portu i bez wolumenu Evidence. API oraz płatny worker są nadzorcami i mają dostęp do prywatnej sieci; sam agent-worker nie ma sieci domyślnej/Internetu. Worker działa jako UID 10001, z read-only rootfs, bez capabilities, no-new-privileges, limitem 384 MiB RAM, 0.5 CPU i 32 PID. Każda rola uruchamiana jest w nowym procesie potomnym z limitem CPU, pamięci, plików i czasu.
+Compose uruchamia osobny `ola-agent-worker` na prywatnej sieci Docker `internal: true`, bez publikowanego portu i bez wolumenu Evidence. API oraz płatny worker są nadzorcami i mają dostęp do prywatnej sieci; sam agent-worker nie ma sieci domyślnej/Internetu. Worker działa jako UID 10001, z read-only rootfs, bez capabilities, no-new-privileges, limitem 384 MiB RAM, 0.5 CPU i 32 PID. Każda rola uruchamiana jest w nowym procesie potomnym z limitem CPU, pamięci, plików i czasu. Przed spawnem proces serwera workera ustawia Linux `PR_SET_DUMPABLE=0`, aby potomek o tym samym UID nie mógł odczytać środowiska rodzica przez `/proc`; brak tej ochrony blokuje wykonanie.
 
 Worker nie dostaje tenant ID, poświadczeń bazy, kluczy Evidence, API key pepper, Stripe ani klucza LLM. Otrzymuje wyłącznie dedykowany klucz kanału, ograniczony JSON zadania, kontekst i allowlistę capabilities. Klucz kanału jest unikalny dla tej próby i musi mieć 32 bajty losowego materiału (64 znaki hex).
 
