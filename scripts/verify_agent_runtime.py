@@ -101,6 +101,38 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         if evidence_version(record) not in (2, 3, 4, 5) or not trusted_record(record):
             return fail("legacy or unbound agent evidence")
         agent = payload.get("agent")
+        authorization_mode = payload.get("authorization_mode", "LEGACY_UNSCOPED")
+        expected_capability = EXPECTED_CAPABILITIES.get(agent)
+        if authorization_mode == "NINA_ALLOWLIST":
+            authorized = payload.get("authorized_capabilities")
+            if (not isinstance(authorized, list)
+                    or any(not isinstance(tool, str) or not tool for tool in authorized)
+                    or len(set(authorized)) != len(authorized)
+                    or not set(authorized).issubset({
+                        "safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"
+                    })):
+                return fail(f"invalid NINA authorization evidence for {agent}")
+            authorization_snapshot = tuple(authorized)
+            if any(
+                prior.get("authorization_mode") != authorization_mode
+                or tuple(prior.get("authorized_capabilities", ())) != authorization_snapshot
+                for prior in payloads
+            ):
+                return fail("NINA authorization evidence is inconsistent across agents")
+            expected_capability = {
+                "codeact": "executed_safe_expression" if "safe_expression" in authorized else "not_invoked",
+                "react": "reason_act_observe",
+                "agentic_rag": "not_invoked",
+                "mcp_tool_use": "invoked_tool" if "local_mcp_tool_registry.sha256" in authorized else "not_invoked",
+                "self_reflection": "checked_previous_output",
+                "multi_agent": "aggregated_agent_outputs",
+            }.get(agent)
+            if expected_invocation_type == "real_llm" and "llm_agent" not in authorized:
+                return fail("real LLM invocation expected without llm_agent authorization")
+            if payload.get("invocation_type") == "real_llm" and "llm_agent" not in authorized:
+                return fail(f"unauthorized real LLM invocation recorded for {agent}")
+        elif authorization_mode != "LEGACY_UNSCOPED":
+            return fail(f"unknown authorization mode for {agent}")
         required = {
             "capability", "tool", "tool_output", "result", "status",
             "agent_instance_id", "execution_boundary", "context_digest",
@@ -124,7 +156,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
                 return fail(f"invalid {digest_key} for {agent}")
         if agent == "self_reflection" and payload.get("tool_output") != "PASS":
             return fail("self-reflection did not pass")
-        if payload.get("capability") != EXPECTED_CAPABILITIES.get(agent):
+        if payload.get("capability") != expected_capability:
             return fail(f"unexpected capability for {agent}")
         if payload.get("execution_boundary") != "in_process":
             return fail(f"unexpected agent execution boundary for {agent}")
