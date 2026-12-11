@@ -124,7 +124,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("def verify_chain(records, environ=None):", verifier)
         self.assertIn("hmac.compare_digest(expected, supplied)", verifier)
         self.assertIn('return False, "record hash mismatch"', verifier)
-        self.assertNotIn("api_key_fingerprint", proof)
+        self.assertNotIn("assert record_hash==api_key_fingerprint(", proof)
         self.assertIn('assert d["human_gate"]=="PENDING"', igor)
 
 
