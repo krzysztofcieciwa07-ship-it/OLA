@@ -100,6 +100,17 @@ def verify_worker_attestation(evidence, expected_role):
         result = response.get("result")
         if not isinstance(result, dict):
             return False, "worker result is not an object"
+        required_result_fields = {
+            "multi_agent": {"capability", "tool", "tool_output", "result", "final_result"},
+        }.get(
+            expected_role,
+            {"capability", "tool", "tool_output", "result"},
+        )
+        if not required_result_fields.issubset(result):
+            return False, "worker result is missing required fields"
+        for field in required_result_fields:
+            if not isinstance(result[field], str):
+                return False, f"worker result field has invalid type: {field}"
         for field in ("capability", "tool", "tool_output", "result", "final_result"):
             if field in result and evidence.get(field) != result[field]:
                 return False, f"worker result field mismatch: {field}"
