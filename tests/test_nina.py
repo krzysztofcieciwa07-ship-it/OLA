@@ -1,3 +1,6 @@
+import json
+from types import SimpleNamespace
+
 import pytest
 
 from app.nina import NinaOrchestrator, NinaTask
@@ -152,3 +155,87 @@ def test_runtime_rejects_unhashable_or_unknown_allowlist_before_execution(monkey
     unknown = run_agent_task("tenant-1", "task", allowed_tools=["shell"])
     assert malformed["status"] == "BLOCK"
     assert unknown["status"] == "BLOCK"
+
+
+
+def _fake_nina_evidence_rows(authorized, *, unauthorized_mcp=False):
+    from app.agent_runtime import AGENT_ROLES
+
+    digest = "a" * 64
+    commit = "c" * 40
+    start_payload = {
+        "run_id": "run-1",
+        "authorization_mode": "NINA_ALLOWLIST",
+        "authorized_capabilities": list(authorized),
+    }
+    rows = [SimpleNamespace(
+        id="start", tenant_id="tenant-1", seq=1, prev_hash="0" * 64,
+        record_hash="b" * 64, record_type="execution.run.start",
+        payload_json=json.dumps(start_payload),
+    )]
+    selected = [(rows[0], start_payload)]
+    for index, agent in enumerate(AGENT_ROLES, start=1):
+        capability = {
+            "codeact": "executed_safe_expression" if "safe_expression" in authorized else "not_invoked",
+            "react": "reason_act_observe",
+            "agentic_rag": "not_invoked",
+            "mcp_tool_use": "invoked_tool" if unauthorized_mcp else "not_invoked",
+            "self_reflection": "checked_previous_output",
+            "multi_agent": "aggregated_agent_outputs",
+        }[agent]
+        payload = {
+            "run_id": "run-1", "agent": agent, "capability": capability,
+            "tool": "test-tool", "tool_output": "PASS" if agent == "self_reflection" else "NOT_REQUESTED",
+            "result": "test", "status": "RECORDED",
+            "agent_instance_id": f"instance-{index}", "execution_boundary": "in_process",
+            "context_digest": f"{index:064x}", "task_digest": digest,
+            "input_digest": digest, "model_output_digest": digest,
+            "invocation_type": "local_deterministic_model", "model": "deterministic",
+            "provider": "local", "response_id": None, "commit": commit,
+            "model_output_role": "advisory_only", "action_result_source": "registered_capability",
+            "authorization_mode": "NINA_ALLOWLIST",
+            "authorized_capabilities": list(authorized),
+        }
+        row = SimpleNamespace(
+            id=f"agent-{index}", tenant_id="tenant-1", seq=index + 1,
+            prev_hash="b" * 64, record_hash="b" * 64,
+            record_type=f"agent.{agent}", payload_json=json.dumps(payload),
+        )
+        rows.append(row)
+        selected.append((row, payload))
+    end_payload = {"run_id": "run-1", "status": "COMPLETED", "completed_agent_count": 6}
+    end_row = SimpleNamespace(
+        id="end", tenant_id="tenant-1", seq=7, prev_hash="b" * 64,
+        record_hash="b" * 64, record_type="execution.run.end",
+        payload_json=json.dumps(end_payload),
+    )
+    rows.append(end_row)
+    selected.append((end_row, end_payload))
+    return rows, selected
+
+
+def test_nina_evidence_verifier_accepts_consistent_allowlist(monkeypatch):
+    import app.agent_runtime as runtime
+
+    rows, selected = _fake_nina_evidence_rows(["safe_expression"])
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "c" * 40)
+    monkeypatch.setattr(runtime, "_run_evidence_rows", lambda tenant, run: (rows, selected))
+    monkeypatch.setattr(runtime, "verify_chain", lambda chain: (True, "ok"))
+    monkeypatch.setattr(runtime, "trusted_record", lambda record: True)
+
+    result = runtime.verify_agent_run("tenant-1", "run-1")
+    assert result["status"] == "VERIFIED"
+
+
+def test_nina_evidence_verifier_rejects_unauthorized_mcp_record(monkeypatch):
+    import app.agent_runtime as runtime
+
+    rows, selected = _fake_nina_evidence_rows(["safe_expression"], unauthorized_mcp=True)
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "c" * 40)
+    monkeypatch.setattr(runtime, "_run_evidence_rows", lambda tenant, run: (rows, selected))
+    monkeypatch.setattr(runtime, "verify_chain", lambda chain: (True, "ok"))
+    monkeypatch.setattr(runtime, "trusted_record", lambda record: True)
+
+    result = runtime.verify_agent_run("tenant-1", "run-1")
+    assert result["status"] == "BLOCK"
+    assert "unauthorized MCP" in result["reason"]
