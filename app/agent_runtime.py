@@ -799,6 +799,18 @@ def verify_agent_run(tenant_id, run_id):
                 return {"status": "BLOCK",
                         "reason": "authorized LLM capability did not produce a real response for every agent",
                         "evidence_count": len(run_rows)}
+            expected_nina_capabilities = {
+                "codeact": "executed_safe_expression" if "safe_expression" in authorized else "not_invoked",
+                "react": "reason_act_observe",
+                "agentic_rag": "not_invoked",
+                "mcp_tool_use": "invoked_tool" if "local_mcp_tool_registry.sha256" in authorized else "not_invoked",
+                "self_reflection": "checked_previous_output",
+                "multi_agent": "aggregated_agent_outputs",
+            }
+            if payload.get("capability") != expected_nina_capabilities.get(agent_name):
+                return {"status": "BLOCK",
+                        "reason": f"unexpected NINA capability label for {agent_name}",
+                        "evidence_count": len(run_rows)}
         elif authorization_mode != "LEGACY_UNSCOPED":
             return {"status": "BLOCK", "reason": "unknown authorization mode in run evidence",
                     "evidence_count": len(run_rows)}
@@ -835,7 +847,7 @@ def verify_agent_run(tenant_id, run_id):
         return {"status": "BLOCK", "reason": reason, "evidence_count": len(run_rows)}
     return {
         "status": "VERIFIED",
-        "reason": "closed run lifecycle, source binding, recorded agent structure, unique instance labels and tenant evidence hash-chain integrity passed; process isolation and capability semantics were not verified",
+        "reason": "closed lifecycle, source/task binding, NINA capability authorization and dispatch labels, invocation provenance, unique agent identity, trusted signatures and tenant hash-chain integrity passed; process isolation was not established",
         "commit": expected_commit,
         "evidence_count": len(run_rows),
         "execution_boundary": "in_process",
