@@ -320,6 +320,9 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             ("worker_response_hmac_body_and_capability_binding"
              if execution_boundary == "isolated_worker_container_v1"
              else "legacy_in_process_no_worker_hmac"),
+            ("single_worker_process_instance_across_all_roles"
+             if execution_boundary == "isolated_worker_container_v1"
+             else "no_worker_instance_binding_for_legacy_run"),
             "external_expected_result_match" if expected_result is not None else "no_external_expected_result_supplied",
         ],
         "not_established": [
