@@ -74,14 +74,16 @@ def verify_worker_attestation(evidence, expected_role):
         )
         expected_keys = {
             "schema", "request_id", "role", "task_digest",
-            "input_digest", "profile", "allowed_capabilities", "result",
+            "input_digest", "profile", "worker_instance_id",
+            "allowed_capabilities", "result",
         }
         if not isinstance(response, dict) or set(response) != expected_keys:
             return False, "worker response schema invalid"
         if (response.get("schema") != "ola.agent-worker-response.v1"
                 or response.get("request_id") != request_id
                 or response.get("role") != expected_role
-                or response.get("profile") != PROFILE):
+                or response.get("profile") != PROFILE
+                or response.get("worker_instance_id") != evidence.get("worker_instance_id")):
             return False, "worker response identity or profile mismatch"
         if response.get("task_digest") != evidence.get("task_digest"):
             return False, "worker task digest mismatch"
