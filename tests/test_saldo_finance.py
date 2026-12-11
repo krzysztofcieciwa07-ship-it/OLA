@@ -406,6 +406,25 @@ def test_saldo_context_rejects_malformed_bank_balance_payload(monkeypatch, mutat
 
 
 
+
+@pytest.mark.parametrize("timestamp_location", ["ledger_as_of", "bank_snapshot_at", "bank_latest_as_of"])
+def test_saldo_context_rejects_future_financial_timestamps(monkeypatch, timestamp_location):
+    configure(monkeypatch)
+    payloads = fixture_payloads()
+    future = "2099-12-10T00:00:00Z"
+    if timestamp_location == "ledger_as_of":
+        payloads["/api/v1/finance-summary"]["as_of"] = future
+    elif timestamp_location == "bank_snapshot_at":
+        payloads["/api/v1/finance-summary"]["bank_balances"]["snapshot_at"] = future
+    else:
+        payloads["/api/v1/finance-summary"]["bank_balances"]["balances"]["business"]["EUR"]["latest_as_of"] = future
+    fake = FakeClient(payloads)
+    monkeypatch.setattr(saldo_finance.httpx, "Client", lambda **kwargs: _capture_options(fake, kwargs))
+    with pytest.raises(SaldoFinanceUpstreamError, match="financial timestamp is invalid"):
+        get_saldo_finance_context("tenant-owner")
+
+
+
 def test_saldo_context_rejects_provider_totals_that_do_not_match_scope_currency_totals(monkeypatch):
     configure(monkeypatch)
     payloads = fixture_payloads()
