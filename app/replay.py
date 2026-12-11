@@ -126,6 +126,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                 if not attestation_ok:
                     return {"status": "BLOCK", "reason": attestation_reason,
                             "event_count": len(records)}
+                worker_instance_ids.add(payload.get("worker_instance_id"))
             if (payload.get("model_output_role") != "advisory_only"
                     or payload.get("action_result_source") != "registered_capability"):
                 return {"status": "BLOCK", "reason": "ambiguous model/action provenance", "event_count": len(records)}
