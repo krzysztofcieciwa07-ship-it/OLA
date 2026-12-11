@@ -94,6 +94,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                 "event_count": len(records)}
 
     run_record_count = 0
+    worker_instance_ids = set()
     for record in records:
         payload = json.loads(record["payload_json"])
         if payload.get("run_id") == expected_run_id and record.get("record_type", "").startswith("agent."):
