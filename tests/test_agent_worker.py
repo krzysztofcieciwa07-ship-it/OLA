@@ -194,6 +194,7 @@ def test_supervisor_rejects_unallowlisted_worker_endpoint(monkeypatch):
 
 
 def test_worker_health_discloses_protocol_profile_and_instance_id(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
     monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
     response = TestClient(agent_worker.app).get("/health")
     assert response.status_code == 200
@@ -406,6 +407,7 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
 
 
 def test_worker_parent_process_protection_is_required_for_health(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
     calls = []
 
     def protect():
@@ -591,3 +593,12 @@ def test_linux_parent_protection_can_be_enabled_in_short_lived_process():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+
+def test_worker_health_blocks_when_channel_key_is_missing(monkeypatch):
+    monkeypatch.delenv("OLA_AGENT_WORKER_CHANNEL_KEY", raising=False)
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
+    response = TestClient(agent_worker.app).get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "BLOCKED"}
