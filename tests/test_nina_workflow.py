@@ -45,6 +45,17 @@ def test_evidence_sink_error_never_reports_success(monkeypatch):
             executor=lambda node, deps: "2")
 
 
+def test_empty_workflow_allowlist_is_rejected_before_planning():
+    planned = []
+    with pytest.raises(WorkflowPlanError, match="invalid workflow capability allowlist"):
+        run_nina_workflow(
+            tenant_id="t", requester_id="u", goal="g",
+            allowed_tools=[], append=lambda *args: {"id": "1"},
+            planner=lambda *args: planned.append(True),
+        )
+    assert planned == []
+
+
 def test_reject_unregistered_tool_before_planning():
     with pytest.raises(WorkflowPlanError):
         run_nina_workflow(tenant_id="t", requester_id="u", goal="g",
