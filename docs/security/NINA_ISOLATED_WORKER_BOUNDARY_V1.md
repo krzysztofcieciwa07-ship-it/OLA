@@ -37,7 +37,9 @@ The staging/runtime topology must have:
 - no shared volume between OLA API and agent worker;
 - no privileged mode, host network, host PID namespace, Docker socket, `SYS_ADMIN`, or added capabilities.
 
-The worker service must have no external network route. The OLA API may broker a configured, explicitly allowlisted LLM call, then pass the returned model text and provenance to the worker as untrusted advisory data. No provider request originates from the worker.
+The worker service must have no external network route. The OLA API may broker a configured, explicitly allowlisted LLM call; the provider response and provenance remain in the supervisor. The worker receives only bounded task/context data and capability labels. No provider request or LLM credential is available to the worker.
+
+Each role invocation runs in a fresh, resource-limited child process inside the worker container. This is process separation for crash/resource containment, not a separate trust domain for each role: all role children share the worker container's filesystem and network namespace. The worker container is the isolation boundary from the OLA API and evidence/payment services. A compromised worker must still be treated as capable of returning forged computation results; the supervisor's validation/evidence binding does not prove semantic correctness.
 
 ## 4. Worker protocol
 
@@ -47,6 +49,7 @@ The worker service must have no external network route. The OLA API may broker a
 - Expose only fixed operations implemented in repository code. Never accept Python source, shell commands, executable paths, module names, dynamic imports, URLs, or arbitrary tool names.
 - Worker subprocesses, when used, must be created with a fixed executable and argument vector, `shell=False`, a sanitized environment, closed inherited file descriptors, bounded input/output, CPU/memory/file-size limits, a strict timeout, and process-group termination on timeout.
 - The worker returns data only. It cannot append Evidence, read tenant data, approve an action, or trigger payments.
+- A per-role subprocess is not an independent security boundary from another role subprocess; the worker container remains a shared trust domain.
 - OLA independently validates the response schema, request/agent binding, digests, expected capability, response size, and protocol version before recording evidence.
 
 ## 5. Failure behavior
@@ -77,12 +80,12 @@ Do not claim independent trust domains merely because requests crossed HTTP. Evi
 3. Container inspection proving non-root UID, read-only root, no capabilities, no-new-privileges, no data volume, no published worker port, internal-only network, and configured resource limits.
 4. Integration tests for all six roles through the worker, exact source/task/capability provenance, and independent IGOR verification.
 5. Fault injection for unavailable worker, timeout, worker crash, malformed/oversized response, bad MAC, replay, and evidence-write failure. Every case must fail closed and must not report VERIFIED.
-6. Existing API, Ollama, E2E, staging, paid-order, provenance, CodeQL, Trivy, and final production gates must pass on the exact new SHA.
+6. Existing API, Ollama, E2E, staging, paid-order, provenance, CodeQL, Trivy, and final production gates must pass on the exact new SHA. All six roles must run through the worker in the actual container integration test.
 7. A new exact-SHA manifest must state only what was actually tested. Attestations and human approval remain separate release requirements.
 
 ## 8. Scope exclusions
 
-This task does not add arbitrary code execution, shell access, browser/network tools, user-uploaded plugins, container management from the API, direct worker database access, automated Human Gate approval, payment execution, production deployment, or a claim of VM/hardware isolation.
+This task does not add arbitrary code execution, shell access, browser/network tools, user-uploaded plugins, container management from the API, direct worker database access, automated Human Gate approval, payment execution, production deployment, per-role independent container isolation, or a claim of VM/hardware isolation.
 
 ## 9. Rollback
 
