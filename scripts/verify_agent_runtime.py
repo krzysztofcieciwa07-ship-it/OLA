@@ -23,6 +23,7 @@ EXPECTED_INVOCATION = {
     "model": "deterministic-runtime-v1",
     "invocation_type": "local_deterministic_model",
 }
+from app.agent_worker_attestation import verify_worker_attestation
 from app.igor_evidence_verifier import (
     evidence_version,
     trusted_record,
