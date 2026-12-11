@@ -29,6 +29,7 @@ REPLAY_TTL_SECONDS = 90
 _replay_lock = threading.Lock()
 _seen_requests = OrderedDict()
 _CHANNEL_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+WORKER_INSTANCE_ID = str(uuid.uuid4())
 
 
 def _channel_key():
@@ -73,8 +74,8 @@ def _remember_request(request_id, now):
 
 def _validate_payload(payload, request_id):
     expected = {
-        "schema", "request_id", "role", "task", "previous_output",
-        "prior_execution", "allowed_capabilities",
+        "schema", "request_id", "worker_instance_id", "role", "task",
+        "previous_output", "prior_execution", "allowed_capabilities",
     }
     if not isinstance(payload, dict) or set(payload) != expected:
         raise ValueError("request schema mismatch")
@@ -82,6 +83,8 @@ def _validate_payload(payload, request_id):
         raise ValueError("unsupported worker request schema")
     if payload["request_id"] != request_id:
         raise ValueError("request identity mismatch")
+    if payload["worker_instance_id"] != WORKER_INSTANCE_ID:
+        raise ValueError("worker instance identity mismatch")
     if payload["role"] not in ROLES:
         raise ValueError("unknown agent role")
     task = payload["task"]
@@ -163,7 +166,8 @@ def health():
     except RuntimeError:
         return JSONResponse({"status": "BLOCKED"}, status_code=503)
     return {"status": "READY", "protocol": "ola.agent-worker.v1",
-            "profile": "ola-agent-worker-unprivileged-v1"}
+            "profile": "ola-agent-worker-unprivileged-v1",
+            "worker_instance_id": WORKER_INSTANCE_ID}
 
 
 @app.post("/v1/health")
@@ -226,6 +230,7 @@ async def authenticated_health(request: Request):
         "status": "READY",
         "protocol": "ola.agent-worker.v1",
         "profile": "ola-agent-worker-unprivileged-v1",
+        "worker_instance_id": WORKER_INSTANCE_ID,
     }).encode("utf-8")
     response_signature = _mac(
         key, "health_response", timestamp_text, request_id, response_body
@@ -293,6 +298,7 @@ async def execute(request: Request):
                 canonical_json(payload["previous_output"]).encode("utf-8")
             ).hexdigest(),
             "profile": "ola-agent-worker-unprivileged-v1",
+            "worker_instance_id": WORKER_INSTANCE_ID,
             "allowed_capabilities": payload["allowed_capabilities"],
             "result": result,
         }).encode("utf-8")
