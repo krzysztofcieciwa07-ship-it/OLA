@@ -748,7 +748,7 @@ def verify_agent_run(tenant_id, run_id):
         authorization_mode = start_payload.get("authorization_mode", "LEGACY_UNSCOPED")
         if authorization_mode == "NINA_ALLOWLIST":
             authorized = start_payload.get("authorized_capabilities")
-            if (not isinstance(authorized, list)
+            if (not isinstance(authorized, list) or not authorized
                     or any(not isinstance(tool, str) for tool in authorized)
                     or len(set(authorized)) != len(authorized)
                     or not set(authorized).issubset({
