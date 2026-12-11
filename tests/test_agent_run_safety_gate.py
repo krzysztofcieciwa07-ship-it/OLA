@@ -64,6 +64,9 @@ def test_registered_low_risk_agent_is_allowed_and_decision_is_chained(monkeypatc
     assert rows[0][1]["task_sha256"] == hashlib.sha256(
         json.dumps("Calculate 17 * 23", separators=(",", ":")).encode()
     ).hexdigest()
+    assert rows[1][1]["authorization_mode"] == "NINA_ALLOWLIST"
+    assert rows[1][1]["authorized_capabilities"] == ["safe_expression"]
+    assert all(row[1]["authorized_capabilities"] == ["safe_expression"] for row in rows[2:])
     assert verify_chain([row[2] for row in rows]) == (True, "ok")
 
 
