@@ -401,6 +401,8 @@ def _runtime_source_commit():
 
 def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution, allowed_tools=None):
     agent_instance_id = str(uuid.uuid4())
+    authorized_capabilities = None if allowed_tools is None else sorted(allowed_tools)
+    authorization_mode = "LEGACY_UNSCOPED" if allowed_tools is None else "NINA_ALLOWLIST"
     context = {
         "run_id": run_id,
         "agent": agent,
@@ -408,6 +410,8 @@ def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, exec
         "task_digest": _digest(task),
         "previous_output_digest": _digest(canonical_json(previous_output)),
         "upstream_agents": [item["agent"] for item in execution],
+        "authorization_mode": authorization_mode,
+        "authorized_capabilities": authorized_capabilities,
     }
     output = {
         "agent": agent,
@@ -417,6 +421,8 @@ def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, exec
         "context_digest": _digest(canonical_json(context)),
         "task_digest": _digest(task),
         "input_digest": _digest(canonical_json(previous_output)),
+        "authorization_mode": authorization_mode,
+        "authorized_capabilities": authorized_capabilities,
         **_execute_agent(agent, tenant_id, task, previous_output, execution, allowed_tools),
         "status": "RECORDED",
         "llm_required": os.getenv("OLA_LLM_MODE", "deterministic") == "required",
@@ -541,6 +547,8 @@ def run_agent_task(tenant_id, task, *, allowed_tools=None):
     previous_output = {"task_digest": _digest(task)}
     append_evidence_atomic(tenant_id, "execution.run.start", {
         "run_id": run_id, "task_digest": _digest(task), "source_commit": source_commit,
+        "authorization_mode": "LEGACY_UNSCOPED" if allowed_tools is None else "NINA_ALLOWLIST",
+        "authorized_capabilities": None if allowed_tools is None else sorted(allowed_tools),
     })
     try:
         for agent in AGENT_ROLES:
@@ -687,7 +695,7 @@ def verify_agent_run(tenant_id, run_id):
             "reason": "complete run lifecycle evidence is required",
             "evidence_count": len(run_rows),
         }
-    start_row, _ = start_rows[0]
+    start_row, start_payload = start_rows[0]
     end_row, end_payload = end_rows[0]
     if end_payload.get("status") != "COMPLETED":
         return {"status": "BLOCK", "reason": "run terminal record is not COMPLETED",
@@ -735,6 +743,37 @@ def verify_agent_run(tenant_id, run_id):
                     "evidence_count": len(run_rows)}
         if payload["status"] != "RECORDED":
             return {"status": "BLOCK", "reason": "agent evidence was not producer-recorded",
+                    "evidence_count": len(run_rows)}
+        authorization_mode = start_payload.get("authorization_mode", "LEGACY_UNSCOPED")
+        if authorization_mode == "NINA_ALLOWLIST":
+            authorized = start_payload.get("authorized_capabilities")
+            if (not isinstance(authorized, list)
+                    or any(not isinstance(tool, str) for tool in authorized)
+                    or len(set(authorized)) != len(authorized)
+                    or not set(authorized).issubset({
+                        "safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"
+                    })
+                    or payload.get("authorization_mode") != authorization_mode
+                    or payload.get("authorized_capabilities") != authorized):
+                return {"status": "BLOCK", "reason": "NINA authorization evidence is missing or inconsistent",
+                        "evidence_count": len(run_rows)}
+            agent_name = payload.get("agent")
+            if (agent_name == "codeact" and payload.get("capability") == "executed_safe_expression"
+                    and "safe_expression" not in authorized):
+                return {"status": "BLOCK", "reason": "unauthorized safe_expression dispatch recorded",
+                        "evidence_count": len(run_rows)}
+            if (agent_name == "mcp_tool_use" and payload.get("capability") == "invoked_tool"
+                    and "local_mcp_tool_registry.sha256" not in authorized):
+                return {"status": "BLOCK", "reason": "unauthorized MCP dispatch recorded",
+                        "evidence_count": len(run_rows)}
+            if (agent_name == "agentic_rag" and payload.get("capability") == "retrieved_prior_evidence"):
+                return {"status": "BLOCK", "reason": "unregistered evidence retrieval in NINA run",
+                        "evidence_count": len(run_rows)}
+            if payload.get("invocation_type") == "real_llm" and "llm_agent" not in authorized:
+                return {"status": "BLOCK", "reason": "unauthorized LLM invocation recorded",
+                        "evidence_count": len(run_rows)}
+        elif authorization_mode != "LEGACY_UNSCOPED":
+            return {"status": "BLOCK", "reason": "unknown authorization mode in run evidence",
                     "evidence_count": len(run_rows)}
         if (payload.get("model_output_role") != "advisory_only"
                 or payload.get("action_result_source") != "registered_capability"):
