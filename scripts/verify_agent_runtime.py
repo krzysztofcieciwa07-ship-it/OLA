@@ -312,6 +312,9 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             "capability_labels_and_invocation_metadata",
             "unique_agent_instance_and_context_labels",
             "tenant_evidence_hash_chain_integrity",
+            ("worker_response_hmac_body_and_capability_binding"
+             if execution_boundary == "isolated_worker_container_v1"
+             else "legacy_in_process_no_worker_hmac"),
             "external_expected_result_match" if expected_result is not None else "no_external_expected_result_supplied",
         ],
         "not_established": [
