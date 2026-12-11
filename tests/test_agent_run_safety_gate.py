@@ -83,6 +83,7 @@ def test_unknown_agent_is_denied_without_execution(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert [row[0] for row in _evidence(tenant_id)] == ["execution.safety_gate"]
     assert _evidence(tenant_id)[0][1]["reason"] == "unregistered_agent"
 
@@ -101,6 +102,7 @@ def test_high_risk_requires_verified_human_approval(monkeypatch, claimed_approva
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["decision"] == "DENY"
     assert _evidence(tenant_id)[0][1]["risk"] == "HIGH"
     assert _evidence(tenant_id)[0][1]["reason"] == "human_owner_approval_required"
@@ -121,6 +123,7 @@ def test_gate_exception_is_denied_without_execution(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["reason"] == "gate_exception"
     assert len(_evidence(tenant_id)) == 1
 
@@ -138,6 +141,7 @@ def test_high_risk_stays_denied_even_if_gate_returns_allow(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["decision"] == "DENY"
 
 
@@ -152,6 +156,7 @@ def test_missing_gate_decision_is_denied_without_execution(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["reason"] == "gate_denied_or_missing_decision"
 
 
