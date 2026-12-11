@@ -624,6 +624,9 @@ def run_agent_task(tenant_id, task, *, allowed_tools=None):
                                if execution_mode == "isolated_worker" else "in_process"),
     })
     try:
+        if execution_mode == "isolated_worker":
+            from .agent_worker_client import check_worker_health
+            check_worker_health()
         for agent in AGENT_ROLES:
             evidence_id, output = _append_agent_evidence(
                 tenant_id, run_id, agent, task, previous_output, execution, allowed_tools
