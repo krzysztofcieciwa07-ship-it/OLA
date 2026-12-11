@@ -17,10 +17,22 @@ services:
       OLA_BUILD_EXPECTED_SHA: "${OLA_RUNTIME_COMMIT:?required}"
       # Deliberate spoof sentinel: readiness must use image build metadata instead.
       OLA_RUNTIME_COMMIT: "0000000000000000000000000000000000000000"
+      OLA_AGENT_EXECUTION_MODE: isolated_worker
+      OLA_AGENT_WORKER_URL: http://ola-agent-worker:8090
+      OLA_AGENT_WORKER_CHANNEL_KEY: "${OLA_AGENT_WORKER_CHANNEL_KEY:?required}"
     ports:
       - "127.0.0.1:18080:8000"
+    networks:
+      - default
+      - agent-worker-internal
+    depends_on:
+      ola-agent-worker:
+        condition: service_healthy
     volumes:
       - ola-staging-data:/data
+    networks:
+      - default
+      - agent-worker-internal
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev
@@ -36,6 +48,34 @@ services:
       timeout: 3s
       retries: 15
 
+  ola-agent-worker:
+    image: "ola-staging:${OLA_RUNTIME_COMMIT:?required}"
+    command: ["uvicorn", "app.agent_worker:app", "--host", "0.0.0.0", "--port", "8090", "--workers", "1"]
+    environment:
+      OLA_AGENT_WORKER_CHANNEL_KEY: "${OLA_AGENT_WORKER_CHANNEL_KEY:?required}"
+    expose:
+      - "8090"
+    networks:
+      - agent-worker-internal
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 384m
+    cpus: "0.50"
+    user: "10001:10001"
+    init: true
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2).read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   ola-paid-order-worker:
     image: "ola-staging:${OLA_RUNTIME_COMMIT:?required}"
     command: ["python", "scripts/run_paid_order_worker.py"]
@@ -48,6 +88,9 @@ services:
       OLA_REQUIRE_BUILD_INFO: "1"
       OLA_BUILD_EXPECTED_SHA: "${OLA_RUNTIME_COMMIT:?required}"
       OLA_RUNTIME_COMMIT: "0000000000000000000000000000000000000000"
+      OLA_AGENT_EXECUTION_MODE: isolated_worker
+      OLA_AGENT_WORKER_URL: http://ola-agent-worker:8090
+      OLA_AGENT_WORKER_CHANNEL_KEY: "${OLA_AGENT_WORKER_CHANNEL_KEY:?required}"
       OLA_EXECUTION_WORKER_POLL_SECONDS: "5"
       OLA_EXECUTION_WORKER_STALE_SECONDS: "900"
     volumes:
@@ -67,3 +110,7 @@ services:
 
 volumes:
   ola-staging-data:
+
+networks:
+  agent-worker-internal:
+    internal: true
