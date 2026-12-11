@@ -247,6 +247,11 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
                     or not isinstance(response_digest, str) or len(response_digest) != 64
                     or any(character not in "0123456789abcdef" for character in response_digest)):
                 return fail(f"isolated worker provenance is incomplete for {agent}")
+            attestation_ok, attestation_reason = verify_worker_attestation(
+                payload, agent
+            )
+            if not attestation_ok:
+                return fail(f"{attestation_reason} for {agent}")
         invocation = {
             "provider": payload["provider"],
             "model": payload["model"],
