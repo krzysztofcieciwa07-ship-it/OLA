@@ -688,6 +688,8 @@ def verify_agent_run(tenant_id, run_id):
                   if row.record_type == "execution.run.start"]
     end_rows = [(row, payload) for row, payload in selected
                 if row.record_type == "execution.run.end"]
+    error_rows = [(row, payload) for row, payload in selected
+                  if row.record_type == "execution.run.error"]
     run_rows = [row for row, _ in selected if row.record_type.startswith("agent.")]
 
     if len(start_rows) != 1 or len(end_rows) != 1:
@@ -698,6 +700,17 @@ def verify_agent_run(tenant_id, run_id):
         }
     start_row, start_payload = start_rows[0]
     end_row, end_payload = end_rows[0]
+    if error_rows:
+        return {"status": "BLOCK", "reason": "run contains a durable execution error record",
+                "evidence_count": len(run_rows)}
+    if start_payload.get("source_commit") != expected_commit:
+        return {"status": "BLOCK", "reason": "run-start source commit provenance mismatch",
+                "evidence_count": len(run_rows)}
+    start_task_digest = start_payload.get("task_digest")
+    if (not isinstance(start_task_digest, str) or len(start_task_digest) != 64
+            or any(char not in "0123456789abcdef" for char in start_task_digest)):
+        return {"status": "BLOCK", "reason": "run-start task digest is invalid",
+                "evidence_count": len(run_rows)}
     if end_payload.get("status") != "COMPLETED":
         return {"status": "BLOCK", "reason": "run terminal record is not COMPLETED",
                 "evidence_count": len(run_rows)}
@@ -706,6 +719,9 @@ def verify_agent_run(tenant_id, run_id):
                 "evidence_count": len(run_rows)}
     if not (start_row.seq < end_row.seq):
         return {"status": "BLOCK", "reason": "run lifecycle order is invalid",
+                "evidence_count": len(run_rows)}
+    if any(row.seq <= start_row.seq for row in run_rows):
+        return {"status": "BLOCK", "reason": "agent evidence appears before run start",
                 "evidence_count": len(run_rows)}
     if any(row.seq >= end_row.seq for row in run_rows):
         return {"status": "BLOCK", "reason": "agent evidence appears after terminal record",
@@ -739,6 +755,9 @@ def verify_agent_run(tenant_id, run_id):
                 return {"status": "BLOCK",
                         "reason": f"invalid {digest_key} for {payload.get('agent')}",
                         "evidence_count": len(run_rows)}
+        if payload.get("task_digest") != start_task_digest:
+            return {"status": "BLOCK", "reason": "agent task digest does not match run start",
+                    "evidence_count": len(run_rows)}
         if payload.get("commit") != expected_commit:
             return {"status": "BLOCK", "reason": "runtime commit provenance mismatch",
                     "evidence_count": len(run_rows)}
@@ -805,11 +824,12 @@ def verify_agent_run(tenant_id, run_id):
         "payload_json": row.payload_json,
     } for row in rows]
     chain_ok, reason = verify_chain(chain)
+    trusted_run_rows = [start_row, *run_rows, end_row]
     if chain_ok and not all(
         trusted_record({"record_type": row.record_type, "payload_json": row.payload_json})
-        for row in run_rows
+        for row in trusted_run_rows
     ):
-        return {"status": "BLOCK", "reason": "legacy or untrusted agent evidence",
+        return {"status": "BLOCK", "reason": "legacy or untrusted run lifecycle/agent evidence",
                 "evidence_count": len(run_rows)}
     if not chain_ok:
         return {"status": "BLOCK", "reason": reason, "evidence_count": len(run_rows)}
