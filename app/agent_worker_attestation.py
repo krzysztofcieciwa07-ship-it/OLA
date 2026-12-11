@@ -46,6 +46,10 @@ def verify_worker_attestation(evidence, expected_role):
         if not isinstance(request_id, str):
             return False, "worker request id missing"
         uuid.UUID(request_id)
+        worker_instance_id = evidence.get("worker_instance_id")
+        if not isinstance(worker_instance_id, str):
+            return False, "worker instance identity missing"
+        uuid.UUID(worker_instance_id)
         if (not isinstance(timestamp, str) or not timestamp.isascii()
                 or not timestamp.isdecimal() or len(timestamp) > 12):
             return False, "worker timestamp invalid"
