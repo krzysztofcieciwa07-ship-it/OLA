@@ -513,3 +513,30 @@ def test_independent_worker_attestation_binds_exact_capability_allowlist(monkeyp
     ok, reason = verify_worker_attestation(evidence, "codeact")
     assert not ok
     assert reason == "worker capability allowlist binding mismatch"
+
+
+
+def test_independent_worker_attestation_rejects_incomplete_signed_role_result(monkeypatch):
+    from app.agent_worker_attestation import verify_worker_attestation
+    from app.agent_worker_runtime import canonical_json
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    evidence = _attested_worker_evidence()
+    response = json.loads(evidence["worker_response_body"])
+    del response["result"]["tool"]
+    body = canonical_json(response).encode("utf-8")
+    digest = hashlib.sha256(body).hexdigest()
+    message = (
+        f"response\\n{evidence['worker_timestamp']}\\n"
+        f"{evidence['worker_request_id']}\\n{digest}"
+    ).encode("ascii")
+    signature = hmac.new(
+        bytes.fromhex(CHANNEL_KEY), message, hashlib.sha256
+    ).hexdigest()
+    evidence["worker_response_body"] = body.decode("utf-8")
+    evidence["worker_response_digest"] = digest
+    evidence["worker_response_signature"] = signature
+
+    ok, reason = verify_worker_attestation(evidence, "codeact")
+    assert not ok
+    assert reason == "worker result is missing required fields"
