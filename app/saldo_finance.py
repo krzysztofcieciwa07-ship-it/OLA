@@ -21,6 +21,7 @@ import httpx
 
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_TRANSACTIONS = 250
+MAX_FUTURE_CLOCK_SKEW_SECONDS = 300
 
 
 class SaldoFinanceError(RuntimeError):
@@ -159,6 +160,8 @@ def _safe_timestamp(value: Any, *, optional: bool = True) -> str | None:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             raise ValueError("timezone required")
+        if parsed.astimezone(timezone.utc) > datetime.now(timezone.utc) + timedelta(seconds=MAX_FUTURE_CLOCK_SKEW_SECONDS):
+            raise ValueError("timestamp is too far in the future")
     except ValueError:
         raise SaldoFinanceUpstreamError("Saldo financial timestamp is invalid") from None
     return parsed.astimezone(timezone.utc).isoformat()
@@ -390,12 +393,8 @@ def _project_bank_balances(payload: Any) -> dict[str, Any]:
         or not isinstance(balances, dict)
     ):
         raise SaldoFinanceUpstreamError("Saldo bank balance response failed validation")
-    try:
-        snapshot = datetime.fromisoformat(snapshot_at.replace("Z", "+00:00"))
-        if snapshot.tzinfo is None:
-            raise ValueError("timezone required")
-    except ValueError:
-        raise SaldoFinanceUpstreamError("Saldo bank balance timestamp is invalid") from None
+    snapshot_at = _safe_timestamp(snapshot_at, optional=False)
+    snapshot = datetime.fromisoformat(snapshot_at)
 
     projected: dict[str, dict[str, dict[str, Any]]] = {}
     for scope, currencies in balances.items():
@@ -421,15 +420,11 @@ def _project_bank_balances(payload: Any) -> dict[str, Any]:
             ):
                 raise SaldoFinanceUpstreamError("Saldo bank balance values failed validation")
             age_hours = None
-            if as_of is not None:
-                try:
-                    balance_time = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
-                    if balance_time.tzinfo is None:
-                        raise ValueError("timezone required")
-                    age_seconds = (datetime.now(timezone.utc) - balance_time.astimezone(timezone.utc)).total_seconds()
-                    age_hours = max(0, min(876_000, int(age_seconds // 3600)))
-                except ValueError:
-                    raise SaldoFinanceUpstreamError("Saldo bank balance date is invalid") from None
+            normalized_as_of = _safe_timestamp(as_of)
+            if normalized_as_of is not None:
+                balance_time = datetime.fromisoformat(normalized_as_of)
+                age_seconds = (datetime.now(timezone.utc) - balance_time).total_seconds()
+                age_hours = max(0, min(876_000, int(age_seconds // 3600)))
             scope_out[currency] = {
                 "balance_minor": amount,
                 "accounts_count": accounts,
