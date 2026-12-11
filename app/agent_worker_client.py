@@ -190,7 +190,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
         raise RuntimeError("isolated worker response is not valid JSON") from None
     expected_keys = {
         "schema", "request_id", "role", "task_digest",
-        "input_digest", "profile", "result",
+        "input_digest", "profile", "allowed_capabilities", "result",
     }
     if not isinstance(body_data, dict) or set(body_data) != expected_keys:
         raise RuntimeError("isolated worker response schema mismatch")
@@ -204,12 +204,16 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
             or body_data["task_digest"] != task_digest
             or body_data["input_digest"] != input_digest
             or body_data["profile"] != WORKER_PROFILE
+            or body_data["allowed_capabilities"] != list(allowed_capabilities)
             or not isinstance(body_data["result"], dict)):
         raise RuntimeError("isolated worker response binding mismatch")
     if len(canonical_json(body_data["result"]).encode("utf-8")) > MAX_OUTPUT_CHARS:
         raise RuntimeError("isolated worker result exceeds size limit")
     return body_data["result"], {
         "worker_request_id": request_id,
+        "worker_timestamp": timestamp,
+        "worker_response_signature": actual,
+        "worker_response_body": raw.decode("utf-8"),
         "worker_response_digest": hashlib.sha256(raw).hexdigest(),
         "worker_protocol": "ola.agent-worker.v1",
         "worker_profile": WORKER_PROFILE,
