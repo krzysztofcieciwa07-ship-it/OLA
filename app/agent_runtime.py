@@ -965,6 +965,9 @@ def verify_agent_run(tenant_id, run_id):
             "agent_role_order_and_record_structure",
             "unique_agent_instance_and_context_labels",
             "tenant_evidence_hash_chain_integrity",
+            ("worker_response_hmac_body_and_capability_binding"
+             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+             else "no_worker_response_hmac_binding_for_legacy_run"),
         ],
         "not_established": [
             ("worker_compromise_resistance_between_roles"
