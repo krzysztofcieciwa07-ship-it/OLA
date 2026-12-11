@@ -156,6 +156,10 @@ def _run_child(payload):
 
 @app.get("/health")
 def health():
+    try:
+        _protect_worker_process()
+    except RuntimeError:
+        return JSONResponse({"status": "BLOCKED"}, status_code=503)
     return {"status": "READY", "protocol": "ola.agent-worker.v1",
             "profile": "ola-agent-worker-unprivileged-v1"}
 
@@ -200,6 +204,10 @@ async def authenticated_health(request: Request):
             or payload.get("schema") != "ola.agent-worker-health-request.v1"
             or payload.get("request_id") != request_id):
         return JSONResponse({"detail": "invalid health request"}, status_code=400)
+    try:
+        _protect_worker_process()
+    except RuntimeError:
+        return JSONResponse({"detail": "worker process protection unavailable"}, status_code=503)
 
     response_body = canonical_json({
         "schema": "ola.agent-worker-health-response.v1",
