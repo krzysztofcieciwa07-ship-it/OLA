@@ -194,6 +194,11 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
                 return fail("real LLM invocation expected without llm_agent authorization")
             if payload.get("invocation_type") == "real_llm" and "llm_agent" not in authorized:
                 return fail(f"unauthorized real LLM invocation recorded for {agent}")
+            if ("llm_agent" in authorized
+                    and (payload.get("invocation_type") != "real_llm"
+                         or not isinstance(payload.get("response_id"), str)
+                         or not payload["response_id"])):
+                return fail(f"authorized LLM capability did not produce a real response for {agent}")
         elif authorization_mode == "LEGACY_UNSCOPED":
             if payload.get("authorized_capabilities") not in (None, []):
                 return fail(f"legacy agent record unexpectedly carries an allowlist for {agent}")
