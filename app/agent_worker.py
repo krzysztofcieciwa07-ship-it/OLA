@@ -163,6 +163,7 @@ def _run_child(payload):
 def health():
     try:
         _protect_worker_process()
+        _channel_key()
     except RuntimeError:
         return JSONResponse({"status": "BLOCKED"}, status_code=503)
     return {"status": "READY", "protocol": "ola.agent-worker.v1",
