@@ -687,7 +687,7 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
             "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
         })
     except Exception as exc:
-        raise HTTPException(status_code=403, detail="gate evidence unavailable") from exc
+        raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
     if not allowed:
         raise HTTPException(status_code=403, detail=reason)
     return run_agent_task(tenant_id, task, allowed_tools=("safe_expression",))
