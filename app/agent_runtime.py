@@ -817,6 +817,7 @@ def verify_agent_run(tenant_id, run_id):
                 "evidence_count": len(run_rows)}
 
     instance_ids = set()
+    worker_instance_ids = set()
     context_digests = set()
     for row in run_rows:
         payload = json.loads(row.payload_json)
@@ -929,10 +930,15 @@ def verify_agent_run(tenant_id, run_id):
             if not attestation_ok:
                 return {"status": "BLOCK", "reason": attestation_reason,
                         "evidence_count": len(run_rows)}
+            worker_instance_ids.add(payload.get("worker_instance_id"))
         instance_ids.add(payload["agent_instance_id"])
         context_digests.add(payload["context_digest"])
     if len(instance_ids) != len(AGENT_ROLES) or len(context_digests) != len(AGENT_ROLES):
         return {"status": "BLOCK", "reason": "agent instances or contexts are not unique",
+                "evidence_count": len(run_rows)}
+    if (start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+            and len(worker_instance_ids) != 1):
+        return {"status": "BLOCK", "reason": "agent run spans multiple worker process instances",
                 "evidence_count": len(run_rows)}
 
     chain = [{
