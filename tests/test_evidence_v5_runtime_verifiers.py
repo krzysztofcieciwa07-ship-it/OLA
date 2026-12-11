@@ -275,3 +275,90 @@ def test_agent_runtime_cli_verifies_a_complete_v5_execution(tmp_path):
     proof = json.loads(result.stdout.strip())
     assert proof["status"] == "VERIFIED"
     assert proof["evidence_count"] == 6
+
+def _nina_agent_runtime_records():
+    expected_commit = "e" * 40
+    task = "Calculate 17 * 23 and return the exact verified result 391."
+    authorized = ["safe_expression", "llm_agent"]
+    previous = "0" * 64
+    records = []
+    capabilities = {
+        "codeact": "executed_safe_expression",
+        "react": "reason_act_observe",
+        "agentic_rag": "not_invoked",
+        "mcp_tool_use": "not_invoked",
+        "self_reflection": "checked_previous_output",
+        "multi_agent": "aggregated_agent_outputs",
+    }
+    for seq, role in enumerate(ROLES):
+        tool_output = {
+            "codeact": "391",
+            "react": "reason_act_observe",
+            "agentic_rag": "NOT_REQUESTED",
+            "mcp_tool_use": "NOT_REQUESTED",
+            "self_reflection": "PASS",
+            "multi_agent": "aggregated",
+        }[role]
+        payload = {
+            "run_id": "v5-nina-allowlist-run-1",
+            "agent": role,
+            "commit": expected_commit,
+            "status": "RECORDED",
+            "capability": capabilities[role],
+            "tool": role,
+            "tool_output": tool_output,
+            "result": "391",
+            "agent_instance_id": str(uuid.uuid4()),
+            "execution_boundary": "in_process",
+            "context_digest": hashlib.sha256(f"nina-context-{role}".encode()).hexdigest(),
+            "invocation_type": "real_llm",
+            "model": "qwen2.5:0.5b-instruct",
+            "provider": "ollama",
+            "response_id": f"ollama-response-{role}",
+            "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+            "input_digest": hashlib.sha256(f"nina-input-{role}".encode()).hexdigest(),
+            "model_output_digest": hashlib.sha256(f"nina-output-{role}".encode()).hexdigest(),
+            "model_output_role": "advisory_only",
+            "action_result_source": "registered_capability",
+            "authorization_mode": "NINA_ALLOWLIST",
+            "authorized_capabilities": authorized,
+        }
+        if role == "multi_agent":
+            payload["final_result"] = "391"
+        record = _record(f"agent.{role}", payload, seq, previous)
+        records.append(record)
+        previous = record["record_hash"]
+    return records, expected_commit, task
+
+
+def test_agent_runtime_cli_verifies_real_llm_under_nina_allowlist(tmp_path):
+    records, expected_commit, task = _nina_agent_runtime_records()
+    db_path = tmp_path / "ola-v5-nina-agent-runtime.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-nina-allowlist-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-task", task,
+            "--expected-result", "391",
+            "--expected-provider", "ollama",
+            "--expected-model", "qwen2.5:0.5b-instruct",
+            "--expected-invocation-type", "real_llm",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "VERIFIED"
+    assert proof["invocations"]["agentic_rag"]["invocation_type"] == "real_llm"
+
