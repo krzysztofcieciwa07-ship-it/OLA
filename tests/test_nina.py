@@ -53,8 +53,12 @@ def test_nina_explicit_llm_never_verifies_deterministic_fallback(monkeypatch):
     import app.nina as nina_module
     monkeypatch.setattr(nina_module, "run_agent_task", lambda tenant, task, **kwargs: {
         "status": "VERIFIED", "run_id": "fallback",
-        "execution": [{"invocation_type": "local_deterministic_model",
-                       "provider": "local", "model": "deterministic-runtime-v1"}],
+        "execution": [
+            {"agent": agent, "invocation_type": "local_deterministic_model",
+             "provider": "local", "model": "deterministic-runtime-v1"}
+            for agent in ("codeact", "react", "agentic_rag",
+                          "mcp_tool_use", "self_reflection", "multi_agent")
+        ],
     })
     task = NinaTask.create("tenant-1", "review evidence", ["llm_agent"])
     result = NinaOrchestrator().execute(task)
@@ -66,8 +70,12 @@ def test_nina_explicit_llm_requires_real_response_ids(monkeypatch):
     import app.nina as nina_module
     monkeypatch.setattr(nina_module, "run_agent_task", lambda tenant, task, **kwargs: {
         "status": "VERIFIED", "run_id": "missing-response",
-        "execution": [{"invocation_type": "real_llm", "provider": "ollama",
-                       "model": "qwen", "response_id": None}],
+        "execution": [
+            {"agent": agent, "invocation_type": "real_llm", "provider": "ollama",
+             "model": "qwen", "response_id": None if agent == "multi_agent" else f"response-{agent}"}
+            for agent in ("codeact", "react", "agentic_rag",
+                          "mcp_tool_use", "self_reflection", "multi_agent")
+        ],
     })
     task = NinaTask.create("tenant-1", "review evidence", ["llm_agent"])
     assert NinaOrchestrator().execute(task)["status"] == "BLOCK"
@@ -77,18 +85,37 @@ def test_nina_explicit_llm_accepts_complete_real_trace(monkeypatch):
     import app.nina as nina_module
     monkeypatch.setattr(nina_module, "run_agent_task", lambda tenant, task, **kwargs: {
         "status": "VERIFIED", "run_id": "real-response",
-        "execution": [{"invocation_type": "real_llm", "provider": "ollama",
-                       "model": "qwen", "response_id": "r-123"}],
+        "execution": [
+            {"agent": agent, "invocation_type": "real_llm", "provider": "ollama",
+             "model": "qwen", "response_id": f"response-{agent}"}
+            for agent in ("codeact", "react", "agentic_rag",
+                          "mcp_tool_use", "self_reflection", "multi_agent")
+        ],
     })
     task = NinaTask.create("tenant-1", "review evidence", ["llm_agent"])
     assert NinaOrchestrator().execute(task)["status"] == "VERIFIED"
+
+
+def test_nina_rejects_incomplete_six_agent_trace(monkeypatch):
+    import app.nina as nina_module
+    monkeypatch.setattr(nina_module, "run_agent_task", lambda tenant, task, **kwargs: {
+        "status": "VERIFIED", "run_id": "incomplete",
+        "execution": [{"agent": "codeact", "invocation_type": "local_deterministic_model"}],
+    })
+    task = NinaTask.create("tenant-1", "2+2", ["safe_expression"])
+    result = NinaOrchestrator().execute(task)
+    assert result["status"] == "BLOCK"
 
 
 def test_nina_non_llm_task_keeps_existing_deterministic_contract(monkeypatch):
     import app.nina as nina_module
     monkeypatch.setattr(nina_module, "run_agent_task", lambda tenant, task, **kwargs: {
         "status": "VERIFIED", "run_id": "deterministic",
-        "execution": [{"invocation_type": "local_deterministic_model"}],
+        "execution": [
+            {"agent": agent, "invocation_type": "local_deterministic_model"}
+            for agent in ("codeact", "react", "agentic_rag",
+                          "mcp_tool_use", "self_reflection", "multi_agent")
+        ],
     })
     task = NinaTask.create("tenant-1", "2+2", ["safe_expression"])
     assert NinaOrchestrator().execute(task)["status"] == "VERIFIED"
@@ -109,7 +136,14 @@ def test_nina_passes_exact_planner_allowlist_to_runtime(monkeypatch):
         observed["tenant"] = tenant
         observed["task"] = task
         observed["allowed_tools"] = allowed_tools
-        return {"status": "VERIFIED", "execution": []}
+        return {
+            "status": "VERIFIED",
+            "execution": [
+                {"agent": agent, "invocation_type": "local_deterministic_model"}
+                for agent in ("codeact", "react", "agentic_rag",
+                              "mcp_tool_use", "self_reflection", "multi_agent")
+            ],
+        }
 
     monkeypatch.setattr(nina_module, "run_agent_task", fake_runtime)
     task = NinaTask.create("tenant-1", "2+2", ["safe_expression"])
