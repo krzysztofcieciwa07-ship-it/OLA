@@ -134,6 +134,11 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
 
     if run_record_count == 0:
         return {"status": "BLOCK", "reason": "run provenance mismatch", "event_count": len(records)}
+    if (execution_boundary == "isolated_worker_container_v1"
+            and (not has_run_start or len(worker_instance_ids) != 1
+                 or run_record_count != 6)):
+        return {"status": "BLOCK", "reason": "isolated agent run does not bind all six roles to one worker instance",
+                "event_count": len(records)}
 
     return {
         "status": "VERIFIED",
