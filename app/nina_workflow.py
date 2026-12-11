@@ -99,6 +99,7 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
     # The route checks NINA policy before calling this service. Defence in depth.
     supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"}
     if (not isinstance(allowed_tools, (list, tuple))
+            or not allowed_tools
             or any(not isinstance(tool, str) or not tool.strip() for tool in allowed_tools)):
         raise WorkflowPlanError("invalid workflow capability allowlist")
     if len(set(allowed_tools)) != len(allowed_tools):
