@@ -26,6 +26,7 @@ def _payload(role="codeact", *, request_id=None, capabilities=None):
     return {
         "schema": "ola.agent-worker-request.v1",
         "request_id": request_id,
+        "worker_instance_id": agent_worker.WORKER_INSTANCE_ID,
         "role": role,
         "task": "Calculate 17 * 23 and return 391",
         "previous_output": {"task_digest": "a" * 64},
@@ -125,6 +126,7 @@ def test_worker_rejects_duplicate_json_keys(client):
     body = (
         '{"schema":"ola.agent-worker-request.v1",'
         '"request_id":"' + request_id + '","request_id":"' + request_id + '",'
+        '"worker_instance_id":"' + agent_worker.WORKER_INSTANCE_ID + '",'
         '"role":"codeact","task":"Calculate 17 * 23",'
         '"previous_output":{},"prior_execution":[],'
         '"allowed_capabilities":["safe_expression"]}'
@@ -168,8 +170,10 @@ def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
         previous_output={"task_digest": "a" * 64},
         prior_execution=[],
         allowed_capabilities=("safe_expression",),
+        worker_instance_id=agent_worker.WORKER_INSTANCE_ID,
     )
     assert result["tool_output"] == "391"
+    assert metadata["worker_instance_id"] == agent_worker.WORKER_INSTANCE_ID
     assert metadata["execution_boundary"] == "isolated_worker_container_v1"
     assert metadata["worker_protocol"] == "ola.agent-worker.v1"
     uuid.UUID(metadata["worker_request_id"])
@@ -191,11 +195,14 @@ def test_supervisor_rejects_unallowlisted_worker_endpoint(monkeypatch):
 def test_worker_health_discloses_only_protocol_profile():
     response = TestClient(agent_worker.app).get("/health")
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert body == {
         "status": "READY",
         "protocol": "ola.agent-worker.v1",
         "profile": "ola-agent-worker-unprivileged-v1",
+        "worker_instance_id": agent_worker.WORKER_INSTANCE_ID,
     }
+    uuid.UUID(body["worker_instance_id"])
 
 
 
@@ -455,6 +462,7 @@ def _attested_worker_evidence(*, allowed=("safe_expression",)):
         "schema": "ola.agent-worker-response.v1",
         "request_id": request_id,
         "role": "codeact",
+        "worker_instance_id": agent_worker.WORKER_INSTANCE_ID,
         "task_digest": hashlib.sha256(task.encode()).hexdigest(),
         "input_digest": hashlib.sha256(canonical_json(previous).encode()).hexdigest(),
         "profile": "ola-agent-worker-unprivileged-v1",
@@ -467,6 +475,7 @@ def _attested_worker_evidence(*, allowed=("safe_expression",)):
     signature = hmac.new(bytes.fromhex(CHANNEL_KEY), message, hashlib.sha256).hexdigest()
     evidence = {
         "worker_request_id": request_id,
+        "worker_instance_id": agent_worker.WORKER_INSTANCE_ID,
         "worker_timestamp": timestamp,
         "worker_response_signature": signature,
         "worker_response_body": body.decode("utf-8"),
