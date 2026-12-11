@@ -57,6 +57,7 @@ def _post(client, payload, *, signature_override=None, body_override=None):
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
     return TestClient(agent_worker.app)
 
 
@@ -155,6 +156,7 @@ def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
     server = TestClient(agent_worker.app)
     monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
     monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
 
     import httpx
 
@@ -191,7 +193,8 @@ def test_supervisor_rejects_unallowlisted_worker_endpoint(monkeypatch):
         _worker_url()
 
 
-def test_worker_health_discloses_protocol_profile_and_instance_id():
+def test_worker_health_discloses_protocol_profile_and_instance_id(monkeypatch):
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
     response = TestClient(agent_worker.app).get("/health")
     assert response.status_code == 200
     body = response.json()
@@ -288,6 +291,7 @@ def test_supervisor_health_challenge_authenticates_channel_before_provider(monke
     server = TestClient(agent_worker.app)
     monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
     monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
 
     def fake_post(url, **kwargs):
         assert url == "http://ola-agent-worker:8090/v1/health"
@@ -310,6 +314,7 @@ def test_supervisor_health_challenge_fails_on_channel_key_mismatch(monkeypatch):
     server = TestClient(agent_worker.app)
     monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
     monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
     monkeypatch.setattr(agent_worker, "_channel_key", lambda: bytes.fromhex("cd" * 32))
 
     def fake_post(url, **kwargs):
@@ -343,6 +348,7 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
 
     import app.agent_runtime as runtime
     monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "f" * 40)
+    monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
 
     trace = []
     provider_calls = []
