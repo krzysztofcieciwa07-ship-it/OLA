@@ -772,6 +772,13 @@ def verify_agent_run(tenant_id, run_id):
             if payload.get("invocation_type") == "real_llm" and "llm_agent" not in authorized:
                 return {"status": "BLOCK", "reason": "unauthorized LLM invocation recorded",
                         "evidence_count": len(run_rows)}
+            if ("llm_agent" in authorized
+                    and (payload.get("invocation_type") != "real_llm"
+                         or not isinstance(payload.get("response_id"), str)
+                         or not payload["response_id"])):
+                return {"status": "BLOCK",
+                        "reason": "authorized LLM capability did not produce a real response for every agent",
+                        "evidence_count": len(run_rows)}
         elif authorization_mode != "LEGACY_UNSCOPED":
             return {"status": "BLOCK", "reason": "unknown authorization mode in run evidence",
                     "evidence_count": len(run_rows)}
