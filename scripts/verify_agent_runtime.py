@@ -73,17 +73,39 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         return fail(chain_reason)
 
     run_rows = []
+    run_start_rows = []
     for row in rows:
         try:
             payload = json.loads(row[3])
         except json.JSONDecodeError:
             continue
-        if payload.get("run_id") == run_id and row[2].startswith("agent."):
+        if payload.get("run_id") != run_id:
+            continue
+        if row[2].startswith("agent."):
             run_rows.append(row)
+        elif row[2] == "execution.run.start":
+            run_start_rows.append((row, payload))
 
     expected_types = [f"agent.{role}" for role in ROLES]
     if [row[2] for row in run_rows] != expected_types:
         return fail("six-agent evidence missing or out of order")
+
+    first_payload = json.loads(run_rows[0][3])
+    if first_payload.get("authorization_mode") == "NINA_ALLOWLIST":
+        if len(run_start_rows) != 1:
+            return fail("NINA run requires exactly one start authorization record")
+        start_row, start_payload = run_start_rows[0]
+        if (start_payload.get("authorization_mode") != "NINA_ALLOWLIST"
+                or start_payload.get("authorized_capabilities")
+                != first_payload.get("authorized_capabilities")):
+            return fail("NINA start authorization does not match agent evidence")
+        start_record = {
+            "id": start_row[6], "tenant_id": start_row[0], "seq": start_row[1],
+            "record_type": start_row[2], "payload_json": start_row[3],
+            "prev_hash": start_row[4], "record_hash": start_row[5],
+        }
+        if evidence_version(start_record) not in (2, 3, 4, 5) or not trusted_record(start_record):
+            return fail("NINA start authorization record is not trusted")
 
     capabilities = {}
     instance_ids = set()
