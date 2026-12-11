@@ -71,6 +71,20 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
         return {"status": "BLOCK", "reason": "tip hash mismatch", "event_count": len(records),
                 "tip_hash": records[-1].get("record_hash")}
 
+    run_starts = [
+        json.loads(record["payload_json"])
+        for record in records
+        if record.get("record_type") == "execution.run.start"
+        and json.loads(record["payload_json"]).get("run_id") == expected_run_id
+    ]
+    if len(run_starts) != 1:
+        return {"status": "BLOCK", "reason": "exactly one run-start record is required",
+                "event_count": len(records)}
+    execution_boundary = run_starts[0].get("execution_boundary", "in_process")
+    if execution_boundary not in {"in_process", "isolated_worker_container_v1"}:
+        return {"status": "BLOCK", "reason": "unknown agent execution boundary",
+                "event_count": len(records)}
+
     run_record_count = 0
     for record in records:
         payload = json.loads(record["payload_json"])
@@ -82,8 +96,17 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                 return {"status": "BLOCK", "reason": "run record type mismatch", "event_count": len(records)}
             if payload.get("status") != "RECORDED":
                 return {"status": "BLOCK", "reason": "producer record must be RECORDED, not self-verified", "event_count": len(records)}
-            if payload.get("execution_boundary") != "in_process":
-                return {"status": "BLOCK", "reason": "unexpected agent execution boundary", "event_count": len(records)}
+            if payload.get("execution_boundary") != execution_boundary:
+                return {"status": "BLOCK", "reason": "agent execution boundary does not match run start", "event_count": len(records)}
+            if execution_boundary == "isolated_worker_container_v1":
+                try:
+                    import uuid
+                    uuid.UUID(payload.get("worker_request_id", ""))
+                except (ValueError, TypeError, AttributeError):
+                    return {"status": "BLOCK", "reason": "isolated worker request identity is invalid", "event_count": len(records)}
+                if (payload.get("worker_protocol") != "ola.agent-worker.v1"
+                        or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"):
+                    return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete", "event_count": len(records)}
             if (payload.get("model_output_role") != "advisory_only"
                     or payload.get("action_result_source") != "registered_capability"):
                 return {"status": "BLOCK", "reason": "ambiguous model/action provenance", "event_count": len(records)}
@@ -94,16 +117,17 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
 
     return {
         "status": "VERIFIED",
-        "reason": "raw evidence records, producer status, process-boundary label, provenance and hash chain verified",
+        "reason": "raw evidence records, producer status, execution boundary, worker provenance where applicable, and hash chain verified",
         "verification_scope": [
             "raw_record_structure",
             "producer_status_is_recorded",
-            "execution_boundary_label_is_in_process",
+            "execution_boundary_matches_run_start",
+            "worker_request_and_protocol_binding" if execution_boundary == "isolated_worker_container_v1" else "legacy_in_process_boundary",
             "model_and_action_result_sources_are_distinguished",
             "tenant_hash_chain_integrity",
         ],
         "not_established": [
-            "isolated_or_independent_agent_processes",
+            "worker_compromise_resistance_between_roles" if execution_boundary == "isolated_worker_container_v1" else "isolated_or_independent_agent_processes",
             "semantic_correctness_of_registered_capabilities",
             "model_generated_action_results",
         ],
