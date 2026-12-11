@@ -276,6 +276,24 @@ def test_nina_evidence_verifier_rejects_agent_task_digest_mismatch(monkeypatch):
     assert result["reason"] == "agent task digest does not match run start"
 
 
+def test_nina_evidence_verifier_rejects_inconsistent_capability_label(monkeypatch):
+    import app.agent_runtime as runtime
+
+    rows, selected = _fake_nina_evidence_rows(["safe_expression"])
+    row, payload = selected[1]
+    payload = {**payload, "capability": "not_invoked"}
+    row.payload_json = json.dumps(payload)
+    selected[1] = (row, payload)
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "c" * 40)
+    monkeypatch.setattr(runtime, "_run_evidence_rows", lambda tenant, run: (rows, selected))
+    monkeypatch.setattr(runtime, "verify_chain", lambda chain: (True, "ok"))
+    monkeypatch.setattr(runtime, "trusted_record", lambda record: True)
+
+    result = runtime.verify_agent_run("tenant-1", "run-1")
+    assert result["status"] == "BLOCK"
+    assert result["reason"] == "unexpected NINA capability label for codeact"
+
+
 def test_nina_evidence_verifier_rejects_empty_allowlist(monkeypatch):
     import app.agent_runtime as runtime
 
