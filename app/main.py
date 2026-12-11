@@ -689,7 +689,8 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
     except Exception as exc:
         raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
     if not allowed:
-        raise HTTPException(status_code=403, detail=reason)
+        # Keep the detailed denial reason in audit evidence, not in the HTTP response.
+        raise HTTPException(status_code=403, detail="agent run denied by safety gate")
     return run_agent_task(tenant_id, task, allowed_tools=("safe_expression",))
 
 
