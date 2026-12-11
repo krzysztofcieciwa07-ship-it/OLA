@@ -66,7 +66,10 @@ def test_registered_low_risk_agent_is_allowed_and_decision_is_chained(monkeypatc
     ).hexdigest()
     assert rows[1][1]["authorization_mode"] == "NINA_ALLOWLIST"
     assert rows[1][1]["authorized_capabilities"] == ["safe_expression"]
-    assert all(row[1]["authorized_capabilities"] == ["safe_expression"] for row in rows[2:])
+    assert rows[-1][0] == "execution.run.end"
+    agent_rows = rows[2:-1]
+    assert len(agent_rows) == 6
+    assert all(row[1]["authorized_capabilities"] == ["safe_expression"] for row in agent_rows)
     assert verify_chain([row[2] for row in rows]) == (True, "ok")
 
 
