@@ -9,6 +9,7 @@ def test_dirty_checkout_blocks_before_container_build(monkeypatch, capsys):
     sha = "a" * 40
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", sha)
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "0123456789abcdef0123456789abcdef")
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", "c" * 64)
     commands = []
 
     def fake_run(*args, **kwargs):
@@ -32,10 +33,26 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
     sha = "b" * 40
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", sha)
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "0123456789abcdef0123456789abcdef")
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", "c" * 64)
     proof = tmp_path / "staging-proof.json"
     monkeypatch.setattr(stage, "PROOF", proof)
     monkeypatch.setattr(stage, "await_ready", lambda **kwargs: None)
     monkeypatch.setattr(stage.time, "sleep", lambda _: None)
+    monkeypatch.setattr(stage, "verify_worker_container", lambda project: {
+        "status": "VERIFIED",
+        "container_user": "10001:10001",
+        "read_only_rootfs": True,
+        "capabilities_dropped": ["ALL"],
+        "no_new_privileges": True,
+        "memory_bytes": 384 * 1024 * 1024,
+        "nano_cpus": 500_000_000,
+        "pids_limit": 32,
+        "network_internal": True,
+        "worker_mount_count": 0,
+        "published_ports": False,
+        "supervisor_only_credentials_absent": True,
+        "profile": "ola-agent-worker-unprivileged-v1",
+    })
 
     def fake_run(*args, **kwargs):
         if args[:3] == ("git", "rev-parse", "HEAD"):
@@ -44,6 +61,12 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
             return ""
         if args[0] == "docker" and "image" in args and "inspect" in args:
             return sha
+        if args[0] == "docker" and any(str(arg).endswith("verify_agent_runtime.py") for arg in args):
+            return json.dumps({
+                "status": "VERIFIED",
+                "execution_boundary": "isolated_worker_container_v1",
+                "evidence_count": 6,
+            })
         if args[0] == "docker" and any(str(arg).endswith("staging_verify.py") for arg in args):
             return json.dumps({
                 "status": "VERIFIED", "tamper_blocked": True,
@@ -65,6 +88,16 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
             return 401, {}
         if path == "/audit" and key == "wrong-key":
             return 401, {}
+        if path == "/nina-run":
+            return 200, {
+                "run_id": "isolated-worker-test-run",
+                "nina": {"status": "VERIFIED"},
+                "igor": {"status": "VERIFIED"},
+                "provenance": {"status": "VERIFIED"},
+                "replay_verification": {"status": "VERIFIED"},
+                "human_gate": {"status": "BLOCK"},
+                "status": "BLOCK",
+            }
         return 200, {"status": "VERIFIED", "evidence_count": 5}
 
     monkeypatch.setattr(stage, "run", fake_run)
