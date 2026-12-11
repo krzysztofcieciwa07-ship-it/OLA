@@ -172,6 +172,8 @@ def _fake_nina_evidence_rows(authorized, *, unauthorized_mcp=False):
     commit = "c" * 40
     start_payload = {
         "run_id": "run-1",
+        "source_commit": commit,
+        "task_digest": digest,
         "authorization_mode": "NINA_ALLOWLIST",
         "authorized_capabilities": list(authorized),
     }
@@ -246,6 +248,24 @@ def test_nina_evidence_verifier_rejects_deterministic_fallback_when_llm_authoriz
     result = runtime.verify_agent_run("tenant-1", "run-1")
     assert result["status"] == "BLOCK"
     assert "did not produce a real response" in result["reason"]
+
+
+def test_nina_evidence_verifier_rejects_agent_task_digest_mismatch(monkeypatch):
+    import app.agent_runtime as runtime
+
+    rows, selected = _fake_nina_evidence_rows(["safe_expression"])
+    row, payload = selected[1]
+    payload = {**payload, "task_digest": "f" * 64}
+    row.payload_json = json.dumps(payload)
+    selected[1] = (row, payload)
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "c" * 40)
+    monkeypatch.setattr(runtime, "_run_evidence_rows", lambda tenant, run: (rows, selected))
+    monkeypatch.setattr(runtime, "verify_chain", lambda chain: (True, "ok"))
+    monkeypatch.setattr(runtime, "trusted_record", lambda record: True)
+
+    result = runtime.verify_agent_run("tenant-1", "run-1")
+    assert result["status"] == "BLOCK"
+    assert result["reason"] == "agent task digest does not match run start"
 
 
 def test_nina_evidence_verifier_rejects_empty_allowlist(monkeypatch):
