@@ -112,8 +112,11 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                     uuid.UUID(payload.get("worker_request_id", ""))
                 except (ValueError, TypeError, AttributeError):
                     return {"status": "BLOCK", "reason": "isolated worker request identity is invalid", "event_count": len(records)}
+                response_digest = payload.get("worker_response_digest")
                 if (payload.get("worker_protocol") != "ola.agent-worker.v1"
-                        or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"):
+                        or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"
+                        or not isinstance(response_digest, str) or len(response_digest) != 64
+                        or any(character not in "0123456789abcdef" for character in response_digest)):
                     return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete", "event_count": len(records)}
             if (payload.get("model_output_role") != "advisory_only"
                     or payload.get("action_result_source") != "registered_capability"):
