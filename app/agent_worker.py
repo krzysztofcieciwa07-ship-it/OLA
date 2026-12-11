@@ -63,9 +63,11 @@ def _remember_request(request_id, now):
             _seen_requests.pop(key, None)
         if request_id in _seen_requests:
             return False
+        # Never evict a still-live nonce: cache saturation must fail closed,
+        # otherwise a replay inside the TTL window could be accepted again.
+        if len(_seen_requests) >= MAX_REPLAY_ENTRIES:
+            return False
         _seen_requests[request_id] = now
-        while len(_seen_requests) > MAX_REPLAY_ENTRIES:
-            _seen_requests.popitem(last=False)
         return True
 
 
@@ -172,9 +174,14 @@ async def authenticated_health(request: Request):
             return JSONResponse({"detail": "invalid content length"}, status_code=400)
         if int(content_length) > 1024:
             return JSONResponse({"detail": "health request too large"}, status_code=413)
-    body = await request.body()
-    if len(body) > 1024:
-        return JSONResponse({"detail": "health request too large"}, status_code=413)
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > 1024:
+            return JSONResponse({"detail": "health request too large"}, status_code=413)
+        chunks.append(chunk)
+    body = b"".join(chunks)
     timestamp_text = request.headers.get("X-OLA-Worker-Timestamp", "")
     request_id = request.headers.get("X-OLA-Worker-Request-ID", "")
     signature = request.headers.get("X-OLA-Worker-Signature", "")
@@ -196,7 +203,11 @@ async def authenticated_health(request: Request):
     if not _remember_request(request_id, now):
         return JSONResponse({"detail": "worker request replay rejected"}, status_code=409)
     try:
-        payload = json.loads(body.decode("utf-8"), object_pairs_hook=_reject_duplicate_pairs)
+        payload = json.loads(
+            body.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError("non-finite JSON value")),
+        )
     except (UnicodeDecodeError, ValueError):
         return JSONResponse({"detail": "invalid health request"}, status_code=400)
     if (not isinstance(payload, dict)
@@ -266,7 +277,11 @@ async def execute(request: Request):
     if not _remember_request(request_id, now):
         return JSONResponse({"detail": "worker request replay rejected"}, status_code=409)
     try:
-        payload = json.loads(body.decode("utf-8"), object_pairs_hook=_reject_duplicate_pairs)
+        payload = json.loads(
+            body.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError("non-finite JSON value")),
+        )
         _validate_payload(payload, request_id)
         result = _run_child(payload)
         response_body = canonical_json({
