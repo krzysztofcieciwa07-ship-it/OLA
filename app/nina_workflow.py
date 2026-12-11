@@ -106,10 +106,13 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
     allowed_tools = tuple(allowed_tools)
     if not set(allowed_tools) <= supported:
         raise WorkflowPlanError("unregistered workflow tool")
-    # model_plan always invokes the configured external LLM. Treat that
-    # planning call as an llm_agent capability and fail closed before any
-    # planner/provider call unless the caller explicitly authorized it.
-    if "llm_agent" not in allowed_tools:
+    # The public route uses the default model_plan, which always invokes an
+    # external LLM. Treat that planning call as an llm_agent capability and
+    # fail closed before any provider call unless explicitly authorized.
+    # A non-default planner is an injected internal/test implementation; it
+    # does not gain access to _invoke_llm unless that implementation chooses
+    # to call it itself.
+    if planner is model_plan and "llm_agent" not in allowed_tools:
         raise WorkflowPlanError("llm_agent capability is required for external LLM planning")
     source_commit = runtime_source_commit()
     if not isinstance(source_commit, str) or not source_commit:
