@@ -16,6 +16,23 @@ class OllamaIndependentEvidenceContractTest(unittest.TestCase):
         # llm_agent explicitly rather than testing the safe-expression-only path.
         self.assertIn('"requested_tools":["safe_expression","llm_agent"]', workflow)
 
+    def test_real_openai_workflows_use_explicit_nina_llm_capability(self):
+        for workflow_name in (
+            "e2e.yml",
+            "nina-real-runtime-provenance.yml",
+            "ola-product-gate.yml",
+        ):
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow_name):
+                self.assertIn("/nina-run", workflow)
+                self.assertIn('"requested_tools":["safe_expression","llm_agent"]', workflow)
+
+    def test_public_agent_run_is_kept_out_of_real_llm_test_path(self):
+        workflow = (ROOT / ".github/workflows/ola-product-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("Assert public agent endpoint remains LLM-restricted", workflow)
+        self.assertIn('item["invocation_type"]=="local_deterministic_model"', workflow)
+
+
     def test_independent_gate_recomputes_real_ollama_evidence(self):
         workflow = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
         for required in (
