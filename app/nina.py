@@ -81,17 +81,26 @@ class NinaOrchestrator:
         # allowlist to the runtime so enforcement happens at each capability dispatch.
         runtime = run_agent_task(task.tenant_id, task.task, allowed_tools=decision.allowed_tools)
         status = runtime.get("status", "UNKNOWN")
-        # The legacy six-agent executor can fall back to a deterministic model.
-        # That trace may be internally consistent, but is not evidence that an
-        # explicitly requested LLM capability actually ran.
+        events = runtime.get("execution")
+        expected_agents = (
+            "codeact", "react", "agentic_rag",
+            "mcp_tool_use", "self_reflection", "multi_agent",
+        )
+        if (not isinstance(events, list)
+                or len(events) != len(expected_agents)
+                or any(not isinstance(event, dict) for event in events)
+                or tuple(event.get("agent") for event in events) != expected_agents):
+            status = "BLOCK"
+        # A complete six-agent record is not proof of an authorized provider
+        # call. Every agent must carry its own real response when llm_agent was
+        # explicitly granted; deterministic fallback fails closed.
         if "llm_agent" in task.requested_tools:
-            events = runtime.get("execution")
-            if (not isinstance(events, list) or not events
-                    or any(not isinstance(event, dict)
-                           or event.get("invocation_type") != "real_llm"
-                           or not isinstance(event.get("response_id"), str)
-                           or not event["response_id"]
-                           for event in events)):
+            if any(
+                event.get("invocation_type") != "real_llm"
+                or not isinstance(event.get("response_id"), str)
+                or not event.get("response_id")
+                for event in events if isinstance(event, dict)
+            ):
                 status = "BLOCK"
         return {
             "task_id": task.task_id,
