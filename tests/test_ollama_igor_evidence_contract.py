@@ -12,6 +12,9 @@ class OllamaIndependentEvidenceContractTest(unittest.TestCase):
         self.assertIn("evidence_records", workflow)
         self.assertIn("nina-igor-ollama-full-flow-", workflow)
         self.assertIn("igor-independent-ollama-evidence.yml", workflow)
+        # This fixture asserts six actual Ollama responses, so it must grant
+        # llm_agent explicitly rather than testing the safe-expression-only path.
+        self.assertIn('"requested_tools":["safe_expression","llm_agent"]', workflow)
 
     def test_independent_gate_recomputes_real_ollama_evidence(self):
         workflow = (ROOT / ".github/workflows/igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
