@@ -281,7 +281,13 @@ def _nina_agent_runtime_records():
     task = "Calculate 17 * 23 and return the exact verified result 391."
     authorized = ["safe_expression", "llm_agent"]
     previous = "0" * 64
-    records = []
+    start = _record("execution.run.start", {
+        "run_id": "v5-nina-allowlist-run-1",
+        "authorization_mode": "NINA_ALLOWLIST",
+        "authorized_capabilities": authorized,
+    }, 0, previous)
+    records = [start]
+    previous = start["record_hash"]
     capabilities = {
         "codeact": "executed_safe_expression",
         "react": "reason_act_observe",
@@ -325,7 +331,7 @@ def _nina_agent_runtime_records():
         }
         if role == "multi_agent":
             payload["final_result"] = "391"
-        record = _record(f"agent.{role}", payload, seq, previous)
+        record = _record(f"agent.{role}", payload, seq + 1, previous)
         records.append(record)
         previous = record["record_hash"]
     return records, expected_commit, task
