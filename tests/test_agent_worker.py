@@ -379,3 +379,29 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
         for item in runtime_result["execution"]
     )
     assert verify_agent_run(tenant_id, runtime_result["run_id"])["status"] == "VERIFIED"
+
+
+
+def test_same_uid_child_cannot_read_worker_parent_environment(monkeypatch):
+    from app.agent_worker import _protect_worker_process
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    _protect_worker_process()
+    probe = (
+        "import os; "
+        "path=f'/proc/{os.getppid()}/environ'; "
+        "data=open(path, 'rb').read(); "
+        "print('CHANNEL_KEY_VISIBLE' if b'OLA_AGENT_WORKER_CHANNEL_KEY=' in data else 'BLOCKED')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        timeout=3,
+        check=False,
+        close_fds=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "BLOCKED"
