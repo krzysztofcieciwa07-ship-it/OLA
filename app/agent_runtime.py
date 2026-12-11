@@ -947,7 +947,15 @@ def verify_agent_run(tenant_id, run_id):
         return {"status": "BLOCK", "reason": reason, "evidence_count": len(run_rows)}
     return {
         "status": "VERIFIED",
-        "reason": "closed lifecycle, source/task binding, NINA capability authorization and dispatch labels, invocation provenance, unique agent identity, trusted signatures and tenant hash-chain integrity passed; process isolation was not established",
+        "reason": (
+            "closed lifecycle, source/task binding, NINA capability authorization, "
+            "invocation provenance, independently verified worker response HMAC, "
+            "unique agent identity, trusted Evidence signatures and tenant hash-chain integrity passed"
+            if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+            else "closed lifecycle, source/task binding, NINA capability authorization, "
+                 "invocation provenance, unique agent identity, trusted Evidence signatures "
+                 "and tenant hash-chain integrity passed; agent process isolation was not established"
+        ),
         "commit": expected_commit,
         "evidence_count": len(run_rows),
         "execution_boundary": start_payload.get("execution_boundary", "in_process"),
