@@ -66,6 +66,30 @@ def _mac(key, direction, timestamp, request_id, body):
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
+def check_worker_health():
+    # Validate the channel key before touching a provider or dispatching a role.
+    _key()
+    health_url = _worker_url().removesuffix("/v1/execute") + "/health"
+    response = httpx.get(
+        health_url,
+        timeout=httpx.Timeout(3.0, connect=1.5),
+        follow_redirects=False,
+        trust_env=False,
+    )
+    if response.status_code != 200 or len(response.content) > 1024:
+        raise RuntimeError("isolated worker health check failed")
+    try:
+        body = response.json()
+    except ValueError:
+        raise RuntimeError("isolated worker health response is invalid") from None
+    if body != {
+        "status": "READY",
+        "protocol": "ola.agent-worker.v1",
+        "profile": WORKER_PROFILE,
+    }:
+        raise RuntimeError("isolated worker health contract mismatch")
+
+
 def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_capabilities):
     if not isinstance(task, str) or not task.strip() or len(task) > 4096:
         raise ValueError("isolated worker task is invalid")
