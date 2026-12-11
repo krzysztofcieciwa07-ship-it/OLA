@@ -151,6 +151,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
 
     capabilities = {}
     instance_ids = set()
+    worker_instance_ids = set()
     context_digests = set()
     invocations = {}
     payloads = []
@@ -252,6 +253,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             )
             if not attestation_ok:
                 return fail(f"{attestation_reason} for {agent}")
+            worker_instance_ids.add(payload.get("worker_instance_id"))
         invocation = {
             "provider": payload["provider"],
             "model": payload["model"],
@@ -270,6 +272,9 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         return fail("agent instance identities are not unique")
     if len(context_digests) != len(ROLES):
         return fail("agent contexts are not unique")
+    if (execution_boundary == "isolated_worker_container_v1"
+            and len(worker_instance_ids) != 1):
+        return fail("agent run spans multiple worker process instances")
 
     if expected_task is not None:
         expected_task_digest = hashlib.sha256(expected_task.encode("utf-8")).hexdigest()
