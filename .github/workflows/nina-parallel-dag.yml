@@ -2,7 +2,9 @@ name: NINA Parallel DAG Gate
 
 on:
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - fix/nina-dispatch-capability-enforcement-20261211]
   push:
     branches: [main]
   workflow_dispatch:
