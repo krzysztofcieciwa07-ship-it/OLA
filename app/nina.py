@@ -20,6 +20,11 @@ class NinaTask:
             raise ValueError("task is required")
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise ValueError("tenant_id is required")
+        if (not isinstance(requested_tools, (list, tuple))
+                or any(not isinstance(tool, str) or not tool.strip() for tool in requested_tools)):
+            raise ValueError("requested_tools must contain only non-empty strings")
+        if len(set(requested_tools)) != len(requested_tools):
+            raise ValueError("requested_tools must not contain duplicates")
         return cls(
             task_id=str(uuid.uuid4()),
             tenant_id=tenant_id,
