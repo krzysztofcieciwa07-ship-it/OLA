@@ -403,13 +403,9 @@ def _execute_agent_isolated(agent, tenant_id, task, previous_output, execution,
         "previous_output": previous_output,
         "upstream_agents": [item["agent"] for item in execution],
     }
-    # Provider calls and credentials stay in the trusted OLA supervisor.
-    # The worker receives only bounded task/context data and capability labels.
-    model = (
-        _invoke_llm(agent, task, context)
-        if "llm_agent" in frozenset(allowed_tools)
-        else None
-    ) or _invoke_local_deterministic_model(agent, task, context)
+    # Execute the bounded registered capability before any potentially
+    # billable provider request. A worker failure must not incur LLM cost for
+    # this role. Provider calls and credentials remain in the OLA supervisor.
     from .agent_worker_client import execute_agent_role
     worker_result, worker_meta = execute_agent_role(
         role=agent,
@@ -418,6 +414,11 @@ def _execute_agent_isolated(agent, tenant_id, task, previous_output, execution,
         prior_execution=execution,
         allowed_capabilities=list(allowed_tools),
     )
+    model = (
+        _invoke_llm(agent, task, context)
+        if "llm_agent" in frozenset(allowed_tools)
+        else None
+    ) or _invoke_local_deterministic_model(agent, task, context)
     worker_result.update({
         "provider": model["provider"],
         "model": model["model"],
