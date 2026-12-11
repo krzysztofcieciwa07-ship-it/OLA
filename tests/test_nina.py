@@ -205,7 +205,7 @@ def _fake_nina_evidence_rows(authorized, *, unauthorized_mcp=False):
         selected.append((row, payload))
     end_payload = {"run_id": "run-1", "status": "COMPLETED", "completed_agent_count": 6}
     end_row = SimpleNamespace(
-        id="end", tenant_id="tenant-1", seq=7, prev_hash="b" * 64,
+        id="end", tenant_id="tenant-1", seq=8, prev_hash="b" * 64,
         record_hash="b" * 64, record_type="execution.run.end",
         payload_json=json.dumps(end_payload),
     )
