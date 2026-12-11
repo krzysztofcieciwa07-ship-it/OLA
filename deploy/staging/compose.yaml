@@ -30,9 +30,6 @@ services:
         condition: service_healthy
     volumes:
       - ola-staging-data:/data
-    networks:
-      - default
-      - agent-worker-internal
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev
@@ -95,6 +92,9 @@ services:
       OLA_EXECUTION_WORKER_STALE_SECONDS: "900"
     volumes:
       - ola-staging-data:/data
+    networks:
+      - default
+      - agent-worker-internal
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev
