@@ -367,7 +367,7 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
     assert trace[0] == ("worker", "health")
     expected = []
     for role in AGENT_ROLES:
-        expected.extend([("provider", role), ("worker", "execute")])
+        expected.extend([("worker", "execute"), ("provider", role)])
     assert trace[1:] == expected
     assert all(
         item["execution_boundary"] == "isolated_worker_container_v1"
