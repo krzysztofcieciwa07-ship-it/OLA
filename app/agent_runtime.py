@@ -396,7 +396,7 @@ def _agent_execution_mode():
 
 
 def _execute_agent_isolated(agent, tenant_id, task, previous_output, execution,
-                            allowed_tools):
+                            allowed_tools, worker_instance_id):
     if allowed_tools is None:
         raise RuntimeError("isolated worker requires an explicit NINA capability allowlist")
     context = {
@@ -414,6 +414,7 @@ def _execute_agent_isolated(agent, tenant_id, task, previous_output, execution,
         previous_output=previous_output,
         prior_execution=execution,
         allowed_capabilities=list(allowed_tools),
+        worker_instance_id=worker_instance_id,
     )
     model = (
         _invoke_llm(agent, task, context)
@@ -448,7 +449,8 @@ def _runtime_source_commit():
     return commit
 
 
-def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution, allowed_tools=None):
+def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution,
+                           allowed_tools=None, worker_instance_id=None):
     agent_instance_id = str(uuid.uuid4())
     authorized_capabilities = None if allowed_tools is None else sorted(allowed_tools)
     authorization_mode = "LEGACY_UNSCOPED" if allowed_tools is None else "NINA_ALLOWLIST"
@@ -465,7 +467,8 @@ def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, exec
     execution_mode = _agent_execution_mode()
     if execution_mode == "isolated_worker":
         agent_result, worker_meta = _execute_agent_isolated(
-            agent, tenant_id, task, previous_output, execution, allowed_tools
+            agent, tenant_id, task, previous_output, execution, allowed_tools,
+            worker_instance_id,
         )
     elif execution_mode == "in_process":
         agent_result = _execute_agent(
@@ -625,13 +628,15 @@ def run_agent_task(tenant_id, task, *, allowed_tools=None):
         "execution_boundary": ("isolated_worker_container_v1"
                                if execution_mode == "isolated_worker" else "in_process"),
     })
+    worker_instance_id = None
     try:
         if execution_mode == "isolated_worker":
             from .agent_worker_client import check_worker_health
-            check_worker_health()
+            worker_instance_id = check_worker_health()
         for agent in AGENT_ROLES:
             evidence_id, output = _append_agent_evidence(
-                tenant_id, run_id, agent, task, previous_output, execution, allowed_tools
+                tenant_id, run_id, agent, task, previous_output, execution,
+                allowed_tools, worker_instance_id=worker_instance_id
             )
             evidence_ids.append(evidence_id)
             execution.append(output)
