@@ -909,8 +909,11 @@ def verify_agent_run(tenant_id, run_id):
             except (ValueError, TypeError, AttributeError):
                 return {"status": "BLOCK", "reason": "isolated worker request identity is invalid",
                         "evidence_count": len(run_rows)}
+            response_digest = payload.get("worker_response_digest")
             if (payload.get("worker_protocol") != "ola.agent-worker.v1"
-                    or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"):
+                    or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"
+                    or not isinstance(response_digest, str) or len(response_digest) != 64
+                    or any(char not in "0123456789abcdef" for char in response_digest)):
                 return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete",
                         "evidence_count": len(run_rows)}
         instance_ids.add(payload["agent_instance_id"])
