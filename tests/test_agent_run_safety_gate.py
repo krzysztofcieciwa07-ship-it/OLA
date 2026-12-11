@@ -170,3 +170,32 @@ def test_evidence_write_failure_blocks_runtime(monkeypatch):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "gate evidence unavailable"
+
+def test_public_agent_run_does_not_invoke_real_llm_without_llm_allowlist(monkeypatch):
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "8" * 40)
+    tenant_id, headers = _tenant()
+    calls = []
+
+    def forbidden_provider(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("public /agent-run must not invoke an unauthorized LLM")
+
+    monkeypatch.setattr("app.agent_runtime._invoke_llm", forbidden_provider)
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "Calculate 17 * 23"},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "VERIFIED"
+    assert result["execution"]
+    assert all(item["invocation_type"] == "local_deterministic_model"
+               for item in result["execution"])
+    assert calls == []
+    rows = _evidence(tenant_id)
+    assert rows[1][1]["authorization_mode"] == "NINA_ALLOWLIST"
+    assert rows[1][1]["authorized_capabilities"] == ["safe_expression"]
+
