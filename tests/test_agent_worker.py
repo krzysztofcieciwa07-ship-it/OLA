@@ -189,3 +189,72 @@ def test_worker_health_discloses_only_protocol_profile():
         "protocol": "ola.agent-worker.v1",
         "profile": "ola-agent-worker-unprivileged-v1",
     }
+
+
+
+def test_worker_child_environment_excludes_supervisor_credentials(monkeypatch):
+    from app.agent_worker import _run_child
+    import subprocess
+
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(
+            args, 0,
+            stdout=b'{"status":"OK","result":{"capability":"not_invoked"}}',
+            stderr=b"",
+        )
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-be-forwarded")
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "must-not-be-forwarded")
+    monkeypatch.setenv("DATABASE_URL", "must-not-be-forwarded")
+    monkeypatch.setattr("app.agent_worker.subprocess.run", fake_run)
+    result = _run_child(_payload())
+
+    child_env = captured["kwargs"]["env"]
+    assert result == {"capability": "not_invoked"}
+    assert captured["kwargs"]["shell"] is False
+    assert captured["kwargs"]["close_fds"] is True
+    assert captured["kwargs"]["timeout"] == 5
+    assert set(child_env) == {"PATH", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "LANG"}
+    assert "OLA_AGENT_WORKER_CHANNEL_KEY" not in child_env
+    assert "OPENAI_API_KEY" not in child_env
+    assert "OLA_API_KEY_PEPPER" not in child_env
+    assert "DATABASE_URL" not in child_env
+
+
+def test_container_runtime_fails_closed_when_isolated_worker_is_unconfigured(monkeypatch):
+    from app.agent_runtime import run_agent_task
+    from app.database import SessionLocal
+    from app.models import EvidenceRecord, Tenant
+    from sqlalchemy import select
+
+    tenant_id = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="isolated-worker-missing-config"))
+        db.commit()
+
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.delenv("OLA_AGENT_EXECUTION_MODE", raising=False)
+    monkeypatch.delenv("OLA_AGENT_WORKER_CHANNEL_KEY", raising=False)
+    monkeypatch.delenv("OLA_AGENT_WORKER_URL", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "e" * 40)
+
+    result = run_agent_task(
+        tenant_id, "Calculate 17 * 23", allowed_tools=["safe_expression"]
+    )
+    assert result["status"] == "FAILED"
+    assert result["execution"] == []
+    assert result["evidence_count"] == 0
+    with SessionLocal() as db:
+        types = db.scalars(
+            select(EvidenceRecord.record_type)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq)
+        ).all()
+    assert types == [
+        "execution.run.start", "execution.run.error", "execution.run.end"
+    ]
