@@ -102,6 +102,11 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             return fail("legacy or unbound agent evidence")
         agent = payload.get("agent")
         authorization_mode = payload.get("authorization_mode", "LEGACY_UNSCOPED")
+        if any(
+            prior.get("authorization_mode", "LEGACY_UNSCOPED") != authorization_mode
+            for prior in payloads
+        ):
+            return fail("authorization mode is inconsistent across agents")
         expected_capability = EXPECTED_CAPABILITIES.get(agent)
         if authorization_mode == "NINA_ALLOWLIST":
             authorized = payload.get("authorized_capabilities")
