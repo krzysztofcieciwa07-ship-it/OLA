@@ -405,3 +405,51 @@ def test_same_uid_child_cannot_read_worker_parent_environment(monkeypatch):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "BLOCKED"
+
+
+
+def test_nina_blocks_before_provider_when_worker_channel_key_mismatches(monkeypatch):
+    from app.agent_runtime import run_agent_task
+    from app.database import SessionLocal
+    from app.models import Tenant
+    import app.agent_runtime as runtime
+    import httpx
+
+    tenant_id = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="worker-key-mismatch-no-provider-test"))
+        db.commit()
+
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "isolated_worker")
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLA_LLM_MODEL", "test-ollama-model")
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "f" * 40)
+    monkeypatch.setattr(
+        agent_worker, "_channel_key", lambda: bytes.fromhex("cd" * 32)
+    )
+
+    worker = TestClient(agent_worker.app)
+
+    def fake_post(url, **kwargs):
+        return worker.post(url, content=kwargs["content"], headers=kwargs["headers"])
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    provider_calls = []
+
+    def forbidden_provider(*args, **kwargs):
+        provider_calls.append((args, kwargs))
+        raise AssertionError("provider must not be called when worker HMAC preflight fails")
+
+    monkeypatch.setattr(runtime, "_invoke_llm", forbidden_provider)
+    result = run_agent_task(
+        tenant_id,
+        "Calculate 17 * 23",
+        allowed_tools=("safe_expression", "llm_agent"),
+    )
+
+    assert result["status"] == "FAILED", result
+    assert provider_calls == []
+    assert result["execution"] == []
