@@ -324,7 +324,14 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             "semantic_correctness_of_registered_capabilities",
             "model_generated_action_results",
         ],
-        "reason": "separate-process verifier checked source binding, record structure, invocation metadata and evidence integrity; it does not isolate agent execution or prove capability semantics",
+        "reason": (
+            "separate-process verifier checked source binding, record structure, invocation metadata, "
+            "worker response HMAC/body/capability binding and Evidence integrity; worker compromise "
+            "resistance and capability semantics remain unproven"
+            if execution_boundary == "isolated_worker_container_v1"
+            else "separate-process verifier checked source binding, record structure, invocation metadata "
+                 "and Evidence integrity; this legacy run does not establish isolated agent processes"
+        ),
     }
 
 
