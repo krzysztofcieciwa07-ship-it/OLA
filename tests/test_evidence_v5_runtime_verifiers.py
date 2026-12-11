@@ -209,10 +209,19 @@ def _agent_runtime_records():
     expected_commit = "d" * 40
     task = "Calculate 17 * 23 and return the verified result."
     previous = "0" * 64
-    records = []
-    for seq, role in enumerate(ROLES):
+    run_id = "v5-agent-runtime-run-1"
+    start = _record("execution.run.start", {
+        "run_id": run_id,
+        "source_commit": expected_commit,
+        "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+        "authorization_mode": "LEGACY_UNSCOPED",
+        "authorized_capabilities": None,
+    }, 0, previous)
+    records = [start]
+    previous = start["record_hash"]
+    for seq, role in enumerate(ROLES, start=1):
         payload = {
-            "run_id": "v5-agent-runtime-run-1",
+            "run_id": run_id,
             "agent": role,
             "commit": expected_commit,
             "status": "RECORDED",
@@ -246,6 +255,12 @@ def _agent_runtime_records():
         record = _record(f"agent.{role}", payload, seq, previous)
         records.append(record)
         previous = record["record_hash"]
+    end = _record("execution.run.end", {
+        "run_id": run_id,
+        "status": "COMPLETED",
+        "completed_agent_count": len(ROLES),
+    }, len(ROLES) + 1, previous)
+    records.append(end)
     return records, expected_commit
 
 
@@ -276,6 +291,35 @@ def test_agent_runtime_cli_verifies_a_complete_v5_execution(tmp_path):
     assert proof["status"] == "VERIFIED"
     assert proof["evidence_count"] == 6
 
+def test_agent_runtime_cli_rejects_missing_terminal_lifecycle(tmp_path):
+    records, expected_commit = _agent_runtime_records()
+    records = [record for record in records if record["record_type"] != "execution.run.end"]
+    db_path = tmp_path / "ola-v5-agent-runtime-missing-end.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-agent-runtime-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-result", "391",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode != 0
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "BLOCK"
+    assert proof["reason"] == "complete run lifecycle evidence is required"
+
+
 def _nina_agent_runtime_records():
     expected_commit = "e" * 40
     task = "Calculate 17 * 23 and return the exact verified result 391."
@@ -283,6 +327,8 @@ def _nina_agent_runtime_records():
     previous = "0" * 64
     start = _record("execution.run.start", {
         "run_id": "v5-nina-allowlist-run-1",
+        "source_commit": expected_commit,
+        "task_digest": hashlib.sha256(task.encode()).hexdigest(),
         "authorization_mode": "NINA_ALLOWLIST",
         "authorized_capabilities": authorized,
     }, 0, previous)
@@ -334,6 +380,12 @@ def _nina_agent_runtime_records():
         record = _record(f"agent.{role}", payload, seq + 1, previous)
         records.append(record)
         previous = record["record_hash"]
+    end = _record("execution.run.end", {
+        "run_id": "v5-nina-allowlist-run-1",
+        "status": "COMPLETED",
+        "completed_agent_count": len(ROLES),
+    }, len(ROLES) + 1, previous)
+    records.append(end)
     return records, expected_commit, task
 
 
