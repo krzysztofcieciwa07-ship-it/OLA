@@ -173,6 +173,11 @@ def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
     assert metadata["execution_boundary"] == "isolated_worker_container_v1"
     assert metadata["worker_protocol"] == "ola.agent-worker.v1"
     uuid.UUID(metadata["worker_request_id"])
+    assert metadata["worker_timestamp"].isascii()
+    assert metadata["worker_timestamp"].isdecimal()
+    assert len(metadata["worker_response_signature"]) == 64
+    assert len(metadata["worker_response_body"].encode("utf-8")) <= 16384
+    assert len(metadata["worker_response_digest"]) == 64
     assert len(metadata["worker_response_digest"]) == 64
     assert all(char in "0123456789abcdef" for char in metadata["worker_response_digest"])
 
@@ -430,3 +435,81 @@ def test_worker_rejects_non_finite_json_values(client):
         },
     )
     assert response.status_code == 400
+
+
+
+def _attested_worker_evidence(*, allowed=("safe_expression",)):
+    from app.agent_worker_runtime import canonical_json
+
+    request_id = str(uuid.uuid4())
+    timestamp = str(int(time.time()))
+    task = "Calculate 17 * 23 and return 391"
+    previous = {"task_digest": "a" * 64}
+    result = {
+        "capability": "executed_safe_expression",
+        "tool": "safe_expression",
+        "tool_output": "391",
+        "result": "safe execution returned 391",
+    }
+    response = {
+        "schema": "ola.agent-worker-response.v1",
+        "request_id": request_id,
+        "role": "codeact",
+        "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+        "input_digest": hashlib.sha256(canonical_json(previous).encode()).hexdigest(),
+        "profile": "ola-agent-worker-unprivileged-v1",
+        "allowed_capabilities": list(allowed),
+        "result": result,
+    }
+    body = canonical_json(response).encode()
+    digest = hashlib.sha256(body).hexdigest()
+    message = f"response\\n{timestamp}\\n{request_id}\\n{digest}".encode("ascii")
+    signature = hmac.new(bytes.fromhex(CHANNEL_KEY), message, hashlib.sha256).hexdigest()
+    evidence = {
+        "worker_request_id": request_id,
+        "worker_timestamp": timestamp,
+        "worker_response_signature": signature,
+        "worker_response_body": body.decode("utf-8"),
+        "worker_response_digest": digest,
+        "worker_protocol": "ola.agent-worker.v1",
+        "worker_profile": "ola-agent-worker-unprivileged-v1",
+        "task_digest": response["task_digest"],
+        "input_digest": response["input_digest"],
+        "authorized_capabilities": sorted(allowed),
+        **result,
+    }
+    return evidence
+
+
+def test_independent_worker_attestation_verifies_exact_signed_body(monkeypatch):
+    from app.agent_worker_attestation import verify_worker_attestation
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    evidence = _attested_worker_evidence()
+    ok, reason = verify_worker_attestation(evidence, "codeact")
+    assert ok, reason
+
+
+def test_independent_worker_attestation_rejects_modified_body(monkeypatch):
+    from app.agent_worker_attestation import verify_worker_attestation
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    evidence = _attested_worker_evidence()
+    evidence["worker_response_body"] = evidence["worker_response_body"].replace('"391"', '"392"')
+    evidence["worker_response_digest"] = hashlib.sha256(
+        evidence["worker_response_body"].encode()
+    ).hexdigest()
+    ok, reason = verify_worker_attestation(evidence, "codeact")
+    assert not ok
+    assert reason == "worker response HMAC verification failed"
+
+
+def test_independent_worker_attestation_binds_exact_capability_allowlist(monkeypatch):
+    from app.agent_worker_attestation import verify_worker_attestation
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    evidence = _attested_worker_evidence()
+    evidence["authorized_capabilities"] = ["llm_agent"]
+    ok, reason = verify_worker_attestation(evidence, "codeact")
+    assert not ok
+    assert reason == "worker capability allowlist binding mismatch"
