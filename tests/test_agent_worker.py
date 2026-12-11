@@ -301,3 +301,81 @@ def test_supervisor_health_challenge_fails_on_channel_key_mismatch(monkeypatch):
     monkeypatch.setattr(httpx, "post", fake_post)
     with pytest.raises(RuntimeError, match="authenticated health check failed"):
         check_worker_health()
+
+
+
+def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(monkeypatch):
+    from app.agent_runtime import AGENT_ROLES, verify_agent_run
+    from app.database import SessionLocal
+    from app.models import Tenant
+    from app.nina import NinaOrchestrator, NinaTask
+    import httpx
+
+    tenant_id = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="isolated-worker-llm-supervisor-test"))
+        db.commit()
+
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "isolated_worker")
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLA_LLM_MODEL", "test-ollama-model")
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "f" * 40)
+
+    import app.agent_runtime as runtime
+    monkeypatch.setattr(runtime, "_runtime_source_commit", lambda: "f" * 40)
+
+    trace = []
+    provider_calls = []
+
+    def fake_provider(agent, task, context):
+        provider_calls.append(agent)
+        trace.append(("provider", agent))
+        return {
+            "provider": "ollama",
+            "model": "test-ollama-model",
+            "invocation_type": "real_llm",
+            "prompt_digest": "a" * 64,
+            "output": f"advisory output for {agent}",
+            "response_id": f"ollama-test:{agent}",
+        }
+
+    monkeypatch.setattr(runtime, "_invoke_llm", fake_provider)
+    worker = TestClient(agent_worker.app)
+
+    def fake_post(url, **kwargs):
+        path = url.rsplit("/", 1)[-1]
+        trace.append(("worker", path))
+        return worker.post(url, content=kwargs["content"], headers=kwargs["headers"])
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result = NinaOrchestrator().execute(
+        NinaTask.create(
+            tenant_id,
+            "Calculate 17 * 23 and return 391",
+            ["safe_expression", "llm_agent"],
+        )
+    )
+
+    assert result["status"] == "VERIFIED", result
+    runtime_result = result["runtime"]
+    assert runtime_result["status"] == "VERIFIED", runtime_result
+    assert runtime_result["final_result"] == "391"
+    assert provider_calls == AGENT_ROLES
+    assert trace[0] == ("worker", "health")
+    expected = []
+    for role in AGENT_ROLES:
+        expected.extend([("provider", role), ("worker", "execute")])
+    assert trace[1:] == expected
+    assert all(
+        item["execution_boundary"] == "isolated_worker_container_v1"
+        for item in runtime_result["execution"]
+    )
+    assert all(
+        item["invocation_type"] == "real_llm"
+        and item["response_id"].startswith("ollama-test:")
+        for item in runtime_result["execution"]
+    )
+    assert verify_agent_run(tenant_id, runtime_result["run_id"])["status"] == "VERIFIED"
