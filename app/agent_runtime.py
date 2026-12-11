@@ -318,25 +318,43 @@ def _invoke_local_deterministic_model(agent, task, context):
     }
 
 
-def _execute_agent(agent, tenant_id, task, previous_output, execution):
+def _execute_agent(agent, tenant_id, task, previous_output, execution, allowed_tools=None):
     context = {
         "task": task,
         "previous_output": previous_output,
         "upstream_agents": [item["agent"] for item in execution],
     }
-    model = _invoke_llm(agent, task, context) or _invoke_local_deterministic_model(agent, task, context)
+    # None preserves the explicitly legacy direct-runtime contract. NINA always
+    # supplies a validated immutable allowlist, including an empty tuple.
+    authorized = None if allowed_tools is None else frozenset(allowed_tools)
+    model = (
+        _invoke_llm(agent, task, context)
+        if authorized is None or "llm_agent" in authorized
+        else None
+    ) or _invoke_local_deterministic_model(agent, task, context)
     if agent == "codeact":
-        tool_output = _safe_expression(task)
-        result = {"capability": "executed_safe_expression", "tool": "safe_expression", "tool_output": tool_output, "result": f"safe execution returned {tool_output}"}
+        if authorized is None or "safe_expression" in authorized:
+            tool_output = _safe_expression(task)
+            result = {"capability": "executed_safe_expression", "tool": "safe_expression", "tool_output": tool_output, "result": f"safe execution returned {tool_output}"}
+        else:
+            result = {"capability": "not_invoked", "tool": "safe_expression", "tool_output": "NOT_REQUESTED", "result": "capability not authorized for this task"}
     elif agent == "react":
         data = _run_react(task, previous_output)
         result = {"capability": "reason_act_observe", "tool": "react_loop", "tool_output": json.dumps(data, sort_keys=True), "result": data["result"]}
     elif agent == "agentic_rag":
-        data = _run_rag(tenant_id, task)
-        result = {"capability": "retrieved_prior_evidence", "tool": "evidence_retriever", "tool_output": json.dumps(data, sort_keys=True), "result": data["result"]}
+        # Evidence retrieval is not part of NINA's registered public tool set.
+        # It is therefore disabled on an allowlist-bound NINA invocation.
+        if authorized is None:
+            data = _run_rag(tenant_id, task)
+            result = {"capability": "retrieved_prior_evidence", "tool": "evidence_retriever", "tool_output": json.dumps(data, sort_keys=True), "result": data["result"]}
+        else:
+            result = {"capability": "not_invoked", "tool": "evidence_retriever", "tool_output": "NOT_REQUESTED", "result": "capability is not registered for NINA dispatch"}
     elif agent == "mcp_tool_use":
-        value = _mcp_tool_call("sha256", {"value": previous_output.get("tool_output", task)})
-        result = {"capability": "invoked_tool", "tool": "local_mcp_tool_registry.sha256", "tool_output": value, "result": "invoked a registered tool through the tool-use boundary"}
+        if authorized is None or "local_mcp_tool_registry.sha256" in authorized:
+            value = _mcp_tool_call("sha256", {"value": previous_output.get("tool_output", task)})
+            result = {"capability": "invoked_tool", "tool": "local_mcp_tool_registry.sha256", "tool_output": value, "result": "invoked a registered tool through the tool-use boundary"}
+        else:
+            result = {"capability": "not_invoked", "tool": "local_mcp_tool_registry.sha256", "tool_output": "NOT_REQUESTED", "result": "capability not authorized for this task"}
     elif agent == "self_reflection":
         observed = json.dumps(previous_output, sort_keys=True)
         passed = bool(previous_output.get("tool_output")) and "error" not in observed.lower()
@@ -381,7 +399,7 @@ def _runtime_source_commit():
     return commit
 
 
-def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution):
+def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution, allowed_tools=None):
     agent_instance_id = str(uuid.uuid4())
     context = {
         "run_id": run_id,
@@ -399,7 +417,7 @@ def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, exec
         "context_digest": _digest(canonical_json(context)),
         "task_digest": _digest(task),
         "input_digest": _digest(canonical_json(previous_output)),
-        **_execute_agent(agent, tenant_id, task, previous_output, execution),
+        **_execute_agent(agent, tenant_id, task, previous_output, execution, allowed_tools),
         "status": "RECORDED",
         "llm_required": os.getenv("OLA_LLM_MODE", "deterministic") == "required",
     }
@@ -488,11 +506,22 @@ def finalize_agent_run(tenant_id, run_id):
     return verify_agent_run(tenant_id, run_id)
 
 
-def run_agent_task(tenant_id, task):
+def run_agent_task(tenant_id, task, *, allowed_tools=None):
     if not isinstance(task, str) or not task.strip() or len(task) > MAX_AGENT_TASK_CHARS:
         return {"run_id": None, "task": None, "final_result": None, "status": "BLOCK",
                 "reason": "task must be a non-empty string no longer than 4096 characters",
                 "agents": AGENT_ROLES, "evidence_count": 0, "evidence_ids": [], "execution": []}
+    if allowed_tools is not None:
+        if (not isinstance(allowed_tools, (list, tuple))
+                or len(set(allowed_tools)) != len(allowed_tools)
+                or any(not isinstance(tool, str) for tool in allowed_tools)
+                or not set(allowed_tools).issubset({
+                    "safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"
+                })):
+            return {"run_id": None, "task": None, "final_result": None, "status": "BLOCK",
+                    "reason": "invalid or unregistered NINA capability allowlist",
+                    "agents": AGENT_ROLES, "evidence_count": 0, "evidence_ids": [], "execution": []}
+        allowed_tools = tuple(allowed_tools)
     source_commit = _runtime_source_commit()
     if source_commit is None:
         return {
@@ -516,7 +545,7 @@ def run_agent_task(tenant_id, task):
     try:
         for agent in AGENT_ROLES:
             evidence_id, output = _append_agent_evidence(
-                tenant_id, run_id, agent, task, previous_output, execution
+                tenant_id, run_id, agent, task, previous_output, execution, allowed_tools
             )
             evidence_ids.append(evidence_id)
             execution.append(output)
