@@ -167,6 +167,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
         raise RuntimeError("isolated worker result exceeds size limit")
     return body_data["result"], {
         "worker_request_id": request_id,
+        "worker_response_digest": hashlib.sha256(raw).hexdigest(),
         "worker_protocol": "ola.agent-worker.v1",
         "worker_profile": WORKER_PROFILE,
         "execution_boundary": "isolated_worker_container_v1",
