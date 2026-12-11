@@ -64,6 +64,31 @@ def test_workflow_endpoint_runs_real_route_with_mocked_external_model(monkeypatc
     assert calls == ["nina_dag_planner", "analyst", "reviewer"]
 
 
+def test_workflow_planner_requires_explicit_llm_capability(monkeypatch):
+    key = f"workflow-no-llm-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "e" * 40)
+    calls = []
+
+    def forbidden_provider(agent, task, context):
+        calls.append(agent)
+        raise AssertionError("provider must not be called without llm_agent authorization")
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", forbidden_provider)
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "evaluate a bounded expression", "requested_tools": ["safe_expression"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "BLOCK"
+    assert response.json()["verified"] is False
+    assert calls == []
+
+
 def test_external_api_cannot_forge_dag_runtime_provenance():
     """Untrusted callers must never create trusted workflow/approval events."""
     from sqlalchemy import select
