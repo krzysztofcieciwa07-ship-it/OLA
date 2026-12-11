@@ -25,6 +25,8 @@ class NinaTask:
             raise ValueError("requested_tools must contain only non-empty strings")
         if not requested_tools:
             raise ValueError("requested_tools must not be empty")
+        if len(requested_tools) > len(REGISTERED_TOOLS):
+            raise ValueError("requested_tools must be bounded")
         if len(set(requested_tools)) != len(requested_tools):
             raise ValueError("requested_tools must not contain duplicates")
         return cls(
