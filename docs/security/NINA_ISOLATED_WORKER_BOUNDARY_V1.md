@@ -47,7 +47,7 @@ Each role invocation runs in a fresh, resource-limited child process inside the 
 - Authenticate supervisor requests with a dedicated, high-entropy worker-channel key; this key grants access only to the pure worker protocol and is not an application, tenant, database, or payment credential.
 - Reject unknown fields, duplicate JSON keys, malformed digests, unknown roles/operations, oversized values, stale requests, and invalid authentication.
 - Expose only fixed operations implemented in repository code. Never accept Python source, shell commands, executable paths, module names, dynamic imports, URLs, or arbitrary tool names.
-- Worker subprocesses are created with a fixed executable and argument vector, `shell=False`, a sanitized environment, closed inherited file descriptors, bounded input/output, CPU/memory/file-size limits and a strict timeout.
+- Worker subprocesses are created with a fixed executable and argument vector, `shell=False`, a sanitized environment, closed inherited file descriptors, bounded input/output, CPU/memory/file-size limits and a strict timeout. The fixed role implementation cannot spawn nested subprocesses or execute commands.
 - Before spawning a child, the worker parent sets Linux `PR_SET_DUMPABLE=0`. Because parent and child share a container UID, this prevents the child from inspecting the parent through `/proc/<ppid>/environ` or ptrace under the container's dropped-capability profile. If the kernel protection cannot be enabled, execution fails closed.
 - The worker returns data only. It cannot append Evidence, read tenant data, approve an action, or trigger payments.
 - A per-role subprocess is not an independent security boundary from another role subprocess; the worker container remains a shared trust domain.
