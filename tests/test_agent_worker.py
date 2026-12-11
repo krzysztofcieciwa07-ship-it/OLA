@@ -392,3 +392,41 @@ def test_worker_parent_process_protection_is_required_for_health(monkeypatch):
     response = TestClient(agent_worker.app).get("/health")
     assert response.status_code == 200
     assert calls == ["protected"]
+
+
+
+def test_replay_cache_saturation_fails_closed_without_evicting_live_nonce(monkeypatch):
+    agent_worker._seen_requests.clear()
+    monkeypatch.setattr(agent_worker, "MAX_REPLAY_ENTRIES", 1)
+    now = int(time.time())
+    assert agent_worker._remember_request("first", now) is True
+    assert agent_worker._remember_request("second", now) is False
+    assert agent_worker._remember_request("first", now) is False
+    assert list(agent_worker._seen_requests) == ["first"]
+
+
+def test_authenticated_health_rejects_oversized_chunked_body(client):
+    response = client.post(
+        "/v1/health",
+        content=iter([b"x" * 700, b"x" * 700]),
+        headers={"Transfer-Encoding": "chunked"},
+    )
+    assert response.status_code == 413
+
+
+def test_worker_rejects_non_finite_json_values(client):
+    payload = _payload()
+    payload["previous_output"] = {"untrusted": float("nan")}
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    timestamp = str(int(time.time()))
+    response = client.post(
+        "/v1/execute",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-OLA-Worker-Timestamp": timestamp,
+            "X-OLA-Worker-Request-ID": payload["request_id"],
+            "X-OLA-Worker-Signature": _mac("request", timestamp, payload["request_id"], body),
+        },
+    )
+    assert response.status_code == 400
