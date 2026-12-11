@@ -24,6 +24,14 @@ def test_nina_rejects_empty_requested_tools():
         NinaTask.create("tenant-1", "task", [])
 
 
+def test_nina_rejects_unbounded_requested_tools():
+    with pytest.raises(ValueError, match="requested_tools must be bounded"):
+        NinaTask.create("tenant-1", "task", [
+            "safe_expression", "local_mcp_tool_registry.sha256",
+            "llm_agent", "unregistered-extra",
+        ])
+
+
 def test_nina_denies_unknown_tool():
     orchestrator = NinaOrchestrator()
     task = NinaTask.create("tenant-1", "Calculate 17 * 23", ["shell"])
