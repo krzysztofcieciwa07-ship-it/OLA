@@ -1,6 +1,7 @@
 import json
 
 from .igor_evidence_verifier import verify_chain, trusted_record
+from .agent_worker_attestation import verify_worker_attestation
 
 
 def build_replay(records):
