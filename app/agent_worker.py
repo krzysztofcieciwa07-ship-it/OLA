@@ -98,6 +98,7 @@ def _validate_payload(payload, request_id):
 
 
 def _run_child(payload):
+    app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     child_input = {
         "role": payload["role"],
         "task": payload["task"],
@@ -110,7 +111,7 @@ def _run_child(payload):
         raise ValueError("worker child input too large")
     env = {
         "PATH": os.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "PYTHONPATH": "/app",
+        "PYTHONPATH": app_root,
         "PYTHONDONTWRITEBYTECODE": "1",
         "LANG": "C.UTF-8",
     }
@@ -123,7 +124,7 @@ def _run_child(payload):
         check=False,
         shell=False,
         close_fds=True,
-        cwd="/app",
+        cwd=app_root,
         env=env,
     )
     if completed.returncode != 0:
