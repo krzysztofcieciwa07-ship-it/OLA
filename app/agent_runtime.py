@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from .database import SessionLocal, append_evidence_atomic
+from .agent_worker_attestation import verify_worker_attestation
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .models import EvidenceRecord
