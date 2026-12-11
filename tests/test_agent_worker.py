@@ -242,6 +242,7 @@ def test_container_runtime_fails_closed_when_isolated_worker_is_unconfigured(mon
     monkeypatch.delenv("OLA_AGENT_WORKER_CHANNEL_KEY", raising=False)
     monkeypatch.delenv("OLA_AGENT_WORKER_URL", raising=False)
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "e" * 40)
+    monkeypatch.setattr("app.agent_runtime._runtime_source_commit", lambda: "e" * 40)
 
     result = run_agent_task(
         tenant_id, "Calculate 17 * 23", allowed_tools=["safe_expression"]
