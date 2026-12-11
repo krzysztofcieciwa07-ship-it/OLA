@@ -240,8 +240,11 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
                 uuid.UUID(payload.get("worker_request_id", ""))
             except (ValueError, TypeError, AttributeError):
                 return fail(f"isolated worker request identity is invalid for {agent}")
+            response_digest = payload.get("worker_response_digest")
             if (payload.get("worker_protocol") != "ola.agent-worker.v1"
-                    or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"):
+                    or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"
+                    or not isinstance(response_digest, str) or len(response_digest) != 64
+                    or any(character not in "0123456789abcdef" for character in response_digest)):
                 return fail(f"isolated worker provenance is incomplete for {agent}")
         invocation = {
             "provider": payload["provider"],
