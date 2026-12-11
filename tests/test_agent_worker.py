@@ -1,0 +1,191 @@
+import hashlib
+import hmac
+import json
+import os
+import time
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import agent_worker
+from app.agent_worker_client import execute_agent_role, _worker_url
+
+
+CHANNEL_KEY = "ab" * 32
+
+
+def _mac(direction, timestamp, request_id, body):
+    digest = hashlib.sha256(body).hexdigest()
+    message = f"{direction}\n{timestamp}\n{request_id}\n{digest}".encode("ascii")
+    return hmac.new(bytes.fromhex(CHANNEL_KEY), message, hashlib.sha256).hexdigest()
+
+
+def _payload(role="codeact", *, request_id=None, capabilities=None):
+    request_id = request_id or str(uuid.uuid4())
+    return {
+        "schema": "ola.agent-worker-request.v1",
+        "request_id": request_id,
+        "role": role,
+        "task": "Calculate 17 * 23 and return 391",
+        "previous_output": {"task_digest": "a" * 64},
+        "prior_execution": [],
+        "allowed_capabilities": capabilities or ["safe_expression"],
+    }
+
+
+def _post(client, payload, *, signature_override=None, body_override=None):
+    body = body_override or json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    timestamp = str(int(time.time()))
+    request_id = payload["request_id"]
+    signature = signature_override or _mac("request", timestamp, request_id, body)
+    return client.post(
+        "/v1/execute",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-OLA-Worker-Timestamp": timestamp,
+            "X-OLA-Worker-Request-ID": request_id,
+            "X-OLA-Worker-Signature": signature,
+        },
+    )
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    return TestClient(agent_worker.app)
+
+
+def test_worker_executes_codeact_in_a_bounded_child_process(client):
+    response = _post(client, _payload())
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["schema"] == "ola.agent-worker-response.v1"
+    assert data["role"] == "codeact"
+    assert data["result"]["capability"] == "executed_safe_expression"
+    assert data["result"]["tool_output"] == "391"
+    assert data["profile"] == "ola-agent-worker-unprivileged-v1"
+    expected = _mac(
+        "response",
+        response.headers["X-OLA-Worker-Timestamp"],
+        response.headers["X-OLA-Worker-Request-ID"],
+        response.content,
+    )
+    assert hmac.compare_digest(
+        expected, response.headers["X-OLA-Worker-Response-Signature"]
+    )
+
+
+def test_worker_never_runs_unregistered_mcp_when_not_allowlisted(client):
+    payload = _payload(role="mcp_tool_use", capabilities=["safe_expression"])
+    response = _post(client, payload)
+    assert response.status_code == 200
+    assert response.json()["result"]["capability"] == "not_invoked"
+    assert response.json()["result"]["tool_output"] == "NOT_REQUESTED"
+
+
+def test_worker_rejects_missing_or_invalid_authentication(client):
+    payload = _payload()
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    timestamp = str(int(time.time()))
+    response = client.post(
+        "/v1/execute", content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-OLA-Worker-Timestamp": timestamp,
+            "X-OLA-Worker-Request-ID": payload["request_id"],
+            "X-OLA-Worker-Signature": "0" * 64,
+        },
+    )
+    assert response.status_code == 401
+
+
+def test_worker_rejects_replayed_request_id(client):
+    payload = _payload()
+    first = _post(client, payload)
+    second = _post(client, payload)
+    assert first.status_code == 200
+    assert second.status_code == 409
+
+
+def test_worker_rejects_unknown_role_and_capability(client):
+    unknown_role = _payload(role="shell")
+    assert _post(client, unknown_role).status_code == 400
+    unknown_cap = _payload(capabilities=["shell"])
+    assert _post(client, unknown_cap).status_code == 400
+
+
+def test_worker_rejects_duplicate_json_keys(client):
+    payload = _payload()
+    request_id = payload["request_id"]
+    timestamp = str(int(time.time()))
+    body = (
+        '{"schema":"ola.agent-worker-request.v1",'
+        '"request_id":"' + request_id + '","request_id":"' + request_id + '",'
+        '"role":"codeact","task":"Calculate 17 * 23",'
+        '"previous_output":{},"prior_execution":[],'
+        '"allowed_capabilities":["safe_expression"]}'
+    ).encode()
+    response = client.post(
+        "/v1/execute", content=body,
+        headers={
+            "X-OLA-Worker-Timestamp": timestamp,
+            "X-OLA-Worker-Request-ID": request_id,
+            "X-OLA-Worker-Signature": _mac("request", timestamp, request_id, body),
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_worker_rejects_oversized_streamed_body(client):
+    response = client.post(
+        "/v1/execute",
+        content=b"x" * 32769,
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+
+
+def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
+    server = TestClient(agent_worker.app)
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
+
+    import httpx
+
+    def fake_post(url, **kwargs):
+        assert url == "http://ola-agent-worker:8090/v1/execute"
+        response = server.post(url, content=kwargs["content"], headers=kwargs["headers"])
+        return response
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result, metadata = execute_agent_role(
+        role="codeact",
+        task="Calculate 17 * 23 and return 391",
+        previous_output={"task_digest": "a" * 64},
+        prior_execution=[],
+        allowed_capabilities=("safe_expression",),
+    )
+    assert result["tool_output"] == "391"
+    assert metadata["execution_boundary"] == "isolated_worker_container_v1"
+    assert metadata["worker_protocol"] == "ola.agent-worker.v1"
+    uuid.UUID(metadata["worker_request_id"])
+
+
+def test_supervisor_rejects_unallowlisted_worker_endpoint(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://attacker.example:8090")
+    with pytest.raises(RuntimeError, match="not an explicitly allowed internal endpoint"):
+        _worker_url()
+
+
+def test_worker_health_discloses_only_protocol_profile():
+    response = TestClient(agent_worker.app).get("/health")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "READY",
+        "protocol": "ola.agent-worker.v1",
+        "profile": "ola-agent-worker-unprivileged-v1",
+    }
