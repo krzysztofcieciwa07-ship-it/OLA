@@ -119,17 +119,27 @@ def check_worker_health():
         body = response.json()
     except ValueError:
         raise RuntimeError("isolated worker health response is invalid") from None
-    if body != {
-        "schema": "ola.agent-worker-health-response.v1",
-        "request_id": request_id,
-        "status": "READY",
-        "protocol": "ola.agent-worker.v1",
-        "profile": WORKER_PROFILE,
-    }:
+    if (not isinstance(body, dict)
+            or set(body) != {
+                "schema", "request_id", "status", "protocol",
+                "profile", "worker_instance_id",
+            }
+            or body.get("schema") != "ola.agent-worker-health-response.v1"
+            or body.get("request_id") != request_id
+            or body.get("status") != "READY"
+            or body.get("protocol") != "ola.agent-worker.v1"
+            or body.get("profile") != WORKER_PROFILE):
         raise RuntimeError("isolated worker health contract mismatch")
+    instance_id = body.get("worker_instance_id")
+    try:
+        uuid.UUID(instance_id)
+    except (ValueError, TypeError, AttributeError):
+        raise RuntimeError("isolated worker instance identity is invalid") from None
+    return instance_id
 
 
-def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_capabilities):
+def execute_agent_role(*, role, task, previous_output, prior_execution,
+                       allowed_capabilities, worker_instance_id):
     if not isinstance(task, str) or not task.strip() or len(task) > 4096:
         raise ValueError("isolated worker task is invalid")
     request_id = str(uuid.uuid4())
@@ -137,6 +147,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
     payload = {
         "schema": "ola.agent-worker-request.v1",
         "request_id": request_id,
+        "worker_instance_id": worker_instance_id,
         "role": role,
         "task": task,
         "previous_output": previous_output,
@@ -190,7 +201,8 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
         raise RuntimeError("isolated worker response is not valid JSON") from None
     expected_keys = {
         "schema", "request_id", "role", "task_digest",
-        "input_digest", "profile", "allowed_capabilities", "result",
+        "input_digest", "profile", "worker_instance_id",
+        "allowed_capabilities", "result",
     }
     if not isinstance(body_data, dict) or set(body_data) != expected_keys:
         raise RuntimeError("isolated worker response schema mismatch")
@@ -204,6 +216,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
             or body_data["task_digest"] != task_digest
             or body_data["input_digest"] != input_digest
             or body_data["profile"] != WORKER_PROFILE
+            or body_data["worker_instance_id"] != worker_instance_id
             or body_data["allowed_capabilities"] != list(allowed_capabilities)
             or not isinstance(body_data["result"], dict)):
         raise RuntimeError("isolated worker response binding mismatch")
@@ -211,6 +224,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution, allowed_
         raise RuntimeError("isolated worker result exceeds size limit")
     return body_data["result"], {
         "worker_request_id": request_id,
+        "worker_instance_id": worker_instance_id,
         "worker_timestamp": timestamp,
         "worker_response_signature": actual,
         "worker_response_body": raw.decode("utf-8"),
