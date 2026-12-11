@@ -78,7 +78,15 @@ def verify_worker_container(project):
     worker_id = run(*compose, "ps", "-q", "ola-agent-worker")
     if not worker_id:
         raise RuntimeError("isolated worker container is missing")
-    worker = json.loads(run("docker", "inspect", worker_id))[0]
+    deadline = time.monotonic() + 90
+    worker = None
+    while time.monotonic() < deadline:
+        worker = json.loads(run("docker", "inspect", worker_id))[0]
+        if worker.get("State", {}).get("Health", {}).get("Status") == "healthy":
+            break
+        time.sleep(1)
+    if worker is None or worker.get("State", {}).get("Health", {}).get("Status") != "healthy":
+        raise RuntimeError("isolated worker did not become healthy")
     config = worker.get("Config", {})
     host = worker.get("HostConfig", {})
     network_name = project + "_agent-worker-internal"
