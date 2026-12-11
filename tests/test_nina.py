@@ -158,8 +158,10 @@ def test_runtime_rejects_unhashable_or_unknown_allowlist_before_execution(monkey
                         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("execution started")))
     malformed = run_agent_task("tenant-1", "task", allowed_tools=["safe_expression", ["shell"]])
     unknown = run_agent_task("tenant-1", "task", allowed_tools=["shell"])
+    empty = run_agent_task("tenant-1", "task", allowed_tools=[])
     assert malformed["status"] == "BLOCK"
     assert unknown["status"] == "BLOCK"
+    assert empty["status"] == "BLOCK"
 
 
 
