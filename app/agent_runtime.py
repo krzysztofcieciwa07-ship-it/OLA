@@ -918,6 +918,12 @@ def verify_agent_run(tenant_id, run_id):
                     or any(char not in "0123456789abcdef" for char in response_digest)):
                 return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete",
                         "evidence_count": len(run_rows)}
+            attestation_ok, attestation_reason = verify_worker_attestation(
+                payload, agent_name
+            )
+            if not attestation_ok:
+                return {"status": "BLOCK", "reason": attestation_reason,
+                        "evidence_count": len(run_rows)}
         instance_ids.add(payload["agent_instance_id"])
         context_digests.add(payload["context_digest"])
     if len(instance_ids) != len(AGENT_ROLES) or len(context_digests) != len(AGENT_ROLES):
