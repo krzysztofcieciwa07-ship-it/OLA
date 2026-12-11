@@ -23,6 +23,8 @@ class NinaTask:
         if (not isinstance(requested_tools, (list, tuple))
                 or any(not isinstance(tool, str) or not tool.strip() for tool in requested_tools)):
             raise ValueError("requested_tools must contain only non-empty strings")
+        if not requested_tools:
+            raise ValueError("requested_tools must not be empty")
         if len(set(requested_tools)) != len(requested_tools):
             raise ValueError("requested_tools must not contain duplicates")
         return cls(
