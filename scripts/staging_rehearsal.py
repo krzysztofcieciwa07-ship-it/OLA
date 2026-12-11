@@ -73,6 +73,81 @@ def await_ready(expected_commit, timeout=110):
         time.sleep(1)
     raise RuntimeError("local CORE readiness did not become healthy")
 
+def verify_worker_container(project):
+    compose = ("docker", "compose", "-p", project, "-f", str(COMPOSE))
+    worker_id = run(*compose, "ps", "-q", "ola-agent-worker")
+    if not worker_id:
+        raise RuntimeError("isolated worker container is missing")
+    worker = json.loads(run("docker", "inspect", worker_id))[0]
+    config = worker.get("Config", {})
+    host = worker.get("HostConfig", {})
+    network_name = project + "_agent-worker-internal"
+    networks = worker.get("NetworkSettings", {}).get("Networks", {})
+    network = json.loads(run("docker", "network", "inspect", network_name))[0]
+
+    if config.get("User") != "10001:10001":
+        raise RuntimeError("worker is not running as the dedicated non-root UID")
+    if host.get("ReadonlyRootfs") is not True:
+        raise RuntimeError("worker root filesystem is writable")
+    if "ALL" not in (host.get("CapDrop") or []):
+        raise RuntimeError("worker capabilities were not all dropped")
+    if "no-new-privileges:true" not in (host.get("SecurityOpt") or []):
+        raise RuntimeError("worker no-new-privileges is missing")
+    if host.get("Privileged") is True or host.get("PidMode") == "host":
+        raise RuntimeError("worker has privileged or host PID mode")
+    if host.get("PidsLimit") != 32 or host.get("Memory") != 384 * 1024 * 1024:
+        raise RuntimeError("worker resource limits do not match the reviewed profile")
+    if host.get("NanoCpus") != 500_000_000:
+        raise RuntimeError("worker CPU limit does not match the reviewed profile")
+    if host.get("NetworkMode") != network_name:
+        raise RuntimeError("worker is not attached to the dedicated network")
+    if set(networks) != {network_name} or network.get("Internal") is not True:
+        raise RuntimeError("worker network is not internal-only")
+    if worker.get("Mounts") or host.get("Binds"):
+        raise RuntimeError("worker must not have data or host mounts")
+    if host.get("PortBindings") not in (None, {}):
+        raise RuntimeError("worker must not publish host ports")
+    if worker.get("State", {}).get("Health", {}).get("Status") != "healthy":
+        raise RuntimeError("worker container health is not healthy")
+
+    env_names = {
+        item.split("=", 1)[0] for item in config.get("Env", [])
+        if isinstance(item, str) and "=" in item
+    }
+    forbidden = {
+        "OPENAI_API_KEY", "OLA_API_KEY_PEPPER",
+        "OLA_EVIDENCE_V4_KEYRING_JSON", "STRIPE_SECRET_KEY",
+        "DATABASE_URL", "DOCKER_HOST",
+    }
+    if env_names & forbidden:
+        raise RuntimeError("worker received a supervisor-only credential or endpoint")
+
+    for service in ("ola", "ola-paid-order-worker"):
+        service_id = run(*compose, "ps", "-q", service)
+        if not service_id:
+            raise RuntimeError("trusted supervisor service is missing")
+        inspected = json.loads(run("docker", "inspect", service_id))[0]
+        service_networks = inspected.get("NetworkSettings", {}).get("Networks", {})
+        if network_name not in service_networks:
+            raise RuntimeError("trusted supervisor is not connected to the worker network")
+
+    return {
+        "status": "VERIFIED",
+        "container_user": config.get("User"),
+        "read_only_rootfs": host.get("ReadonlyRootfs"),
+        "capabilities_dropped": sorted(host.get("CapDrop") or []),
+        "no_new_privileges": "no-new-privileges:true" in (host.get("SecurityOpt") or []),
+        "memory_bytes": host.get("Memory"),
+        "nano_cpus": host.get("NanoCpus"),
+        "pids_limit": host.get("PidsLimit"),
+        "network_internal": network.get("Internal"),
+        "worker_mount_count": len(worker.get("Mounts") or []),
+        "published_ports": bool(host.get("PortBindings")),
+        "supervisor_only_credentials_absent": True,
+        "profile": "ola-agent-worker-unprivileged-v1",
+    }
+
+
 BACKUP_RESTORE = r"""
 import json, os, sqlite3, sys, tempfile
 from pathlib import Path
@@ -119,7 +194,10 @@ print(json.dumps({
 def main():
     commit = os.getenv("OLA_RUNTIME_COMMIT", "")
     pepper = os.getenv("OLA_API_KEY_PEPPER", "")
-    if not re.fullmatch("[0-9a-f]{40}", commit) or len(pepper.encode()) < 32:
+    worker_key = os.getenv("OLA_AGENT_WORKER_CHANNEL_KEY", "")
+    if (not re.fullmatch("[0-9a-f]{40}", commit)
+            or len(pepper.encode()) < 32
+            or not re.fullmatch(r"[0-9a-f]{64}", worker_key)):
         print(json.dumps({"status": "BLOCKED", "reason": "missing input configuration"}),
               file=sys.stderr)
         return 2
@@ -155,6 +233,8 @@ def main():
         if image_revision != commit:
             raise RuntimeError("staging image revision label does not match source SHA")
         checks.append("image_revision_matches")
+        worker_profile = verify_worker_container(project)
+        checks.append("worker_container_hardening")
         await_ready(expected_commit=commit)
         checks.append("core_readyz_source_bound")
         run(*dc, "exec", "-T", "ola", "python", "-c", SEED,
@@ -172,6 +252,46 @@ def main():
                 or response.get("evidence_count") != 5):
             raise RuntimeError("synthetic HTTP audit did not emit five evidence records")
         checks.append("audit_http_200")
+
+        # A separate synthetic tenant exercises the full six-agent NINA path
+        # through the isolated worker. The existing five-record audit tenant
+        # remains unchanged for its backup/restore assertions.
+        agent_tenant_id = str(uuid.uuid4())
+        agent_api_key = secrets.token_urlsafe(36)
+        run(*dc, "exec", "-T", "ola", "python", "-c", SEED,
+            input_text=json.dumps({"tenant_id": agent_tenant_id, "key": agent_api_key}))
+        agent_task = "Calculate 17 * 23 and return the exact verified result 391."
+        nina_code, nina_result = http(
+            "/nina-run",
+            {"task": agent_task, "requested_tools": ["safe_expression"]},
+            key=agent_api_key,
+        )
+        if nina_code != 200:
+            raise RuntimeError("isolated six-agent NINA request failed")
+        if (nina_result.get("nina", {}).get("status") != "VERIFIED"
+                or nina_result.get("igor", {}).get("status") != "VERIFIED"
+                or nina_result.get("provenance", {}).get("status") != "VERIFIED"
+                or nina_result.get("replay_verification", {}).get("status") != "VERIFIED"
+                or nina_result.get("human_gate", {}).get("status") == "VERIFIED"
+                or nina_result.get("status") == "VERIFIED"):
+            raise RuntimeError("isolated NINA/IGOR/replay or Human Gate boundary failed")
+        agent_proof = json.loads(run(
+            *dc, "exec", "-T", "ola", "python", "scripts/verify_agent_runtime.py",
+            "--tenant-id", agent_tenant_id, "--run-id", nina_result["run_id"],
+            "--expected-commit", commit, "--expected-task", agent_task,
+            "--expected-result", "391", "--db-path", "/data/ola.db",
+        ))
+        if (agent_proof.get("status") != "VERIFIED"
+                or agent_proof.get("execution_boundary") != "isolated_worker_container_v1"
+                or agent_proof.get("evidence_count") != 6):
+            raise RuntimeError("independent isolated-worker agent verifier failed")
+        checks.extend([
+            "six_agent_nina_worker_runtime",
+            "isolated_worker_capability_allowlist",
+            "independent_worker_provenance_verifier",
+            "human_gate_remains_blocked",
+        ])
+
         verifier = (*dc, "exec", "-T", "ola", "python",
                     "scripts/staging_verify.py", "--tenant-id", tenant_id,
                     "--expected-count", "5")
@@ -211,6 +331,17 @@ def main():
             "commit": commit,
             "image_revision": image_revision,
             "source_identity_verified": True,
+            "worker_container": worker_profile,
+            "isolated_agent_run": {
+                "run_id": nina_result["run_id"],
+                "tenant_id": agent_tenant_id,
+                "execution_boundary": agent_proof["execution_boundary"],
+                "agent_evidence_count": agent_proof["evidence_count"],
+                "nina": nina_result["nina"]["status"],
+                "igor": nina_result["igor"]["status"],
+                "replay": nina_result["replay_verification"]["status"],
+                "human_gate": nina_result["human_gate"]["status"],
+            },
             "evidence_records": 5,
             "tenant_id": tenant_id,
             "chain_root": after["chain_root"],
