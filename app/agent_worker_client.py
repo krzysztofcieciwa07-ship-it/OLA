@@ -79,6 +79,36 @@ def _mac(key, direction, timestamp, request_id, body):
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
+def _post_limited(url, *, content, headers, timeout, max_bytes):
+    """POST and enforce a decompressed response limit while streaming."""
+    with httpx.stream(
+        "POST",
+        url,
+        content=content,
+        headers=headers,
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+    ) as response:
+        status = response.status_code
+        response_headers = response.headers
+        if status != 200:
+            return status, response_headers, b""
+        declared_length = response_headers.get("content-length")
+        if declared_length is not None:
+            if (not declared_length.isascii() or not declared_length.isdecimal()
+                    or int(declared_length) > max_bytes):
+                raise RuntimeError("isolated worker response exceeds size limit")
+        chunks = []
+        total = 0
+        for chunk in response.iter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise RuntimeError("isolated worker response exceeds size limit")
+            chunks.append(chunk)
+        return status, response_headers, b"".join(chunks)
+
+
 def check_worker_health():
     # Challenge the worker with the channel key before any provider call.
     key = _key()
@@ -91,7 +121,7 @@ def check_worker_health():
     raw = canonical_json(payload).encode("utf-8")
     health_url = _worker_url().removesuffix("/v1/execute") + "/v1/health"
     signature = _mac(key, "health_request", timestamp, request_id, raw)
-    response = httpx.post(
+    status, response_headers, response_body = _post_limited(
         health_url,
         content=raw,
         headers={
@@ -101,23 +131,24 @@ def check_worker_health():
             "X-OLA-Worker-Signature": signature,
         },
         timeout=httpx.Timeout(3.0, connect=1.5),
-        follow_redirects=False,
-        trust_env=False,
+        max_bytes=1024,
     )
-    if response.status_code != 200 or len(response.content) > 1024:
+    if status != 200:
         raise RuntimeError("isolated worker authenticated health check failed")
-    if (response.headers.get("X-OLA-Worker-Request-ID") != request_id
-            or response.headers.get("X-OLA-Worker-Timestamp") != timestamp):
+    if (response_headers.get("X-OLA-Worker-Request-ID") != request_id
+            or response_headers.get("X-OLA-Worker-Timestamp") != timestamp):
         raise RuntimeError("isolated worker health identity mismatch")
-    expected = _mac(
-        key, "health_response", timestamp, request_id, response.content
-    )
-    actual = response.headers.get("X-OLA-Worker-Response-Signature", "")
+    expected = _mac(key, "health_response", timestamp, request_id, response_body)
+    actual = response_headers.get("X-OLA-Worker-Response-Signature", "")
     if not hmac.compare_digest(expected, actual):
         raise RuntimeError("isolated worker health authentication failed")
     try:
-        body = response.json()
-    except ValueError:
+        body = json.loads(
+            response_body.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=_reject_non_finite,
+        )
+    except (UnicodeDecodeError, ValueError):
         raise RuntimeError("isolated worker health response is invalid") from None
     if (not isinstance(body, dict)
             or set(body) != {
@@ -166,7 +197,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         raise ValueError("isolated worker request exceeds size limit")
     key = _key()
     signature = _mac(key, "request", timestamp, request_id, body)
-    response = httpx.post(
+    status, response_headers, raw = _post_limited(
         _worker_url(),
         content=body,
         headers={
@@ -176,19 +207,15 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
             "X-OLA-Worker-Signature": signature,
         },
         timeout=httpx.Timeout(6.0, connect=2.0),
-        follow_redirects=False,
-        trust_env=False,
+        max_bytes=MAX_RESPONSE_BYTES,
     )
-    if response.status_code != 200:
-        raise RuntimeError(f"isolated worker returned HTTP {response.status_code}")
-    raw = response.content
-    if len(raw) > MAX_RESPONSE_BYTES:
-        raise RuntimeError("isolated worker response exceeds size limit")
-    if (response.headers.get("X-OLA-Worker-Request-ID") != request_id
-            or response.headers.get("X-OLA-Worker-Timestamp") != timestamp):
+    if status != 200:
+        raise RuntimeError(f"isolated worker returned HTTP {status}")
+    if (response_headers.get("X-OLA-Worker-Request-ID") != request_id
+            or response_headers.get("X-OLA-Worker-Timestamp") != timestamp):
         raise RuntimeError("isolated worker response identity mismatch")
     expected = _mac(key, "response", timestamp, request_id, raw)
-    actual = response.headers.get("X-OLA-Worker-Response-Signature", "")
+    actual = response_headers.get("X-OLA-Worker-Response-Signature", "")
     if not hmac.compare_digest(expected, actual):
         raise RuntimeError("isolated worker response authentication failed")
     try:
