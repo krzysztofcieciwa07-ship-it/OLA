@@ -308,9 +308,12 @@ def test_workflow_blocks_spoofed_environment_commit_when_build_metadata_is_missi
 
 
 
-@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode"])
+@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode", None])
 def test_parallel_workflow_service_blocks_direct_calls_outside_legacy_mode(monkeypatch, execution_mode):
-    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", execution_mode)
+    if execution_mode is None:
+        monkeypatch.delenv("OLA_AGENT_EXECUTION_MODE", raising=False)
+    else:
+        monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", execution_mode)
     planned = []
     executed = []
     with pytest.raises(
