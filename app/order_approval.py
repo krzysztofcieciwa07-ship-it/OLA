@@ -7,6 +7,7 @@ import uuid
 
 from sqlalchemy import select
 
+from .api_key_hashing import api_key_lifecycle_state
 from .database import SessionLocal, begin_write_transaction
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
@@ -49,7 +50,9 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
         raise PaidOrderApprovalRejected(404, "paid order not found")
 
     approver = db.get(ApiKey, approver_id)
-    if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
+    if (approver is None or approver.tenant_id != tenant_id
+            or approver.role != "execution_approver"
+            or api_key_lifecycle_state(approver) != "ACTIVE"):
         raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
 
     control = db.scalar(select(CheckoutOrderControl).where(
@@ -58,6 +61,16 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
     ).with_for_update())
     if control is None or not control.requester_id:
         raise PaidOrderApprovalRejected(409, "order requester identity is not proven; manual reconciliation required")
+    requester = db.get(ApiKey, control.requester_id)
+    if (
+        requester is None
+        or requester.tenant_id != tenant_id
+        or requester.role not in {"tenant", "execution_approver", "report_reviewer"}
+        or api_key_lifecycle_state(requester) != "ACTIVE"
+    ):
+        raise PaidOrderApprovalRejected(
+            403, "the original checkout requester identity is no longer active"
+        )
     if control.requester_id == approver_id:
         raise PaidOrderApprovalRejected(403, "checkout requester cannot approve their own order")
     if order.status != "PAID_PENDING_REVIEW" or control.status != "PAID_PENDING_REVIEW":

@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
-from .api_key_hashing import api_key_fingerprint
+from .api_key_hashing import api_key_fingerprint, api_key_lifecycle_state
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain
 from .agent_runtime import run_agent_task
@@ -32,12 +32,18 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 
 app = FastAPI(title="OLA Execution Gate")
+API_KEY_ROLES = frozenset({
+    "tenant",
+    "execution_approver",
+    "report_reviewer",
+    "cockpit_reader",
+})
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
 
 
-def identity_from_key(raw_key):
+def identity_from_key(raw_key, *, allow_cockpit_reader=False):
     if not raw_key:
         raise HTTPException(status_code=401, detail="missing API key")
     try:
@@ -50,11 +56,22 @@ def identity_from_key(raw_key):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
+        lifecycle_state = api_key_lifecycle_state(key)
+        if lifecycle_state == "REVOKED":
+            raise HTTPException(status_code=401, detail="API key revoked")
+        if lifecycle_state == "EXPIRED":
+            raise HTTPException(status_code=401, detail="API key expired")
+        if lifecycle_state != "ACTIVE":
+            raise HTTPException(status_code=401, detail="API key lifecycle state invalid")
+        if key.role not in API_KEY_ROLES:
+            raise HTTPException(status_code=403, detail="API key role is not recognized")
+        if key.role == "cockpit_reader" and not allow_cockpit_reader:
+            raise HTTPException(status_code=403, detail="cockpit_reader key is read-only")
         return key.tenant_id, key.id
 
 
-def tenant_from_key(raw_key):
-    tenant_id, _ = identity_from_key(raw_key)
+def tenant_from_key(raw_key, *, allow_cockpit_reader=False):
+    tenant_id, _ = identity_from_key(raw_key, allow_cockpit_reader=allow_cockpit_reader)
     return tenant_id
 
 
@@ -897,7 +914,7 @@ def create_business_invoice_run(body: dict, x_api_key: str | None = Header(defau
 @app.get("/evidence/tip")
 def get_evidence_tip(x_api_key: str | None = Header(default=None)):
     """Return only the authenticated tenant's current chain tip for Human Gate."""
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id = tenant_from_key(x_api_key, allow_cockpit_reader=True)
     with SessionLocal() as db:
         latest = db.scalar(
             select(EvidenceRecord)
@@ -923,7 +940,7 @@ def list_evidence(
     x_api_key: str | None = Header(default=None),
 ):
     """List only the authenticated tenant's evidence records, newest first."""
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id = tenant_from_key(x_api_key, allow_cockpit_reader=True)
     if limit < 1 or limit > 100:
         raise HTTPException(status_code=400, detail="limit must be between 1 and 100")
     if before_seq is not None and before_seq < 0:
@@ -958,7 +975,7 @@ def list_evidence(
 
 @app.get("/evidence/{record_id}")
 def get_evidence(record_id: str, x_api_key: str | None = Header(default=None)):
-    tenant_id = tenant_from_key(x_api_key)
+    tenant_id = tenant_from_key(x_api_key, allow_cockpit_reader=True)
     with SessionLocal() as db:
         record = db.scalar(
             select(EvidenceRecord).where(

@@ -204,6 +204,52 @@ def test_paid_order_requester_cannot_approve_own_order(monkeypatch):
     assert response.status_code == 403, response.text
 
 
+def test_paid_order_approval_rechecks_original_requester_lifecycle_and_role(monkeypatch):
+    ctx = _seed_paid_order(monkeypatch)
+    with SessionLocal() as db:
+        requester = db.get(ApiKey, ctx["requester_id"])
+        requester.role = "cockpit_reader"
+        db.commit()
+
+    response = _approve(ctx)
+    assert response.status_code == 403, response.text
+    assert "requester identity is no longer active" in response.text
+
+    with SessionLocal() as db:
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        assert control.status == "PAID_PENDING_REVIEW"
+        assert control.approver_id is None
+        assert order.status == "PAID_PENDING_REVIEW"
+
+
+@pytest.mark.parametrize("invalid_state", ["revoked", "expired", "unknown_role"])
+def test_paid_order_approval_rejects_nonactive_or_unregistered_requester(monkeypatch, invalid_state):
+    import time
+
+    ctx = _seed_paid_order(monkeypatch)
+    with SessionLocal() as db:
+        requester = db.get(ApiKey, ctx["requester_id"])
+        if invalid_state == "revoked":
+            requester.revoked_at = int(time.time())
+        elif invalid_state == "expired":
+            requester.expires_at = int(time.time()) - 1
+        else:
+            requester.role = "unknown_requester_role"
+        db.commit()
+
+    response = _approve(ctx)
+    assert response.status_code == 403, response.text
+    with SessionLocal() as db:
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        assert control.status == "PAID_PENDING_REVIEW"
+        assert control.approver_id is None
+
+
 def test_paid_order_approval_rejects_stale_evidence_tip(monkeypatch):
     ctx = _seed_paid_order(monkeypatch)
     response = _approve(ctx, tip_hash="0" * 64)
