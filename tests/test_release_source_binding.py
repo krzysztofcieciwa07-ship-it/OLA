@@ -318,6 +318,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         )[0]
         self.assertIn("--predicate-type https://slsa.dev/provenance/v1", attestation)
         self.assertIn("--predicate-type https://spdx.dev/Document/v2.3", attestation)
+        self.assertEqual(attestation.count("--signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml\""), 3)
         self.assertIn("image-sbom-attestation-verification.json", attestation)
         self.assertIn('spdx = "https://spdx.dev/Document/v2.3"', attestation)
         self.assertIn("image_sbom = statements(\"image-sbom-attestation-verification.json\")", attestation)
