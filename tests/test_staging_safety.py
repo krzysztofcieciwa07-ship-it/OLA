@@ -243,6 +243,7 @@ def test_worker_container_inspection_reports_daemon_user_namespace_assurance(
         ({"PidMode": "container:another-worker"}, "PidMode"),
         ({"UTSMode": "host"}, "UTSMode"),
         ({"UsernsMode": "host"}, "UsernsMode"),
+        ({"CgroupnsMode": ""}, "CgroupnsMode"),
         ({"CgroupnsMode": "host"}, "CgroupnsMode"),
         ({"Privileged": True}, "privileged mode"),
         ({"CapAdd": ["NET_ADMIN"]}, "must not add Linux capabilities"),
