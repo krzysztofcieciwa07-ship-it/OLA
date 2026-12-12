@@ -4,25 +4,45 @@ on:
     branches: [main, integration/full-ola-dios-product-gate]
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  # CI fixture only; NEVER use as a production secret.
+  OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  OLA_API_KEY_PEPPER: ${{ github.event.pull_request.head.sha || github.sha }}
+  OLA_EVIDENCE_V4_KEYRING_JSON: '{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}'
+  OLA_EVIDENCE_V4_ACTIVE_KEY_ID: ci-v4-2026
+
 jobs:
   product-gate:
     runs-on: ubuntu-latest
+    environment:
+      name: ci-openai
+      deployment: false
     env:
-      OLA_LLM_MODE: required
+      OPENAI_AVAILABLE: ${{ secrets.OPENAI_API_KEY != '' }}
+      OLA_LLM_MODE: deterministic
       OLA_LLM_MODEL: gpt-5.6-luna
     steps:
-      - name: Checkout exact source
-        uses: actions/checkout@v4
+      - name: Checkout exact PR head source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.OLA_SOURCE_SHA }}
+          persist-credentials: false
           fetch-depth: 0
-      - name: Require real OpenAI credential
+      - name: Detect OpenAI credential
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
-          test -n "$OPENAI_API_KEY"
+          if [ -n "$OPENAI_API_KEY" ]; then
+            echo "REAL_OPENAI_CREDENTIAL=AVAILABLE"
+          else
+            echo "REAL_OPENAI_CREDENTIAL=SKIPPED — Ollama is the AUTO provider"
+          fi
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
           cache: pip
@@ -31,19 +51,22 @@ jobs:
           python -m pip install -r requirements.txt
           OLA_LLM_MODE=deterministic python -m pytest -q
       - name: Build exact-source runtime
-        run: docker build --tag "ola-product:${GITHUB_SHA}" .
+        run: docker build --build-arg OLA_SOURCE_COMMIT="${OLA_SOURCE_SHA}" --tag "ola-product:${OLA_SOURCE_SHA}" .
+      - name: Assert product image source label
+        run: test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "ola-product:${OLA_SOURCE_SHA}")" = "${OLA_SOURCE_SHA}"
       - name: Start runtime
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OLA_LLM_MODE: ${{ env.OPENAI_AVAILABLE == 'true' && 'required' || 'deterministic' }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-          docker run --detach --rm --name ola-product --publish 8000:8000 \
+          test "$(git rev-parse HEAD)" = "${OLA_SOURCE_SHA}"
+          docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON="$OLA_EVIDENCE_V4_KEYRING_JSON" -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID="$OLA_EVIDENCE_V4_ACTIVE_KEY_ID" --name ola-product --publish 8000:8000 \
             -e OPENAI_API_KEY="$OPENAI_API_KEY" \
             -e OLA_LLM_MODE="$OLA_LLM_MODE" \
             -e OLA_LLM_MODEL="$OLA_LLM_MODEL" \
-            -e OLA_RUNTIME_COMMIT="${GITHUB_SHA}" \
-            "ola-product:${GITHUB_SHA}"
+            -e OLA_RUNTIME_COMMIT="${OLA_SOURCE_SHA}" \
+            "ola-product:${OLA_SOURCE_SHA}"
           for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8000/health >/dev/null && break; sleep 1; done
           curl --fail --silent http://127.0.0.1:8000/health >/dev/null
       - name: Verify product surface
@@ -52,36 +75,70 @@ jobs:
           curl --fail --silent http://127.0.0.1:8000/ | grep -q "NINA"
           curl --fail --silent http://127.0.0.1:8000/ | grep -q "X-API-Key"
       - name: Verify real six-agent runtime
+        if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
           docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" ola-product python - <<'PY'
+          from app.api_key_hashing import api_key_fingerprint
           import hashlib,json,os,sqlite3,urllib.request,uuid
           tid=str(uuid.uuid4()); key="product-gate-key"; db=sqlite3.connect("/data/ola.db")
           db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tid,"product-gate"))
-          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash) VALUES (?,?,?)",(str(uuid.uuid4()),tid,hashlib.sha256(key.encode()).hexdigest()))
+          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tid,api_key_fingerprint(key),"tenant"))
           db.commit(); db.close()
           task="Calculate 17 * 23 and return the verified result."
-          req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":task}).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
+          request_body={"task":task,"requested_tools":["safe_expression","llm_agent"],"human_approved":False}
+          req=urllib.request.Request("http://127.0.0.1:8000/nina-run",data=json.dumps(request_body).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
           with urllib.request.urlopen(req,timeout=120) as r: d=json.load(r)
-          assert d["status"]=="VERIFIED",d
-          assert d["final_result"]=="391",d
-          assert d["evidence_count"]==6,d
-          assert d["agents"]==["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"],d
-          assert all(x["invocation_type"]=="real_llm" and x["provider"]=="openai" and x["model"]==os.environ["OLA_LLM_MODEL"] and x["response_id"] for x in d["execution"]),d
-          print("REAL_SIX_AGENT_RUNTIME=VERIFIED")
+          assert d["nina"]["status"]=="VERIFIED",d
+          assert d["nina"]["provider"]=="openai",d
+          assert d["nina"]["model"]==os.environ["OLA_LLM_MODEL"],d
+          assert d["nina"]["invocation_type"]=="real_llm",d
+          assert d["nina"]["llm_invocations"]==6,d
+          assert d["igor"]["status"]=="VERIFIED",d
+          assert d["provenance"]["status"]=="VERIFIED",d
+          assert d["provenance"]["provider"]=="openai",d
+          assert d["provenance"]["model"]==os.environ["OLA_LLM_MODEL"],d
+          assert d["provenance"]["llm_invocations"]==6,d
+          assert len(d["provenance"]["response_ids"])==6 and all(d["provenance"]["response_ids"]),d
+          assert d["replay_verification"]["status"]=="VERIFIED",d
+          assert d["human_gate"]["status"]=="BLOCK",d
+          print("NINA_REAL_SIX_AGENT_RUNTIME=VERIFIED IGOR=VERIFIED HUMAN_GATE=FAIL_CLOSED")
           PY
-      - name: Verify NINA to IGOR to Human Gate
+      - name: Assert public agent endpoint remains LLM-restricted
+        if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
-          docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" -e OLA_RUNTIME_COMMIT="${GITHUB_SHA}" ola-product python - <<'PY'
+          docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="required" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" ola-product python - <<'PY'
+          import json,sqlite3,urllib.request,uuid
+          from app.api_key_hashing import api_key_fingerprint
+          tenant_id=str(uuid.uuid4()); key="product-safe-endpoint-key"
+          db=sqlite3.connect("/data/ola.db")
+          db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tenant_id,"product-safe-endpoint"))
+          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tenant_id,api_key_fingerprint(key),"tenant"))
+          db.commit(); db.close()
+          req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":"Calculate 17 * 23"}).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
+          with urllib.request.urlopen(req,timeout=120) as response: result=json.load(response)
+          assert result["status"]=="VERIFIED",result
+          assert result["final_result"]=="391",result
+          assert all(item["invocation_type"]=="local_deterministic_model" for item in result["execution"]),result
+          print("PUBLIC_AGENT_RUN=LLM_RESTRICTED")
+          PY
+      - name: Verify NINA to IGOR to Human Gate
+        if: ${{ env.OPENAI_AVAILABLE == 'true' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" -e OLA_RUNTIME_COMMIT="${OLA_SOURCE_SHA}" ola-product python - <<'PY'
+          from app.api_key_hashing import api_key_fingerprint
           import hashlib,json,sqlite3,urllib.request,uuid
           tid=str(uuid.uuid4()); key="nina-chain-key"; db=sqlite3.connect("/data/ola.db")
           db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tid,"nina-chain"))
-          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash) VALUES (?,?,?)",(str(uuid.uuid4()),tid,hashlib.sha256(key.encode()).hexdigest()))
+          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tid,api_key_fingerprint(key),"tenant"))
           db.commit(); db.close()
           req=urllib.request.Request("http://127.0.0.1:8000/nina-run",data=json.dumps({"task":"Calculate 17 * 23 and return the verified result.","requested_tools":["safe_expression"],"human_approved":False}).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
           with urllib.request.urlopen(req,timeout=120) as r: d=json.load(r)
@@ -104,9 +161,9 @@ jobs:
           sha256sum docker-inspect.json docker-runtime.log > product-file-hashes.txt || true
       - name: Upload evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ola-product-gate-${{ github.sha }}
+          name: ola-product-gate-${{ env.OLA_SOURCE_SHA }}
           path: |
             docker-inspect.json
             docker-runtime.log

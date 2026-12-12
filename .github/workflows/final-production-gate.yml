@@ -1,0 +1,749 @@
+name: OLA FINAL PRODUCTION GATE
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  final-production:
+    runs-on: ubuntu-latest
+    outputs:
+      target_sha: ${{ steps.target.outputs.sha }}
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 45
+    steps:
+      - name: Resolve target source SHA
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_HEAD_REF:-}" ]; then
+            echo "sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Assert checkout is the exact release source
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          checked_out="$(git rev-parse HEAD)"
+          if [ "$checked_out" != "$TARGET_SOURCE_SHA" ]; then
+            echo "::error::Release source mismatch: $checked_out != $TARGET_SOURCE_SHA"
+            exit 1
+          fi
+
+      - name: Enforce exact-source security checkout contract
+        run: python -m unittest discover -s tests -p "test_release_source_binding.py"
+
+      - name: Verify required evidence gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_sha="${{ steps.target.outputs.sha }}"
+          event_filter=""
+          case "${GITHUB_EVENT_NAME}" in
+            pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
+          esac
+          # Producer DAG gate permits up to 25 min; cover it plus queue latency.
+          max_attempts=120
+          sleep_seconds=15
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "GATE_POLL_ATTEMPT=$attempt/$max_attempts"
+
+            curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${target_sha}${event_filter}&per_page=100" \
+              > required-runs.json
+
+            if python - <<'PY'
+          import json
+          import os
+          import sys
+
+          target_sha = os.environ["TARGET_SOURCE_SHA"]
+
+          required_exact = [
+              "Evidence Cryptography V4 Contract",
+              "Evidence Cryptography V5 Contract",
+              "OLA paid-order PostgreSQL contract",
+              "Python package CI",
+              "OLA Local Staging Rehearsal",
+              "Nina TDD",
+              "NINA Parallel DAG Gate",
+              "OLA Supply Chain Evidence Gate",
+              "OLA CodeQL",
+              "OLA DI-OS Product Gate",
+              "OLA 12h Autonomous Evidence Flow",
+              "OLA Decision Evidence Gate",
+              "Revenue Surface Gate",
+              "OLA E2E Gate",
+              "Evidence Graph v0.1",
+              "Real LLM Ollama Runtime Gate",
+              "Provenance Mutation Gate",
+              "Provenance Gate Final",
+              "Nina Igor Gate",
+              "Nina Real Runtime Provenance Gate (OpenAI optional)",
+              "OLA State Continuity and Stability",
+              "OLA Real Runtime Stress Gate",
+          ]
+          with open("required-runs.json", encoding="utf-8") as stream:
+              exact_data = json.load(stream)
+          def newest_by_name(data):
+              newest = {}
+              for run in data.get("workflow_runs", []):
+                  name = run.get("name")
+                  if name and name not in newest:
+                      newest[name] = {
+                          "id": run.get("id"),
+                          "status": run.get("status"),
+                          "conclusion": run.get("conclusion"),
+                          "head_sha": run.get("head_sha"),
+                          "event": run.get("event"),
+                          "html_url": run.get("html_url"),
+                      }
+              return newest
+
+          exact = newest_by_name(exact_data)
+
+          observed_exact = {name: exact.get(name) for name in required_exact}
+
+          # The 12h workflow is the single PR/main orchestrator. NINA and
+          # independent IGOR are reusable jobs nested inside that exact-SHA
+          # run; the classify job verifies the three evidence artifacts.
+          autoflow_run = exact.get("OLA 12h Autonomous Evidence Flow")
+          nested_gates = {
+              "NINA IGOR Ollama Full Flow": "real_ollama_flow / nina-igor-ollama-full-flow",
+              "IGOR Independent Ollama Evidence Gate": "real_ollama_flow / igor-independent-ollama / igor-ollama",
+              "OLA 12h Preflight": "preflight",
+              "OLA 12h Evidence Aggregator": "classify",
+          }
+          for gate_name in nested_gates:
+              observed_exact[gate_name] = None
+
+          if autoflow_run is not None:
+              import os
+              import urllib.request
+              jobs_url = (
+                  f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}"
+                  f"/actions/runs/{autoflow_run['id']}/jobs?per_page=100"
+              )
+              request = urllib.request.Request(
+                  jobs_url,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  jobs_data = json.load(response)
+
+              jobs_by_name = {}
+              for job in jobs_data.get("jobs", []):
+                  jobs_by_name.setdefault(job.get("name"), job)
+
+              for gate_name, job_name in nested_gates.items():
+                  job = jobs_by_name.get(job_name)
+                  if job is not None:
+                      observed_exact[gate_name] = {
+                          "id": job.get("id"),
+                          "status": job.get("status"),
+                          "conclusion": job.get("conclusion"),
+                          "head_sha": autoflow_run.get("head_sha"),
+                          "html_url": job.get("html_url"),
+                      }
+
+
+          mismatched_source = {
+              name: run
+              for name, run in observed_exact.items()
+              if run is not None and run.get("head_sha") != target_sha
+          }
+          missing = [name for name, run in observed_exact.items() if run is None]
+          pending = {
+              name: run
+              for name, run in observed_exact.items()
+              if run is not None and run.get("status") != "completed"
+          }
+          failed = {
+              name: run
+              for name, run in observed_exact.items()
+              if run is not None
+              and run.get("status") == "completed"
+              and run.get("conclusion") != "success"
+          }
+
+          status = {
+              "target_sha": target_sha,
+              "exact_source_gates": observed_exact,
+              "missing": missing,
+              "pending": pending,
+              "failed": failed,
+              "mismatched_source": mismatched_source,
+          }
+          with open("gate-status.json", "w", encoding="utf-8") as stream:
+              json.dump(status, stream, indent=2, sort_keys=True)
+              stream.write("\n")
+          print(json.dumps(status, indent=2, sort_keys=True))
+
+          if mismatched_source:
+              print("MISMATCHED_REQUIRED_GATE_SOURCE=" + ",".join(sorted(mismatched_source)), file=sys.stderr)
+              raise SystemExit(2)
+          if failed:
+              print("FAILED_REQUIRED_GATES=" + ",".join(sorted(failed)), file=sys.stderr)
+              raise SystemExit(2)
+          if missing or pending:
+              raise SystemExit(10)
+          print("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS")
+          PY
+            then
+              gate_rc=0
+            else
+              gate_rc=$?
+            fi
+
+            if [ "$gate_rc" -eq 0 ]; then
+              break
+            fi
+            if [ "$gate_rc" -eq 2 ]; then
+              echo "A required evidence gate completed unsuccessfully."
+              exit 1
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "Timed out waiting for required evidence gates."
+              exit 1
+            fi
+            sleep "$sleep_seconds"
+          done
+
+      - name: Build release image
+        run: docker build --build-arg OLA_SOURCE_COMMIT="$(git rev-parse HEAD)" -t ola-final:${{ steps.target.outputs.sha }} .
+
+      - name: Assert release image source label and record immutable image ID
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-final:${TARGET_SOURCE_SHA})"
+          test "$image_source" = "$TARGET_SOURCE_SHA"
+          docker image inspect --format '{{.Id}}' "ola-final:${TARGET_SOURCE_SHA}" | tee release-image-id.txt
+          docker version --format '{{.Server.Version}}' | tee docker-engine-version.txt
+          docker info --format '{{json .DriverStatus}}' | tee docker-image-store.json
+
+      - name: Export release image
+        run: docker save "ola-final:${{ steps.target.outputs.sha }}" -o ola-release-image.tar
+
+      - name: Verify exported archive identity and source label
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+
+          expected_source = os.environ["TARGET_SOURCE_SHA"]
+          with tarfile.open("ola-release-image.tar", "r") as archive:
+              manifest = json.load(archive.extractfile("manifest.json"))
+              if not isinstance(manifest, list) or len(manifest) != 1:
+                  raise SystemExit("release archive must contain exactly one image")
+              image = manifest[0]
+              expected_tag = f"ola-final:{expected_source}"
+              if expected_tag not in image.get("RepoTags", []):
+                  raise SystemExit("release archive tag does not match target source SHA")
+              config_path = image.get("Config")
+              if not isinstance(config_path, str) or not config_path:
+                  raise SystemExit("release archive config path is missing")
+              config_stream = archive.extractfile(config_path)
+              if config_stream is None:
+                  raise SystemExit("release archive config blob is missing")
+              config_bytes = config_stream.read()
+          config = json.loads(config_bytes)
+          labels = config.get("config", {}).get("Labels", {})
+          if labels.get("org.opencontainers.image.revision") != expected_source:
+              raise SystemExit("release archive source label does not match target source SHA")
+          config_digest = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+          Path("release-image-config-digest.txt").write_text(config_digest + "\n", encoding="utf-8")
+          print("RELEASE_ARCHIVE_TAG=VERIFIED")
+          print("RELEASE_ARCHIVE_SOURCE_LABEL=VERIFIED")
+          print("RELEASE_IMAGE_CONFIG_DIGEST=" + config_digest)
+          PY
+
+      - name: Create source snapshot subjects
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz --output=ola-source-${{ steps.target.outputs.sha }}.tar.gz "${{ steps.target.outputs.sha }}"
+          sha256sum "ola-source-${{ steps.target.outputs.sha }}.tar.gz" | tee source-sha256.txt
+          sha256sum ola-release-image.tar | tee image-sha256.txt
+
+      - name: Trivy blocking scan of the exact exported release image archive
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ola-release-image.tar
+          format: json
+          output: trivy-release-image.json
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: false
+          version: v0.77.0
+
+      - name: Verify Trivy report is bound to the exact release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("trivy-release-image.json").read_text(encoding="utf-8"))
+          if report.get("ArtifactName") != "ola-release-image.tar":
+              raise SystemExit("Trivy report ArtifactName is not the exported release archive")
+          if report.get("ArtifactType") != "container_image":
+              raise SystemExit("Trivy report ArtifactType is not container_image")
+          metadata = report.get("Metadata") or {}
+          scanned_image_id = metadata.get("ImageID")
+          expected_image_id = Path("release-image-config-digest.txt").read_text(encoding="utf-8").strip()
+          if scanned_image_id != expected_image_id:
+              raise SystemExit("Trivy ImageID does not match the exported archive config digest")
+          if metadata.get("OS", {}).get("Family") != "alpine":
+              raise SystemExit("Trivy did not identify the expected Alpine release image")
+          high_critical = []
+          for result in report.get("Results") or []:
+              for vulnerability in result.get("Vulnerabilities") or []:
+                  if vulnerability.get("Severity") in {"HIGH", "CRITICAL"}:
+                      high_critical.append(vulnerability.get("VulnerabilityID", "UNKNOWN"))
+          if high_critical:
+              raise SystemExit("Trivy report contains HIGH/CRITICAL findings: " + ",".join(high_critical))
+          report_digest = hashlib.sha256(Path("trivy-release-image.json").read_bytes()).hexdigest()
+          verification_lines = [
+              "artifact=ola-release-image.tar",
+              "artifact_type=container_image",
+              "image_config_digest=" + scanned_image_id,
+              "report_sha256=" + report_digest,
+              "high_critical_findings=0",
+          ]
+          Path("trivy-release-image-verification.txt").write_text(
+              "\n".join(verification_lines) + "\n",
+              encoding="utf-8",
+          )
+          print("TRIVY_ARTIFACT_BINDING=VERIFIED")
+          print("TRIVY_IMAGE_CONFIG_DIGEST=VERIFIED")
+          print("TRIVY_HIGH_CRITICAL_FINDINGS=0")
+          PY
+
+      - name: Generate SPDX SBOM from the exact release image
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with:
+          image: ola-final:${{ steps.target.outputs.sha }}
+          format: spdx-json
+          output-file: ola-release-image.spdx.json
+          artifact-name: ola-release-image-${{ steps.target.outputs.sha }}.spdx.json
+
+      - name: Verify release image source-bound readiness
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          pepper="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$pepper"
+          docker run -d --name ola-final-gate \
+            -e OLA_REQUIRE_BUILD_INFO=1 \
+            -e OLA_RUNTIME_COMMIT=0000000000000000000000000000000000000000 \
+            -e OLA_API_KEY_PEPPER="$pepper" \
+            -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' \
+            -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 \
+            -p 8000:8000 "ola-final:$TARGET_SOURCE_SHA"
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/readyz | TARGET_SOURCE_SHA="$TARGET_SOURCE_SHA" python -c '
+          import json, os, sys
+          body=json.load(sys.stdin)
+          assert body.get("core_status") == "READY", body
+          assert body.get("system_acceptance") == "NOT_VERIFIED", body
+          assert body.get("source_commit") == os.environ["TARGET_SOURCE_SHA"], body
+          assert body.get("failed_checks") == [], body
+          '; then
+              echo "RELEASE_IMAGE_SOURCE_BINDING=VERIFIED"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs ola-final-gate
+          exit 1
+
+      - name: Publish pre-attestation production inputs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-final-production-input-${{ steps.target.outputs.sha }}
+          if-no-files-found: warn
+          path: |
+            required-runs.json
+            gate-status.json
+            source-sha256.txt
+            image-sha256.txt
+            release-image-id.txt
+            release-image-config-digest.txt
+            docker-engine-version.txt
+            docker-image-store.json
+            trivy-release-image-verification.txt
+            trivy-release-image.json
+            ola-release-image.spdx.json
+            ola-source-${{ steps.target.outputs.sha }}.tar.gz
+            ola-release-image.tar
+      - name: Cleanup
+        if: always()
+        run: docker rm -f ola-final-gate >/dev/null 2>&1 || true
+  release-attestation:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success'
+    needs:
+      - final-production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    timeout-minutes: 20
+    steps:
+      - name: Download exact-source production inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ola-final-production-input-${{ needs.final-production.outputs.target_sha }}
+          path: evidence
+
+      - name: Verify downloaded release subjects before attestation
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          test -f "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz"
+          (cd evidence && sha256sum -c source-sha256.txt)
+          (cd evidence && sha256sum -c image-sha256.txt)
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+
+          root = Path("evidence")
+          target_sha = os.environ["TARGET_SOURCE_SHA"]
+          report_bytes = (root / "trivy-release-image.json").read_bytes()
+          report = json.loads(report_bytes)
+          if report.get("ArtifactName") != "ola-release-image.tar":
+              raise SystemExit("Trivy report is not bound to ola-release-image.tar")
+          if report.get("ArtifactType") != "container_image":
+              raise SystemExit("Trivy report ArtifactType mismatch")
+          if any(v.get("Severity") in {"HIGH", "CRITICAL"}
+                 for r in report.get("Results") or []
+                 for v in r.get("Vulnerabilities") or []):
+              raise SystemExit("HIGH/CRITICAL findings present before attestation")
+          verification = dict(
+              line.split("=", 1)
+              for line in (root / "trivy-release-image-verification.txt").read_text().splitlines()
+              if "=" in line
+          )
+          report_sha = hashlib.sha256(report_bytes).hexdigest()
+          if verification.get("artifact") != "ola-release-image.tar":
+              raise SystemExit("Trivy verification artifact mismatch")
+          if verification.get("report_sha256") != report_sha:
+              raise SystemExit("Trivy verification report SHA mismatch")
+          with tarfile.open(root / "ola-release-image.tar", "r") as archive:
+              image_manifest = json.load(archive.extractfile("manifest.json"))
+              config_name = image_manifest[0]["Config"]
+              config_bytes = archive.extractfile(config_name).read()
+          config_digest = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+          if report.get("Metadata", {}).get("ImageID") != config_digest:
+              raise SystemExit("Trivy ImageID does not match the exported archive config")
+          config = json.loads(config_bytes)
+          labels = config.get("config", {}).get("Labels", {})
+          if labels.get("org.opencontainers.image.revision") != target_sha:
+              raise SystemExit("Release archive source label mismatch")
+          gate = json.loads((root / "gate-status.json").read_text(encoding="utf-8"))
+          if gate.get("missing") or gate.get("pending") or gate.get("failed"):
+              raise SystemExit("Required source gates are not all complete and successful")
+          for name, result in gate.get("exact_source_gates", {}).items():
+              if result.get("status") != "completed" or result.get("conclusion") != "success":
+                  raise SystemExit("Required gate failed: " + name)
+          sbom = json.loads((root / "ola-release-image.spdx.json").read_text(encoding="utf-8"))
+          if not str(sbom.get("spdxVersion", "")).startswith("SPDX-"):
+              raise SystemExit("SBOM is missing a valid SPDX version")
+          print("RELEASE_SUBJECTS=VERIFIED")
+          print("RELEASE_IMAGE_CONFIG_DIGEST=" + config_digest)
+          PY
+
+      - name: Attest source snapshot
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: evidence/ola-source-${{ needs.final-production.outputs.target_sha }}.tar.gz
+
+      - name: Attest release image archive
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: evidence/ola-release-image.tar
+
+      - name: Attest release image SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: evidence/ola-release-image.tar
+          sbom-path: evidence/ola-release-image.spdx.json
+
+      - name: Independently verify release attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          def statements(path):
+              data = json.loads(Path(path).read_text(encoding="utf-8"))
+              if not isinstance(data, list):
+                  raise SystemExit("Unexpected attestation response shape: " + path)
+              return [item.get("verificationResult", {}).get("statement", {}) for item in data]
+
+          source = statements("source-attestation-verification.json")
+          image = statements("image-attestation-verification.json")
+          in_toto = "https://in-toto.io/Statement/v1"
+          slsa = "https://slsa.dev/provenance/v1"
+          spdx = "https://spdx.dev/Document"
+
+          def require(items, predicate, label):
+              if not any(item.get("_type") == in_toto and item.get("predicateType") == predicate for item in items):
+                  raise SystemExit(label + "_MISSING_OR_UNVERIFIED")
+
+          require(source, slsa, "SOURCE_SLSA_PROVENANCE")
+          require(image, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
+          require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          evidence = Path("evidence")
+          summary = {
+              "schema": "ola-release-attestation-v1",
+              "source_sha": os.environ["TARGET_SOURCE_SHA"],
+              "source_snapshot_sha256": (evidence / "source-sha256.txt").read_text().split()[0],
+              "release_image_sha256": (evidence / "image-sha256.txt").read_text().split()[0],
+              "release_image_config_digest": (evidence / "release-image-config-digest.txt").read_text().strip(),
+              "sbom_sha256": hashlib.sha256((evidence / "ola-release-image.spdx.json").read_bytes()).hexdigest(),
+              "source_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
+              "image_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
+              "sbom_attestation": "VERIFIED_FOR_RELEASE_IMAGE",
+              "human_gate": "PENDING"
+          }
+          Path("release-attestation-summary.json").write_text(json.dumps(summary, sort_keys=True) + "\n", encoding="utf-8")
+          print("SOURCE_SLSA_PROVENANCE=VERIFIED")
+          print("RELEASE_IMAGE_SLSA_PROVENANCE=VERIFIED")
+          print("RELEASE_IMAGE_SPDX_SBOM=VERIFIED")
+          PY
+
+      - name: Publish release attestation evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-release-attestations-${{ needs.final-production.outputs.target_sha }}
+          if-no-files-found: warn
+          path: |
+            source-attestation-verification.json
+            image-attestation-verification.json
+            release-attestation-summary.json
+
+  finalize-production-evidence:
+    if: always()
+    needs:
+      - final-production
+      - release-attestation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download pre-attestation production inputs
+        if: needs.final-production.outputs.target_sha != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ola-final-production-input-${{ needs.final-production.outputs.target_sha }}
+          path: evidence
+
+      - name: Download release attestation evidence
+        if: needs.release-attestation.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ola-release-attestations-${{ needs.final-production.outputs.target_sha }}
+          path: attestations
+
+      - name: Generate final production manifest
+        if: always()
+        shell: bash
+        env:
+          TARGET_SOURCE_SHA: ${{ needs.final-production.outputs.target_sha }}
+          FINAL_PRODUCTION_RESULT: ${{ needs.final-production.result }}
+          RELEASE_ATTESTATION_RESULT: ${{ needs.release-attestation.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence attestations
+          status="BLOCKED"
+          source_attestation="NOT_PERFORMED"
+          image_attestation="NOT_PERFORMED"
+          sbom_attestation="NOT_PERFORMED"
+          trivy_release_image="NOT_COMPLETED"
+          sbom_generation="NOT_COMPLETED"
+          validation_error=0
+          target_sha="${TARGET_SOURCE_SHA:-NOT_RESOLVED}"
+          if [ -f evidence/trivy-release-image.json ]; then
+            trivy_release_image="REPORT_GENERATED_BUT_GATE_NOT_CONFIRMED"
+          fi
+          if [ -f evidence/ola-release-image.spdx.json ]; then
+            sbom_generation="GENERATED"
+          fi
+          release_image_sha256="NOT_GENERATED"
+          source_snapshot_sha256="NOT_GENERATED"
+          release_image_id="NOT_GENERATED"
+          release_image_config_digest="NOT_VERIFIED"
+          docker_engine_version="NOT_RECORDED"
+          docker_image_store="null"
+          trivy_report_sha256="NOT_VERIFIED"
+          trivy_report_artifact="NOT_VERIFIED"
+          if [ -f evidence/image-sha256.txt ]; then release_image_sha256="$(awk '{print $1}' evidence/image-sha256.txt)"; fi
+          if [ -f evidence/source-sha256.txt ]; then source_snapshot_sha256="$(awk '{print $1}' evidence/source-sha256.txt)"; fi
+          if [ -f evidence/release-image-id.txt ]; then release_image_id="$(cat evidence/release-image-id.txt)"; fi
+          if [ -f evidence/release-image-config-digest.txt ]; then release_image_config_digest="$(cat evidence/release-image-config-digest.txt)"; fi
+          if [ -f evidence/docker-engine-version.txt ]; then docker_engine_version="$(tr -d '\r\n' < evidence/docker-engine-version.txt)"; fi
+          if [ -f evidence/docker-image-store.json ]; then
+            docker_image_store="$(cat evidence/docker-image-store.json)"
+            if ! python -c 'import json,sys; json.loads(sys.stdin.read())' <<< "$docker_image_store"; then
+              echo "::error::Docker image-store metadata is not valid JSON"
+              validation_error=1
+              docker_image_store="null"
+            fi
+          fi
+          if [ -f evidence/trivy-release-image-verification.txt ]; then
+            trivy_report_sha256="$(awk -F= '/^report_sha256=/{print $2}' evidence/trivy-release-image-verification.txt)"
+            trivy_report_artifact="$(awk -F= '/^artifact=/{print $2}' evidence/trivy-release-image-verification.txt)"
+          fi
+          if [ "$FINAL_PRODUCTION_RESULT" = "success" ]; then
+            trivy_release_image="PASS_CRITICAL_HIGH"
+            if [ "$trivy_report_artifact" != "ola-release-image.tar" ] || ! [[ "$trivy_report_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Trivy report metadata is missing or malformed"
+              validation_error=1
+              status="BLOCKED"
+            elif [ "$EVENT_NAME" = "push" ] && [ "$EVENT_REF" = "refs/heads/main" ]; then
+              if [ "$RELEASE_ATTESTATION_RESULT" = "success" ] && [ -f attestations/release-attestation-summary.json ]; then
+                python - "$TARGET_SOURCE_SHA" <<'PY'
+          import json, sys
+          from pathlib import Path
+          summary=json.loads(Path("attestations/release-attestation-summary.json").read_text(encoding="utf-8"))
+          if summary.get("source_sha") != sys.argv[1]: raise SystemExit("Attestation summary source SHA mismatch")
+          for key in ("source_attestation","image_attestation","sbom_attestation"):
+              if not str(summary.get(key, "")).startswith("VERIFIED"): raise SystemExit("Attestation summary is incomplete: " + key)
+          if summary.get("human_gate") != "PENDING": raise SystemExit("Human Gate must remain pending")
+          PY
+                status="ATTESTED_PENDING_HUMAN"
+                source_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+                image_attestation="VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION"
+                sbom_attestation="VERIFIED_FOR_RELEASE_IMAGE"
+              else
+                echo "::error::Main push lacks successful release attestations"
+                status="BLOCKED"
+                source_attestation="FAILED_OR_MISSING"
+                image_attestation="FAILED_OR_MISSING"
+                sbom_attestation="FAILED_OR_MISSING"
+                validation_error=1
+              fi
+            else
+              status="PREMERGE_CI_PASSED"
+            fi
+          else
+            validation_error=1
+          fi
+          human_gate="NOT_APPROVED"
+          release_attestation_artifact="NOT_PERFORMED"
+          if [ "$status" = "ATTESTED_PENDING_HUMAN" ]; then
+            human_gate="PENDING"
+            release_attestation_artifact="ola-release-attestations-${target_sha}"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$EVENT_REF" = "refs/heads/main" ]; then
+            release_attestation_artifact="FAILED_OR_MISSING"
+          fi
+          cat > production-manifest.json <<EOF
+          {
+            "schema": "ola-production-evidence-v1",
+            "commit": "${target_sha}",
+            "source_snapshot": "ola-source-${target_sha}.tar.gz",
+            "source_snapshot_sha256": "${source_snapshot_sha256}",
+            "release_image": "ola-release-image.tar",
+            "release_image_sha256": "${release_image_sha256}",
+            "release_image_id": "${release_image_id}",
+            "release_image_id_semantics": "Docker Engine image inspect .Id; image-store-specific target identifier, not assumed equal to exported archive config digest",
+            "release_image_config_digest": "${release_image_config_digest}",
+            "docker_engine_version": "${docker_engine_version}",
+            "docker_image_store": ${docker_image_store},
+            "trivy_report_artifact": "${trivy_report_artifact}",
+            "trivy_report_sha256": "${trivy_report_sha256}",
+            "trivy_release_image": "${trivy_release_image}",
+            "sbom_generation": "${sbom_generation}",
+            "source_attestation": "${source_attestation}",
+            "image_attestation": "${image_attestation}",
+            "sbom_attestation": "${sbom_attestation}",
+            "release_attestation_artifact": "${release_attestation_artifact}",
+            "release_attestation_job_result": "${RELEASE_ATTESTATION_RESULT}",
+            "human_gate": "${human_gate}",
+            "required_gates": ["ci","state-continuity","stability","provenance","signatures","real-runtime","stress","tamper","replay","human-gate"],
+            "final_status": "${status}"
+          }
+          EOF
+          sha256sum production-manifest.json | tee production-manifest-sha256.txt
+          if [ "$validation_error" -ne 0 ] || [ "$status" = "BLOCKED" ]; then
+            exit 1
+          fi
+
+      - name: Publish final production evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-final-production-${{ needs.final-production.outputs.target_sha || github.sha }}
+          if-no-files-found: warn
+          path: |
+            production-manifest.json
+            production-manifest-sha256.txt
+            evidence/
+            attestations/

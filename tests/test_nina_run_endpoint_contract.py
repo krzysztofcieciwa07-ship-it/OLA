@@ -1,3 +1,4 @@
+from app.api_key_hashing import api_key_fingerprint
 import hashlib
 import os
 import uuid
@@ -14,8 +15,8 @@ def test_nina_run_route_exists():
     assert "/nina-run" in routes
 
 
-def test_nina_run_executes_full_chain():
-    commit = "TEST_NINA_E2E_COMMIT"
+def test_nina_run_executes_chain_but_does_not_self_approve():
+    commit = "a" * 40
     os.environ["OLA_RUNTIME_COMMIT"] = commit
 
     tenant_id = str(uuid.uuid4())
@@ -25,7 +26,7 @@ def test_nina_run_executes_full_chain():
         db.add(ApiKey(
             id=str(uuid.uuid4()),
             tenant_id=tenant_id,
-            key_hash=hashlib.sha256(api_key.encode()).hexdigest(),
+            key_hash=api_key_fingerprint(api_key),
         ))
         db.commit()
 
@@ -49,6 +50,45 @@ def test_nina_run_executes_full_chain():
     assert body["igor"]["checks"]["commit"] is True, body
     assert body["igor"]["checks"]["task"] is True, body
     assert body["igor"]["checks"]["result"] is True, body
-    assert body["human_gate"]["status"] == "VERIFIED", body
-    assert body["status"] == "VERIFIED", body
-    assert len(body["replay"]) >= 7
+    assert body["provenance"]["status"] == "VERIFIED", body
+    assert body["provenance"]["commit"] == commit, body
+    assert body["provenance"]["invocation_type"] == "local_deterministic_model", body
+    assert body["replay_verification"]["status"] == "VERIFIED", body
+    # A caller-provided approval flag must not bypass the independent Human Gate.
+    assert body["decision_report"]["human_review"]["approved"] is False, body
+    assert body["decision_report"]["human_review"]["actor"] == "pending-human-approval", body
+    assert body["human_gate"]["status"] == "BLOCK", body
+    assert body["status_fields"]["HUMAN_GATE"] == "REVIEW", body
+    assert body["status_fields"]["EXECUTION_ALLOWED"] == "REVIEW", body
+    assert body["status"] == "REVIEW", body
+    assert body["replay_verification"]["status"] == "VERIFIED", body
+    assert len(body["replay"]) == 9  # run.start + six agents + run.end
+
+
+def test_nina_run_explicit_llm_does_not_promote_deterministic_fallback(monkeypatch):
+    # No real provider credential: the existing agent runtime uses a local
+    # deterministic fallback, which must not be labeled as LLM execution.
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OLA_LLM_MODE", "deterministic")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "b" * 40)
+
+    tenant_id = str(uuid.uuid4())
+    api_key = "nina-no-fallback-" + uuid.uuid4().hex
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="nina-llm-fallback"))
+        db.add(ApiKey(id=str(uuid.uuid4()), tenant_id=tenant_id,
+                      key_hash=api_key_fingerprint(api_key)))
+        db.commit()
+    response = TestClient(app).post("/nina-run",
+        headers={"X-API-Key": api_key}, json={
+            "task": "Calculate 17 * 23 and verify it",
+            "requested_tools": ["llm_agent"],
+        })
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["nina"]["status"] == "BLOCK", payload
+    assert payload["provenance"]["status"] == "BLOCK", payload
+    assert payload["status_fields"]["EXECUTION_ALLOWED"] == "BLOCK", payload
+    assert payload["status"] == "BLOCK", payload
+    assert payload["human_gate"]["status"] == "BLOCK", payload

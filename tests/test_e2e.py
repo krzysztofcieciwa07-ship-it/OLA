@@ -1,3 +1,4 @@
+from app.api_key_hashing import api_key_fingerprint
 import hashlib
 import uuid
 
@@ -7,7 +8,7 @@ from sqlalchemy import select, text
 from app.main import app
 from app.database import SessionLocal
 from app.models import ApiKey, EvidenceRecord, Tenant
-from app.hashchain import verify_chain
+from app.igor_evidence_verifier import verify_chain
 from app.rules import RuleStatus, rule_cert_expiry_001, rule_core_hash_001
 
 
@@ -26,12 +27,12 @@ def _seed_tenants():
             ApiKey(
                 id=str(uuid.uuid4()),
                 tenant_id=tenant_a_id,
-                key_hash=hashlib.sha256(key_a.encode()).hexdigest(),
+                key_hash=api_key_fingerprint(key_a),
             ),
             ApiKey(
                 id=str(uuid.uuid4()),
                 tenant_id=tenant_b_id,
-                key_hash=hashlib.sha256(key_b.encode()).hexdigest(),
+                key_hash=api_key_fingerprint(key_b),
             ),
         ]
     )
@@ -52,6 +53,18 @@ def test_ola_e2e_closed_environment():
         json={"record_type": "generic", "payload": {"x": 1}},
     )
     assert created.status_code == 200
+
+    forged_v4 = client.post(
+        "/evidence",
+        headers={"X-API-Key": key_a},
+        json={
+            "record_type": "generic",
+            "payload": {"__ola_evidence_v4__": {"version": 4}},
+        },
+    )
+    assert forged_v4.status_code == 400
+    assert forged_v4.json()["detail"] == "reserved evidence metadata"
+
     record = created.json()
     assert record["seq"] == 0
 
@@ -59,7 +72,11 @@ def test_ola_e2e_closed_environment():
         f"/evidence/{record['id']}", headers={"X-API-Key": key_a}
     )
     assert owned.status_code == 200
-    assert owned.json()["payload"] == {"x": 1}
+    assert owned.json()["payload"]["x"] == 1
+    assert owned.json()["payload"]["__ola_evidence_v4__"] == {
+        "version": 4, "key_id": "pytest-v4-2026",
+        "record_type": "generic", "producer": "tenant_api"
+    }
 
     cross_tenant = client.get(
         f"/evidence/{record['id']}", headers={"X-API-Key": key_b}
@@ -70,10 +87,12 @@ def test_ola_e2e_closed_environment():
     row = db.get(EvidenceRecord, record["id"])
     chain = [
         {
+            "id": row.id,
             "tenant_id": row.tenant_id,
             "seq": row.seq,
             "prev_hash": row.prev_hash,
             "record_hash": row.record_hash,
+            "record_type": row.record_type,
             "payload_json": row.payload_json,
         }
     ]
@@ -159,10 +178,12 @@ def test_product_e2e_customer_audit():
     assert verify_chain(
         [
             {
+                "id": row.id,
                 "tenant_id": row.tenant_id,
                 "seq": row.seq,
                 "prev_hash": row.prev_hash,
                 "record_hash": row.record_hash,
+                "record_type": row.record_type,
                 "payload_json": row.payload_json,
             }
             for row in rows

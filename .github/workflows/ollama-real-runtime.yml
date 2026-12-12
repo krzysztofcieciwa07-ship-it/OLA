@@ -1,0 +1,223 @@
+name: Real LLM Ollama Runtime Gate
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feat/evidence-graph-v0.1
+
+permissions:
+  contents: read
+
+env:
+  # CI fixture only; NEVER use as a production secret.
+  EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  OLA_API_KEY_PEPPER: ${{ github.event.pull_request.head.sha || github.sha }}
+  # Public test-only key; never use this value for production.
+  OLA_EVIDENCE_V4_KEYRING_JSON: '{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}'
+  OLA_EVIDENCE_V4_ACTIVE_KEY_ID: ci-v4-2026
+  OLA_LLM_PROVIDER: ollama
+  OLA_LLM_MODE: required
+  OLLAMA_MODEL: qwen2.5:0.5b-instruct
+  OLA_LLM_MODEL: qwen2.5:0.5b-instruct
+  OLA_LLM_TIMEOUT: "60"
+  # Bound inference work on shared CI CPUs, preserving real Ollama calls.
+  OLA_OLLAMA_NUM_PREDICT: "96"
+
+jobs:
+  ollama-real-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Assert checkout matches trusted source SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Source checkout mismatch: $actual != $EXPECTED_SOURCE_SHA"
+            exit 1
+          fi
+
+      - name: Set up Ollama
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:11434/api/tags >/tmp/ollama-tags-before.json
+          ollama pull "$OLLAMA_MODEL"
+
+      - name: Verify live model inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent http://127.0.0.1:11434/api/tags > ollama-models.json
+          python - <<'PY'
+          import json
+          data=json.load(open("ollama-models.json",encoding="utf-8"))
+          names={item.get("name") for item in data.get("models",[])}
+          assert "qwen2.5:0.5b-instruct" in names, names
+          print(json.dumps({"status":"VERIFIED","models":sorted(names)},sort_keys=True))
+          PY
+
+      - name: Build OLA image
+        run: docker build --build-arg OLA_SOURCE_COMMIT="${EXPECTED_SOURCE_SHA}" --tag ola-ollama-e2e --file Dockerfile .
+
+      - name: Assert Ollama image source label
+        run: test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-ollama-e2e)" = "${EXPECTED_SOURCE_SHA}"
+      - name: Start OLA against live Ollama
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 \
+            --name ola-ollama-e2e \
+            --network host \
+            -e OLA_EG_DB_PATH=/data/ola.db \
+            -e OLA_RUNTIME_COMMIT="$EXPECTED_SOURCE_SHA" \
+            -e OLA_LLM_PROVIDER="$OLA_LLM_PROVIDER" \
+            -e OLA_LLM_MODE="$OLA_LLM_MODE" \
+            -e OLA_LLM_MODEL="$OLA_LLM_MODEL" \
+            -e OLLAMA_MODEL="$OLLAMA_MODEL" \
+            -e OLLAMA_BASE_URL="http://127.0.0.1:11434" \
+            -e OLA_LLM_TIMEOUT="$OLA_LLM_TIMEOUT" \
+            -e OLA_OLLAMA_NUM_PREDICT="$OLA_OLLAMA_NUM_PREDICT" \
+            ola-ollama-e2e
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs ola-ollama-e2e
+          exit 1
+
+      - name: Real six-agent LLM runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i \
+            -e EXPECTED_COMMIT="$EXPECTED_SOURCE_SHA" \
+            -e OLLAMA_MODEL="$OLLAMA_MODEL" \
+            ola-ollama-e2e python - <<'PY' > ollama-runtime-proof.json
+          import json
+          import os
+          import uuid
+          from app.database import SessionLocal
+          from app.models import Tenant
+          from app.nina import NinaOrchestrator, NinaTask
+
+          tenant_id=str(uuid.uuid4())
+          task="Calculate 17 * 23 and return the exact verified result 391."
+          with SessionLocal() as db:
+              db.add(Tenant(id=tenant_id,name="ci-ollama-real-llm"))
+              db.commit()
+
+          # Exercise the internal NINA adapter with explicit capabilities.
+          # The public /agent-run endpoint intentionally remains restricted
+          # to safe_expression and is not used to test real-LLM authorization.
+          nina_result=NinaOrchestrator().execute(
+              NinaTask.create(
+                  tenant_id,
+                  task,
+                  ["safe_expression","llm_agent"],
+              )
+          )
+          assert nina_result["status"]=="VERIFIED", nina_result
+          result=nina_result["runtime"]
+          assert result["status"]=="VERIFIED", result
+          assert result["final_result"]=="391", result
+          assert len(result["execution"])==6, result
+          assert all(item["provider"]=="ollama" for item in result["execution"]), result
+          assert all(item["model"]==os.environ["OLLAMA_MODEL"] for item in result["execution"]), result
+          assert all(item["invocation_type"]=="real_llm" for item in result["execution"]), result
+          assert all(item.get("response_id") for item in result["execution"]), result
+
+          proof={
+              "gate":"REAL_OLLAMA_LLM_E2E",
+              "status":"VERIFIED",
+              "provider":"ollama",
+              "model":os.environ["OLLAMA_MODEL"],
+              "agents":6,
+              "llm_invocations":6,
+              "final_result":result["final_result"],
+              "evidence_count":result["evidence_count"],
+              "commit":os.environ["EXPECTED_COMMIT"],
+              "run_id":result["run_id"],
+          }
+          print(json.dumps(proof,sort_keys=True))
+          with open("/data/ollama-proof-context.json","w",encoding="utf-8") as stream:
+              json.dump({"tenant_id":tenant_id,"run_id":result["run_id"],"task":task},stream,sort_keys=True)
+
+          PY
+
+      - name: Standalone verifier over captured runtime evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          TENANT_ID=$(docker exec ola-ollama-e2e python -c 'import json; print(json.load(open("/data/ollama-proof-context.json"))["tenant_id"])')
+          RUN_ID=$(docker exec ola-ollama-e2e python -c 'import json; print(json.load(open("/data/ollama-proof-context.json"))["run_id"])')
+          docker exec ola-ollama-e2e \
+            python scripts/verify_agent_runtime.py \
+              --tenant-id "$TENANT_ID" \
+              --run-id "$RUN_ID" \
+              --expected-commit "$EXPECTED_SOURCE_SHA" \
+              --expected-task "Calculate 17 * 23 and return the exact verified result 391." \
+              --expected-result "391" \
+              --expected-provider "ollama" \
+              --expected-model "$OLLAMA_MODEL" \
+              --expected-invocation-type "real_llm"
+
+      - name: Capture Ollama provider evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp /tmp/ollama-tags-before.json ollama-tags-before-pull.json
+          curl --fail --silent http://127.0.0.1:11434/api/tags > ollama-models.json
+          docker logs ola-ollama-e2e > ola-ollama-runtime.log 2>&1 || true
+
+      - name: Upload Ollama LLM evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ollama-real-llm-proof-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ollama-tags-before-pull.json
+            ollama-models.json
+            ollama-runtime-proof.json
+            ola-ollama-runtime.log
+
+      - name: Capture OLA logs on runtime failure
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          docker logs ola-ollama-e2e > ola-ollama-runtime-failure.log 2>&1
+          cp /tmp/ollama.log ollama-service-failure.log 2>/dev/null || true
+          curl --fail --silent --max-time 5 http://127.0.0.1:11434/api/ps > ollama-processes-failure.json || true
+          cat ola-ollama-runtime-failure.log
+
+      - name: Upload OLA failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ollama-real-llm-failure-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ola-ollama-runtime-failure.log
+            ollama-service-failure.log
+            ollama-processes-failure.json
+
+      - name: Stop OLA
+        if: always()
+        run: docker rm --force ola-ollama-e2e >/dev/null 2>&1 || true
