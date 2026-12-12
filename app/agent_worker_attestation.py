@@ -29,8 +29,9 @@ def verify_worker_attestation(evidence, expected_role):
     """Verify HMAC and bind the signed response to the durable agent evidence.
 
     The verifier must run in a trusted OLA supervisor environment holding the
-    worker channel key. This does not claim that a compromised worker computed
-    the result honestly; it proves which shared-key worker returned this body.
+    shared worker-channel key. Because the worker and supervisors share this key,
+    a valid HMAC proves channel-key possession and body integrity, not unique
+    attribution to the worker or semantic correctness of its computation.
     """
     try:
         key_text = os.getenv("OLA_AGENT_WORKER_CHANNEL_KEY", "")
