@@ -183,7 +183,9 @@ def test_worker_fails_closed_when_secret_is_not_configured(monkeypatch):
 
 
 def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
+    import hashlib
     import json
+    from app.hashchain import canonical_json
     from sqlalchemy import select
     from app.database import SessionLocal
     from app.models import CheckoutExecutionJob, CheckoutOrder, EvidenceRecord
@@ -208,6 +210,15 @@ def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
     assert result["customer_delivery"] == "NOT_DELIVERED"
     assert result["invocation_type"] == "local_deterministic_model"
     assert result["real_llm_invoked"] is False
+    assert result["report"]["customer_report_schema"] == "ola.customer-report-package.v1"
+    assert result["report"]["order_id"] == ctx["order_id"]
+    assert result["report"]["execution_job_id"] == job_id
+    assert "runtime_result" in result["report"]
+    assert isinstance(result["customer_report_sha256"], str)
+    assert len(result["customer_report_sha256"]) == 64
+    assert result["customer_report_sha256"] == hashlib.sha256(
+        canonical_json(result["report"]).encode("utf-8")
+    ).hexdigest()
     with SessionLocal() as db:
         job = db.get(CheckoutExecutionJob, job_id)
         order = db.get(CheckoutOrder, ctx["order_id"])
@@ -219,6 +230,14 @@ def test_paid_order_worker_executes_real_nina_and_igor_runtime(monkeypatch):
         context_records = [row for row in evidence if row.record_type in {"provenance.runtime", "decision.candidate"}]
         assert any(json.loads(row.payload_json).get("order_id") == ctx["order_id"] for row in context_records)
         assert any(json.loads(row.payload_json).get("execution_job_id") == job_id for row in context_records)
+        runtime_record = next(
+            row for row in context_records
+            if row.record_type == "provenance.runtime"
+            and json.loads(row.payload_json).get("order_id") == ctx["order_id"]
+        )
+        assert result["report"]["runtime_result"] == json.loads(runtime_record.payload_json)["result"]
+        assert result["report"]["runtime_result_evidence_id"] == runtime_record.id
+        assert runtime_record.id in result["report"]["decision_report"]["evidence_ids"]
 
 
 def test_worker_blocks_changed_task_scope_before_running_nina(monkeypatch):
