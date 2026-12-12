@@ -397,6 +397,9 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
         item["execution_boundary"] == "isolated_worker_container_v1"
         for item in runtime_result["execution"]
     )
+    assert len({
+        item["worker_instance_id"] for item in runtime_result["execution"]
+    }) == 1
     assert all(
         item["invocation_type"] == "real_llm"
         and item["response_id"].startswith("ollama-test:")
