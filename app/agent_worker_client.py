@@ -106,8 +106,8 @@ def _post_limited(url, *, content, headers, timeout, max_bytes,
                 raise RuntimeError("isolated worker response exceeds size limit")
         chunks = []
         total = 0
-        # Count wire bytes without automatic decompression. A compressed response
-        # could expand before an iter_bytes() size check had a chance to run.
+        # Count wire bytes without automatic decompression so compressed expansion
+        # cannot allocate an oversized decoded response before the cap is checked.
         for chunk in response.iter_raw(chunk_size=4096):
             total += len(chunk)
             if total > max_bytes:
