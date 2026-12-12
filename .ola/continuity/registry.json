@@ -7,17 +7,32 @@
   "tasks": [
     {
       "id": "OLA-CONT-001",
-      "title": "Integrate durable task ledger, duplicate prevention, and new-chat instructions",
+      "title": "Implement durable Git-tracked continuity ledger, duplicate-prevention CLI and CI guard",
       "priority": 0,
-      "state": "BLOCKED",
-      "verification": "BLOCKED",
-      "proof": null,
-      "watched_files": {},
-      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install.",
+      "state": "DONE",
+      "verification": "VERIFIED",
+      "proof": {
+        "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
+        "verification_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026966",
+        "recorded_at": "2026-12-05T11:30:00+01:00",
+        "additional_runs": [
+          "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059"
+        ],
+        "acceptance": "PR #108 merged 2026-11-24; exact-main Project Continuity Guard SUCCESS; 8/8 continuity tests PASS; status/next CLI commands executed."
+      },
+      "watched_files": {
+        "scripts/project_continuity.py": "a7f2e3d45892cf1df8b31b3789e0a4a5975663492ccb0789c61fccdb9ec33c6a",
+        "tests/test_project_continuity.py": "5a88585b15d290f5db295523669e389cf617a166889339d6ce4340beb6c10cc0",
+        "docs/PROJECT_CONTINUITY.md": "1673b4c39c0dcd1715ab9e2b0d25214228d776fcc3d08b582aaa2b46c919740b",
+        "docs/CHATGPT_PROJECT_INSTRUCTIONS.md": "29e7a9c74314ba8066ac83e09de7f8d433dbe9cba1dfad6cd4dd46aced94840d",
+        ".github/workflows/project-continuity.yml": "b3e706257c56d2e79228dbd524591af1cdadd8d7a0446ea1223352cc7e450b2c"
+      },
+      "scope_note": "Core task ledger, CLI, anti-duplicate behavior, CI guard and cross-chat instructions are merged on main via PR #108. Exact-main run 47466026966 passed all 8 continuity tests; the same 8 tests were independently re-run from the full main source snapshot locally. This DONE state covers the repository implementation only. Installing docs/CHATGPT_PROJECT_INSTRUCTIONS.md into a ChatGPT Project remains a separate operator-side action; global inventory remains incomplete.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/39035789356",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026966",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/PROJECT_CONTINUITY.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
       ]
     },
     {
@@ -28,7 +43,7 @@
       "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Deep static audit 2026-10-17: 7 ZIPs (887 file entries), AI STUDIO tar (50), nested historical archive (348) examined; historical manifest 344/344 hashes and lengths independently confirmed; newer Drive candidate 200/200 source files SHA-256 + Git blob verified; 38 ADR001-stage4 identical files found in 2ca9d8f package. Candidate local commits 2ca9d8f and 978fc95 not found in queried GitHub repo. Physical Windows runtime untested. Remain: full Library pages, linked repositories, CI/branch ancestry and real ZBook proof. INVENTORY INCOMPLETE.",
+      "scope_note": "Current full-source snapshot obtained from Final Production Gate input artifact 15909756869 for exact main SHA dc01c8fa96845b8e072f0ba7121162285d06842a: 255 tree entries = 230 files + 25 directories. Current GitHub inventory: 23 open non-PR issues and 32 open PRs; only #359/#361/#362 currently base directly on dc01c8fa, while 29 other open PRs are on older base SHAs and require ancestry/diff review before any integration. docs/REPOSITORY_CATALOG.json lists 9 canonical public repositories plus 4 second-account repositories; the linked account has 40 accessible repositories, not all OLA products. New secondary candidates found: OLA-Agent-Firewall (private, 2 files only: README/workflow) and Ola-ai-plugins (public, README-only). Vantage main is a 62-file prototype, not production. Full historical issue/PR/repository reconciliation is not complete. Keep bootstrap_inventory_incomplete=true.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/19",
@@ -37,62 +52,83 @@
     },
     {
       "id": "OLA-RELEASE-001",
-      "title": "Re-check actual supply-chain, independent IGOR, source-binding and approval gates before release",
-      "priority": 1,
+      "title": "Repair trusted-main SPDX SBOM attestation verification and obtain source/image/SBOM release attestations",
+      "priority": 0,
       "state": "BLOCKED",
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Production GO blocked by missing signed commits, independent review and main protection despite 18/18 PR108 CI successes. This does not mean the whole system is down.",
+      "scope_note": "Current main Final Production Gate run 47466026962: final-production passed, but release-attestation failed with RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; finalizer failed closed. Downloaded attestation artifact 15909098352 contains image provenance predicate https://slsa.dev/provenance/v1 but no independent SPDX Document v2.3 attestation result. PR #359 introduces explicit --predicate-type https://spdx.dev/Document/v2.3 verification; its current head is cc3fc1d220af77d1e7c4167d151cd2fb30dc8bcd and its fresh exact-SHA matrix has not completed yet. PR-context release-attestation is intentionally SKIPPED, so the real fix can only be verified on a trusted main push after governed merge. No production attestation or release approval exists.",
       "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026962",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70"
       ]
     },
     {
       "id": "OLA-GOV-001",
-      "title": "Configure enforced protected main: signed commits, required checks and independent review",
+      "title": "Enforce protected main with required checks, signed-commit policy and independent write-enabled CODEOWNER review",
       "priority": 0,
       "state": "BLOCKED",
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
       "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/150",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/CODEOWNERS",
+        "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/rulesets/25853037"
       ],
-      "scope_note": "Issue #70 still open; main protected=false and visible rulesets=[] on 2026-10-17. GitHub-connected branch-protection mutation not available. Do not equate 18 green workflows with secured main."
+      "scope_note": "Current main branch API reports protected=false at SHA dc01c8fa. Active ruleset #25853037 (SECURITY.md) has empty ref_name.include/exclude and only deletion + non_fast_forward rules; it does not require PR review, CODEOWNERS approval or status checks. Issues #296 and #150 remain open. The three current candidate PRs #359/#361/#362 have zero formal reviews and zero review threads. Last commit signature verification is valid, but that does not protect the branch or require future signatures. Branch-protection read endpoint returned an access limitation; branch metadata and ruleset read-back are explicit."
     },
     {
       "id": "OLA-EVIDENCE-002",
-      "title": "Complete hash-chain v2 identity/type binding and independently verify migration",
+      "title": "Complete approved Evidence V5 production cutover: migration, projections, secrets, writer call sites and downgrade safety",
       "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
       "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/78",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/79",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/103"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/EVIDENCE_CRYPTOGRAPHY_V5.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/356",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/78"
       ],
-      "scope_note": "Main app/hashchain.py is v1 and hashes tenant_id|seq|prev_hash|payload_json, excluding id and record_type. Prior proposed v2 work exists in PRs: recover and assess; do not reimplement blindly."
+      "scope_note": "PR #356 merged the ID-bound Evidence V5 foundation and monotonic database guard; docs/EVIDENCE_CRYPTOGRAPHY_V5.md remains explicit: reader-first and opt-in, active business writer remains V4, no production V5 secret is provisioned, and V5 is not connected to append_evidence_atomic or business execution paths. Production cutover still requires approved PostgreSQL migration with the migration role, EvidenceRecord.id preservation in all projections, secret-manager keyring/active key provisioning, writer call-site transaction/concurrency/downgrade tests, exact-source Final Production Gate, independent review and explicit release approval. PR #361 is only a Draft preflight candidate (47 PASS on PostgreSQL 17 exact SHA f184d50a...), not a production migration or writer cutover."
     },
     {
       "id": "OLA-IGOR-002",
-      "title": "Reconcile mixed source/provider/model provenance rejection in IGOR",
+      "title": "Reject contradictory source/provider/model provenance within one IGOR run",
       "priority": 0,
-      "state": "IN_PROGRESS",
-      "verification": "PARTIAL",
-      "proof": null,
-      "watched_files": {},
+      "state": "DONE",
+      "verification": "VERIFIED",
+      "proof": {
+        "source_commit": "dc01c8fa96845b8e072f0ba7121162285d06842a",
+        "verification_url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059",
+        "recorded_at": "2026-12-05T11:30:00+01:00",
+        "additional_runs": [
+          "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026917",
+          "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027100"
+        ],
+        "acceptance": "Current main contains the fail-closed provenance implementation and regression suite; exact-main Python package CI and independent provenance/runtime workflows completed SUCCESS."
+      },
+      "watched_files": {
+        "app/igor.py": "0aa9ef5b5773c0feed613a0553d8d03a30590cb848eec8ec444bce8ef5098fc9",
+        "app/igor_evidence_verifier.py": "188463ac640adec6a7fb424499df41773f4fb7374f133b239e13c2e14a1a11f5",
+        "app/hashchain.py": "a19ed4bf8d3d4fc41490a8f3454f9b8217b4735734ed74bc0fcf54f2232120c2",
+        "tests/test_igor_current_run_provenance_fail_closed.py": "2e9a50300c30c77d0070fe9f452e3666ce4c911ebc8625c2b932fe553b80258c"
+      },
       "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/81",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/80",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/326",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027059",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466026917",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47466027100",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/igor.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/tests/test_igor_current_run_provenance_fail_closed.py"
       ],
-      "scope_note": "Issue #81 open; regression described; staging work in PR #80/#107. Verify target branch and do not call staged changes production fixed."
+      "scope_note": "P0 #326 is technically resolved on current main: the IGOR source requires a coherent commit/provider/model tuple across the run and its regression test covers contradictory, missing and null provenance fields. Exact-main Python package CI 47466027059, Provenance Gate 47466026917 and 12h runtime/independent IGOR flow 47466027100 completed SUCCESS. This task's DONE status refers to current-main implementation and exact-source verification only. GitHub Issue #326 remains OPEN; do not close it automatically or equate technical fix with administrative issue closure."
     },
     {
       "id": "OLA-RUNTIME-002",
@@ -107,7 +143,7 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/state-continuity.yml",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/20"
       ],
-      "scope_note": "Code and CI workflow exist on main; deterministic local model explicitly used in state-continuity script. Do not rebuild checkpoints or claim they prove external LLM/real customer operations."
+      "scope_note": "Current main exact-source 12h workflow 47466027100 completed NINA/Ollama full flow and independent IGOR: six real_llm invocations on qwen2.5:0.5b-instruct, six evidence records, hash-chain/replay VERIFIED and tamper BLOCK. The verifier explicitly records execution_boundary=in_process; isolated per-agent process identity/context and semantic correctness of registered capabilities are NOT ESTABLISHED. The workflow name denotes twice-daily cadence, not a 12-hour continuous soak. State-continuity test is ~30 seconds; runtime stress is 120 requests at concurrency 12 against /health, not NINA workload execution. No 391-agent proof."
     },
     {
       "id": "OLA-AURORA-002",
@@ -118,10 +154,11 @@
       "proof": null,
       "watched_files": {},
       "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/99",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/106",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
       ],
-      "scope_note": "UI/API integration scripts and live proof described in open draft PR #106 and carried into #107; no verified ZBook live deployment or main integration."
+      "scope_note": "AI STUDIO/AURORA candidate remains separate from the current main core. Open PR #99 is a WIP console integration with base SHA 1aadf7d2..., not current main dc01c8fa. Older PR references #106/#107 are not current direct-main candidates. No verified physical ZBook deployment or integrated live API/Ollama proof on current main is established. Do not recreate the UI; reconcile original artifacts and branch ancestry first."
     },
     {
       "id": "OLA-REVENUE-002",
@@ -134,26 +171,258 @@
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/24",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/38",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/101"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/revenue-marketing-flow.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/paid-order-human-gate.md"
       ],
-      "scope_note": "Real successful production payment not independently confirmed. Revenue pipeline issue open; no live payment claim."
+      "scope_note": "LIVE_PAYMENT_NOT_PROVEN. docs/revenue-marketing-flow.md states the connected Stripe account was sandbox mode with 0 products, 0 prices, 0 payment links and 0 checkout sessions at the 2026-11-05 read; no LIVE account proof. Public Vercel page is a separate static email-enquiry page, not source-bound to OLA main and not online checkout. Backend tests use synthetic webhook payloads/test secret and return customer_delivery=NOT_DELIVERED. No real payment/customer delivery evidence."
     },
     {
       "id": "OLA-RELEASE-002",
-      "title": "Reconcile staged release candidates #102 #103 #105 #106 #107 with main and signed owner policy",
-      "priority": 1,
+      "title": "Reconcile current release candidates and historical open PR stack with main; preserve unique work and avoid duplicate execution",
+      "priority": 0,
       "state": "IN_PROGRESS",
       "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
       "source_links": [
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/102",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/103",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/105",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/106",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296"
       ],
-      "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures."
+      "scope_note": "Current open PR inventory: 32 open PRs. #359/#361/#362 are the only three current direct-main Draft candidates (base dc01c8fa); their heads at this checkpoint are #359 cc3fc1d2..., #361 f184d50a..., #362 4c7cae93.... The other 29 open PRs use older base SHAs (including 1aadf7d2..., 7941bb8f..., 5df5e5de..., ae76f51b...) and are not merge-ready by metadata alone. Local exact-source merge simulation: #361/#362 automatically combine app/database.py, but both appended tests to tests/test_postgres_integration.py causing a content conflict; retaining all 17 #361 preflight additions plus all 9 #362 runtime additions resolves the test-file conflict; #359 then merges cleanly in the simulation. No integration branch or combined PostgreSQL 17 run exists yet. Review/branch protection is still blocked."
+    },
+    {
+      "proof": null,
+      "watched_files": {
+        "app/database.py": "13f56723a80c51514bc4ee45f934432837c9985c",
+        "tests/test_postgres_integration.py": "2b21bc9309dae0c4620d0afd9851bab34011a966",
+        ".github/workflows/python-package-conda.yml": "9f00f004e54c7e5e6bf1dec1f18fe41b572974a3",
+        "docs/postgres-runtime.md": "1242f391ca6779a082942651d3d2beaad0296fc9"
+      },
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47511110713",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/365",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368"
+      ],
+      "id": "OLA-POSTGRES-PRODUCER-001",
+      "title": "Run the PostgreSQL 17 producer contract on every pull request targeting main",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "All-PR PostgreSQL trigger fix is present in the integration candidate; prior PR #365 exact SHA 7b1b939d9edca69467f91d20185b5e555d900cef passed PostgreSQL 17 contract 60/60, historical only. Current combined candidate is PR #368 exact HEAD 314a66cfdee56655362604730a22b0a7fb2d3c8e; PostgreSQL 17 Contract is in the fresh 25-run PR matrix but remains queued. Current verifier rejects runtime DML/TRUNCATE/TRIGGER/REFERENCES on Human Gate membership and nonce tables, and rejects TRIGGER/REFERENCES on evidence_records and ola_evidence_chain_modes; regressions exercise each extra grant. It now also requires the exact membership revocation CHECK semantics (not merely matching operator/token counts) and rejects inverted NULL/NOT NULL associations. No current PostgreSQL PASS, no trusted-main push/release attestation, and no production DB action."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47500502292",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47500502369",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47500502554",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/EVIDENCE_CRYPTOGRAPHY_V5.md"
+      ],
+      "id": "OLA-EVIDENCE-V5-PREFLIGHT-001",
+      "title": "Prove Evidence V5 migration preflight against PostgreSQL 17 on exact SHA",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "Draft PR #361 head f184d50a1c899971239e82109b8f7299fc530943: PostgreSQL 17.11 exact run 47500502292 = 47 PASS / 0 FAIL; 12h flow 47500502369 and independent IGOR succeeded; Final Production Gate 47500502554 produced PREMERGE_CI_PASSED final manifest. V5 writer remains opt-in and V4 active. PR is unmerged, has no formal review, and its tests conflict with PR #362 additions until combined."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47502887561",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47502887474",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/47502887399",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/301"
+      ],
+      "id": "OLA-PG-TRIGGER-VERIFIER-001",
+      "title": "Enforce exact PostgreSQL evidence trigger, index, primary-key and column contracts at runtime",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "Draft PR #362 head 4c7cae938193648f18bf774722dd6305ebd317d7: PostgreSQL 17.11 = 32 PASS / 0 FAIL; 24/24 exact-SHA workflows SUCCESS; NINA/Ollama + independent IGOR and Final Production Gate premerge manifest succeeded. Runtime verifier now rejects unexpected triggers, invalid/partial unique indexes, noncanonical evidence PK and type/nullability drift. PR remains unmerged with zero formal reviews. Product Gate ran deterministic mode and skipped its own real-LLM substeps; separate Ollama flow supplies real-LLM proof."
+    },
+    {
+      "proof": null,
+      "watched_files": {
+        "app/database.py": "13f56723a80c51514bc4ee45f934432837c9985c",
+        "tests/test_postgres_integration.py": "2b21bc9309dae0c4620d0afd9851bab34011a966",
+        ".github/workflows/python-package-conda.yml": "9f00f004e54c7e5e6bf1dec1f18fe41b572974a3",
+        ".github/workflows/human-gate-approval.yml": "727d67ef223366bb303e1a769d0f0fa73415031c",
+        "tests/test_human_gate_policy.cjs": "90c441d4b860f82d98ed51bfebb265c61c65b68a",
+        "docs/paid-order-human-gate.md": "9c9e645bc27795c0f23e1ecc9db5532e1b89a77c",
+        "docs/postgres-runtime.md": "1242f391ca6779a082942651d3d2beaad0296fc9"
+      },
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/359",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/361",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/362",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/365",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368"
+      ],
+      "id": "OLA-PR-INTEGRATION-001",
+      "title": "Resolve #361/#362 test-file conflict and verify one combined exact-SHA candidate",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "Draft successor PR #368 contains the combined release/PostgreSQL Evidence V5 and Signed Human Gate v1 candidate; predecessor PR #367 was closed by repository owner without merge. Current exact branch/PR HEAD 314a66cfdee56655362604730a22b0a7fb2d3c8e, base main dc01c8fa96845b8e072f0ba7121162285d06842a. It includes OIDC/key-to-principal binding, immutable/version-monotonic memberships, TRUNCATE guards, exact PostgreSQL schema/trigger/runtime privilege checks, strict CHECK semantic validation, and rejects runtime TRIGGER/REFERENCES privileges on Human Gate membership/nonce tables and on Evidence V5 protected tables. The membership revocation CHECK is now checked against its exact flattened semantics, with a negative regression that swaps the NULL/NOT NULL associations. Current exact-head PR matrix: 25 workflow runs (24 QUEUED, 1 pending Python CI), 33 check-runs (32 QUEUED, 1 SKIPPED), no failures or exact-head PASS at last read. Historical checks from prior SHAs are not transferable. Fresh CODEOWNER review is requested on #368. No merge, staging migration or production action."
+    },
+    {
+      "proof": null,
+      "watched_files": {
+        "app/database.py": "13f56723a80c51514bc4ee45f934432837c9985c",
+        "app/main.py": "af38f4b9eeec1303c74b6c7fc94bafe6ef68759a",
+        "app/models.py": "946a3a5f1bc117351a119d108313279c855c1054",
+        "app/approval_identity.py": "ce5a582904f2edb5c778b16784f7cc7f35f8565b",
+        "app/approval_membership.py": "79584a7b9673ae5f14872caa59355081e2b33a29",
+        "app/approval_nonce_ledger.py": "90ccebb5c2e02b2f612245b486cc7528e82c6c3b",
+        "app/approval_contract_v1.py": "71df550c33ee6467b9da2b6abe9c9f87ae4f6011",
+        "app/signed_approval_runtime.py": "b2131600fb2dbfdb736b1b1f39c0cab770e7c3da",
+        "app/signed_approval_submission.py": "212410729d6d069c3002416e7f96ef52cf9931d4",
+        "app/paid_order_execution.py": "19161ca2a024aed74431ec81df321c97596c8e3e",
+        ".github/workflows/human-gate-approval.yml": "727d67ef223366bb303e1a769d0f0fa73415031c",
+        ".github/workflows/human-gate-policy-unit.yml": "773fefab21c6b8152b4323f067449772a6348056",
+        ".github/scripts/human-gate-policy.cjs": "0fd7ed4c80eaa1e6c92247df86a72a77560ac934",
+        ".github/workflows/python-package-conda.yml": "9f00f004e54c7e5e6bf1dec1f18fe41b572974a3",
+        "web/human-gate.html": "1547844b845b08d1ef7fd197f5c8534472814c3c",
+        "web/human-gate.js": "d0dd0384aae8c7896688f97ac36b38674b78091f",
+        "web/human-gate.css": "4b5cacbb0132a6d10aff0a5bb743152e6f5846ea",
+        "tests/test_human_gate_ui.py": "d99e44fb9b5e13cb9df3baf6812573cb27944b8f",
+        "tests/test_signed_approval_http_body_limit.py": "a2559c311bbe7f5a9f37a36e342e4928811d1e4d",
+        "tests/test_postgres_integration.py": "2b21bc9309dae0c4620d0afd9851bab34011a966",
+        "tests/test_paid_order_approval.py": "13a2cfd7defa8d069d48a3f90451d64187c53418",
+        "tests/test_paid_order_execution.py": "e0fb665514c92ffdd47463f6547076da7ffb6be1",
+        "tests/test_approval_membership.py": "9117b2184fbbdc1c3dca9dc252d7bef63b72ea13",
+        "tests/test_approval_identity.py": "9a5da595fc69edb1b8f9f15611076ba496899f3c",
+        "tests/test_signed_approval_key_binding.py": "0b5de358e27c5f56a41b7de2db44e21e964c7385",
+        "docs/paid-order-human-gate.md": "9c9e645bc27795c0f23e1ecc9db5532e1b89a77c",
+        "docs/postgres-runtime.md": "1242f391ca6779a082942651d3d2beaad0296fc9",
+        "tests/test_human_gate_policy.cjs": "90c441d4b860f82d98ed51bfebb265c61c65b68a"
+      },
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/paid-order-human-gate.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/367",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368"
+      ],
+      "id": "OLA-HUMAN-GATE-001",
+      "title": "Deliver operator-facing externally signed Human Gate and disposable staging acceptance",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "Successor Draft PR #368 is the current review candidate; predecessor PR #367 was closed by repository owner on 2026-12-05 without merge. Current exact source HEAD 314a66cfdee56655362604730a22b0a7fb2d3c8e, base main dc01c8fa96845b8e072f0ba7121162285d06842a. Signed Human Gate v1 includes RS256 OIDC verification (issuer/audience/JWKS exact HTTPS host allowlist, no redirects, bounded JWKS/token, auth_time/acr/amr/session binding and azp validation), OLA tenant-scoped membership/version/revocation binding, external Ed25519 verification, reviewer-key-ID→principal UUID registry and duplicate/alias rejection, exact request/order/payment/evidence-tip/source/policy/expiry/nonce/effect binding, PostgreSQL RLS and append-only nonce ledger, atomic nonce consumption with durable job claim, and independent nullable non-FK signed_approval_principal_id. Signed worker rechecks current memberships, signer attribution and exact approval; legacy API-only approval stays fail-closed. Same-origin /human-gate workbench includes CSP/no-store, no browser token/key storage or generation, fresh-order challenge binding, and token/signed material clearing. HTTP size limits cover challenge and submission, including streamed bodies. Membership records have immutable identity fields, strictly increasing membership_version, versioned revoke/reactivate, no physical DELETE and PostgreSQL TRUNCATE guards. PostgreSQL verifier validates exact Human Gate columns, nullability, PK/FK/unique constraints, role/version/revocation/action/digest CHECK semantics, RLS policy, trigger inventory/enabled status/function owner/security/language/schema and runtime role privileges. Runtime roles are rejected for TRIGGER and REFERENCES on Human Gate membership/nonce tables; Evidence V5 verifier rejects TRIGGER on ola_evidence_chain_modes and REFERENCES on evidence_records/ola_evidence_chain_modes. Negative PostgreSQL tests grant these privileges individually and require readiness to fail closed. Additional exact semantic hardening now flattens the membership revocation CHECK expression and requires precisely active=true AND revoked_at IS NULL OR active=false AND revoked_at IS NOT NULL; a regression swaps NULL/NOT NULL relations while preserving operator/identifier counts and must fail closed. Current PR #368 exact-head matrix on 314a66cfdee56655362604730a22b0a7fb2d3c8e: 25 workflow runs (24 queued, 1 pending Python CI), 33 check-runs (32 queued, 1 skipped), no completed failure or exact-head PASS at last observation. Historical compatibility PASS on SHA 459a4045... and PostgreSQL 60/60 on isolated PR #365 SHA 7b1b939... are not proof for current source. Fresh CODEOWNER review is requested from krzysztofcieciwa07-ship-it; previous approvals on older SHAs are not current. Operator-owned OIDC, HMAC fingerprint, reviewer-specific signer trust registry, protected environment governance token and least-privilege DB grants remain unconfigured/unverified; no staging rehearsal, migration/grant, production DB mutation, live order/payment execution or deployment. Main remains unprotected. Keep PARTIAL/NO-GO until exact-head CI (especially PostgreSQL 17 and Final Production Gate) passes, current CODEOWNER review is recorded, environment secret and external signer/OIDC config are verified, disposable staging evidence exists, main protections are active, and trusted-main release attestation passes."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/304",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/98"
+      ],
+      "id": "OLA-NETWORK-ALLOWLIST-001",
+      "title": "Complete LLM endpoint host:port allowlist and redirect-bypass hardening under Human Gate governance",
+      "priority": 1,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "scope_note": "Canonical Issue #304 remains open P1. Historical candidate PR #298 head 87d365e5... reported 35 SUCCESS / 2 SKIPPED but has no artifact or current-head independent review; linked #285 was separately required for conversational /chat provider path and had older base dependencies. Re-fetch exact heads and current code before reusing. Acceptance needs HTTPS host/port allowlist, local loopback Ollama exception, redirect-disabled POST, default/non-default port, IPv4/IPv6 and malformed URL tests, exact-SHA CI and independent authorized CODEOWNER review. Main governance #296 is an upstream blocker. No provider/secret mutation."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/specs/2026-09-15-autonomous-agent-ecosystem.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/plans/2026-09-15-autonomous-agent-ecosystem.md"
+      ],
+      "id": "OLA-AUTONOMY-391-001",
+      "title": "Prove worker-backed agent process boundaries and 391 unique cooperating executions",
+      "priority": 1,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "docs/superpowers/plans/2026-09-15-autonomous-agent-ecosystem.md Tasks 1–8 remain unchecked. Current main/runtime proof has six role executions in_process, not isolated worker processes. No evidence proves 391 unique agent IDs + 391 executions + dependency/communication graph + 391 evidence records + independent verifier. Do not infer this from six role labels or deterministic/real-LLM runs."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/state-continuity.yml",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/stress_runtime.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/ola-12h-autoflow.yml"
+      ],
+      "id": "OLA-SOAK-001",
+      "title": "Add sustained workload-level stability and recovery evidence beyond short health checks",
+      "priority": 1,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "Current evidence is narrower than a 12h soak: the OLA 12h workflow is scheduled twice daily; state-continuity stable-health window is 30 polls with one-second sleeps (~30 seconds); scripts/stress_runtime.py runs 120 requests at concurrency 12 against /health only. No continuous 12h health window, NINA workload soak, worker-failure recovery/MTTR or blast-radius measurement has been proven."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/REPOSITORY_CATALOG.json",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/FORK_RECOVERY_MAP.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/vantage",
+        "https://github.com/krzys167-crypto/OLA-Agent-Firewall",
+        "https://github.com/krzys167-crypto/Ola-ai-plugins"
+      ],
+      "id": "OLA-PORTFOLIO-001",
+      "title": "Reconcile all product repositories, prototypes, vertical modules and commercial assets",
+      "priority": 1,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "scope_note": "Canonical OLA tree snapshot: 230 files / 25 directories at dc01c8fa. docs/REPOSITORY_CATALOG.json is a 2026-11-12 snapshot with 9 canonical public repos and 4 second-account repos; 40 repositories are visible on linked owner account krzys167-crypto, but many are forks/references, not products. Additional candidates: canonical Vantage (main SHA 991445100a3ddfae85bef0d0f9f7680373658d5f; README explicitly PROTOTYPE/PARTIAL, 62 files, includes AFE + CFR-18); private OLA-Agent-Firewall (2 files only: README/workflow); public Ola-ai-plugins (README only, evidence-layer description); OLA Evidence Gateway spec-only; quantum-ai-chatbot separate experiment. LegalMesh/SentinelOps are vertical modules in architecture spec but app/products adapters are not present on main. Inventory and ownership/licensing review not complete."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/FORK_RECOVERY_MAP.md",
+        "https://github.com/krzys167-crypto/OLA"
+      ],
+      "id": "OLA-FORK-RECOVERY-001",
+      "title": "Reconcile divergent secondary OLA fork without wholesale merge or private-data leakage",
+      "priority": 1,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "scope_note": "docs/FORK_RECOVERY_MAP.md records secondary fork krzys167-crypto/OLA at 235 commits ahead / 54 behind canonical, 179 unique paths, 217 changed files in aggregate comparison, with CFR/identity, Certificate Apocalypse, ola_pipeline, Decision Fabric and security modules tightly coupled. Sales prospects/sample artifacts are privacy-held; related credential-shaped values were observed in a separate chatbot repo's tracked .env.example and must be treated as potentially exposed. No wholesale merge, branch deletion or bulk recovery. Require credential rotation/owner authorization, file provenance and isolated PRs."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/specs/2026-09-15-autonomous-agent-ecosystem.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/superpowers/plans/2026-09-15-autonomous-agent-ecosystem.md"
+      ],
+      "id": "OLA-PRODUCT-MODULES-001",
+      "title": "Implement and verify LegalMesh/SentinelOps vertical adapters on shared OLA core",
+      "priority": 2,
+      "state": "TODO",
+      "verification": "UNVERIFIED",
+      "scope_note": "Architecture spec defines OLA-di-OS as shared core with LegalMesh and SentinelOps as vertical modules. The current main source tree does not contain app/products/legalmesh.py or app/products/sentinelops.py; autonomous-agent ecosystem plan Task 6 is unchecked. Treat as product architecture plan, not an available product or deployed module."
+    },
+    {
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/CHATGPT_PROJECT_INSTRUCTIONS.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/PROJECT_CONTINUITY.md"
+      ],
+      "id": "OLA-CHATGPT-PROJECT-001",
+      "title": "Install the repository's cross-chat continuity instructions in the OLA ChatGPT Project",
+      "priority": 2,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "scope_note": "docs/CHATGPT_PROJECT_INSTRUCTIONS.md exists and is merged on main. The repository and CI cannot install it into the user's ChatGPT Project settings; that final UI action is outside GitHub connector access. Do not treat file presence as proof of Project installation."
     }
   ]
 }

@@ -1,8 +1,12 @@
-"""Offline contract primitives for OLA Signed Approval Record v1.
+"""Versioned contract primitives for the integrated OLA Signed Approval v1 path.
 
-This module is deliberately NOT wired into an API route, database model, worker,
-or production signer. It defines deterministic bytes and fail-closed semantic
-checks so implementation can be independently reviewed before any migration.
+The API challenge/submission services and paid-order worker use these functions
+for deterministic signing bytes, Ed25519 verification, time-window checks and
+cross-field authorization semantics. These primitives do NOT authenticate an
+OIDC subject, resolve live tenant membership, consume a nonce, write evidence,
+commit a transaction, or authorize an external effect by themselves. Callers
+must complete those independent checks at the appropriate transaction boundary.
+This module never performs network key discovery and never holds a private key.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ from urllib.parse import urlsplit
 
 DOMAIN_SEPARATOR = b"OLA-SIGNED-APPROVAL\x00v1\x00"
 IDENTITY_DOMAIN = b"OLA-OIDC-SUBJECT-FINGERPRINT\x00v1\x00"
+SESSION_DOMAIN = b"OLA-OIDC-SESSION-FINGERPRINT\x00v1\x00"
 MAX_CANONICAL_BYTES = 65_536
 MAX_JSON_DEPTH = 16
 MAX_JSON_NODES = 4_096
@@ -129,6 +134,43 @@ def oidc_subject_fingerprint(
         tenant.encode("utf-8"),
         issuer.encode("utf-8"),
         subject.encode("utf-8"),
+    ))
+    digest = hmac.new(key, material, hashlib.sha256).hexdigest()
+    return {
+        "algorithm": "HMAC-SHA-256",
+        "key_id": key_id,
+        "value": digest,
+    }
+
+
+
+def oidc_session_fingerprint(
+    key: bytes,
+    key_id: str,
+    tenant_id: str,
+    issuer: str,
+    subject: str,
+    session_id: str,
+) -> dict[str, str]:
+    """Return a tenant-, issuer-, subject- and session-scoped pseudonymous key.
+
+    This value binds an approval's reviewer step-up to the live OIDC session.
+    It is domain-separated from the persistent subject fingerprint and never
+    stores the raw session identifier.
+    """
+    if not isinstance(key, bytes) or len(key) < 32:
+        raise ApprovalContractError("session fingerprint key must contain at least 32 bytes")
+    if not KEY_ID_RE.fullmatch(key_id or ""):
+        raise ApprovalContractError("session fingerprint key id is invalid")
+    tenant = _uuid(tenant_id, "tenant_id")
+    issuer = _validate_https_issuer(issuer, "issuer")
+    subject = _text(subject, "subject", max_length=256)
+    session = _text(session_id, "session_id", max_length=256)
+    material = SESSION_DOMAIN + _framed((
+        tenant.encode("utf-8"),
+        issuer.encode("utf-8"),
+        subject.encode("utf-8"),
+        session.encode("utf-8"),
     ))
     digest = hmac.new(key, material, hashlib.sha256).hexdigest()
     return {

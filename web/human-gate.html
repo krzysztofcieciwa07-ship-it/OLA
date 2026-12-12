@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>OLA Signed Human Gate</title>
+  <link rel="stylesheet" href="/human-gate.css">
+  <script src="/human-gate.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">OLA · OPERATOR WORKBENCH</p>
+      <h1>Signed Human Gate</h1>
+      <p class="lede">Review one paid order, obtain a read-only signing challenge, and submit an externally signed Ed25519 envelope.</p>
+    </header>
+
+    <section aria-labelledby="preflight-title">
+      <h2 id="preflight-title">1. Challenge</h2>
+      <form id="challenge-form">
+        <label for="order-id">Paid order UUID</label>
+        <input id="order-id" name="order_id" autocomplete="off" spellcheck="false" required maxlength="36" pattern="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}">
+        <label for="reason">Approval reason</label>
+        <textarea id="reason" name="reason" required minlength="1" maxlength="1000" rows="3"></textarea>
+        <label for="oidc-token">OIDC bearer token (ephemeral; never stored)</label>
+        <input id="oidc-token" name="oidc_token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        <button type="submit">Generate read-only challenge</button>
+      </form>
+      <p id="challenge-status" class="status" role="status" aria-live="polite"></p>
+      <div id="challenge-output" hidden>
+        <h3>Canonical signing input · Base64url</h3>
+        <textarea id="signing-input" rows="5" readonly spellcheck="false"></textarea>
+        <p id="signing-digest" class="digest"></p>
+        <button id="copy-input" type="button" class="secondary">Copy signing input</button>
+        <h3>Challenge payload</h3>
+        <pre id="challenge-payload"></pre>
+        <p class="notice">Send the exact Base64url signing input to your separately controlled Ed25519 signer. Never paste or upload a private key here.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="submit-title">
+      <h2 id="submit-title">2. Submit signed envelope</h2>
+      <form id="submit-form">
+        <label for="signed-envelope">Externally signed envelope JSON</label>
+        <textarea id="signed-envelope" name="envelope" rows="12" required spellcheck="false" autocomplete="off"></textarea>
+        <button type="submit" disabled>Verify and queue approval</button>
+      </form>
+      <p id="submit-status" class="status" role="status" aria-live="polite"></p>
+      <pre id="submit-result" hidden></pre>
+      <p class="notice">Submission verifies the live OIDC session and signature, then creates a durable execution job. This page does not execute the job, approve deployment, or authorize production.</p>
+    </section>
+
+    <footer>
+      <p>Fail-closed operator surface · no browser key generation · no local/session storage · no automatic execution.</p>
+    </footer>
+  </main>
+</body>
+</html>
