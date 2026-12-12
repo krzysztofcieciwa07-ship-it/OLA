@@ -101,8 +101,11 @@ def verify_worker_container(project):
         raise RuntimeError("worker capabilities were not all dropped")
     if "no-new-privileges:true" not in (host.get("SecurityOpt") or []):
         raise RuntimeError("worker no-new-privileges is missing")
-    if host.get("Privileged") is True or host.get("PidMode") == "host":
-        raise RuntimeError("worker has privileged or host PID mode")
+    if (host.get("Privileged") is True or host.get("PidMode") == "host"
+            or host.get("IpcMode") == "host" or host.get("UTSMode") == "host"):
+        raise RuntimeError("worker has privileged or host-shared namespaces")
+    if host.get("Devices") or host.get("DeviceRequests"):
+        raise RuntimeError("worker must not receive host devices or device requests")
     if host.get("Init") is True:
         raise RuntimeError("worker init shim must be disabled so protected server is PID 1")
     if config.get("Entrypoint") not in (None, []):
@@ -189,6 +192,12 @@ else:
         "nano_cpus": host.get("NanoCpus"),
         "pids_limit": host.get("PidsLimit"),
         "worker_init_shim_disabled": host.get("Init") is not True,
+        "host_namespaces_isolated": (
+            host.get("PidMode") != "host"
+            and host.get("IpcMode") != "host"
+            and host.get("UTSMode") != "host"
+        ),
+        "device_access_absent": not host.get("Devices") and not host.get("DeviceRequests"),
         "protected_server_is_pid1": host.get("Init") is not True
             and "app.agent_worker:app" in " ".join(config.get("Cmd", [])),
         "network_internal": network.get("Internal"),
