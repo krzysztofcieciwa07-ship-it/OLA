@@ -106,6 +106,28 @@ def verify_worker_attestation(evidence, expected_role):
         result = response.get("result")
         if not isinstance(result, dict):
             return False, "worker result is not an object"
+        expected_capabilities = {
+            "codeact": (
+                "executed_safe_expression" if "safe_expression" in capabilities
+                else "not_invoked",
+                "safe_expression",
+            ),
+            "react": ("reason_act_observe", "react_loop"),
+            "agentic_rag": ("not_invoked", "evidence_retriever"),
+            "mcp_tool_use": (
+                "invoked_tool" if "local_mcp_tool_registry.sha256" in capabilities
+                else "not_invoked",
+                "local_mcp_tool_registry.sha256",
+            ),
+            "self_reflection": ("checked_previous_output", "reflection_check"),
+            "multi_agent": ("aggregated_agent_outputs", "agent_aggregator"),
+        }
+        expected_labels = expected_capabilities.get(expected_role)
+        if expected_labels is None:
+            return False, "unknown worker role in attestation"
+        if (result.get("capability") != expected_labels[0]
+                or result.get("tool") != expected_labels[1]):
+            return False, "worker role capability/tool label mismatch"
         required_result_fields = {
             "multi_agent": {"capability", "tool", "tool_output", "result", "final_result"},
         }.get(
