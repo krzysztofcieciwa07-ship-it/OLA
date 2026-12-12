@@ -861,3 +861,36 @@ def test_independent_worker_attestation_rejects_context_digest_not_reconstructed
     )
     assert not ok
     assert reason == "worker prior execution context digest mismatch"
+
+
+
+def test_supervisor_rejects_compressed_worker_response_before_read(monkeypatch):
+    import httpx
+
+    class CompressedResponse:
+        status_code = 200
+        headers = {"content-encoding": "gzip", "content-length": "128"}
+        iterated = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_raw(self):
+            self.iterated = True
+            yield b"compressed"
+
+    response = CompressedResponse()
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: response)
+    with pytest.raises(RuntimeError, match="compressed responses are not accepted"):
+        _post_limited(
+            "http://ola-agent-worker:8090/v1/execute",
+            content=b"request",
+            headers={"Accept-Encoding": "identity"},
+            timeout=1,
+            max_bytes=16,
+            max_duration_seconds=1,
+        )
+    assert response.iterated is False
