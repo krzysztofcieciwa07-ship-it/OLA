@@ -79,8 +79,9 @@ def _mac(key, direction, timestamp, request_id, body):
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
-def _post_limited(url, *, content, headers, timeout, max_bytes):
-    """POST and enforce a decompressed response limit while streaming."""
+def _post_limited(url, *, content, headers, timeout, max_bytes,
+                  max_duration_seconds):
+    """POST with decompressed byte and total response-duration limits."""
     with httpx.stream(
         "POST",
         url,
@@ -90,6 +91,7 @@ def _post_limited(url, *, content, headers, timeout, max_bytes):
         follow_redirects=False,
         trust_env=False,
     ) as response:
+        deadline = time.monotonic() + max_duration_seconds
         status = response.status_code
         response_headers = response.headers
         if status != 200:
@@ -105,6 +107,8 @@ def _post_limited(url, *, content, headers, timeout, max_bytes):
             total += len(chunk)
             if total > max_bytes:
                 raise RuntimeError("isolated worker response exceeds size limit")
+            if time.monotonic() > deadline:
+                raise RuntimeError("isolated worker response exceeded time limit")
             chunks.append(chunk)
         return status, response_headers, b"".join(chunks)
 
@@ -132,6 +136,7 @@ def check_worker_health():
         },
         timeout=httpx.Timeout(3.0, connect=1.5),
         max_bytes=1024,
+        max_duration_seconds=4.0,
     )
     if status != 200:
         raise RuntimeError("isolated worker authenticated health check failed")
@@ -212,6 +217,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         },
         timeout=httpx.Timeout(6.0, connect=2.0),
         max_bytes=MAX_RESPONSE_BYTES,
+        max_duration_seconds=10.0,
     )
     if status != 200:
         raise RuntimeError(f"isolated worker returned HTTP {status}")
