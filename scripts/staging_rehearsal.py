@@ -73,6 +73,31 @@ def await_ready(expected_commit, timeout=110):
         time.sleep(1)
     raise RuntimeError("local CORE readiness did not become healthy")
 
+
+def inspect_docker_daemon_user_namespace():
+    raw = run("docker", "info", "--format", "{{json .SecurityOptions}}")
+    try:
+        options = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Docker daemon security options could not be parsed") from exc
+    if not isinstance(options, list) or not all(isinstance(item, str) for item in options):
+        raise RuntimeError("Docker daemon security options have an invalid shape")
+
+    option_tokens = {
+        token.strip().lower()
+        for option in options
+        for token in option.split(",")
+    }
+    userns_remap = "name=userns" in option_tokens
+    rootless = "name=rootless" in option_tokens
+    return {
+        "daemon_security_options": sorted(set(options)),
+        "daemon_userns_remap_enabled": userns_remap,
+        "daemon_rootless_enabled": rootless,
+        "user_namespace_isolation_verified": userns_remap or rootless,
+    }
+
+
 def verify_worker_container(project):
     compose = ("docker", "compose", "-p", project, "-f", str(COMPOSE))
     worker_id = run(*compose, "ps", "-q", "ola-agent-worker")
@@ -92,6 +117,7 @@ def verify_worker_container(project):
     network_name = project + "_agent-worker-internal"
     networks = worker.get("NetworkSettings", {}).get("Networks", {})
     network = json.loads(run("docker", "network", "inspect", network_name))[0]
+    daemon_userns = inspect_docker_daemon_user_namespace()
 
     if config.get("User") != "10001:10001":
         raise RuntimeError("worker is not running as the dedicated non-root UID")
@@ -215,6 +241,7 @@ else:
         ),
         "user_namespace_mode": host.get("UsernsMode") or "daemon_default",
         "cgroup_namespace_mode": host.get("CgroupnsMode") or "daemon_default",
+        **daemon_userns,
         "device_access_absent": (
             not host.get("Devices") and not host.get("DeviceRequests")
             and not host.get("DeviceCgroupRules")
