@@ -157,6 +157,7 @@ RUN set -eux; \
 ENV PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
 COPY app ./app
+COPY contracts ./contracts
 COPY scripts/apply_main_ruleset.py \
      scripts/check_codeql_sarif.py \
      scripts/migrate_postgres.py \

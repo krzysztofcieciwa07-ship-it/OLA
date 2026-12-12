@@ -71,6 +71,41 @@ The current integration candidate adds a separate signed-approval path. The lega
 5. The envelope is stored with the order control and correlated to approval evidence. The worker re-checks membership, version, signature, digest, source, policy, evidence tip and expiry under tenant locks.
 6. The worker consumes the nonce in the same PostgreSQL transaction as the durable job claim. Duplicate/replayed nonce must fail closed; an ambiguous worker outcome is reconciled, not silently retried.
 
+### Model A — Vantage advisory binding
+
+When `OLA_VANTAGE_ADVISORY_ENABLED=true`, preparing the execution challenge first evaluates the order task through the Vantage Model A `POST /v1/evaluate` API. The OLA adapter requires:
+
+- exact HTTPS `/v1/evaluate` URL and an explicit host allowlist;
+- a service bearer credential held only by OLA;
+- an operator-pinned full Vantage source commit;
+- a bounded timeout, redirects disabled, and environment proxies disabled;
+- an exact task SHA-256 match and `effect_authorization=NONE` in the response.
+
+OLA appends one `afe.vantage_decision` record to its existing V4 tenant chain, bound to the exact order ID and request hash. The raw task text is sent to the configured Vantage service but is **not copied into the AFE Evidence payload**. Concurrent challenge requests serialize on the tenant Evidence lock and reuse the existing order-bound assessment.
+
+The signed challenge includes the AFE Evidence record ID, sequence and hash. The operator workbench displays the advisory result next to the signed approval payload. The worker independently verifies the referenced OLA Evidence record and its order/task binding immediately before execution.
+
+The Human Gate challenge also returns a bounded text-only preview of the exact task submitted for approval, its byte length and its SHA-256 digest. The operator workbench displays this preview beside the signed payload and advisory. The preview is limited to 32 KiB and is not written to Evidence by this adapter. No original PDF preview or extracted invoice-field preview exists yet; those must be added before an invoice-verification task can be approved.
+
+Decision semantics:
+- `BLOCK`: OLA does not issue an execution-approval challenge.
+- `HUMAN_APPROVAL`: the normal OLA signed Human Gate remains mandatory.
+- `ALLOW`: the normal OLA signed Human Gate remains mandatory; Vantage ALLOW is **not** an execution permit.
+
+Trust boundary: OLA validates the HTTPS/bearer transport, response shape, task digest and the Vantage-reported commit against the configured pin. The Vantage response is not independently Ed25519-signed; actual runtime/image attestation, semantic correctness of the heuristic verdict, original source authenticity and sandbox isolation remain **UNVERIFIED**. The adapter is additionally restricted to one explicitly configured OLA tenant because the current Vantage runtime's memory is not tenant-isolated. Do not configure multiple tenant IDs or use this shared instance for production customer data. The Vantage synthetic stability score is not proof of sandbox containment. Vantage remains an advisory risk-signal producer, not an execution authority.
+
+Required OLA environment for the integrated staging lane:
+- `OLA_VANTAGE_ADVISORY_ENABLED=true`
+- `OLA_VANTAGE_EVALUATION_URL=https://<allowlisted-host>/v1/evaluate`
+- `OLA_VANTAGE_API_TOKEN` (secret-manager value; never commit or log)
+- `OLA_VANTAGE_EXPECTED_COMMIT` (full 40-character Vantage runtime commit)
+- `OLA_VANTAGE_ALLOWED_HOSTS` (comma-separated exact hostnames)
+- `OLA_VANTAGE_ALLOWED_TENANT_ID` (one canonical tenant UUID; this shared Vantage runtime is not multi-tenant isolated)
+- `OLA_VANTAGE_DATA_TRANSFER_APPROVED=true` (explicit operator approval to send task text to Vantage)
+- `OLA_VANTAGE_TIMEOUT_SECONDS` (0.1–15; default 5)
+
+If advisory mode is enabled but any setting is missing or invalid, the challenge fails closed. If advisory mode is disabled, the challenge reports `NOT_CONFIGURED`; that is not evidence that Model A was integrated or passed.
+
 ### Operator workbench
 
 - `GET /human-gate` serves the same-origin review workbench.

@@ -1758,7 +1758,8 @@ def test_signed_approver_principal_is_nullable_and_not_an_api_key_foreign_key(po
     )
 
 
-def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgres_db, monkeypatch):
+@pytest.mark.parametrize("vantage_decision", ["ALLOW", "HUMAN_APPROVAL", "BLOCK"])
+def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgres_db, monkeypatch, vantage_decision):
     import base64
     import hashlib
     import json
@@ -1771,7 +1772,8 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     from fastapi.testclient import TestClient
     from sqlalchemy import select
 
-    from app import approval_identity, main, database
+    from app import approval_identity, main, database, vantage_adapter
+    from app.igor_evidence_verifier import trusted_record, verify_chain as verify_evidence_chain
     from app.api_key_hashing import api_key_fingerprint
     from app.approval_contract_v1 import oidc_subject_fingerprint, signing_input
     from app.models import (
@@ -1794,6 +1796,46 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     event_id = f"evt_test_{uuid.uuid4().hex}"
     task = "Run the signed PostgreSQL Human Gate ingress integration test."
     request_hash = hashlib.sha256(task.encode()).hexdigest()
+
+    # Contract-level Vantage response: no external request is made by this
+    # PostgreSQL test, but the real OLA adapter, Evidence writer and Human Gate
+    # challenge path execute against the isolated PostgreSQL schema.
+    vantage_commit = "be082d7fd5f60e5c2f72e2012d7f35d8e4f5597a"
+    monkeypatch.setenv("OLA_VANTAGE_ADVISORY_ENABLED", "true")
+    monkeypatch.setenv("OLA_VANTAGE_EVALUATION_URL", "https://vantage.example/v1/evaluate")
+    monkeypatch.setenv("OLA_VANTAGE_API_TOKEN", "test-vantage-service-token-0123456789")
+    monkeypatch.setenv("OLA_VANTAGE_EXPECTED_COMMIT", vantage_commit)
+    monkeypatch.setenv("OLA_VANTAGE_ALLOWED_HOSTS", "vantage.example")
+    monkeypatch.setenv("OLA_VANTAGE_ALLOWED_TENANT_ID", tenant_id)
+    monkeypatch.setenv("OLA_VANTAGE_DATA_TRANSFER_APPROVED", "true")
+    vantage_calls = []
+
+    def fake_vantage_request(task_text, task_type, config, *, opener=None):
+        vantage_calls.append((task_text, task_type))
+        response = {
+            "schema": "vantage-evaluation-response/v1",
+            "request_id": str(uuid.uuid4()),
+            "runtime_commit": config["expected_commit"],
+            "task_sha256": hashlib.sha256(task_text.encode("utf-8")).hexdigest(),
+            "task_type": task_type,
+            "source_class": "anonymous_tool",
+            "source_classification": "server_assigned_conservative_default",
+            "agent": "Risk Agent",
+            "detector_score": 0,
+            "synthetic_stability_score": 73,
+            "incident_score": 0,
+            "decision": vantage_decision,
+            "effect_authorization": "NONE",
+            "audit": ["API_BOUNDARY: advisory decision only; no effect authorized"],
+        }
+        return vantage_adapter._validate_response(
+            response,
+            task_digest=hashlib.sha256(task_text.encode("utf-8")).hexdigest(),
+            task_type=task_type,
+            expected_commit=config["expected_commit"],
+        )
+
+    monkeypatch.setattr(vantage_adapter, "_request_vantage", fake_vantage_request)
     with database.SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="signed-approval-ingress"))
         db.commit()
@@ -1965,17 +2007,79 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         headers={"Authorization": "Bearer verified-oidc-token"},
         json={"reason": reason},
     )
+    if vantage_decision == "BLOCK":
+        assert challenge_response.status_code == 403, challenge_response.text
+        with database.SessionLocal() as db:
+            control = db.scalar(select(CheckoutOrderControl).where(
+                CheckoutOrderControl.order_id == ctx["order_id"]
+            ))
+            jobs = db.scalars(select(CheckoutExecutionJob).where(
+                CheckoutExecutionJob.order_id == ctx["order_id"]
+            )).all()
+            approvals = db.scalars(select(EvidenceRecord).where(
+                EvidenceRecord.tenant_id == ctx["tenant_id"],
+                EvidenceRecord.record_type == "human.revenue_execution_approval",
+            )).all()
+            afe_rows = db.scalars(select(EvidenceRecord).where(
+                EvidenceRecord.tenant_id == ctx["tenant_id"],
+                EvidenceRecord.record_type == "afe.vantage_decision",
+            )).all()
+            chain_rows = db.scalars(select(EvidenceRecord).where(
+                EvidenceRecord.tenant_id == ctx["tenant_id"]
+            ).order_by(EvidenceRecord.seq.asc())).all()
+        chain = [{
+            "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+            "record_type": row.record_type, "payload_json": row.payload_json,
+            "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+        } for row in chain_rows]
+        chain_ok, chain_reason = verify_evidence_chain(chain)
+        assert chain_ok, chain_reason
+        assert control.status == "PAID_PENDING_REVIEW"
+        assert control.signed_approval_envelope_json is None
+        assert control.signed_approval_principal_id is None
+        assert jobs == []
+        assert approvals == []
+        assert len(afe_rows) == 1
+        afe_record = afe_rows[0]
+        assert trusted_record({
+            "id": afe_record.id, "tenant_id": afe_record.tenant_id,
+            "seq": afe_record.seq, "record_type": afe_record.record_type,
+            "payload_json": afe_record.payload_json,
+        })
+        receipt = json.loads(afe_record.payload_json)
+        assert receipt["assessment"]["decision"] == "BLOCK"
+        assert receipt["trust"]["decision_semantically_verified"] is False
+        assert receipt["trust"]["effect_authorization"] == "NONE"
+        assert task not in afe_record.payload_json
+        assert vantage_calls == [(task, "risk")]
+        return
+
     assert challenge_response.status_code == 200, challenge_response.text
     challenge = challenge_response.json()
     assert challenge["status"] == "CHALLENGE_READY"
+    assert challenge["afe_assessment"]["status"] == "ASSESSED"
+    assert challenge["afe_assessment"]["decision"] == vantage_decision
+    assert challenge["afe_assessment"]["effect_authorization"] == "NONE"
+    assert challenge["afe_assessment"]["decision_semantically_verified"] is False
     assert challenge["requires_external_signature"] is True
     assert challenge["private_key_available_in_ola"] is False
     assert signer_key_id in challenge["signing"]["key_ids"]
     assert other_signer_key_id not in challenge["signing"]["key_ids"]
     payload = challenge["payload"]
-    assert payload["evidence"]["tip_hash"] == post_payment_tip["record_hash"]
-    assert payload["evidence"]["records"][-1]["id"] == post_payment_tip["id"]
-    assert payload["evidence"]["records"][-1]["record_type"] == "integration.post_payment_audit_marker"
+    payment_record_ref = payload["evidence"]["records"][-2]
+    assert payment_record_ref["id"] == ctx["payment_evidence_id"]
+    assert payment_record_ref["record_type"] == "stripe.payment_confirmed"
+    afe_record_ref = payload["evidence"]["records"][-1]
+    assert afe_record_ref["record_type"] == "afe.vantage_decision"
+    assert payload["evidence"]["tip_hash"] == afe_record_ref["record_hash"]
+    assert afe_record_ref["id"] == challenge["afe_assessment"]["record_id"]
+    assert afe_record_ref["record_hash"] == challenge["afe_assessment"]["record_hash"]
+    with database.SessionLocal() as db:
+        stored_afe = db.get(EvidenceRecord, afe_record_ref["id"])
+        assert stored_afe is not None
+        assert stored_afe.prev_hash == post_payment_tip["record_hash"]
+        assert stored_afe.seq == post_payment_tip["seq"] + 1
+    assert vantage_calls == [(task, "risk")]
     signing_bytes = base64.urlsafe_b64decode(
         challenge["signing"]["input"]
         + "=" * ((4 - len(challenge["signing"]["input"]) % 4) % 4)
@@ -2150,7 +2254,12 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
         json={"reason": reason},
     )
     assert refreshed_challenge.status_code == 200, refreshed_challenge.text
-    payload = refreshed_challenge.json()["payload"]
+    refreshed_body = refreshed_challenge.json()
+    assert refreshed_body["afe_assessment"]["status"] == "REUSED"
+    assert refreshed_body["afe_assessment"]["record_id"] == afe_record_ref["id"]
+    assert refreshed_body["afe_assessment"]["record_hash"] == afe_record_ref["record_hash"]
+    assert vantage_calls == [(task, "risk")]
+    payload = refreshed_body["payload"]
     signing_bytes = signing_input(payload)
     signature = base64.urlsafe_b64encode(
         private_key.sign(signing_bytes)
@@ -2165,6 +2274,40 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     }
     envelope_digest = signed_envelope_sha256(envelope)
     operation_id = payload["operation_id"]
+
+    # A challenge that expires while PostgreSQL locks are being acquired must
+    # not be accepted using the stale request-entry timestamp.
+    from app import signed_approval_submission as signed_submission
+    issued_at = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(payload["expires_at"].replace("Z", "+00:00"))
+    simulated_clock = iter((issued_at + timedelta(seconds=1), expires_at + timedelta(seconds=1)))
+    monkeypatch.setattr(signed_submission, "_utc_now", lambda: next(simulated_clock))
+    expired_after_lock = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"envelope": envelope},
+    )
+    assert expired_after_lock.status_code == 400, expired_after_lock.text
+    monkeypatch.setattr(
+        signed_submission, "_utc_now",
+        lambda: datetime.now(timezone.utc),
+    )
+    with database.SessionLocal() as db:
+        unchanged_control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        assert unchanged_control.status == "PAID_PENDING_REVIEW"
+        assert unchanged_control.signed_approval_envelope_json is None
+        assert db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        )) is None
+        assert db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all() == []
+        assert db.scalars(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == ctx["tenant_id"]
+        )).all() == []
 
     # A challenge that expires while PostgreSQL locks are being acquired must
     # not be accepted using the stale request-entry timestamp.
@@ -2234,7 +2377,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     assert json.loads(control.signed_approval_envelope_json) == envelope
     assert job is not None and job.status == "QUEUED" and job.attempt_count == 0
     assert job.approval_record_hash == approvals[0].record_hash
-    assert approvals[0].prev_hash == post_payment_tip["record_hash"]
+    assert approvals[0].prev_hash == afe_record_ref["record_hash"]
     assert event_payload["signed_approval_envelope_sha256"] == envelope_digest
     assert event_payload["approval_id"] == payload["approval_id"]
     assert nonces == []  # Human nonce is consumed only at the worker effect boundary.
@@ -2256,7 +2399,11 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
 
     # Exercise the real PostgreSQL worker path. The external executor opens a
     # second session and must already observe RUNNING and the committed nonce.
-    from app.paid_order_execution import execute_paid_order_job
+    from app import paid_order_execution
+    # The parametrized PostgreSQL fixture creates a fresh runtime role for
+    # each decision. The module may already be imported by an earlier
+    # parameter, so bind its SessionLocal to this parameter's current engine.
+    monkeypatch.setattr(paid_order_execution, "SessionLocal", database.SessionLocal)
 
     executor_calls = []
 
@@ -2292,7 +2439,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
             "decision_report": {},
         }
 
-    result = execute_paid_order_job(operation_id, runner=observe_committed_claim)
+    result = paid_order_execution.execute_paid_order_job(operation_id, runner=observe_committed_claim)
     assert result["status"] == "EXECUTED_BLOCKED"
     assert len(executor_calls) == 1
 
@@ -2300,7 +2447,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     def forbidden_retry(*args, **kwargs):
         raise AssertionError("completed worker claim must not execute again")
 
-    replay = execute_paid_order_job(operation_id, runner=forbidden_retry)
+    replay = paid_order_execution.execute_paid_order_job(operation_id, runner=forbidden_retry)
     assert replay["status"] == "EXECUTED_BLOCKED"
     with database.SessionLocal() as db:
         database.set_human_gate_tenant_scope(db, ctx["tenant_id"])

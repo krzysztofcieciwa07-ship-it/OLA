@@ -7,11 +7,16 @@ def test_human_gate_workbench_serves_same_origin_no_store_assets():
     client = TestClient(app)
 
     page = client.get("/human-gate")
+    script = client.get("/human-gate.js")
     assert page.status_code == 200
     assert "Signed Human Gate" in page.text
     assert '<button type="submit" disabled>Verify and queue approval</button>' in page.text
+    assert "Generate challenge and inspect advisory" in page.text
     assert 'type="password"' in page.text
     assert "/human-gate.js" in page.text
+    assert "order-bound Vantage advisory" in script.text
+    assert "order_preview" in script.text
+    assert "task_sha256" in script.text
     assert "/human-gate.css" in page.text
     assert page.headers["cache-control"] == "no-store, private"
     assert page.headers["x-content-type-options"] == "nosniff"
@@ -22,7 +27,6 @@ def test_human_gate_workbench_serves_same_origin_no_store_assets():
     assert "connect-src 'self'" in policy
     assert "frame-ancestors 'none'" in policy
 
-    script = client.get("/human-gate.js")
     assert script.status_code == 200
     assert script.headers["content-type"].startswith("application/javascript")
     assert script.headers["cache-control"] == "no-store, private"
