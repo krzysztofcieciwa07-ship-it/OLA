@@ -95,6 +95,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
 
     run_record_count = 0
     worker_instance_ids = set()
+    isolated_agent_roles = []
     for record in records:
         payload = json.loads(record["payload_json"])
         if payload.get("run_id") == expected_run_id and record.get("record_type", "").startswith("agent."):
@@ -127,6 +128,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                     return {"status": "BLOCK", "reason": attestation_reason,
                             "event_count": len(records)}
                 worker_instance_ids.add(payload.get("worker_instance_id"))
+                isolated_agent_roles.append(payload.get("agent"))
             if (payload.get("model_output_role") != "advisory_only"
                     or payload.get("action_result_source") != "registered_capability"):
                 return {"status": "BLOCK", "reason": "ambiguous model/action provenance", "event_count": len(records)}
@@ -136,7 +138,11 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
         return {"status": "BLOCK", "reason": "run provenance mismatch", "event_count": len(records)}
     if (execution_boundary == "isolated_worker_container_v1"
             and (not has_run_start or len(worker_instance_ids) != 1
-                 or run_record_count != 6)):
+                 or run_record_count != 6
+                 or tuple(isolated_agent_roles) != (
+                     "codeact", "react", "agentic_rag",
+                     "mcp_tool_use", "self_reflection", "multi_agent",
+                 ))):
         return {"status": "BLOCK", "reason": "isolated agent run does not bind all six roles to one worker instance",
                 "event_count": len(records)}
 
