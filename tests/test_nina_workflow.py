@@ -298,3 +298,25 @@ def test_workflow_blocks_spoofed_environment_commit_when_build_metadata_is_missi
             planner=lambda *args: planned.append(True),
         )
     assert planned == []
+
+
+
+def test_parallel_workflow_service_blocks_direct_calls_in_isolated_mode(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "isolated_worker")
+    planned = []
+    executed = []
+    with pytest.raises(
+        WorkflowPlanError,
+        match="parallel NINA workflows are unavailable with isolated worker execution",
+    ):
+        run_nina_workflow(
+            tenant_id="tenant-worker",
+            requester_id="requester",
+            goal="calculate",
+            allowed_tools=["safe_expression"],
+            append=lambda *args: {"id": "never-written"},
+            planner=lambda *args: planned.append(True),
+            executor=lambda *args: executed.append(True),
+        )
+    assert planned == []
+    assert executed == []
