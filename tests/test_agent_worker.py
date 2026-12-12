@@ -45,6 +45,7 @@ def _install_httpx_stream_adapter(monkeypatch, server, *, expected_path=None, on
     @contextmanager
     def fake_stream(method, url, **kwargs):
         assert method == "POST"
+        assert kwargs["headers"].get("Accept-Encoding") == "identity"
         if expected_path is not None:
             assert url.endswith(expected_path), url
         if on_request is not None:
