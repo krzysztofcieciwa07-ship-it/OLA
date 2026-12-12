@@ -81,7 +81,7 @@ def _mac(key, direction, timestamp, request_id, body):
 
 def _post_limited(url, *, content, headers, timeout, max_bytes,
                   max_duration_seconds):
-    """POST with decompressed byte and total response-duration limits."""
+    """POST with raw wire-byte and total response-duration limits."""
     with httpx.stream(
         "POST",
         url,
