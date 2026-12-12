@@ -65,10 +65,10 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
-          # The 12h evidence flow includes real Ollama plus a separate independent-IGOR
-          # reusable workflow. Allow 60 min for producer completion and runner queue latency.
-          # The required gate set remains fail-closed: this changes only its wait budget.
-          max_attempts=240
+          # Allow the nested NINA/IGOR producer and independent IGOR job to leave the queue.
+          # Bound the wait to 90 minutes and keep 30 minutes for image/Trivy/SBOM work.
+          # The required gate set remains fail-closed; no pending evidence is treated as success.
+          max_attempts=360
           sleep_seconds=15
 
           for attempt in $(seq 1 "$max_attempts"); do
