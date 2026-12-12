@@ -3817,6 +3817,36 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
             "value": signature,
         },
     }
+    # A report approval that expires while waiting for PostgreSQL locks
+    # must be rejected before the nonce ledger, review row or Evidence is written.
+    from app import signed_approval_submission as signed_submission
+    issued_at = datetime.fromisoformat(report_payload["issued_at"].replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(report_payload["expires_at"].replace("Z", "+00:00"))
+    simulated_clock = iter((issued_at + timedelta(seconds=1), expires_at + timedelta(seconds=1)))
+    monkeypatch.setattr(signed_submission, "_utc_now", lambda: next(simulated_clock))
+    expired_after_lock = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval",
+        headers=oidc_headers,
+        json={"envelope": report_envelope},
+    )
+    assert expired_after_lock.status_code == 400, expired_after_lock.text
+    monkeypatch.setattr(
+        signed_submission, "_utc_now",
+        lambda: datetime.now(timezone.utc),
+    )
+    with database.SessionLocal() as db:
+        assert db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id,
+        )) is None
+        assert db.scalar(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_id,
+            HumanGateApprovalNonce.approval_id == report_payload["approval_id"],
+        )) is None
+        assert db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all() == []
+
     approval_response = client.post(
         f"/checkout-orders/{order_id}/signed-report-approval",
         headers=oidc_headers,
