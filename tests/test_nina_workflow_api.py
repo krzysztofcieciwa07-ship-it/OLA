@@ -162,7 +162,7 @@ def test_nina_parallel_gate_checks_out_exact_head_on_pr_and_runs_on_main_push():
     source = (Path(__file__).resolve().parents[1]
               / ".github/workflows/nina-parallel-dag.yml").read_text()
     assert "\n  push:\n    branches: [main]\n" in source
-    assert "\n  pull_request:\n    branches: [main]\n" in source
+    assert "\n  pull_request:\n    branches:\n      - main\n      - fix/nina-dispatch-capability-enforcement-20261211\n" in source
     assert "    paths:" not in source  # required gate cannot be skipped by path filters
     assert "ref: ${{ github.event.pull_request.head.sha || github.sha }}" in source
     assert "git rev-parse HEAD" in source
