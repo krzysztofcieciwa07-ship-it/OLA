@@ -647,8 +647,8 @@ def test_independent_worker_attestation_rejects_extra_signed_role_result_field(m
     body = canonical_json(response).encode("utf-8")
     digest = hashlib.sha256(body).hexdigest()
     message = (
-        f"response\\n{evidence['worker_timestamp']}\\n"
-        f"{evidence['worker_request_id']}\\n{digest}"
+        f"response\n{evidence['worker_timestamp']}\n"
+        f"{evidence['worker_request_id']}\n{digest}"
     ).encode("ascii")
     signature = hmac.new(
         bytes.fromhex(CHANNEL_KEY), message, hashlib.sha256
