@@ -309,6 +309,24 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         triggers = workflow[:trigger_end]
         self.assertNotIn("paths:", triggers)
 
+    def test_release_attestations_verify_slsa_and_spdx_as_separate_predicates(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        attestation = workflow.split(
+            "      - name: Independently verify release attestations", 1
+        )[1].split(
+            "      - name: Publish release attestation evidence", 1
+        )[0]
+        self.assertIn("--predicate-type https://slsa.dev/provenance/v1", attestation)
+        self.assertIn("--predicate-type https://spdx.dev/Document/v2.3", attestation)
+        self.assertIn("image-sbom-attestation-verification.json", attestation)
+        self.assertIn('spdx = "https://spdx.dev/Document/v2.3"', attestation)
+        self.assertIn("image_sbom = statements(\"image-sbom-attestation-verification.json\")", attestation)
+        self.assertIn("require(image_sbom, spdx, \"RELEASE_IMAGE_SPDX_SBOM\")", attestation)
+        self.assertIn("def require_subject(items, expected_name, expected_sha256, label):", attestation)
+        self.assertIn("require_subject(image_sbom, \"ola-release-image.tar\", image_sha256,", attestation)
+        self.assertIn('sbom.get("spdxVersion") != "SPDX-2.3"', attestation)
+        self.assertNotIn("\\${TARGET_SOURCE_SHA}", attestation)
+
 
 if __name__ == "__main__":
     unittest.main()
