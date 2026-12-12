@@ -5,94 +5,141 @@ on:
     branches:
       - main
   pull_request:
+    branches:
+      - main
+      - fix/nina-dispatch-capability-enforcement-20261211
   workflow_dispatch:
 
 permissions:
   contents: read
+
 env:
   OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  OLA_RUNTIME_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
   OLA_EVIDENCE_V4_KEYRING_JSON: '{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}'
   OLA_EVIDENCE_V4_ACTIVE_KEY_ID: ci-v4-2026
-
+  OLA_COMPOSE_PROJECT: ola-state-${{ github.run_id }}
 
 jobs:
   continuity:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.OLA_SOURCE_SHA }}
           persist-credentials: false
-      - name: Build runtime image
-        run: docker build --build-arg OLA_SOURCE_COMMIT="${OLA_SOURCE_SHA}" -t ola-state-continuity .
-      - name: Assert runtime image source label
-        run: test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ola-state-continuity)" = "${OLA_SOURCE_SHA}"
-      - name: Start runtime with persistent volume
+
+      - name: Create disposable local-only auth and worker keys
         shell: bash
         run: |
           set -euo pipefail
-          docker volume create ola-state-data
-          docker run -d --name ola-state --mount source=ola-state-data,target=/data -e OLA_RUNTIME_COMMIT="$OLA_SOURCE_SHA" -e OLA_EVIDENCE_V4_KEYRING_JSON="$OLA_EVIDENCE_V4_KEYRING_JSON" -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID="$OLA_EVIDENCE_V4_ACTIVE_KEY_ID" -p 8000:8000 ola-state-continuity
-          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8000/health >/dev/null; then exit 0; fi; sleep 2; done
-          docker logs ola-state
+          python - <<'PY'
+          import os, secrets
+          pepper = secrets.token_hex(32)
+          worker_key = secrets.token_hex(32)
+          for value in (pepper, worker_key):
+              print("::add-mask::" + value)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              output.write("OLA_API_KEY_PEPPER=" + pepper + "\n")
+              output.write("OLA_AGENT_WORKER_CHANNEL_KEY=" + worker_key + "\n")
+          PY
+
+      - name: Validate isolated worker Compose topology
+        run: docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml config --quiet
+
+      - name: Build and start API, isolated worker and paid-order supervisor
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml up -d --build
+          image="ola-staging:${OLA_RUNTIME_COMMIT}"
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "${OLA_SOURCE_SHA}"
+
+      - name: Wait for source-bound API and worker readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:18080/readyz >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml ps
           exit 1
-      - name: First real application execution and checkpoint
+
+      - name: First real six-agent isolated execution and checkpoint
         shell: bash
         run: |
           set -euo pipefail
-          docker exec ola-state env PYTHONPATH=/app python scripts/state_continuity_runtime.py > first.json
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml exec -T ola python scripts/state_continuity_runtime.py > first.json
           tenant=$(python -c 'import json; print(json.load(open("first.json"))["tenant_id"])')
           echo "OLA_TEST_TENANT=$tenant" >> "$GITHUB_ENV"
-          docker exec ola-state env PYTHONPATH=/app python scripts/state_continuity_runtime.py --tenant "$tenant" --inspect > checkpoint.json
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml exec -T ola python scripts/state_continuity_runtime.py --tenant "$tenant" --inspect > checkpoint.json
           python - <<'PY'
           import json
-          first=json.load(open('first.json'))
-          checkpoint=json.load(open('checkpoint.json'))
-          assert first['result_status']=='VERIFIED', first
-          assert first['final_result']=='391', first
-          assert first['execution_count']==6, first
-          assert checkpoint['chain_status']=='VERIFIED', checkpoint
-          assert checkpoint['count']>0, checkpoint
+          first=json.load(open("first.json", encoding="utf-8"))
+          checkpoint=json.load(open("checkpoint.json", encoding="utf-8"))
+          assert first["result_status"]=="VERIFIED", first
+          assert first["final_result"]=="391", first
+          assert first["execution_count"]==6, first
+          assert checkpoint["chain_status"]=="VERIFIED", checkpoint
+          assert checkpoint["count"]>0, checkpoint
           PY
-      - name: Restart runtime and verify persisted checkpoint
+
+      - name: Restart API and verify persisted checkpoint
         shell: bash
         run: |
           set -euo pipefail
-          docker rm -f ola-state
-          docker run -d --name ola-state --mount source=ola-state-data,target=/data -e OLA_RUNTIME_COMMIT="$OLA_SOURCE_SHA" -e OLA_EVIDENCE_V4_KEYRING_JSON="$OLA_EVIDENCE_V4_KEYRING_JSON" -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID="$OLA_EVIDENCE_V4_ACTIVE_KEY_ID" -p 8000:8000 ola-state-continuity
-          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:8000/health >/dev/null; then break; fi; sleep 2; done
-          docker exec ola-state env PYTHONPATH=/app python scripts/state_continuity_runtime.py --tenant "$OLA_TEST_TENANT" --inspect > restored-checkpoint.json
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml restart ola
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:18080/readyz >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:18080/readyz >/dev/null
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml exec -T ola python scripts/state_continuity_runtime.py --tenant "$OLA_TEST_TENANT" --inspect > restored-checkpoint.json
           python - <<'PY'
           import json
-          before=json.load(open('checkpoint.json'))
-          after=json.load(open('restored-checkpoint.json'))
-          assert after['chain_status']=='VERIFIED', after
-          assert after['count']==before['count'], (before,after)
-          assert after['tip_hash']==before['tip_hash'], (before,after)
-          assert after['next_seq']==before['next_seq'], (before,after)
+          before=json.load(open("checkpoint.json", encoding="utf-8"))
+          after=json.load(open("restored-checkpoint.json", encoding="utf-8"))
+          assert after["chain_status"]=="VERIFIED", after
+          assert after["count"]==before["count"], (before,after)
+          assert after["tip_hash"]==before["tip_hash"], (before,after)
+          assert after["next_seq"]==before["next_seq"], (before,after)
           PY
-      - name: Second real application execution proves sequence continuity
+
+      - name: Second isolated execution proves sequence continuity
         shell: bash
         run: |
           set -euo pipefail
           before=$(python -c 'import json; print(json.load(open("checkpoint.json"))["count"])')
-          docker exec ola-state env PYTHONPATH=/app python scripts/state_continuity_runtime.py --tenant "$OLA_TEST_TENANT" --task 'Calculate 19 * 23 and return the verified result.' > second.json
-          docker exec ola-state env PYTHONPATH=/app python scripts/state_continuity_runtime.py --tenant "$OLA_TEST_TENANT" --inspect > final-checkpoint.json
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml exec -T ola python scripts/state_continuity_runtime.py --tenant "$OLA_TEST_TENANT" --task 'Calculate 19 * 23 and return the verified result.' > second.json
+          docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml exec -T ola python scripts/state_continuity_runtime.py --tenant "$OLA_TEST_TENANT" --inspect > final-checkpoint.json
           python - "$before" <<'PY'
           import json,sys
           before=int(sys.argv[1])
-          second=json.load(open('second.json'))
-          final=json.load(open('final-checkpoint.json'))
-          assert second['result_status']=='VERIFIED', second
-          assert second['final_result']=='437', second
-          assert final['chain_status']=='VERIFIED', final
-          assert final['count']>before, (before,final)
-          assert final['next_seq']==final['count']
+          second=json.load(open("second.json", encoding="utf-8"))
+          final=json.load(open("final-checkpoint.json", encoding="utf-8"))
+          assert second["result_status"]=="VERIFIED", second
+          assert second["final_result"]=="437", second
+          assert second["execution_count"]==6, second
+          assert final["chain_status"]=="VERIFIED", final
+          assert final["count"]>before, (before,final)
+          assert final["next_seq"]==final["count"]
           PY
+
       - name: Stable health window
+        shell: bash
         run: |
           set -euo pipefail
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health >/dev/null; sleep 1; done
+          for i in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:18080/readyz >/dev/null
+            sleep 1
+          done
+
       - name: Upload continuity evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -104,3 +151,9 @@ jobs:
             checkpoint.json
             restored-checkpoint.json
             final-checkpoint.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Tear down isolated staging project
+        if: always()
+        run: docker compose -p "${OLA_COMPOSE_PROJECT}" -f deploy/staging/compose.yaml down --volumes --remove-orphans
