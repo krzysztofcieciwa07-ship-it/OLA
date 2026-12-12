@@ -31,6 +31,7 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     review = rules["pull_request"]["parameters"]
     assert review["required_approving_review_count"] == 1
     assert review["require_code_owner_review"] is True
+    assert "human-gate-approval" in module.CHECKS
     assert "human-gate-policy-tests" in module.CHECKS
     assert "final-production" in module.CHECKS
     assert "release-attestation" in module.CHECKS
@@ -62,6 +63,24 @@ def _check(context, sha, conclusion="success", app_id=None):
         "completed_at": "2026-11-05T06:00:00Z",
         "id": 1,
     }
+
+
+
+def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "human-gate-approval.yml"
+    ).read_text(encoding="utf-8")
+    triggers = workflow.split("permissions:", 1)[0]
+    assert "  pull_request:" in triggers
+    assert "  push:" in triggers
+    assert "    branches: [main]" in triggers
+    assert "context.eventName === \"push\"" in workflow
+    assert "HUMAN_GATE_GOVERNANCE_TOKEN=VERIFIED_FOR_COLLABORATOR_PERMISSION_READ" in workflow
+    assert "HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE" in workflow
+
 
 
 def test_check_preflight_accepts_all_required_contexts_on_exact_sha():
