@@ -307,6 +307,9 @@ async def execute(request: Request):
             "input_digest": hashlib.sha256(
                 canonical_json(payload["previous_output"]).encode("utf-8")
             ).hexdigest(),
+            "prior_execution_digest": hashlib.sha256(
+                canonical_json(payload["prior_execution"]).encode("utf-8")
+            ).hexdigest(),
             "profile": "ola-agent-worker-unprivileged-v1",
             "worker_instance_id": WORKER_INSTANCE_ID,
             "allowed_capabilities": payload["allowed_capabilities"],
