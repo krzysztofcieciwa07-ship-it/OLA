@@ -128,15 +128,15 @@ def verify_worker_attestation(evidence, expected_role):
         if (result.get("capability") != expected_labels[0]
                 or result.get("tool") != expected_labels[1]):
             return False, "worker role capability/tool label mismatch"
-        required_result_fields = {
+        expected_result_fields = {
             "multi_agent": {"capability", "tool", "tool_output", "result", "final_result"},
         }.get(
             expected_role,
             {"capability", "tool", "tool_output", "result"},
         )
-        if not required_result_fields.issubset(result):
-            return False, "worker result is missing required fields"
-        for field in required_result_fields:
+        if set(result) != expected_result_fields:
+            return False, "worker role result schema mismatch"
+        for field in expected_result_fields:
             if not isinstance(result[field], str):
                 return False, f"worker result field has invalid type: {field}"
         for field in ("capability", "tool", "tool_output", "result", "final_result"):
