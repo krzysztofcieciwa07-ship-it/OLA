@@ -254,6 +254,7 @@ def test_workflow_uses_embedded_build_source_not_runtime_environment_sentinel(mo
         "schema": "ola-build-info/v1", "source_commit": source_sha,
     }), encoding="utf-8")
     monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
     monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(build_info))
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "0" * 40)
 
@@ -288,6 +289,7 @@ def test_workflow_uses_embedded_build_source_not_runtime_environment_sentinel(mo
 
 def test_workflow_blocks_spoofed_environment_commit_when_build_metadata_is_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
     monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(tmp_path / "missing-build-info.json"))
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "d" * 40)
     planned = []
