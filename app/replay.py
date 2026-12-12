@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 from .igor_evidence_verifier import verify_chain, trusted_record
@@ -96,6 +97,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
     run_record_count = 0
     worker_instance_ids = set()
     isolated_agent_roles = []
+    prior_execution_for_verification = []
     for record in records:
         payload = json.loads(record["payload_json"])
         if payload.get("run_id") == expected_run_id and record.get("record_type", "").startswith("agent."):
@@ -121,14 +123,31 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
                         or not isinstance(response_digest, str) or len(response_digest) != 64
                         or any(character not in "0123456789abcdef" for character in response_digest)):
                     return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete", "event_count": len(records)}
+                prior_execution = [
+                    {
+                        "agent": prior.get("agent"),
+                        "capability": prior.get("capability"),
+                        "tool_output": prior.get("tool_output"),
+                    }
+                    for prior in prior_execution_for_verification
+                ]
+                expected_prior_execution_digest = hashlib.sha256(
+                    json.dumps(
+                        prior_execution, sort_keys=True, separators=(",", ":"),
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                ).hexdigest()
                 attestation_ok, attestation_reason = verify_worker_attestation(
-                    payload, payload.get("agent")
+                    payload,
+                    payload.get("agent"),
+                    expected_prior_execution_digest=expected_prior_execution_digest,
                 )
                 if not attestation_ok:
                     return {"status": "BLOCK", "reason": attestation_reason,
                             "event_count": len(records)}
                 worker_instance_ids.add(payload.get("worker_instance_id"))
                 isolated_agent_roles.append(payload.get("agent"))
+                prior_execution_for_verification.append(payload)
             if (payload.get("model_output_role") != "advisory_only"
                     or payload.get("action_result_source") != "registered_capability"):
                 return {"status": "BLOCK", "reason": "ambiguous model/action provenance", "event_count": len(records)}
@@ -153,7 +172,7 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
             "raw_record_structure",
             "producer_status_is_recorded",
             "execution_boundary_matches_run_start" if has_run_start else "legacy_replay_without_run_start",
-            "worker_response_hmac_body_and_capability_binding" if execution_boundary == "isolated_worker_container_v1" else "legacy_in_process_boundary",
+            "worker_response_hmac_body_prior_execution_context_and_capability_binding" if execution_boundary == "isolated_worker_container_v1" else "legacy_in_process_boundary",
             "single_worker_process_instance_across_all_roles" if execution_boundary == "isolated_worker_container_v1" else "no_worker_instance_binding_for_legacy_run",
             "model_and_action_result_sources_are_distinguished",
             "tenant_hash_chain_integrity",
