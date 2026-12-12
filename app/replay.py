@@ -161,6 +161,10 @@ def verify_replay(records, expected_run_id, expected_tenant_id,
         "run_event_count": run_record_count,
         "run_id": expected_run_id,
         "tenant_id": expected_tenant_id,
+        "worker_instance_id": (
+            next(iter(worker_instance_ids)) if worker_instance_ids else None
+        ),
+        "worker_instance_count": len(worker_instance_ids),
         "first_seq": 0,
         "last_seq": records[-1]["seq"],
         "tip_hash": records[-1]["record_hash"],
