@@ -46,6 +46,8 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
         "capabilities_dropped": ["ALL"],
         "no_new_privileges": True,
         "worker_init_shim_disabled": True,
+        "host_namespaces_isolated": True,
+        "device_access_absent": True,
         "protected_server_is_pid1": True,
         "memory_bytes": 384 * 1024 * 1024,
         "nano_cpus": 500_000_000,
