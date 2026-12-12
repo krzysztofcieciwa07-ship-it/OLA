@@ -117,3 +117,105 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
     monkeypatch.setattr(stage.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
     assert stage.main() == 1
     assert not proof.exists(), "failed teardown must not leave a PASS receipt"
+
+
+
+def _install_worker_inspect_run(monkeypatch, project, host_overrides=None):
+    network_name = project + "_agent-worker-internal"
+    host = {
+        "ReadonlyRootfs": True,
+        "CapDrop": ["ALL"],
+        "CapAdd": [],
+        "SecurityOpt": ["no-new-privileges:true"],
+        "Privileged": False,
+        "PidMode": "",
+        "IpcMode": "private",
+        "UTSMode": "",
+        "UsernsMode": "",
+        "CgroupnsMode": "private",
+        "Devices": [],
+        "DeviceRequests": [],
+        "DeviceCgroupRules": [],
+        "Init": False,
+        "PidsLimit": 32,
+        "Memory": 384 * 1024 * 1024,
+        "NanoCpus": 500_000_000,
+        "NetworkMode": network_name,
+        "Tmpfs": {"/tmp": "rw,nosuid,nodev,size=16m"},
+        "Binds": [],
+        "PortBindings": {},
+    }
+    host.update(host_overrides or {})
+    worker = {
+        "State": {"Health": {"Status": "healthy"}},
+        "Config": {
+            "User": "10001:10001",
+            "Entrypoint": None,
+            "Cmd": ["uvicorn", "app.agent_worker:app", "--port", "8090"],
+            "Env": [
+                "OLA_AGENT_WORKER_CHANNEL_KEY=" + "a" * 64,
+                "OLA_AGENT_WORKER_PROCESS=1",
+            ],
+        },
+        "HostConfig": host,
+        "NetworkSettings": {"Networks": {network_name: {}}},
+        "Mounts": [{"Type": "tmpfs", "Destination": "/tmp"}],
+    }
+    supervisor = {
+        "NetworkSettings": {
+            "Networks": {
+                "default": {},
+                network_name: {},
+            }
+        }
+    }
+
+    def fake_run(*args, **kwargs):
+        if args[:2] == ("docker", "compose") and "ps" in args:
+            service = args[-1]
+            return {
+                "ola-agent-worker": "worker-id",
+                "ola": "ola-id",
+                "ola-paid-order-worker": "paid-id",
+            }[service]
+        if args[:2] == ("docker", "inspect"):
+            target = args[2]
+            return json.dumps([worker if target == "worker-id" else supervisor])
+        if args[:2] == ("docker", "network") and args[2] == "inspect":
+            return json.dumps([{"Internal": True}])
+        if args[:2] == ("docker", "compose") and "exec" in args:
+            return ""
+        raise AssertionError("unexpected Docker staging command: " + repr(args))
+
+    monkeypatch.setattr(stage, "run", fake_run)
+
+
+def test_worker_container_inspection_accepts_private_namespace_profile(monkeypatch):
+    project = "worker-inspect-valid"
+    _install_worker_inspect_run(monkeypatch, project)
+    profile = stage.verify_worker_container(project)
+    assert profile["status"] == "VERIFIED"
+    assert profile["host_namespaces_not_explicitly_shared"] is True
+    assert profile["user_namespace_mode"] == "daemon_default"
+    assert profile["cgroup_namespace_mode"] == "private"
+    assert profile["device_access_absent"] is True
+
+
+@pytest.mark.parametrize(
+    ("host_override", "message"),
+    [
+        ({"IpcMode": "container:another-worker"}, "IpcMode"),
+        ({"PidMode": "container:another-worker"}, "PidMode"),
+        ({"CapAdd": ["NET_ADMIN"]}, "must not add Linux capabilities"),
+        ({"DeviceCgroupRules": ["c 1:3 rwm"]}, "device rules"),
+        ({"SecurityOpt": ["no-new-privileges:true", "seccomp=unconfined"]},
+         "disable default syscall or MAC confinement"),
+    ],
+)
+def test_worker_container_inspection_rejects_shared_namespaces_and_privilege_overrides(
+    monkeypatch, host_override, message
+):
+    project = "worker-inspect-invalid"
+    _install_worker_inspect_run(monkeypatch, project, host_override)
+    with pytest.raises(RuntimeError, match=message):
+        stage.verify_worker_container(project)
