@@ -56,7 +56,7 @@ Each role invocation runs in a fresh, resource-limited child process inside the 
 - The worker returns data only. It cannot append Evidence, read tenant data, approve an action, or trigger payments.
 - A per-role subprocess is not an independent security boundary from another role subprocess; the worker container remains a shared trust domain.
 - OLA validates response schema, request/agent/instance binding, digests, exact capability list, response size, and protocol version before recording evidence.
-- The exact response body, timestamp, worker instance UUID, HMAC signature, and SHA-256 digest are stored inside the signed Evidence record. The internal verifier, separate verifier, and replay recompute the response HMAC using the worker-channel key held only in the trusted supervisor environment. The channel key itself is never persisted in Evidence.
+- The exact response body, timestamp, worker instance UUID, HMAC signature, and SHA-256 digest are stored inside the signed Evidence record. The internal verifier, separate verifier, and replay recompute the response HMAC using the shared worker-channel key available to both worker and supervisors. This verifies a valid shared-key MAC and body consistency, not unique cryptographic attribution to the worker. The channel key itself is never persisted in Evidence.
 - The replay cache is bounded to 4096 entries and fails closed when full; active nonces are not evicted. It is process-local and single-instance only. Cross-replica operation would require an atomic shared replay store and is not supported by v1.
 
 ## 5. Failure behavior
