@@ -14,35 +14,13 @@ REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 
-# These exact check-run contexts were refreshed from canonical main SHA
-# 951116a2b96f16e74b192b7d508fd19c64e338f8 on 2026-12-03.
-# Matrix job contexts include their workflow/job path prefixes; GitHub requires
-# exact names and does not infer them from workflow display names.
+# This is the single aggregate check produced by the current
+# .github/workflows/final-production-gate.yml. Its finalizer fails unless
+# every exact-source workflow gate, nested evidence producer, release
+# attestation and final manifest is complete and verified. Requiring the
+# aggregate avoids a brittle list of transient matrix job names.
 CHECKS = (
-    "CodeQL / actions",
-    "CodeQL / python",
-    "continuity",
-    "dag-tests",
-    "decision-evidence",
-    "e2e",
-    "evidence-graph",
-    "evidence-graph-ubuntu26-compat",
-    "final-production",
-    "gitleaks",
-    "real_ollama_flow / nina-igor-ollama-full-flow",
-    "ollama-real-runtime",
-    "real_ollama_flow / pr2-focused-tests",
-    "product-gate",
-    "provenance-gate-final",
-    "provenance-mutation",
-    "real-parallel-ollama",
-    "revenue-surface",
-    "runtime-proof",
-    "security-image",
-    "stress",
-    "test",
-    "verify",
-    "zizmor",
+    "finalize-production-evidence",
 )
 
 
@@ -72,7 +50,7 @@ def policy():
             {
                 "type": "pull_request",
                 "parameters": {
-                    "allowed_merge_methods": ["merge", "squash"],
+                    "allowed_merge_methods": ["merge"],
                     "dismiss_stale_reviews_on_push": True,
                     "require_code_owner_review": False,
                     "require_last_push_approval": True,
