@@ -113,7 +113,7 @@ class CheckoutReportReview(Base):
     id = Column(String(36), primary_key=True)
     order_id = Column(String(36), ForeignKey("checkout_orders.id"), nullable=False, unique=True, index=True)
     tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
-    reviewer_id = Column(String(36), ForeignKey("api_keys.id"), nullable=False)
+    reviewer_id = Column(String(36), ForeignKey("api_keys.id"), nullable=True)
     status = Column(String(32), nullable=False)
     report_sha256 = Column(String(64), nullable=False)
     reviewed_tip_hash = Column(String(64), nullable=False)
@@ -122,6 +122,14 @@ class CheckoutReportReview(Base):
     reviewed_at = Column(Integer, nullable=False, default=lambda: int(time.time()))
     delivery_evidence_id = Column(String(36), nullable=True)
     delivered_at = Column(Integer, nullable=True)
+    # OIDC/Ed25519 approval material is persisted separately from the API-key
+    # lookup identity used only for the reviewer preview route.
+    signed_reviewer_principal_id = Column(String(36), nullable=True)
+    signed_approval_envelope_json = Column(Text, nullable=True)
+    signed_approval_envelope_sha256 = Column(String(64), nullable=True)
+    signed_approval_id = Column(String(36), nullable=True)
+    signed_operation_id = Column(String(36), nullable=True)
+    nonce_ledger_id = Column(String(36), nullable=True)
 
 
 class HumanGateMembership(Base):
