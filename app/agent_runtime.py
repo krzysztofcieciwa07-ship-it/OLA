@@ -819,6 +819,7 @@ def verify_agent_run(tenant_id, run_id):
     instance_ids = set()
     worker_instance_ids = set()
     context_digests = set()
+    prior_execution_for_verification = []
     for row in run_rows:
         payload = json.loads(row.payload_json)
         required = {
@@ -924,13 +925,26 @@ def verify_agent_run(tenant_id, run_id):
                     or any(char not in "0123456789abcdef" for char in response_digest)):
                 return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete",
                         "evidence_count": len(run_rows)}
+            expected_prior_execution = [
+                {
+                    "agent": prior.get("agent"),
+                    "capability": prior.get("capability"),
+                    "tool_output": prior.get("tool_output"),
+                }
+                for prior in prior_execution_for_verification
+            ]
+            expected_prior_execution_digest = hashlib.sha256(
+                canonical_json(expected_prior_execution).encode("utf-8")
+            ).hexdigest()
             attestation_ok, attestation_reason = verify_worker_attestation(
-                payload, agent_name
+                payload, agent_name,
+                expected_prior_execution_digest=expected_prior_execution_digest,
             )
             if not attestation_ok:
                 return {"status": "BLOCK", "reason": attestation_reason,
                         "evidence_count": len(run_rows)}
             worker_instance_ids.add(payload.get("worker_instance_id"))
+        prior_execution_for_verification.append(payload)
         instance_ids.add(payload["agent_instance_id"])
         context_digests.add(payload["context_digest"])
     if len(instance_ids) != len(AGENT_ROLES) or len(context_digests) != len(AGENT_ROLES):
