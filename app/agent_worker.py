@@ -16,7 +16,7 @@ import uuid
 from collections import OrderedDict
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from .agent_worker_runtime import ROLES, CAPABILITIES, canonical_json
 
@@ -242,8 +242,11 @@ async def authenticated_health(request: Request):
     response_signature = _mac(
         key, "health_response", timestamp_text, request_id, response_body
     )
-    return JSONResponse(
-        content=json.loads(response_body),
+    # Return the exact bytes covered by the HMAC. Re-serializing the
+    # parsed object can reorder JSON fields and invalidate the signature.
+    return Response(
+        content=response_body,
+        media_type="application/json",
         headers={
             "X-OLA-Worker-Response-Signature": response_signature,
             "X-OLA-Worker-Timestamp": timestamp_text,
@@ -321,8 +324,10 @@ async def execute(request: Request):
     response_signature = _mac(
         key, "response", timestamp_text, request_id, response_body
     )
-    return JSONResponse(
-        content=json.loads(response_body),
+    # Preserve the signed canonical body byte-for-byte on the wire.
+    return Response(
+        content=response_body,
+        media_type="application/json",
         headers={"X-OLA-Worker-Response-Signature": response_signature,
                  "X-OLA-Worker-Timestamp": timestamp_text,
                  "X-OLA-Worker-Request-ID": request_id},
