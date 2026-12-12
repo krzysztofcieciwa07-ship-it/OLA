@@ -138,3 +138,29 @@ def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
     with pytest.raises(RuntimeError, match="effective independent-review"):
         module.verify_ruleset(detail, bad_effective["rules"], sha)
 
+
+def test_main_ruleset_preflight_requires_github_verified_head_signature():
+    sha = "a" * 40
+    payload = {
+        "sha": sha,
+        "commit": {"verification": {"verified": True, "reason": "valid"}},
+    }
+    assert module.validate_main_commit_signature(payload, sha) == {
+        "sha": sha,
+        "signature": "GITHUB_VERIFIED",
+    }
+
+    unsigned = {
+        "sha": sha,
+        "commit": {"verification": {"verified": False, "reason": "unsigned"}},
+    }
+    with pytest.raises(RuntimeError, match="GitHub-verified"):
+        module.validate_main_commit_signature(unsigned, sha)
+
+    mismatched = {
+        "sha": "b" * 40,
+        "commit": {"verification": {"verified": True, "reason": "valid"}},
+    }
+    with pytest.raises(RuntimeError, match="does not match"):
+        module.validate_main_commit_signature(mismatched, sha)
+
