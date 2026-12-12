@@ -242,3 +242,27 @@ def test_public_evidence_rejects_non_object_payload_without_poisoning_tenant():
     valid = client.post("/evidence", headers={"X-API-Key": key},
         json={"record_type": "customer.proof", "payload": {"kind": "valid"}})
     assert valid.status_code == 200, valid.text
+
+
+
+def test_parallel_dag_is_blocked_in_isolated_worker_mode(monkeypatch):
+    import app.main as main_module
+
+    key = f"workflow-worker-boundary-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "isolated_worker")
+    invoked = []
+    monkeypatch.setattr(
+        main_module, "run_nina_workflow",
+        lambda **kwargs: invoked.append(kwargs) or {"status": "UNEXPECTED"},
+    )
+
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "calculate 2+2", "requested_tools": ["safe_expression"]},
+    )
+    assert response.status_code == 503
+    assert "isolated worker" in response.json()["detail"]
+    assert invoked == []
