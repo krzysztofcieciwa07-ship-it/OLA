@@ -819,7 +819,7 @@ def test_supervisor_response_total_duration_limit_stops_slow_stream(monkeypatch)
         def __exit__(self, *args):
             return False
 
-        def iter_bytes(self):
+        def iter_raw(self):
             chunks_read.append("first")
             yield b"1"
             chunks_read.append("second")
