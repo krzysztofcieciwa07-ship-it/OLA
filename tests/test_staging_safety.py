@@ -1,5 +1,6 @@
 """Negative operational tests: dirty build source and failing Docker teardown."""
 import json
+import uuid
 from types import SimpleNamespace
 
 from scripts import staging_rehearsal as stage
@@ -71,7 +72,7 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
                 "status": "VERIFIED",
                 "execution_boundary": "isolated_worker_container_v1",
                 "evidence_count": 6,
-                "worker_instance_id": str(__import__("uuid").uuid4()),
+                "worker_instance_id": str(uuid.uuid4()),
                 "worker_instance_count": 1,
             })
         if args[0] == "docker" and any(str(arg).endswith("staging_verify.py") for arg in args):
