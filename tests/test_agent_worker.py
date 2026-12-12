@@ -335,7 +335,6 @@ def test_supervisor_health_challenge_authenticates_channel_before_provider(monke
 
 def test_supervisor_health_challenge_fails_on_channel_key_mismatch(monkeypatch):
     from app.agent_worker_client import check_worker_health
-    import httpx
 
     server = TestClient(agent_worker.app)
     monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
@@ -354,7 +353,6 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
     from app.database import SessionLocal
     from app.models import Tenant
     from app.nina import NinaOrchestrator, NinaTask
-    import httpx
 
     tenant_id = str(uuid.uuid4())
     with SessionLocal() as db:
