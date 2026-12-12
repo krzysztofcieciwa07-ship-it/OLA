@@ -77,6 +77,92 @@ jobs:
                   handle.write(f"{name}={value}\n")
           PY
 
+      - name: Configure userns-remap on the ephemeral Docker daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin dockremap 2>/dev/null || getent passwd dockremap >/dev/null
+          sudo python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          name = "dockremap"
+          uid_paths = (Path("/etc/subuid"), Path("/etc/subgid"))
+
+          def load_ranges(path):
+              path.touch(mode=0o644, exist_ok=True)
+              entries = []
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  if not line.strip() or line.lstrip().startswith("#"):
+                      continue
+                  fields = line.split(":")
+                  if len(fields) != 3:
+                      raise SystemExit(f"Unrecognized subordinate-ID row in {path}")
+                  try:
+                      start, count = int(fields[1]), int(fields[2])
+                  except ValueError as exc:
+                      raise SystemExit(f"Invalid subordinate-ID row in {path}") from exc
+                  if start < 0 or count <= 0 or start + count > 2**32:
+                      raise SystemExit(f"Out-of-range subordinate-ID row in {path}")
+                  entries.append((fields[0], start, count))
+              return entries
+
+          ranges = {path: load_ranges(path) for path in uid_paths}
+          use_existing = all(
+              any(owner == name and count >= 65536 for owner, _, count in rows)
+              for rows in ranges.values()
+          )
+          if not use_existing:
+              if any(sum(1 for owner, _, _ in rows if owner == name) >= 5
+                     for rows in ranges.values()):
+                  raise SystemExit("dockremap already has five subordinate ranges")
+              max_end = max(
+                  (start + count for rows in ranges.values() for _, start, count in rows),
+                  default=0,
+              )
+              base = ((max(231072, max_end) + 65535) // 65536) * 65536
+              if base + 65536 > 2**32:
+                  raise SystemExit("No free 65,536-ID subordinate range remains")
+              for path in uid_paths:
+                  with path.open("a", encoding="utf-8") as handle:
+                      handle.write(f"{name}:{base}:65536\n")
+
+          for path in uid_paths:
+              rows = load_ranges(path)
+              owned = [(start, count) for owner, start, count in rows if owner == name]
+              if not owned or not any(count >= 65536 for _, count in owned):
+                  raise SystemExit(f"{path} lacks a 65,536-ID dockremap range")
+              for index, (_, start, count) in enumerate(rows):
+                  for _, other_start, other_count in rows[index + 1:]:
+                      if start < other_start + other_count and other_start < start + count:
+                          raise SystemExit(f"Overlapping subordinate-ID ranges in {path}")
+
+          daemon_path = Path("/etc/docker/daemon.json")
+          daemon_path.parent.mkdir(parents=True, exist_ok=True)
+          config = json.loads(daemon_path.read_text(encoding="utf-8")) if daemon_path.exists() else {}
+          existing = config.get("userns-remap")
+          if existing not in (None, "dockremap", "dockremap:dockremap", "default"):
+              raise SystemExit("Refusing to overwrite an existing conflicting userns-remap setting")
+          config["userns-remap"] = name
+          temporary = daemon_path.with_suffix(".json.ci-tmp")
+          temporary.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          temporary.chmod(0o644)
+          temporary.replace(daemon_path)
+          PY
+          sudo systemctl restart docker
+          for attempt in $(seq 1 30); do
+            if raw="$(sudo docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" \
+              && printf '%s\n' "$raw" | python3 -c 'import json,sys; items=json.load(sys.stdin); raise SystemExit(0 if any("name=userns" in item.split(",") for item in items) else 1)'; then
+              echo "DOCKER_USERNS_REMAP=ENABLED"
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "Docker daemon did not report name=userns after restart" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+
       - name: Validate isolated staging Compose configuration
         run: docker compose -p ola-worker-ci -f deploy/staging/compose.yaml config --quiet
 
@@ -101,10 +187,12 @@ jobs:
           assert worker["cgroup_namespace_mode"] == "private", proof
           assert worker["cgroup_namespace_isolation_verified"] is True, proof
           assert isinstance(worker["daemon_security_options"], list), proof
-          assert isinstance(worker["user_namespace_isolation_verified"], bool), proof
-          assert worker["user_namespace_isolation_verified"] == (
-              worker["daemon_userns_remap_enabled"] or worker["daemon_rootless_enabled"]
-          ), proof
+          assert worker["daemon_userns_remap_enabled"] is True, proof
+          assert worker["user_namespace_isolation_verified"] is True, proof
+          assert worker["user_namespace_effective_mapping_verified"] is True, proof
+          assert worker["worker_uid_10001_host_id"] != 10001, proof
+          assert worker["worker_gid_10001_host_id"] != 10001, proof
+          assert any("name=userns" in item.split(",") for item in worker["daemon_security_options"]), proof
           assert worker["device_access_absent"] is True, proof
           assert worker["worker_data_mount_count"]==0, proof
           assert worker["worker_tmpfs_mount_count"]==1, proof
@@ -119,10 +207,7 @@ jobs:
           uuid.UUID(run["worker_instance_id"])
           assert run["human_gate"]=="BLOCK", proof
           print("ISOLATED_WORKER_STAGING=PASS; PRODUCTION_APPROVAL=NOT_GRANTED")
-          print("USER_NAMESPACE_ISOLATION=" + (
-              "VERIFIED" if worker["user_namespace_isolation_verified"]
-              else "UNVERIFIED_DAEMON_DEFAULT"
-          ))
+          print("USER_NAMESPACE_ISOLATION=VERIFIED_BY_DAEMON_AND_UID_GID_MAPS")
           PY
 
       - name: Upload bounded staging proof

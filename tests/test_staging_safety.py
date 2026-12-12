@@ -124,6 +124,8 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
 def _install_worker_inspect_run(
     monkeypatch, project, host_overrides=None, daemon_security_options=None,
     active_tmpfs_mounts=None,
+    uid_map_text="0 231072 65536\n",
+    gid_map_text="0 231072 65536\n",
 ):
     network_name = project + "_agent-worker-internal"
     host = {
@@ -151,7 +153,7 @@ def _install_worker_inspect_run(
     }
     host.update(host_overrides or {})
     daemon_security_options = (
-        ["name=seccomp,profile=builtin"]
+        ["name=seccomp,profile=builtin", "name=userns"]
         if daemon_security_options is None else daemon_security_options
     )
     worker = {
@@ -200,7 +202,10 @@ def _install_worker_inspect_run(
         if args[:2] == ("docker", "info"):
             return json.dumps(daemon_security_options)
         if args[:2] == ("docker", "compose") and "exec" in args:
-            if "mountinfo" in str(args[-1]):
+            command_text = "\n".join(str(arg) for arg in args)
+            if "/proc/self/uid_map" in command_text and "/proc/self/gid_map" in command_text:
+                return json.dumps({"uid_map": uid_map_text, "gid_map": gid_map_text})
+            if "mountinfo" in command_text:
                 return json.dumps(active_tmpfs_mounts)
             return ""
         raise AssertionError("unexpected Docker staging command: " + repr(args))
@@ -215,9 +220,12 @@ def test_worker_container_inspection_accepts_private_namespace_profile(monkeypat
     assert profile["status"] == "VERIFIED"
     assert profile["host_namespaces_not_explicitly_shared"] is True
     assert profile["user_namespace_mode"] == "daemon_default"
-    assert profile["daemon_userns_remap_enabled"] is False
+    assert profile["daemon_userns_remap_enabled"] is True
     assert profile["daemon_rootless_enabled"] is False
-    assert profile["user_namespace_isolation_verified"] is False
+    assert profile["user_namespace_isolation_verified"] is True
+    assert profile["user_namespace_effective_mapping_verified"] is True
+    assert profile["worker_uid_10001_host_id"] == 241073
+    assert profile["worker_gid_10001_host_id"] == 241073
     assert profile["cgroup_namespace_mode"] == "private"
     assert profile["device_access_absent"] is True
 
@@ -228,7 +236,6 @@ def test_worker_container_inspection_accepts_private_namespace_profile(monkeypat
     [
         (["name=seccomp,profile=builtin", "name=userns"], True, False, True),
         (["name=rootless", "name=seccomp,profile=builtin"], False, True, True),
-        (["name=seccomp,profile=builtin", "name=cgroupns"], False, False, False),
     ],
 )
 def test_worker_container_inspection_reports_daemon_user_namespace_assurance(
@@ -243,6 +250,37 @@ def test_worker_container_inspection_reports_daemon_user_namespace_assurance(
     assert profile["daemon_rootless_enabled"] is rootless
     assert profile["user_namespace_isolation_verified"] is verified
     assert profile["daemon_security_options"] == sorted(set(daemon_security_options))
+
+
+def test_worker_container_inspection_fails_closed_without_daemon_userns(monkeypatch):
+    project = "worker-inspect-no-userns"
+    _install_worker_inspect_run(
+        monkeypatch, project,
+        daemon_security_options=["name=seccomp,profile=builtin", "name=cgroupns"],
+    )
+    with pytest.raises(RuntimeError, match="no verified userns-remap or rootless"):
+        stage.verify_worker_container(project)
+
+
+@pytest.mark.parametrize(
+    ("uid_map_text", "gid_map_text", "message"),
+    [
+        ("0 0 4294967295\n", "0 231072 65536\n", "maps host root"),
+        ("0 231072 1\n1 1 65535\n", "0 231072 65536\n",
+         "UID 10001 is not remapped"),
+        ("0 231072 65536\n", "0 231072 1\n1 1 65535\n",
+         "GID 10001 is not remapped"),
+    ],
+)
+def test_worker_container_inspection_rejects_identity_or_host_root_uid_maps(
+    monkeypatch, uid_map_text, gid_map_text, message
+):
+    project = "worker-inspect-bad-id-map"
+    _install_worker_inspect_run(
+        monkeypatch, project, uid_map_text=uid_map_text, gid_map_text=gid_map_text
+    )
+    with pytest.raises(RuntimeError, match=message):
+        stage.verify_worker_container(project)
 
 
 @pytest.mark.parametrize(

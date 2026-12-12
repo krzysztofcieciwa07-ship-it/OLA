@@ -98,6 +98,104 @@ def inspect_docker_daemon_user_namespace():
     }
 
 
+
+def parse_proc_id_map(raw, label):
+    """Parse Linux /proc/*/{uid,gid}_map into namespace/host extents."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise RuntimeError(label + " is empty or not text")
+    entries = []
+    for line in raw.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            raise RuntimeError(label + " contains a malformed mapping row")
+        try:
+            namespace_start, host_start, length = (int(value, 10) for value in fields)
+        except ValueError as exc:
+            raise RuntimeError(label + " contains a non-integer mapping row") from exc
+        if (min(namespace_start, host_start) < 0 or length <= 0
+                or namespace_start + length > 2 ** 32
+                or host_start + length > 2 ** 32):
+            raise RuntimeError(label + " contains an out-of-range mapping row")
+        for prior_namespace, prior_host, prior_length in entries:
+            if (namespace_start < prior_namespace + prior_length
+                    and prior_namespace < namespace_start + length):
+                raise RuntimeError(label + " contains overlapping namespace IDs")
+            if (host_start < prior_host + prior_length
+                    and prior_host < host_start + length):
+                raise RuntimeError(label + " contains overlapping host IDs")
+        entries.append((namespace_start, host_start, length))
+    if not entries:
+        raise RuntimeError(label + " contains no mapping rows")
+    return entries
+
+
+def map_container_id_to_host(entries, namespace_id, label):
+    matches = [
+        host_start + (namespace_id - namespace_start)
+        for namespace_start, host_start, length in entries
+        if namespace_start <= namespace_id < namespace_start + length
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(label + " does not map the expected container ID")
+    return matches[0]
+
+
+def inspect_worker_user_namespace(compose, daemon_userns):
+    """Verify daemon remapping and the effective maps of the running worker."""
+    if daemon_userns.get("user_namespace_isolation_verified") is not True:
+        raise RuntimeError("Docker daemon has no verified userns-remap or rootless mode")
+
+    probe = r"""
+import json
+with open("/proc/self/uid_map", encoding="ascii") as stream:
+    uid_map = stream.read()
+with open("/proc/self/gid_map", encoding="ascii") as stream:
+    gid_map = stream.read()
+print(json.dumps({"uid_map": uid_map, "gid_map": gid_map}, sort_keys=True))
+"""
+    raw = run(*compose, "exec", "-T", "ola-agent-worker", "python", "-c", probe)
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("worker UID/GID namespace maps could not be decoded") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("worker UID/GID namespace maps have an invalid shape")
+
+    uid_entries = parse_proc_id_map(payload.get("uid_map"), "worker uid_map")
+    gid_entries = parse_proc_id_map(payload.get("gid_map"), "worker gid_map")
+    host_root_uid = map_container_id_to_host(uid_entries, 0, "worker uid_map")
+    host_root_gid = map_container_id_to_host(gid_entries, 0, "worker gid_map")
+    worker_host_uid = map_container_id_to_host(uid_entries, 10001, "worker uid_map")
+    worker_host_gid = map_container_id_to_host(gid_entries, 10001, "worker gid_map")
+
+    if host_root_uid == 0 or any(start <= 0 < start + length
+                                 for _, start, length in uid_entries):
+        raise RuntimeError("worker uid_map still maps host root into the namespace")
+    if host_root_gid == 0 or any(start <= 0 < start + length
+                                 for _, start, length in gid_entries):
+        raise RuntimeError("worker gid_map still maps host root into the namespace")
+    if worker_host_uid in (0, 10001):
+        raise RuntimeError("worker UID 10001 is not remapped away from the host identity")
+    if worker_host_gid in (0, 10001):
+        raise RuntimeError("worker GID 10001 is not remapped away from the host identity")
+
+    return {
+        "verified": True,
+        "uid_map": [
+            {"container_start": start, "host_start": host, "length": length}
+            for start, host, length in uid_entries
+        ],
+        "gid_map": [
+            {"container_start": start, "host_start": host, "length": length}
+            for start, host, length in gid_entries
+        ],
+        "container_root_host_uid": host_root_uid,
+        "container_root_host_gid": host_root_gid,
+        "worker_uid_10001_host_id": worker_host_uid,
+        "worker_gid_10001_host_id": worker_host_gid,
+    }
+
+
 def verify_worker_container(project):
     compose = ("docker", "compose", "-p", project, "-f", str(COMPOSE))
     worker_id = run(*compose, "ps", "-q", "ola-agent-worker")
@@ -118,6 +216,7 @@ def verify_worker_container(project):
     networks = worker.get("NetworkSettings", {}).get("Networks", {})
     network = json.loads(run("docker", "network", "inspect", network_name))[0]
     daemon_userns = inspect_docker_daemon_user_namespace()
+    userns_mapping = inspect_worker_user_namespace(compose, daemon_userns)
 
     if config.get("User") != "10001:10001":
         raise RuntimeError("worker is not running as the dedicated non-root UID")
@@ -302,6 +401,13 @@ else:
         "cgroup_namespace_mode": host.get("CgroupnsMode") or "daemon_default",
         "cgroup_namespace_isolation_verified": host.get("CgroupnsMode") == "private",
         **daemon_userns,
+        "user_namespace_effective_mapping_verified": userns_mapping["verified"],
+        "worker_uid_map": userns_mapping["uid_map"],
+        "worker_gid_map": userns_mapping["gid_map"],
+        "container_root_host_uid": userns_mapping["container_root_host_uid"],
+        "container_root_host_gid": userns_mapping["container_root_host_gid"],
+        "worker_uid_10001_host_id": userns_mapping["worker_uid_10001_host_id"],
+        "worker_gid_10001_host_id": userns_mapping["worker_gid_10001_host_id"],
         "device_access_absent": (
             not host.get("Devices") and not host.get("DeviceRequests")
             and not host.get("DeviceCgroupRules")
