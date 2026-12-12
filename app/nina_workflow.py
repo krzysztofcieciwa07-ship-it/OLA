@@ -98,8 +98,8 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
                       planner=model_plan, executor=execute_registered_node,
                       fetch_records=None, require_overlap=False, expected_provider=None):
     # This DAG executor invokes providers and registered operations directly.
-    # Until a worker-backed DAG adapter exists, block it in isolated container
-    # mode even when called internally rather than through the public route.
+    # Until a worker-backed DAG adapter exists, allow it only when the exact
+    # legacy mode is explicitly configured, even for internal service calls.
     if os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower() != "in_process":
         raise WorkflowPlanError(
             "parallel NINA workflows require explicit in_process mode"
