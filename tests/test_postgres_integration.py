@@ -1765,7 +1765,7 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     import json
     import time
     import uuid
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -2274,6 +2274,74 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
     }
     envelope_digest = signed_envelope_sha256(envelope)
     operation_id = payload["operation_id"]
+
+    # A challenge that expires while PostgreSQL locks are being acquired must
+    # not be accepted using the stale request-entry timestamp.
+    from app import signed_approval_submission as signed_submission
+    issued_at = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(payload["expires_at"].replace("Z", "+00:00"))
+    simulated_clock = iter((issued_at + timedelta(seconds=1), expires_at + timedelta(seconds=1)))
+    monkeypatch.setattr(signed_submission, "_utc_now", lambda: next(simulated_clock))
+    expired_after_lock = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"envelope": envelope},
+    )
+    assert expired_after_lock.status_code == 400, expired_after_lock.text
+    monkeypatch.setattr(
+        signed_submission, "_utc_now",
+        lambda: datetime.now(timezone.utc),
+    )
+    with database.SessionLocal() as db:
+        unchanged_control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        assert unchanged_control.status == "PAID_PENDING_REVIEW"
+        assert unchanged_control.signed_approval_envelope_json is None
+        assert db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        )) is None
+        assert db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all() == []
+        assert db.scalars(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == ctx["tenant_id"]
+        )).all() == []
+
+    # A challenge that expires while PostgreSQL locks are being acquired must
+    # not be accepted using the stale request-entry timestamp.
+    from app import signed_approval_submission as signed_submission
+    issued_at = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(payload["expires_at"].replace("Z", "+00:00"))
+    simulated_clock = iter((issued_at + timedelta(seconds=1), expires_at + timedelta(seconds=1)))
+    monkeypatch.setattr(signed_submission, "_utc_now", lambda: next(simulated_clock))
+    expired_after_lock = client.post(
+        f"/checkout-orders/{ctx['order_id']}/signed-approval",
+        headers={"Authorization": "Bearer verified-oidc-token"},
+        json={"envelope": envelope},
+    )
+    assert expired_after_lock.status_code == 400, expired_after_lock.text
+    monkeypatch.setattr(
+        signed_submission, "_utc_now",
+        lambda: datetime.now(timezone.utc),
+    )
+    with database.SessionLocal() as db:
+        unchanged_control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        assert unchanged_control.status == "PAID_PENDING_REVIEW"
+        assert unchanged_control.signed_approval_envelope_json is None
+        assert db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        )) is None
+        assert db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all() == []
+        assert db.scalars(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == ctx["tenant_id"]
+        )).all() == []
 
     response = client.post(
         f"/checkout-orders/{ctx['order_id']}/signed-approval",
