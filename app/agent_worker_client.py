@@ -135,6 +135,7 @@ def check_worker_health():
         content=raw,
         headers={
             "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
             "X-OLA-Worker-Timestamp": timestamp,
             "X-OLA-Worker-Request-ID": request_id,
             "X-OLA-Worker-Signature": signature,
@@ -216,6 +217,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         content=body,
         headers={
             "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
             "X-OLA-Worker-Timestamp": timestamp,
             "X-OLA-Worker-Request-ID": request_id,
             "X-OLA-Worker-Signature": signature,
