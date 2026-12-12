@@ -8,14 +8,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
-from sqlalchemy import select, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import LargeBinary, cast, select, func
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
-from .igor_evidence_verifier import verify_chain
+from .igor_evidence_verifier import verify_chain, trusted_record
 from .agent_runtime import run_agent_task
 from .agent_registry import build_agent_registry
 from .execution_safety_gate import ExecutionDecision, ExecutionSafetyGate
@@ -162,6 +162,16 @@ def core_readiness():
     if re.fullmatch(r"[a-fA-F0-9]{40}", source) is None:
         failed.append("source_commit")
 
+    # When provided by the deployment platform, this independently binds the
+    # embedded build-info SHA to the Git commit that triggered this deployment.
+    # A stale/manual override must fail readiness, never silently redefine source.
+    expected_source = os.getenv("OLA_BUILD_EXPECTED_SHA", "").strip()
+    if expected_source:
+        if re.fullmatch(r"[a-fA-F0-9]{40}", expected_source) is None:
+            failed.append("build_expected_sha")
+        elif source.lower() != expected_source.lower():
+            failed.append("source_commit_mismatch")
+
     if os.getenv("OLA_REQUIRE_BUILD_INFO", "0") == "1":
         build_path = Path(os.getenv("OLA_BUILD_INFO_PATH", "/app/ola-build-info.json"))
         try:
@@ -202,6 +212,329 @@ def core_readiness():
             "source_commit": source if "source_commit" not in failed else None,
             "failed_checks": failed,
             "scope": "local_core_only",
+        },
+    )
+
+
+COCKPIT_TELEMETRY_MAX_RECORDS = 10000
+# Count stored payload bytes before materializing any TEXT values. SQLite
+# length(TEXT) stops at an embedded NUL; casting to BLOB/BYTEA makes this
+# preflight count the full payload on both supported database dialects.
+COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+COCKPIT_EXPECTED_AGENT_ROLES = (
+    "codeact",
+    "react",
+    "agentic_rag",
+    "mcp_tool_use",
+    "self_reflection",
+    "multi_agent",
+)
+COCKPIT_PROFILE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,79}$")
+
+
+def _cockpit_safe_profile_value(value):
+    if not isinstance(value, str) or not COCKPIT_PROFILE_VALUE.fullmatch(value):
+        return "UNKNOWN"
+    return value
+
+
+def _cockpit_telemetry_snapshot(tenant_id):
+    """Build read-only telemetry only after verifying the complete tenant chain."""
+    unverified_reason = None
+    rows = []
+    with SessionLocal() as db:
+        # Probe only the first 10,001 rows and keep the probe plus full read on
+        # one PostgreSQL snapshot. Concurrent appends cannot invalidate the
+        # proof, and a large tenant history cannot trigger an unbounded COUNT.
+        if db.get_bind().dialect.name == "postgresql":
+            db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        size_probe = db.execute(
+            select(
+                EvidenceRecord.seq,
+                func.length(cast(EvidenceRecord.payload_json, LargeBinary)),
+            )
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+            .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
+        ).all()
+        total_payload_bytes = sum(payload_bytes or 0 for _seq, payload_bytes in size_probe)
+        if len(size_probe) > COCKPIT_TELEMETRY_MAX_RECORDS:
+            unverified_reason = "verification_limit_exceeded"
+        elif total_payload_bytes > COCKPIT_TELEMETRY_MAX_PAYLOAD_BYTES:
+            unverified_reason = "payload_budget_exceeded"
+        elif size_probe:
+            max_seq = size_probe[-1][0]
+            rows = db.scalars(
+                select(EvidenceRecord)
+                .where(
+                    EvidenceRecord.tenant_id == tenant_id,
+                    EvidenceRecord.seq <= max_seq,
+                )
+                .order_by(EvidenceRecord.seq.asc())
+                .limit(COCKPIT_TELEMETRY_MAX_RECORDS + 1)
+            ).all()
+
+    if unverified_reason is not None or len(rows) > COCKPIT_TELEMETRY_MAX_RECORDS:
+        return {
+            "schema": "ola.cockpit.telemetry.v1",
+            "scope": "authenticated_tenant",
+            "source": "tenant_evidence",
+            "chain_integrity": "NOT_VERIFIED",
+            "reason": unverified_reason or "verification_limit_exceeded",
+            "telemetry_available": False,
+            "evidence_records_examined": None,
+            "agent_evidence_count": None,
+            "run_count": None,
+            "complete_six_role_run_count": None,
+            "verified_six_role_run_count": None,
+            "role_coverage": None,
+            "runtime_profiles": [],
+            "source_commits": [],
+            "activity_state": "UNKNOWN",
+            "timestamps_available": False,
+        }
+
+    chain = [{
+        "id": row.id,
+        "tenant_id": row.tenant_id,
+        "seq": row.seq,
+        "record_type": row.record_type,
+        "prev_hash": row.prev_hash,
+        "record_hash": row.record_hash,
+        "payload_json": row.payload_json,
+    } for row in rows]
+
+    if chain:
+        try:
+            chain_valid, _reason = verify_chain(chain)
+        except Exception:
+            chain_valid = False
+        if not chain_valid:
+            raise HTTPException(
+                status_code=409,
+                detail="tenant evidence chain integrity check failed",
+            )
+
+    expected_roles = set(COCKPIT_EXPECTED_AGENT_ROLES)
+    lifecycle_types = {
+        "execution.run.start": "start",
+        "execution.run.end": "end",
+        "execution.run.error": "error",
+    }
+    observed_roles = set()
+    runs = {}
+    lifecycle_runs = {}
+    lifecycle_counts = {"start_records": 0, "end_records": 0, "error_records": 0}
+    runtime_profiles = {}
+    source_commits = {}
+    agent_evidence_count = 0
+
+    for record in chain:
+        record_type = record["record_type"]
+        if not (
+            record_type.startswith("agent.")
+            or record_type == "provenance.runtime"
+            or record_type in lifecycle_types
+        ):
+            continue
+        try:
+            if not trusted_record(record):
+                continue
+            payload = json.loads(record["payload_json"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+
+        for commit_field in ("commit", "source_commit"):
+            commit = payload.get(commit_field)
+            if isinstance(commit, str) and re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+                source_commits[commit] = source_commits.get(commit, 0) + 1
+
+        if record_type == "provenance.runtime":
+            profile = (
+                _cockpit_safe_profile_value(payload.get("provider")),
+                _cockpit_safe_profile_value(payload.get("model")),
+                _cockpit_safe_profile_value(payload.get("invocation_type")),
+            )
+            runtime_profiles[profile] = runtime_profiles.get(profile, 0) + 1
+            continue
+
+        if record_type in lifecycle_types:
+            kind = lifecycle_types[record_type]
+            lifecycle_counts[f"{kind}_records"] += 1
+            lifecycle_run_id = payload.get("run_id")
+            if isinstance(lifecycle_run_id, str) and lifecycle_run_id and len(lifecycle_run_id) <= 128:
+                lifecycle_run = lifecycle_runs.setdefault(
+                    lifecycle_run_id,
+                    {
+                        "starts": 0, "ends": 0, "errors": 0,
+                        "start_seq": None, "end_seq": None, "error_seqs": [],
+                        "end_status": None, "completed_agent_count": None,
+                    },
+                )
+                lifecycle_run[f"{kind}s"] += 1
+                if kind == "start" and lifecycle_run["start_seq"] is None:
+                    lifecycle_run["start_seq"] = record["seq"]
+                if kind == "error":
+                    lifecycle_run["error_seqs"].append(record["seq"])
+                if kind == "end":
+                    if lifecycle_run["end_seq"] is None:
+                        lifecycle_run["end_seq"] = record["seq"]
+                        lifecycle_run["end_status"] = payload.get("status")
+                        lifecycle_run["completed_agent_count"] = payload.get("completed_agent_count")
+            continue
+
+        role = record_type.removeprefix("agent.")
+        if role not in expected_roles or payload.get("agent") != role:
+            continue
+        agent_evidence_count += 1
+        observed_roles.add(role)
+
+        run_id = payload.get("run_id")
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            continue
+        run = runs.setdefault(run_id, {})
+        run.setdefault(role, []).append(payload.get("status"))
+
+    complete_runs = 0
+    verified_runs = 0
+    for role_statuses in runs.values():
+        if set(role_statuses) != expected_roles:
+            continue
+        if not all(len(role_statuses[role]) == 1 for role in expected_roles):
+            continue
+        complete_runs += 1
+        if all(role_statuses[role][0] == "VERIFIED" for role in expected_roles):
+            verified_runs += 1
+
+    lifecycle_paired_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["ends"] == 1
+        and run["start_seq"] is not None and run["end_seq"] is not None
+        and run["start_seq"] < run["end_seq"]
+    )
+    lifecycle_completed_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["ends"] == 1
+        and run["start_seq"] is not None and run["end_seq"] is not None
+        and run["start_seq"] < run["end_seq"] and run["errors"] == 0
+        and run["end_status"] == "COMPLETED"
+        and run["completed_agent_count"] == len(COCKPIT_EXPECTED_AGENT_ROLES)
+    )
+    lifecycle_failed_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["start_seq"] is not None
+        and (
+            any(seq > run["start_seq"] for seq in run["error_seqs"])
+            or (
+                run["ends"] == 1 and run["end_seq"] is not None
+                and run["start_seq"] < run["end_seq"]
+                and run["end_status"] == "FAILED"
+            )
+        )
+    )
+    lifecycle_missing_terminal_runs = sum(
+        1 for run in lifecycle_runs.values()
+        if run["starts"] == 1 and run["ends"] == 0
+        and run["start_seq"] is not None
+    )
+
+    current_commit = runtime_source_commit()
+    if not isinstance(current_commit, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", current_commit):
+        current_commit = None
+
+    return {
+        "schema": "ola.cockpit.telemetry.v1",
+        "scope": "authenticated_tenant",
+        "source": "tenant_evidence",
+        "chain_integrity": "VERIFIED" if chain else "EMPTY",
+        "reason": "complete_tenant_chain_verified" if chain else "tenant_chain_empty",
+        "telemetry_available": True,
+        "evidence_records_examined": len(chain),
+        "agent_evidence_count": agent_evidence_count,
+        "run_count": len(runs),
+        "complete_six_role_run_count": complete_runs,
+        "verified_six_role_run_count": verified_runs,
+        "execution_lifecycle": {
+            **lifecycle_counts,
+            "runs_with_ordered_start_and_end": lifecycle_paired_runs,
+            "completed_runs": lifecycle_completed_runs,
+            "failed_runs": lifecycle_failed_runs,
+            "runs_missing_terminal": lifecycle_missing_terminal_runs,
+        },
+        "role_coverage": {
+            "expected": len(COCKPIT_EXPECTED_AGENT_ROLES),
+            "observed": len(observed_roles),
+            "roles": [role for role in COCKPIT_EXPECTED_AGENT_ROLES if role in observed_roles],
+            "missing": [role for role in COCKPIT_EXPECTED_AGENT_ROLES if role not in observed_roles],
+        },
+        "runtime_profiles": [
+            {
+                "provider": profile[0],
+                "model": profile[1],
+                "invocation_type": profile[2],
+                "record_count": count,
+            }
+            for profile, count in sorted(runtime_profiles.items())[:20]
+        ],
+        "source_commits": [
+            {
+                "commit": commit,
+                "record_count": count,
+                "matches_runtime": current_commit == commit,
+            }
+            for commit, count in sorted(source_commits.items())[:20]
+        ],
+        "activity_state": "HISTORICAL_EVIDENCE_ONLY" if agent_evidence_count else "NO_AGENT_EVIDENCE",
+        "timestamps_available": False,
+    }
+
+
+@app.get("/cockpit/telemetry")
+def cockpit_telemetry(x_api_key: str | None = Header(default=None)):
+    cache_headers = {
+        "Cache-Control": "no-store, private",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    }
+    try:
+        tenant_id = tenant_from_key(x_api_key)
+        snapshot = _cockpit_telemetry_snapshot(tenant_id)
+    except HTTPException as exc:
+        return JSONResponse(
+            {"detail": exc.detail},
+            status_code=exc.status_code,
+            headers=cache_headers,
+        )
+    except SQLAlchemyError:
+        return JSONResponse(
+            {"detail": "tenant evidence telemetry unavailable"},
+            status_code=503,
+            headers=cache_headers,
+        )
+    return JSONResponse(snapshot, headers=cache_headers)
+
+
+@app.get("/cockpit")
+def intelligence_cockpit():
+    """Serve the same-origin, API-only OLA operational cockpit."""
+    cockpit_path = Path(__file__).resolve().parent.parent / "web" / "intelligence-cockpit.html"
+    return FileResponse(
+        cockpit_path,
+        media_type="text/html",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            # frame-ancestors is enforced only from an HTTP CSP response header,
+            # not from a CSP meta element.
+            "Content-Security-Policy": (
+                "default-src 'self'; connect-src 'self'; img-src 'self' data:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            ),
         },
     )
 

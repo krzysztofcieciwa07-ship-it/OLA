@@ -6,14 +6,18 @@ ENV PATH=/usr/local/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     OLA_EG_DB_PATH=/data/ola.db
 
+ARG RAILWAY_GIT_COMMIT_SHA=UNKNOWN
 ARG OLA_SOURCE_COMMIT=UNKNOWN
 LABEL org.opencontainers.image.revision=${OLA_SOURCE_COMMIT}
-RUN OLA_SOURCE_COMMIT="$OLA_SOURCE_COMMIT" \
-    && mkdir -p /app \
-    && /bin/sh -c 'printf "{\"schema\":\"ola-build-info/v1\",\"source_commit\":\"%s\"}" "$OLA_SOURCE_COMMIT" > /app/ola-build-info.json'
+RUN set -eu; \
+    if [ "$RAILWAY_GIT_COMMIT_SHA" != "UNKNOWN" ] && [ "$OLA_SOURCE_COMMIT" != "$RAILWAY_GIT_COMMIT_SHA" ]; then \
+        echo "Build source SHA mismatch: OLA_SOURCE_COMMIT does not match RAILWAY_GIT_COMMIT_SHA" >&2; exit 1; \
+    fi; \
+    printf '%s\n' "$OLA_SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$'; \
+    mkdir -p /app; \
+    printf '%s' "{\"schema\":\"ola-build-info/v1\",\"source_commit\":\"$OLA_SOURCE_COMMIT\"}" > /app/ola-build-info.json
 ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json \
     OLA_REQUIRE_BUILD_INFO=1
-
 ARG PYTHON_VERSION=3.13.18
 ARG PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
 ARG PYTHON_GPG_FINGERPRINT=7169605F62C751356D054A26A821E680E5FA6305
@@ -160,6 +164,7 @@ COPY app ./app
 COPY scripts/apply_main_ruleset.py \
      scripts/check_codeql_sarif.py \
      scripts/migrate_postgres.py \
+     scripts/wait_for_postgres_schema.py \
      scripts/project_continuity.py \
      scripts/run_paid_order_worker.py \
      scripts/staging_rehearsal.py \
