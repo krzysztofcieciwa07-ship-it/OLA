@@ -58,11 +58,23 @@ def main():
     )
     if result.get("status") != "VERIFIED":
         raise SystemExit(json.dumps({"tenant_id": tenant, "result": result}, sort_keys=True))
+    execution = result.get("execution", [])
+    worker_instance_ids = {
+        item.get("worker_instance_id")
+        for item in execution
+        if isinstance(item, dict) and item.get("worker_instance_id")
+    }
+    if (len(execution) != 6 or len(worker_instance_ids) != 1
+            or any(item.get("execution_boundary") != "isolated_worker_container_v1"
+                   for item in execution)):
+        raise SystemExit("continuity run did not use one isolated worker instance for all six roles")
     print(json.dumps({
         "tenant_id": tenant,
         "result_status": result["status"],
         "final_result": result["final_result"],
-        "execution_count": len(result.get("execution", [])),
+        "execution_count": len(execution),
+        "worker_instance_id": next(iter(worker_instance_ids)),
+        "worker_instance_count": len(worker_instance_ids),
         **chain_snapshot(tenant),
     }, sort_keys=True))
 
