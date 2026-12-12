@@ -52,6 +52,7 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
         "network_internal": True,
         "worker_data_mount_count": 0,
         "worker_tmpfs_mount_count": 1,
+        "worker_tmpfs_options_verified": True,
         "published_ports": False,
         "supervisor_only_credentials_absent": True,
         "profile": "ola-agent-worker-unprivileged-v1",
