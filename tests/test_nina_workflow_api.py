@@ -166,6 +166,7 @@ def test_nina_parallel_gate_checks_out_exact_head_on_pr_and_runs_on_main_push():
     assert "    paths:" not in source  # required gate cannot be skipped by path filters
     assert "ref: ${{ github.event.pull_request.head.sha || github.sha }}" in source
     assert "git rev-parse HEAD" in source
+    assert "OLA_AGENT_EXECUTION_MODE: in_process" in source
 
 
 def test_final_production_gate_attests_actual_checked_out_commit():
