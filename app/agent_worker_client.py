@@ -96,6 +96,9 @@ def _post_limited(url, *, content, headers, timeout, max_bytes,
         response_headers = response.headers
         if status != 200:
             return status, response_headers, b""
+        content_encoding = response_headers.get("content-encoding", "identity").strip().lower()
+        if content_encoding not in ("", "identity"):
+            raise RuntimeError("encoded isolated worker responses are not permitted")
         declared_length = response_headers.get("content-length")
         if declared_length is not None:
             if (not declared_length.isascii() or not declared_length.isdecimal()
@@ -103,7 +106,9 @@ def _post_limited(url, *, content, headers, timeout, max_bytes,
                 raise RuntimeError("isolated worker response exceeds size limit")
         chunks = []
         total = 0
-        for chunk in response.iter_bytes():
+        # Count wire bytes without automatic decompression. A compressed response
+        # could expand before an iter_bytes() size check had a chance to run.
+        for chunk in response.iter_raw(chunk_size=4096):
             total += len(chunk)
             if total > max_bytes:
                 raise RuntimeError("isolated worker response exceeds size limit")
