@@ -112,3 +112,29 @@ def test_policy_uses_the_release_manifest_aggregator_not_transient_job_names():
     assert "final-production-gate.yml" in (
         PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
     ).read_text(encoding="utf-8")
+
+
+def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+    assert module.verify_ruleset(detail, good["rules"], sha)["status"] == "VERIFIED"
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
+    bad_detail = {**detail, "rules": bad_stored["rules"]}
+    with pytest.raises(RuntimeError, match="stored independent-review"):
+        module.verify_ruleset(bad_detail, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
+    with pytest.raises(RuntimeError, match="effective independent-review"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
+
