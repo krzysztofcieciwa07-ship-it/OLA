@@ -316,6 +316,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertNotIn("paths:", triggers)
 
 
+    def test_all_real_docker_staging_workflows_require_userns_remap(self):
+        for workflow_name in (
+            "agent-worker-isolation.yml",
+            "staging-rehearsal.yml",
+        ):
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow_name):
+                self.assertIn("Configure userns-remap on the ephemeral Docker daemon", workflow)
+                self.assertIn("/etc/subuid", workflow)
+                self.assertIn("/etc/subgid", workflow)
+                self.assertIn("systemctl restart docker", workflow)
+                self.assertIn('name=userns', workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
 
