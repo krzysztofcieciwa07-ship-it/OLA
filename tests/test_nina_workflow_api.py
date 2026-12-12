@@ -8,6 +8,12 @@ from app.main import app
 from app.database import SessionLocal
 from app.models import Tenant, ApiKey
 import app.agent_runtime as agent_runtime
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _select_legacy_dag_test_mode(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
 
 
 def _tenant(key):
