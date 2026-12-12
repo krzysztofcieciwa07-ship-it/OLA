@@ -32,6 +32,7 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     assert review["dismiss_stale_reviews_on_push"]
     assert review["require_last_push_approval"]
     assert review["required_review_thread_resolution"]
+    assert review["allowed_merge_methods"] == ["merge"]
 
     checks = rules["required_status_checks"]["parameters"]
     assert checks["strict_required_status_checks_policy"]
@@ -42,8 +43,8 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
         entry["integration_id"] == module.GITHUB_ACTIONS_INTEGRATION_ID
         for entry in entries
     )
-    assert "CodeQL" not in {entry["context"] for entry in entries}
-    assert "CodeQL / actions" in {entry["context"] for entry in entries}
+    assert module.CHECKS == ("finalize-production-evidence",)
+    assert {entry["context"] for entry in entries} == {"finalize-production-evidence"}
 
 
 def _check(context, sha, conclusion="success", app_id=None):
@@ -106,8 +107,8 @@ def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     assert module.main() == 0
     assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
 
-def test_policy_uses_exact_current_main_matrix_job_context_names():
-    assert "real_ollama_flow / nina-igor-ollama-full-flow" in module.CHECKS
-    assert "real_ollama_flow / pr2-focused-tests" in module.CHECKS
-    assert "nina-igor-ollama-full-flow" not in module.CHECKS
-    assert "pr2-focused-tests" not in module.CHECKS
+def test_policy_uses_the_release_manifest_aggregator_not_transient_job_names():
+    assert module.CHECKS == ("finalize-production-evidence",)
+    assert "final-production-gate.yml" in (
+        PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
+    ).read_text(encoding="utf-8")
