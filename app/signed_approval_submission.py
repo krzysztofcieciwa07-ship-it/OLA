@@ -78,6 +78,11 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _utc_now() -> datetime:
+    """Return a fresh UTC clock reading; injectable for lock-wait expiry tests."""
+    return datetime.now(timezone.utc)
+
+
 def _strict_object(value, expected: set[str], name: str) -> dict:
     if not isinstance(value, dict) or set(value) != expected:
         raise SignedApprovalSubmissionRejected(400, f"signed approval {name} shape is invalid")
@@ -840,6 +845,20 @@ def accept_signed_paid_order_approval(
         )
     resolved_reviewer = locked_reviewer
     accepted_at = now or _utc_now()
+    accepted_at = now or _utc_now()
+    try:
+        validate_approval_semantics(payload, now=accepted_at)
+        if not approval_is_current(payload, now=accepted_at):
+            raise ApprovalContractError("signed approval expired while waiting for the Human Gate locks")
+        _validate_live_reviewer_session(
+            payload,
+            verified_subject,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            now=accepted_at,
+        )
+    except ApprovalContractError as exc:
+        raise SignedApprovalSubmissionRejected(400, f"signed approval is expired or invalid at commit time: {exc}") from None
     try:
         validate_approval_semantics(payload, now=accepted_at)
         if not approval_is_current(payload, now=accepted_at):
