@@ -526,9 +526,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --format json > source-attestation-verification.json
-          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --format json > image-attestation-verification.json
-          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 --format json > image-sbom-attestation-verification.json
+          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml" --format json > source-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml" --format json > image-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml" --format json > image-sbom-attestation-verification.json
           python - <<'PY'
           import hashlib
           import json
