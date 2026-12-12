@@ -145,7 +145,13 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             with self.subTest(workflow=filename):
                 content = (ROOT / filename).read_text(encoding="utf-8")
                 self.assertIn(checkout_ref, content)
-                self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
+                if filename == ".github/workflows/state-continuity.yml":
+                    self.assertIn("deploy/staging/compose.yaml", content)
+                    self.assertIn("up -d --build", content)
+                    compose = (ROOT / "deploy/staging/compose.yaml").read_text(encoding="utf-8")
+                    self.assertIn("OLA_SOURCE_COMMIT: ${OLA_RUNTIME_COMMIT:?required}", compose)
+                else:
+                    self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
                 self.assertIn("org.opencontainers.image.revision", content)
                 self.assertIn("OLA_RUNTIME_COMMIT", content)
 

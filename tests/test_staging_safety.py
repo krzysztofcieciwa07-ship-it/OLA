@@ -122,7 +122,8 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
 
 
 def _install_worker_inspect_run(
-    monkeypatch, project, host_overrides=None, daemon_security_options=None
+    monkeypatch, project, host_overrides=None, daemon_security_options=None,
+    active_tmpfs_mounts=None,
 ):
     network_name = project + "_agent-worker-internal"
     host = {
@@ -176,6 +177,12 @@ def _install_worker_inspect_run(
             }
         }
     }
+    if active_tmpfs_mounts is None:
+        active_tmpfs_mounts = [{
+            "target": "/tmp",
+            "filesystem": "tmpfs",
+            "options": ["rw", "nosuid", "nodev", "size=16384k", "inode64"],
+        }]
 
     def fake_run(*args, **kwargs):
         if args[:2] == ("docker", "compose") and "ps" in args:
@@ -193,6 +200,8 @@ def _install_worker_inspect_run(
         if args[:2] == ("docker", "info"):
             return json.dumps(daemon_security_options)
         if args[:2] == ("docker", "compose") and "exec" in args:
+            if "mountinfo" in str(args[-1]):
+                return json.dumps(active_tmpfs_mounts)
             return ""
         raise AssertionError("unexpected Docker staging command: " + repr(args))
 
@@ -273,5 +282,46 @@ def test_worker_container_inspection_rejects_shared_namespaces_and_privilege_ove
 ):
     project = "worker-inspect-invalid"
     _install_worker_inspect_run(monkeypatch, project, host_override)
+    with pytest.raises(RuntimeError, match=message):
+        stage.verify_worker_container(project)
+
+
+@pytest.mark.parametrize(
+    ("active_mounts", "message"),
+    [
+        ([], "exactly one active /tmp tmpfs mount"),
+        (
+            [{
+                "target": "/tmp",
+                "filesystem": "ext4",
+                "options": ["rw", "nosuid", "nodev", "size=16384k"],
+            }],
+            "worker /tmp mount is not tmpfs",
+        ),
+        (
+            [{
+                "target": "/tmp",
+                "filesystem": "tmpfs",
+                "options": ["rw", "size=16384k"],
+            }],
+            "worker /tmp tmpfs options do not match",
+        ),
+        (
+            [{
+                "target": "/tmp",
+                "filesystem": "tmpfs",
+                "options": ["rw", "nosuid", "nodev", "size=8m"],
+            }],
+            "worker /tmp tmpfs options do not match",
+        ),
+    ],
+)
+def test_worker_container_inspection_rejects_missing_or_unsafe_active_tmpfs(
+    monkeypatch, active_mounts, message
+):
+    project = "worker-inspect-invalid-tmpfs"
+    _install_worker_inspect_run(
+        monkeypatch, project, active_tmpfs_mounts=active_mounts
+    )
     with pytest.raises(RuntimeError, match=message):
         stage.verify_worker_container(project)

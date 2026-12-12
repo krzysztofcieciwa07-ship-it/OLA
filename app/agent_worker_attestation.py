@@ -134,9 +134,6 @@ def verify_worker_attestation(evidence, expected_role, expected_prior_execution_
         expected_labels = expected_capabilities.get(expected_role)
         if expected_labels is None:
             return False, "unknown worker role in attestation"
-        if (result.get("capability") != expected_labels[0]
-                or result.get("tool") != expected_labels[1]):
-            return False, "worker role capability/tool label mismatch"
         expected_result_fields = {
             "multi_agent": {"capability", "tool", "tool_output", "result", "final_result"},
         }.get(
@@ -145,6 +142,9 @@ def verify_worker_attestation(evidence, expected_role, expected_prior_execution_
         )
         if set(result) != expected_result_fields:
             return False, "worker role result schema mismatch"
+        if (result.get("capability") != expected_labels[0]
+                or result.get("tool") != expected_labels[1]):
+            return False, "worker role capability/tool label mismatch"
         for field in expected_result_fields:
             if not isinstance(result[field], str):
                 return False, f"worker result field has invalid type: {field}"

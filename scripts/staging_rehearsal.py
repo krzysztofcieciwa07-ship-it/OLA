@@ -167,18 +167,77 @@ def verify_worker_container(project):
         mount for mount in mounts
         if not (mount.get("Type") == "tmpfs" and mount.get("Destination") == "/tmp")
     ]
-    actual_tmpfs_mounts = [
-        mount for mount in mounts
-        if mount.get("Type") == "tmpfs" and mount.get("Destination") == "/tmp"
-    ]
-    if len(actual_tmpfs_mounts) != 1:
-        raise RuntimeError("worker must have exactly one active /tmp tmpfs mount")
     tmpfs_config = host.get("Tmpfs") or {}
     if set(tmpfs_config) != {"/tmp"}:
         raise RuntimeError("worker must have exactly one bounded /tmp tmpfs")
     tmpfs_options = tmpfs_config.get("/tmp", "")
     if not all(option in tmpfs_options.split(",")
                for option in ("rw", "nosuid", "nodev", "size=16m")):
+        raise RuntimeError("worker /tmp tmpfs options do not match the reviewed profile")
+
+    # Confirm the effective mount from the worker's own mount namespace.
+    # HostConfig.Tmpfs proves the requested configuration; mountinfo proves
+    # that the protected process is actually running with that mount active.
+    active_tmpfs_probe = r"""
+import json
+matches = []
+with open("/proc/self/mountinfo", encoding="utf-8") as stream:
+    for line in stream:
+        fields = line.split()
+        if len(fields) < 10 or fields[4] != "/tmp":
+            continue
+        try:
+            separator = fields.index("-")
+        except ValueError:
+            continue
+        if separator + 3 >= len(fields):
+            continue
+        options = set(fields[5].split(","))
+        options.update(fields[separator + 3].split(","))
+        matches.append({
+            "target": fields[4],
+            "filesystem": fields[separator + 1],
+            "options": sorted(options),
+        })
+print(json.dumps(matches, sort_keys=True))
+"""
+    active_mounts_raw = run(
+        *compose, "exec", "-T", "ola-agent-worker",
+        "python", "-c", active_tmpfs_probe,
+    )
+    try:
+        active_tmpfs_mounts = json.loads(active_mounts_raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("worker active /tmp mount information could not be parsed") from exc
+    if not isinstance(active_tmpfs_mounts, list) or len(active_tmpfs_mounts) != 1:
+        raise RuntimeError("worker must have exactly one active /tmp tmpfs mount")
+    active_tmpfs = active_tmpfs_mounts[0]
+    if (not isinstance(active_tmpfs, dict)
+            or active_tmpfs.get("target") != "/tmp"
+            or active_tmpfs.get("filesystem") != "tmpfs"):
+        raise RuntimeError("worker /tmp mount is not tmpfs")
+    active_options = active_tmpfs.get("options")
+    if (not isinstance(active_options, list)
+            or any(not isinstance(option, str) for option in active_options)):
+        raise RuntimeError("worker active /tmp mount options are invalid")
+    active_option_set = set(active_options)
+    size_values = [
+        option[5:] for option in active_options if option.startswith("size=")
+    ]
+    size_bytes = None
+    if len(size_values) == 1:
+        size_match = re.fullmatch(r"([0-9]+)([kmgt]?)", size_values[0], re.IGNORECASE)
+        if size_match:
+            multipliers = {
+                "": 1,
+                "k": 1024,
+                "m": 1024 ** 2,
+                "g": 1024 ** 3,
+                "t": 1024 ** 4,
+            }
+            size_bytes = int(size_match.group(1)) * multipliers[size_match.group(2).lower()]
+    if (not {"rw", "nosuid", "nodev"}.issubset(active_option_set)
+            or size_bytes != 16 * 1024 * 1024):
         raise RuntimeError("worker /tmp tmpfs options do not match the reviewed profile")
     if unexpected_mounts or host.get("Binds"):
         raise RuntimeError("worker must not have data or host mounts")
@@ -251,7 +310,7 @@ else:
             and "app.agent_worker:app" in " ".join(config.get("Cmd", [])),
         "network_internal": network.get("Internal"),
         "worker_data_mount_count": len(unexpected_mounts),
-        "worker_tmpfs_mount_count": len(actual_tmpfs_mounts),
+        "worker_tmpfs_mount_count": len(active_tmpfs_mounts),
         "worker_tmpfs_options_verified": True,
         "published_ports": bool(host.get("PortBindings")),
         "supervisor_only_credentials_absent": True,
