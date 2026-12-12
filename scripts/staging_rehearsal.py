@@ -122,6 +122,12 @@ def verify_worker_container(project):
         mount for mount in mounts
         if not (mount.get("Type") == "tmpfs" and mount.get("Destination") == "/tmp")
     ]
+    actual_tmpfs_mounts = [
+        mount for mount in mounts
+        if mount.get("Type") == "tmpfs" and mount.get("Destination") == "/tmp"
+    ]
+    if len(actual_tmpfs_mounts) != 1:
+        raise RuntimeError("worker must have exactly one active /tmp tmpfs mount")
     tmpfs_config = host.get("Tmpfs") or {}
     if set(tmpfs_config) != {"/tmp"}:
         raise RuntimeError("worker must have exactly one bounded /tmp tmpfs")
@@ -187,7 +193,7 @@ else:
             and "app.agent_worker:app" in " ".join(config.get("Cmd", [])),
         "network_internal": network.get("Internal"),
         "worker_data_mount_count": len(unexpected_mounts),
-        "worker_tmpfs_mount_count": len(tmpfs_config),
+        "worker_tmpfs_mount_count": len(actual_tmpfs_mounts),
         "worker_tmpfs_options_verified": True,
         "published_ports": bool(host.get("PortBindings")),
         "supervisor_only_credentials_absent": True,
