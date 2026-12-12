@@ -7,6 +7,8 @@ on:
     types: [submitted, edited, dismissed]
   pull_request_review_comment:
     types: [created, edited, deleted]
+  push:
+    branches: [main]
   issues:
     types: [opened, edited, closed, reopened, labeled, unlabeled]
 
@@ -159,6 +161,21 @@ jobs:
               } while (cursor);
 
               return policy.evaluateHumanGate(input);
+            }
+
+            if (context.eventName === "push") {
+              // This no-op policy event proves the protected main environment
+              // has a usable governance token with collaborator-permission read.
+              // The same token is used for fail-closed PR approval evaluation.
+              const collaborators = await github.paginate(github.rest.repos.listCollaborators, {
+                owner, repo, affiliation: "all", per_page: 100
+              });
+              if (!Array.isArray(collaborators) || collaborators.length === 0) {
+                core.setFailed("HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE");
+                return;
+              }
+              core.notice("HUMAN_GATE_GOVERNANCE_TOKEN=VERIFIED_FOR_COLLABORATOR_PERMISSION_READ");
+              return;
             }
 
             if (context.eventName === "issues") {
