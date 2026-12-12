@@ -39,6 +39,8 @@ The staging/runtime topology must have:
 
 The worker service must have no external network route. Its dedicated Docker internal network is shared with the OLA API and paid-order supervisor so they can call the worker; Docker's internal network is not a directional ACL, so a compromised worker can attempt connections to those supervisors. Their application endpoints must continue to require their own authentication. The OLA API may broker a configured, explicitly allowlisted LLM call; provider response and provenance remain in the supervisor. The worker receives only bounded task/context data and capability labels. No provider request or LLM credential is available to the worker.
 
+The public `/nina-workflow` route and the underlying `run_nina_workflow` service are blocked in `isolated_worker` mode until a worker-backed DAG adapter is implemented. The legacy real-Ollama parallel DAG workflow is explicitly pinned to `in_process` for planner/overlap compatibility testing and is not an isolation proof. The public `/nina-run` and `/agent-run` paths use the shared isolated-worker runtime.
+
 Each role invocation runs in a fresh, resource-limited child process inside the worker container. This is process separation for crash/resource containment, not a separate trust domain for each role: all role children share the worker container's filesystem and network namespace. The worker container is the isolation boundary from the OLA API and evidence/payment services. A compromised worker must still be treated as capable of returning forged computation results; the supervisor's validation/evidence binding does not prove semantic correctness.
 
 ## 4. Worker protocol
