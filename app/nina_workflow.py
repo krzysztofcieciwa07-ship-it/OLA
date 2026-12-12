@@ -102,7 +102,7 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
     from .agent_runtime import _agent_execution_mode
     if _agent_execution_mode() != "in_process":
         raise WorkflowPlanError(
-            "parallel NINA workflows are unavailable with isolated worker execution"
+            "parallel NINA workflows require explicit in_process mode"
         )
     # The route checks NINA policy before calling this service. Defence in depth.
     supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"}
