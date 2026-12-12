@@ -25,7 +25,7 @@ def _reject_non_finite(value):
     raise ValueError("non-finite JSON value")
 
 
-def verify_worker_attestation(evidence, expected_role):
+def verify_worker_attestation(evidence, expected_role, expected_prior_execution_digest=None):
     """Verify HMAC and bind the signed response to the durable agent evidence.
 
     The verifier must run in a trusted OLA supervisor environment holding the
@@ -99,6 +99,9 @@ def verify_worker_attestation(evidence, expected_role):
                 or not re.fullmatch(r"[0-9a-f]{64}", prior_execution_digest)
                 or prior_execution_digest != evidence.get("worker_prior_execution_digest")):
             return False, "worker prior execution digest mismatch"
+        if (expected_prior_execution_digest is not None
+                and prior_execution_digest != expected_prior_execution_digest):
+            return False, "worker prior execution context digest mismatch"
 
         capabilities = response.get("allowed_capabilities")
         authorized = evidence.get("authorized_capabilities")
