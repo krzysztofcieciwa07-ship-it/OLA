@@ -220,6 +220,11 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
             or body_data["allowed_capabilities"] != list(allowed_capabilities)
             or not isinstance(body_data["result"], dict)):
         raise RuntimeError("isolated worker response binding mismatch")
+    expected_result_keys = {
+        "multi_agent": {"capability", "tool", "tool_output", "result", "final_result"},
+    }.get(role, {"capability", "tool", "tool_output", "result"})
+    if set(body_data["result"]) != expected_result_keys:
+        raise RuntimeError("isolated worker role result schema mismatch")
     if len(canonical_json(body_data["result"]).encode("utf-8")) > MAX_OUTPUT_CHARS:
         raise RuntimeError("isolated worker result exceeds size limit")
     return body_data["result"], {
