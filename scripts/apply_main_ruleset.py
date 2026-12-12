@@ -70,6 +70,19 @@ def policy():
     }
 
 
+def validate_main_commit_signature(payload, expected_sha):
+    """Require GitHub to verify the exact main HEAD signature before policy activation."""
+    if not isinstance(payload, dict) or payload.get("sha") != expected_sha:
+        raise RuntimeError("main commit response does not match the exact target SHA")
+    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+    verification = (payload.get("commit") or {}).get("verification") or {}
+    if verification.get("verified") is not True or verification.get("reason") != "valid":
+        raise RuntimeError("main HEAD commit does not have a GitHub-verified valid signature")
+    return {"sha": expected_sha, "signature": "GITHUB_VERIFIED"}
+
+
+
 def validate_check_runs(payload, expected_sha):
     """Fail closed unless every required context passed on the exact main SHA
     and originated from the GitHub Actions integration.
@@ -217,6 +230,8 @@ def apply():
     if branch.get("name") != "main":
         raise RuntimeError("Target main branch not verified")
     target_sha = (branch.get("commit") or {}).get("sha")
+    commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
+    signature_proof = validate_main_commit_signature(commit, target_sha)
     checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
     check_proof = validate_check_runs(checks, target_sha)
 
@@ -235,6 +250,7 @@ def apply():
     detail = gh("GET", f"repos/{REPO}/rulesets/{ruleset_id}")
     effective = gh("GET", f"repos/{REPO}/rules/branches/main")
     result = verify_ruleset(detail, effective, target_sha)
+    result["main_signature"] = signature_proof
     result["check_preflight"] = check_proof
     print(json.dumps(result, sort_keys=True))
 
