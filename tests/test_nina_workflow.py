@@ -310,7 +310,7 @@ def test_parallel_workflow_service_blocks_direct_calls_outside_legacy_mode(monke
     executed = []
     with pytest.raises(
         WorkflowPlanError,
-        match="parallel NINA workflows are unavailable with isolated worker execution",
+        match="parallel NINA workflows require explicit in_process mode",
     ):
         run_nina_workflow(
             tenant_id="tenant-worker",
