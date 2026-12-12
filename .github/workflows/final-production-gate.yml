@@ -599,6 +599,13 @@ jobs:
           sbom = json.loads((evidence / "ola-release-image.spdx.json").read_text(encoding="utf-8"))
           if sbom.get("spdxVersion") != "SPDX-2.3":
               raise SystemExit("SBOM version is not SPDX-2.3")
+          if not any(
+              statement.get("_type") == in_toto
+              and statement.get("predicateType") == spdx
+              and statement.get("predicate") == sbom
+              for statement in image_sbom
+          ):
+              raise SystemExit("RELEASE_IMAGE_SPDX_SBOM_CONTENT_MISMATCH")
           summary = {
               "schema": "ola-release-attestation-v1",
               "source_sha": os.environ["TARGET_SOURCE_SHA"],
