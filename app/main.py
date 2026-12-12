@@ -708,7 +708,7 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
         # Never let this second NINA execution path bypass the worker boundary.
         raise HTTPException(
             status_code=503,
-            detail="parallel NINA workflows are unavailable with isolated worker execution",
+            detail="parallel NINA workflows require explicit in_process mode",
         )
     task_text = body.get("task")
     if not isinstance(task_text, str) or not task_text.strip():
