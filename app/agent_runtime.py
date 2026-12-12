@@ -970,6 +970,10 @@ def verify_agent_run(tenant_id, run_id):
         "commit": expected_commit,
         "evidence_count": len(run_rows),
         "execution_boundary": start_payload.get("execution_boundary", "in_process"),
+        "worker_instance_id": (
+            next(iter(worker_instance_ids)) if worker_instance_ids else None
+        ),
+        "worker_instance_count": len(worker_instance_ids),
         "verification_scope": [
             "closed_run_lifecycle",
             "runtime_source_commit_binding",
