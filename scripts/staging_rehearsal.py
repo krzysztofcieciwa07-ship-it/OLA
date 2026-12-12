@@ -103,6 +103,8 @@ def verify_worker_container(project):
         raise RuntimeError("worker no-new-privileges is missing")
     if host.get("Privileged") is True or host.get("PidMode") == "host":
         raise RuntimeError("worker has privileged or host PID mode")
+    if host.get("Init") is True:
+        raise RuntimeError("worker init shim must be disabled so protected server is PID 1")
     if host.get("PidsLimit") != 32 or host.get("Memory") != 384 * 1024 * 1024:
         raise RuntimeError("worker resource limits do not match the reviewed profile")
     if host.get("NanoCpus") != 500_000_000:
@@ -153,6 +155,8 @@ def verify_worker_container(project):
         "memory_bytes": host.get("Memory"),
         "nano_cpus": host.get("NanoCpus"),
         "pids_limit": host.get("PidsLimit"),
+        "worker_init_shim_disabled": host.get("Init") is not True,
+        "protected_server_is_pid1": host.get("Init") is not True,
         "network_internal": network.get("Internal"),
         "worker_data_mount_count": len(unexpected_mounts),
         "worker_tmpfs_mount_count": len(mounts) - len(unexpected_mounts),
