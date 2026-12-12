@@ -1672,7 +1672,7 @@ def accept_signed_customer_report_approval(
     if len(encoded) > _MAX_ENVELOPE_BYTES:
         raise SignedApprovalSubmissionRejected(413, "signed report approval envelope exceeds size limit")
 
-    current = now or datetime.now(timezone.utc)
+    current = now or _utc_now()
     if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
         raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
     fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
@@ -1841,6 +1841,26 @@ def accept_signed_customer_report_approval(
             409, "signed report approval author, reviewer, prior approver, package digest or Evidence snapshot is stale"
         )
 
+    # Re-check the signed five-minute window and live OIDC step-up after all
+    # tenant/evidence and membership locks have been acquired. The request-entry
+    # timestamp is not sufficient if PostgreSQL lock acquisition was delayed.
+    accepted_at = now or _utc_now()
+    try:
+        validate_approval_semantics(payload, now=accepted_at)
+        if not approval_is_current(payload, now=accepted_at):
+            raise ApprovalContractError("signed report approval expired while waiting for PostgreSQL locks")
+        _validate_live_reviewer_session(
+            payload,
+            verified_subject,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            now=accepted_at,
+        )
+    except ApprovalContractError as exc:
+        raise SignedApprovalSubmissionRejected(
+            400, f"signed report approval expired or became invalid before persistence: {exc}"
+        ) from None
+
     existing_operation = db.scalar(select(CheckoutReportReview).where(
         CheckoutReportReview.tenant_id == payload["tenant_id"],
         CheckoutReportReview.signed_operation_id == payload["operation_id"],
@@ -1853,7 +1873,7 @@ def accept_signed_customer_report_approval(
         raise SignedApprovalSubmissionRejected(409, "report approval operation or approval ID has already been used")
 
     envelope_digest = signed_envelope_sha256(envelope)
-    consumed_at = int(current.timestamp())
+    consumed_at = int(accepted_at.timestamp())
     try:
         nonce_record_id = PostgresApprovalNonceLedger().consume(
             db,
