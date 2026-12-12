@@ -95,6 +95,8 @@ jobs:
           assert worker["status"]=="VERIFIED", proof
           assert worker["worker_init_shim_disabled"] is True, proof
           assert worker["protected_server_is_pid1"] is True, proof
+          assert worker["host_namespaces_isolated"] is True, proof
+          assert worker["device_access_absent"] is True, proof
           assert worker["worker_data_mount_count"]==0, proof
           assert worker["worker_tmpfs_mount_count"]==1, proof
           assert worker["worker_tmpfs_options_verified"] is True, proof
