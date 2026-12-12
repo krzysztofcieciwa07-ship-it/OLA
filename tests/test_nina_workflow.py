@@ -3,6 +3,11 @@ from app.workflow_engine import WorkflowPlanError, validate_plan
 from app.nina_workflow import run_nina_workflow
 
 
+@pytest.fixture(autouse=True)
+def _select_legacy_dag_test_mode(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
+
+
 def test_end_to_end_workflow_service_records_every_step(monkeypatch):
     monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
