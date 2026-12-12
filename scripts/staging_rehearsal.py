@@ -105,6 +105,8 @@ def verify_worker_container(project):
         raise RuntimeError("worker has privileged or host PID mode")
     if host.get("Init") is True:
         raise RuntimeError("worker init shim must be disabled so protected server is PID 1")
+    if not (config.get("Cmd") and "app.agent_worker:app" in " ".join(config.get("Cmd", []))):
+        raise RuntimeError("worker process command does not run the protected Uvicorn app")
     if host.get("PidsLimit") != 32 or host.get("Memory") != 384 * 1024 * 1024:
         raise RuntimeError("worker resource limits do not match the reviewed profile")
     if host.get("NanoCpus") != 500_000_000:
