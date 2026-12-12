@@ -233,7 +233,7 @@ def test_worker_container_inspection_reports_daemon_user_namespace_assurance(
     assert profile["daemon_userns_remap_enabled"] is userns_remap
     assert profile["daemon_rootless_enabled"] is rootless
     assert profile["user_namespace_isolation_verified"] is verified
-    assert profile["daemon_security_options"] == daemon_security_options
+    assert profile["daemon_security_options"] == sorted(set(daemon_security_options))
 
 
 @pytest.mark.parametrize(
