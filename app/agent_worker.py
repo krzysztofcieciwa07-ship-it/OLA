@@ -114,6 +114,12 @@ def _protect_worker_process():
         raise RuntimeError("worker parent process protection could not be enabled")
 
 
+# In the hardened Compose profile Uvicorn itself is PID 1. Protect it
+# during module import, before the server starts accepting any HTTP traffic.
+if os.getenv("OLA_AGENT_WORKER_PROCESS") == "1":
+    _protect_worker_process()
+
+
 def _run_child(payload):
     _protect_worker_process()
     app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
