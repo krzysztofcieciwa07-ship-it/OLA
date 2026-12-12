@@ -248,8 +248,23 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
                     or not isinstance(response_digest, str) or len(response_digest) != 64
                     or any(character not in "0123456789abcdef" for character in response_digest)):
                 return fail(f"isolated worker provenance is incomplete for {agent}")
+            prior_execution = [
+                {
+                    "agent": prior.get("agent"),
+                    "capability": prior.get("capability"),
+                    "tool_output": prior.get("tool_output"),
+                }
+                for prior in payloads[:-1]
+            ]
+            expected_prior_execution_digest = hashlib.sha256(
+                json.dumps(
+                    prior_execution, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest()
             attestation_ok, attestation_reason = verify_worker_attestation(
-                payload, agent
+                payload, agent,
+                expected_prior_execution_digest=expected_prior_execution_digest,
             )
             if not attestation_ok:
                 return fail(f"{attestation_reason} for {agent}")
