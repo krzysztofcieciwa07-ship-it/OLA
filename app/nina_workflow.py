@@ -96,6 +96,14 @@ def execute_registered_node(node, deps):
 def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
                       planner=model_plan, executor=execute_registered_node,
                       fetch_records=None, require_overlap=False, expected_provider=None):
+    # This DAG executor invokes providers and registered operations directly.
+    # Until a worker-backed DAG adapter exists, block it in isolated container
+    # mode even when called internally rather than through the public route.
+    from .agent_runtime import _agent_execution_mode
+    if _agent_execution_mode() == "isolated_worker":
+        raise WorkflowPlanError(
+            "parallel NINA workflows are unavailable with isolated worker execution"
+        )
     # The route checks NINA policy before calling this service. Defence in depth.
     supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"}
     if (not isinstance(allowed_tools, (list, tuple))
