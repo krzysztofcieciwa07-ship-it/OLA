@@ -554,7 +554,12 @@ def verify_sqlite_human_gate_membership_guards(bind):
             """)).all()
         }
     if set(actual) != set(expected):
-        raise RuntimeError("SQLite Human Gate membership trigger inventory is not exact")
+        missing = sorted(set(expected) - set(actual))
+        extra = sorted(set(actual) - set(expected))
+        raise RuntimeError(
+            "SQLite Human Gate membership trigger inventory is not exact: "
+            f"missing={missing}, extra={extra}"
+        )
     for name, definition in expected.items():
         if _normalized_sql_definition(actual.get(name)) != _normalized_sql_definition(definition):
             raise RuntimeError(f"SQLite Human Gate membership trigger definition is invalid: {name}")
@@ -750,15 +755,23 @@ def install_append_only_triggers(bind=None):
             _SQLITE_HUMAN_GATE_MEMBERSHIP_MONOTONIC_SQL,
             _SQLITE_HUMAN_GATE_MEMBERSHIP_NO_DELETE_SQL,
         )
-        with target.begin() as conn:
-            conn.exec_driver_sql("DROP TRIGGER IF EXISTS human_gate_membership_monotonic_update")
-            conn.exec_driver_sql("DROP TRIGGER IF EXISTS human_gate_membership_no_delete")
-            for statement in statements:
-                if statement.lstrip().startswith("CREATE TABLE "):
-                    idempotent = statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
-                else:
-                    idempotent = statement.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1)
-                conn.exec_driver_sql(idempotent)
+        # Runtime startup can happen in several processes at once (API workers,
+        # task workers and the test multiprocess probe). Serialize schema checks
+        # before any DDL. Never DROP a Human Gate guard during ordinary startup:
+        # a concurrent process could otherwise observe a missing guard.
+        with target.connect() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                for statement in statements:
+                    if statement.lstrip().startswith("CREATE TABLE "):
+                        idempotent = statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+                    else:
+                        idempotent = statement.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1)
+                    conn.exec_driver_sql(idempotent)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
         verify_sqlite_evidence_guards(target)
         verify_sqlite_human_gate_membership_guards(target)
         return
