@@ -71,6 +71,11 @@ _MAX_REASON_CHARS = 1000
 _MAX_STEP_UP_AGE_SECONDS = 300
 
 
+def _utc_now() -> datetime:
+    """Return a fresh UTC clock reading; injectable for lock-wait expiry tests."""
+    return datetime.now(timezone.utc)
+
+
 def _strict_object(value, expected: set[str], name: str) -> dict:
     if not isinstance(value, dict) or set(value) != expected:
         raise SignedApprovalSubmissionRejected(400, f"signed approval {name} shape is invalid")
@@ -540,7 +545,7 @@ def accept_signed_paid_order_approval(
     if len(encoded) > _MAX_ENVELOPE_BYTES:
         raise SignedApprovalSubmissionRejected(413, "signed approval envelope exceeds size limit")
 
-    current = now or datetime.now(timezone.utc)
+    current = now or _utc_now()
     if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
         raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
 
@@ -708,6 +713,20 @@ def accept_signed_paid_order_approval(
             403, "signed reviewer membership changed before approval persistence"
         )
     resolved_reviewer = locked_reviewer
+    accepted_at = now or _utc_now()
+    try:
+        validate_approval_semantics(payload, now=accepted_at)
+        if not approval_is_current(payload, now=accepted_at):
+            raise ApprovalContractError("signed approval expired while waiting for the Human Gate locks")
+        _validate_live_reviewer_session(
+            payload,
+            verified_subject,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            now=accepted_at,
+        )
+    except ApprovalContractError as exc:
+        raise SignedApprovalSubmissionRejected(400, f"signed approval is expired or invalid at commit time: {exc}") from None
     try:
         order, control, payment, checkout_proof, payment_proof, private_task, rows, records = _validate_paid_order(
             db,
@@ -784,7 +803,7 @@ def accept_signed_paid_order_approval(
         raise SignedApprovalSubmissionRejected(409, "signed approval does not bind the trusted checkout and payment records")
 
     approval_digest = signed_envelope_sha256(envelope)
-    approved_at = int(current.timestamp())
+    approved_at = int(accepted_at.timestamp())
     approval_payload = {
         "event": "human.revenue_execution_approval",
         "order_id": order.id,
