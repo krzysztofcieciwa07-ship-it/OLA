@@ -98,7 +98,8 @@ jobs:
           assert worker["protected_server_is_pid1"] is True, proof
           assert worker["host_namespaces_not_explicitly_shared"] is True, proof
           assert worker["user_namespace_mode"] != "host", proof
-          assert worker["cgroup_namespace_mode"] != "host", proof
+          assert worker["cgroup_namespace_mode"] == "private", proof
+          assert worker["cgroup_namespace_isolation_verified"] is True, proof
           assert isinstance(worker["daemon_security_options"], list), proof
           assert isinstance(worker["user_namespace_isolation_verified"], bool), proof
           assert worker["user_namespace_isolation_verified"] == (
