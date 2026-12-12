@@ -9,9 +9,17 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .afe_event_ingest import (
+    AFEEventRequestBodyMiddleware,
+    AFEEventConflict,
+    AFEEventValidationError,
+    afe_event_ingress_enabled,
+    append_afe_event_atomic,
+    validate_afe_event,
+)
+from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -31,13 +39,105 @@ from .order_approval import approve_paid_order, PaidOrderApprovalRejected
 from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 
+
+
+_SIGNED_APPROVAL_MAX_REQUEST_BYTES = 66_128
+_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-approval(?:/challenge)?$")
+
+
+class SignedApprovalRequestBodyLimitMiddleware:
+    """Bound signed-approval HTTP bytes before FastAPI parses the JSON body."""
+
+    def __init__(self, app, *, max_body_bytes: int = _SIGNED_APPROVAL_MAX_REQUEST_BYTES):
+        if not isinstance(max_body_bytes, int) or isinstance(max_body_bytes, bool) or max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be a positive integer")
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def _reject(self, send, status: int, detail: str):
+        body = json.dumps({"detail": detail}, separators=(",", ":")).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    async def __call__(self, scope, receive, send):
+        if (
+            scope.get("type") != "http"
+            or scope.get("method") != "POST"
+            or _SIGNED_APPROVAL_PATH.fullmatch(scope.get("path", "")) is None
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        content_lengths = [
+            value for name, value in scope.get("headers", [])
+            if name.lower() == b"content-length"
+        ]
+        if len(content_lengths) > 1:
+            await self._reject(send, 400, "ambiguous Content-Length header")
+            return
+        if content_lengths:
+            raw_length = content_lengths[0].strip()
+            if not raw_length or not raw_length.isdigit() or len(raw_length) > 20:
+                await self._reject(send, 400, "invalid Content-Length header")
+                return
+            if int(raw_length) > self.max_body_bytes:
+                await self._reject(send, 413, "signed approval request body exceeds size limit")
+                return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            chunk = message.get("body", b"")
+            if len(chunk) > self.max_body_bytes - len(body):
+                await self._reject(send, 413, "signed approval request body exceeds size limit")
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        buffered_body = bytes(body)
+        delivered = False
+
+        async def replay_bounded_body():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {
+                    "type": "http.request",
+                    "body": buffered_body,
+                    "more_body": False,
+                }
+            return await receive()
+
+        await self.app(scope, replay_bounded_body, send)
+
+
 app = FastAPI(title="OLA Execution Gate")
+app.add_middleware(
+    SignedApprovalRequestBodyLimitMiddleware,
+    max_body_bytes=_SIGNED_APPROVAL_MAX_REQUEST_BYTES,
+)
+app.add_middleware(AFEEventRequestBodyMiddleware, max_body_bytes=300 * 1024)
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
 
 
-def identity_from_key(raw_key):
+_DEFAULT_API_KEY_ROLES = frozenset({"tenant", "execution_approver", "report_reviewer"})
+
+
+def identity_from_key(raw_key, *, allowed_roles=_DEFAULT_API_KEY_ROLES):
     if not raw_key:
         raise HTTPException(status_code=401, detail="missing API key")
     try:
@@ -50,6 +150,8 @@ def identity_from_key(raw_key):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
+        if key.role not in allowed_roles:
+            raise HTTPException(status_code=403, detail="API key role is not permitted for this endpoint")
         return key.tenant_id, key.id
 
 
@@ -186,6 +288,10 @@ def core_readiness():
                 verify_sqlite_evidence_guards(engine)
             except RuntimeError:
                 failed.append("evidence_append_only")
+            try:
+                verify_sqlite_human_gate_membership_guards(engine)
+            except RuntimeError:
+                failed.append("human_gate_membership_guard")
         elif engine.dialect.name == "postgresql":
             verify_postgres_schema(engine)
         else:
@@ -210,6 +316,59 @@ def core_readiness():
 def home():
     web_path = Path(__file__).resolve().parent.parent / "web" / "index.html"
     return FileResponse(web_path, media_type="text/html")
+
+
+_HUMAN_GATE_ASSET_ROOT = Path(__file__).resolve().parent.parent / "web"
+_HUMAN_GATE_HTML_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+_HUMAN_GATE_ASSET_HEADERS = {
+    "Cache-Control": "no-store, private",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+@app.get("/human-gate", include_in_schema=False)
+def human_gate_workbench():
+    asset = _HUMAN_GATE_ASSET_ROOT / "human-gate.html"
+    if not asset.is_file():
+        raise HTTPException(status_code=503, detail="Human Gate operator workbench is unavailable")
+    return FileResponse(
+        asset,
+        media_type="text/html",
+        headers={
+            **_HUMAN_GATE_ASSET_HEADERS,
+            "Content-Security-Policy": _HUMAN_GATE_HTML_CSP,
+        },
+    )
+
+
+@app.get("/human-gate.js", include_in_schema=False)
+def human_gate_workbench_script():
+    asset = _HUMAN_GATE_ASSET_ROOT / "human-gate.js"
+    if not asset.is_file():
+        raise HTTPException(status_code=503, detail="Human Gate operator workbench is unavailable")
+    return FileResponse(
+        asset,
+        media_type="application/javascript",
+        headers=_HUMAN_GATE_ASSET_HEADERS,
+    )
+
+
+@app.get("/human-gate.css", include_in_schema=False)
+def human_gate_workbench_styles():
+    asset = _HUMAN_GATE_ASSET_ROOT / "human-gate.css"
+    if not asset.is_file():
+        raise HTTPException(status_code=503, detail="Human Gate operator workbench is unavailable")
+    return FileResponse(
+        asset,
+        media_type="text/css",
+        headers=_HUMAN_GATE_ASSET_HEADERS,
+    )
 
 
 @app.post("/chat")
@@ -633,6 +792,50 @@ def create_evidence(body: dict, x_api_key: str | None = Header(default=None)):
     return append_evidence_atomic(tenant_id, record_type, payload, producer_id="tenant_api")
 
 
+@app.post("/afe/events")
+def create_afe_event(
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    if not afe_event_ingress_enabled():
+        raise HTTPException(status_code=404, detail="not found")
+    tenant_id, _ = identity_from_key(x_api_key, allowed_roles={"afe_producer"})
+    if not isinstance(body, dict) or set(body) != {"event"}:
+        raise HTTPException(status_code=400, detail="request body must contain only an event object")
+    try:
+        event = validate_afe_event(body["event"], authenticated_tenant_id=tenant_id)
+        result = append_afe_event_atomic(tenant_id, event, idempotency_key)
+    except AFEEventValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+    except AFEEventConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)}) from exc
+    except Exception as exc:
+        # Keep internal evidence-chain/keyring/database details out of the API response.
+        raise HTTPException(status_code=503, detail="AFE evidence ingress is temporarily unavailable") from exc
+    response_body = {
+        "status": "duplicate" if result["duplicate"] else "stored",
+        "event_id": event["event_id"],
+        "tenant_id": tenant_id,
+        "record_type": "afe.event.received",
+        "record_id": result["id"],
+        "seq": result["seq"],
+        "record_hash": result["record_hash"],
+        "duplicate": result["duplicate"],
+        "producer": "ola_runtime",
+        "source_authentication": "TENANT_API_KEY_ONLY",
+        "original_producer_verified": False,
+        "decision_verified": False,
+        "approval_verified": False,
+        "sandbox_isolation_verified": False,
+    }
+    return JSONResponse(
+        status_code=200 if result["duplicate"] else 201,
+        content=response_body,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @app.post("/audit")
 def create_audit(body: dict, x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
@@ -828,6 +1031,110 @@ def approve_checkout_order(
         )
     except PaidOrderApprovalRejected as exc:
         raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
+
+
+@app.post("/checkout-orders/{order_id}/signed-approval/challenge")
+def prepare_signed_checkout_order_approval_challenge(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Return a canonical signing challenge; may first append a Vantage advisory Evidence event."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"reason"}:
+        raise HTTPException(status_code=400, detail="request must contain only an approval reason")
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 1000:
+        raise HTTPException(status_code=400, detail="approval reason must contain 1 to 1000 characters")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC reviewer token could not be verified") from None
+
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            prepare_signed_paid_order_approval_challenge,
+        )
+        with SessionLocal() as db:
+            return prepare_signed_paid_order_approval_challenge(
+                db,
+                order_id=order_id,
+                reason=reason,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="signed approval challenge conflicts with current order state",
+        ) from None
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="signed approval challenge storage is unavailable",
+        ) from None
+
+
+@app.post("/checkout-orders/{order_id}/signed-approval")
+def submit_signed_checkout_order_approval(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Accept an external Ed25519 approval bound to the live OIDC reviewer session."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"envelope"}:
+        raise HTTPException(status_code=400, detail="request must contain only a signed approval envelope")
+    try:
+        envelope_size = len(json.dumps(
+            body["envelope"], ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
+        raise HTTPException(status_code=400, detail="signed approval envelope is invalid") from None
+    if envelope_size > 66_000:
+        raise HTTPException(status_code=413, detail="signed approval envelope exceeds size limit")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC reviewer token could not be verified") from None
+
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            accept_signed_paid_order_approval,
+        )
+        with SessionLocal() as db:
+            return accept_signed_paid_order_approval(
+                db,
+                order_id=order_id,
+                envelope=body["envelope"],
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="signed approval conflicts with an existing order or operation",
+        ) from None
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="signed approval storage is unavailable; execution remains blocked",
+        ) from None
 
 
 @app.post("/checkout-orders/{order_id}/review-report")

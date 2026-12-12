@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - name: Resolve target source SHA
         id: target
@@ -65,8 +65,10 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
-          # Producer DAG gate permits up to 25 min; cover it plus queue latency.
-          max_attempts=120
+          # Allow the nested NINA/IGOR producer and independent IGOR job to leave the queue.
+          # Bound the wait to 90 minutes and keep 30 minutes for image/Trivy/SBOM work.
+          # The required gate set remains fail-closed; no pending evidence is treated as success.
+          max_attempts=360
           sleep_seconds=15
 
           for attempt in $(seq 1 "$max_attempts"); do
@@ -90,6 +92,7 @@ jobs:
               "Evidence Cryptography V5 Contract",
               "OLA paid-order PostgreSQL contract",
               "Python package CI",
+              "Human Gate Policy Unit Tests",
               "OLA Local Staging Rehearsal",
               "Nina TDD",
               "NINA Parallel DAG Gate",
@@ -528,6 +531,7 @@ jobs:
           set -euo pipefail
           gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
           gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 --format json > image-sbom-attestation-verification.json
           python - <<'PY'
           import hashlib
           import json
@@ -543,9 +547,10 @@ jobs:
 
           source = statements("source-attestation-verification.json")
           image = statements("image-attestation-verification.json")
+          image_sbom = statements("image-sbom-attestation-verification.json")
           in_toto = "https://in-toto.io/Statement/v1"
           slsa = "https://slsa.dev/provenance/v1"
-          spdx = "https://spdx.dev/Document"
+          spdx = "https://spdx.dev/Document/v2.3"
 
           def require(items, predicate, label):
               if not any(item.get("_type") == in_toto and item.get("predicateType") == predicate for item in items):
@@ -553,7 +558,7 @@ jobs:
 
           require(source, slsa, "SOURCE_SLSA_PROVENANCE")
           require(image, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
-          require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          require(image_sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")
           evidence = Path("evidence")
           summary = {
               "schema": "ola-release-attestation-v1",
@@ -582,6 +587,7 @@ jobs:
           path: |
             source-attestation-verification.json
             image-attestation-verification.json
+            image-sbom-attestation-verification.json
             release-attestation-summary.json
 
   finalize-production-evidence:

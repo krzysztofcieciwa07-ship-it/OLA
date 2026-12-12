@@ -1,23 +1,11 @@
 name: OLA paid-order PostgreSQL contract
 
 on:
+  # PostgreSQL is a required release gate, not a path-conditional unit test.
+  # Every PR and every main push must produce an exact-source database proof.
   pull_request:
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
   push:
     branches: [main]
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
 
 permissions:
   contents: read

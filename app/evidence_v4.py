@@ -34,7 +34,7 @@ _TRUSTED_PRODUCER = "ola_runtime"
 _PUBLIC_PRODUCER = "tenant_api"
 _PRIVILEGED_PREFIXES = (
     "workflow.", "task.", "human.", "agent.", "provenance.", "decision.",
-    "execution.", "verification.", "stripe.", "revenue.",
+    "execution.", "verification.", "stripe.", "revenue.", "afe.",
 )
 
 
