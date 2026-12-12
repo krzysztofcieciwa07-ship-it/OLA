@@ -58,7 +58,7 @@ def _install_httpx_stream_adapter(monkeypatch, server, *, expected_path=None, on
             headers = response.headers
 
             @staticmethod
-            def iter_bytes():
+            def iter_raw(chunk_size=None):
                 if response.content:
                     yield response.content
 
@@ -692,7 +692,7 @@ def test_supervisor_response_stream_limit_stops_before_reading_excess_body(monke
 
     class OversizedResponse:
         status_code = 200
-        headers = {}
+        headers = {"content-encoding": "identity"}
 
         def __enter__(self):
             return self
@@ -700,7 +700,7 @@ def test_supervisor_response_stream_limit_stops_before_reading_excess_body(monke
         def __exit__(self, *args):
             return False
 
-        def iter_bytes(self):
+        def iter_raw(self, chunk_size=None):
             chunks_read.append("first")
             yield b"123"
             chunks_read.append("second")
@@ -719,6 +719,36 @@ def test_supervisor_response_stream_limit_stops_before_reading_excess_body(monke
             max_duration_seconds=1,
         )
     assert chunks_read == ["first", "second"]
+
+
+def test_supervisor_rejects_encoded_worker_response_before_reading_body(monkeypatch):
+    class EncodedResponse:
+        status_code = 200
+        headers = {"content-encoding": "gzip"}
+        iterated = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_raw(self, chunk_size=None):
+            self.iterated = True
+            yield b"compressed"
+
+    response = EncodedResponse()
+    monkeypatch.setattr("httpx.stream", lambda *args, **kwargs: response)
+    with pytest.raises(RuntimeError, match="encoded isolated worker responses"):
+        _post_limited(
+            "http://ola-agent-worker:8090/v1/execute",
+            content=b"request",
+            headers={},
+            timeout=1,
+            max_bytes=16,
+            max_duration_seconds=1,
+        )
+    assert response.iterated is False
 
 
 def test_supervisor_response_content_length_rejected_before_stream_read(monkeypatch):
