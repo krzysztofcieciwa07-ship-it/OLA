@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import agent_worker
-from app.agent_worker_client import execute_agent_role, _worker_url
+from app.agent_worker_client import execute_agent_role, _worker_url, _post_limited
 
 
 CHANNEL_KEY = "ab" * 32
@@ -33,6 +33,38 @@ def _payload(role="codeact", *, request_id=None, capabilities=None):
         "prior_execution": [],
         "allowed_capabilities": capabilities or ["safe_expression"],
     }
+
+
+
+
+
+def _install_httpx_stream_adapter(monkeypatch, server, *, expected_path=None, on_request=None):
+    from contextlib import contextmanager
+    import httpx
+
+    @contextmanager
+    def fake_stream(method, url, **kwargs):
+        assert method == "POST"
+        if expected_path is not None:
+            assert url.endswith(expected_path), url
+        if on_request is not None:
+            on_request(url, kwargs)
+        response = server.post(
+            url, content=kwargs["content"], headers=kwargs["headers"]
+        )
+
+        class StreamedTestResponse:
+            status_code = response.status_code
+            headers = response.headers
+
+            @staticmethod
+            def iter_bytes():
+                if response.content:
+                    yield response.content
+
+        yield StreamedTestResponse()
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
 
 
 def _post(client, payload, *, signature_override=None, body_override=None):
@@ -158,14 +190,9 @@ def test_supervisor_client_authenticates_and_binds_worker_response(monkeypatch):
     monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
     monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
 
-    import httpx
-
-    def fake_post(url, **kwargs):
-        assert url == "http://ola-agent-worker:8090/v1/execute"
-        response = server.post(url, content=kwargs["content"], headers=kwargs["headers"])
-        return response
-
-    monkeypatch.setattr(httpx, "post", fake_post)
+    _install_httpx_stream_adapter(
+        monkeypatch, server, expected_path="/v1/execute"
+    )
     result, metadata = execute_agent_role(
         role="codeact",
         task="Calculate 17 * 23 and return 391",
@@ -294,11 +321,9 @@ def test_supervisor_health_challenge_authenticates_channel_before_provider(monke
     monkeypatch.setenv("OLA_AGENT_WORKER_URL", "http://ola-agent-worker:8090")
     monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
 
-    def fake_post(url, **kwargs):
-        assert url == "http://ola-agent-worker:8090/v1/health"
-        return server.post(url, content=kwargs["content"], headers=kwargs["headers"])
-
-    monkeypatch.setattr(httpx, "post", fake_post)
+    _install_httpx_stream_adapter(
+        monkeypatch, server, expected_path="/v1/health"
+    )
     monkeypatch.setattr(
         httpx, "get",
         lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -318,10 +343,7 @@ def test_supervisor_health_challenge_fails_on_channel_key_mismatch(monkeypatch):
     monkeypatch.setattr(agent_worker, "_protect_worker_process", lambda: None)
     monkeypatch.setattr(agent_worker, "_channel_key", lambda: bytes.fromhex("cd" * 32))
 
-    def fake_post(url, **kwargs):
-        return server.post(url, content=kwargs["content"], headers=kwargs["headers"])
-
-    monkeypatch.setattr(httpx, "post", fake_post)
+    _install_httpx_stream_adapter(monkeypatch, server)
     with pytest.raises(RuntimeError, match="authenticated health check failed"):
         check_worker_health()
 
@@ -369,12 +391,12 @@ def test_nina_llm_calls_remain_in_supervisor_while_roles_use_isolated_worker(mon
     monkeypatch.setattr(runtime, "_invoke_llm", fake_provider)
     worker = TestClient(agent_worker.app)
 
-    def fake_post(url, **kwargs):
-        path = url.rsplit("/", 1)[-1]
-        trace.append(("worker", path))
-        return worker.post(url, content=kwargs["content"], headers=kwargs["headers"])
-
-    monkeypatch.setattr(httpx, "post", fake_post)
+    _install_httpx_stream_adapter(
+        monkeypatch, worker,
+        on_request=lambda url, kwargs: trace.append(
+            ("worker", url.rsplit("/", 1)[-1])
+        ),
+    )
     result = NinaOrchestrator().execute(
         NinaTask.create(
             tenant_id,
@@ -660,3 +682,70 @@ def test_independent_worker_attestation_rejects_extra_signed_role_result_field(m
     ok, reason = verify_worker_attestation(evidence, "codeact")
     assert not ok
     assert reason == "worker role result schema mismatch"
+
+
+
+def test_supervisor_response_stream_limit_stops_before_reading_excess_body(monkeypatch):
+    import httpx
+
+    chunks_read = []
+
+    class OversizedResponse:
+        status_code = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_bytes(self):
+            chunks_read.append("first")
+            yield b"123"
+            chunks_read.append("second")
+            yield b"456"
+            chunks_read.append("third")
+            yield b"never-read"
+
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: OversizedResponse())
+    with pytest.raises(RuntimeError, match="response exceeds size limit"):
+        _post_limited(
+            "http://ola-agent-worker:8090/v1/execute",
+            content=b"request",
+            headers={},
+            timeout=1,
+            max_bytes=4,
+        )
+    assert chunks_read == ["first", "second"]
+
+
+def test_supervisor_response_content_length_rejected_before_stream_read(monkeypatch):
+    import httpx
+
+    class DeclaredOversizeResponse:
+        status_code = 200
+        headers = {"content-length": "999999999"}
+        iterated = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_bytes(self):
+            self.iterated = True
+            yield b"x"
+
+    response = DeclaredOversizeResponse()
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: response)
+    with pytest.raises(RuntimeError, match="response exceeds size limit"):
+        _post_limited(
+            "http://ola-agent-worker:8090/v1/health",
+            content=b"request",
+            headers={},
+            timeout=1,
+            max_bytes=4,
+        )
+    assert response.iterated is False
