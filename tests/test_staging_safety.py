@@ -207,8 +207,28 @@ def test_worker_container_inspection_accepts_private_namespace_profile(monkeypat
     [
         ({"IpcMode": "container:another-worker"}, "IpcMode"),
         ({"PidMode": "container:another-worker"}, "PidMode"),
+        ({"UTSMode": "host"}, "UTSMode"),
+        ({"UsernsMode": "host"}, "UsernsMode"),
+        ({"CgroupnsMode": "host"}, "CgroupnsMode"),
+        ({"Privileged": True}, "privileged mode"),
         ({"CapAdd": ["NET_ADMIN"]}, "must not add Linux capabilities"),
         ({"DeviceCgroupRules": ["c 1:3 rwm"]}, "device rules"),
+        (
+            {"Devices": [{
+                "PathOnHost": "/dev/null",
+                "PathInContainer": "/dev/null",
+                "CgroupPermissions": "rwm",
+            }]},
+            "host devices or device rules",
+        ),
+        (
+            {"DeviceRequests": [{
+                "Driver": "test",
+                "Count": 1,
+                "Capabilities": [["test"]],
+            }]},
+            "host devices or device rules",
+        ),
         ({"SecurityOpt": ["no-new-privileges:true", "seccomp=unconfined"]},
          "disable default syscall or MAC confinement"),
     ],
