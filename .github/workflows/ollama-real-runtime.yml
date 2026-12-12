@@ -112,40 +112,31 @@ jobs:
             -e EXPECTED_COMMIT="$EXPECTED_SOURCE_SHA" \
             -e OLLAMA_MODEL="$OLLAMA_MODEL" \
             ola-ollama-e2e python - <<'PY' > ollama-runtime-proof.json
-          from app.api_key_hashing import api_key_fingerprint
-          import hashlib
           import json
           import os
-          import sqlite3
-          import urllib.request
           import uuid
+          from app.database import SessionLocal
+          from app.models import Tenant
+          from app.nina import NinaOrchestrator, NinaTask
 
           tenant_id=str(uuid.uuid4())
-          raw_key="ci-ollama-real-llm-key"
-          db_path="/data/ola.db"
-
-          db=sqlite3.connect(db_path)
-          db.execute(
-              "INSERT INTO tenants(id,name) VALUES (?,?)",
-              (tenant_id,"ci-ollama-real-llm"),
-          )
-          db.execute(
-              "INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",
-              (str(uuid.uuid4()),tenant_id,api_key_fingerprint(raw_key),"tenant"),
-          )
-          db.commit()
-          db.close()
-
           task="Calculate 17 * 23 and return the exact verified result 391."
-          req=urllib.request.Request(
-              "http://127.0.0.1:8000/agent-run",
-              data=json.dumps({"task":task}).encode(),
-              headers={"Content-Type":"application/json","X-API-Key":raw_key},
-              method="POST",
-          )
-          with urllib.request.urlopen(req,timeout=300) as resp:
-              result=json.load(resp)
+          with SessionLocal() as db:
+              db.add(Tenant(id=tenant_id,name="ci-ollama-real-llm"))
+              db.commit()
 
+          # Exercise the internal NINA adapter with explicit capabilities.
+          # The public /agent-run endpoint intentionally remains restricted
+          # to safe_expression and is not used to test real-LLM authorization.
+          nina_result=NinaOrchestrator().execute(
+              NinaTask.create(
+                  tenant_id,
+                  task,
+                  ["safe_expression","llm_agent"],
+              )
+          )
+          assert nina_result["status"]=="VERIFIED", nina_result
+          result=nina_result["runtime"]
           assert result["status"]=="VERIFIED", result
           assert result["final_result"]=="391", result
           assert len(result["execution"])==6, result

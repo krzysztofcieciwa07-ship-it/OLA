@@ -54,7 +54,7 @@ def test_workflow_endpoint_runs_real_route_with_mocked_external_model(monkeypatc
 
     monkeypatch.setattr(agent_runtime, "_invoke_llm", fake_provider)
     response = TestClient(app).post("/nina-workflow",
-        headers={"X-API-Key": key}, json={"task": "analyse, review and report"})
+        headers={"X-API-Key": key}, json={"task": "analyse, review and report", "requested_tools": ["llm_agent"]})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "COMPLETED_UNVERIFIED"
@@ -62,6 +62,53 @@ def test_workflow_endpoint_runs_real_route_with_mocked_external_model(monkeypatc
     assert body["human_gate"] == "NOT_APPROVED"
     assert len(body["evidence_ids"]) == 6
     assert calls == ["nina_dag_planner", "analyst", "reviewer"]
+
+
+def test_workflow_endpoint_does_not_grant_llm_when_tools_are_omitted(monkeypatch):
+    key = f"workflow-no-implicit-llm-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    calls = []
+
+    def forbidden_provider(agent, task, context):
+        calls.append(agent)
+        raise AssertionError("omitting requested_tools must not grant llm_agent")
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", forbidden_provider)
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "analyse the goal"},
+    )
+
+    assert response.status_code == 400
+    assert "requested_tools" in response.json()["detail"]
+    assert calls == []
+
+
+def test_workflow_planner_requires_explicit_llm_capability(monkeypatch):
+    key = f"workflow-no-llm-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "e" * 40)
+    calls = []
+
+    def forbidden_provider(agent, task, context):
+        calls.append(agent)
+        raise AssertionError("provider must not be called without llm_agent authorization")
+
+    monkeypatch.setattr(agent_runtime, "_invoke_llm", forbidden_provider)
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "evaluate a bounded expression", "requested_tools": ["safe_expression"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "BLOCK"
+    assert response.json()["verified"] is False
+    assert calls == []
 
 
 def test_external_api_cannot_forge_dag_runtime_provenance():
@@ -137,7 +184,7 @@ def test_workflow_runtime_error_does_not_expose_internal_exception(monkeypatch):
         raise RuntimeError("secret-internal-connector-details")
     monkeypatch.setattr(main_module, "run_nina_workflow", broken_runtime)
     response = TestClient(app).post(
-        "/nina-workflow", headers={"X-API-Key": key}, json={"task": "analyse"})
+        "/nina-workflow", headers={"X-API-Key": key}, json={"task": "analyse", "requested_tools": ["llm_agent"]})
     assert response.status_code == 503
     assert response.json()["detail"] == "workflow runtime unavailable"
     assert "secret" not in response.text

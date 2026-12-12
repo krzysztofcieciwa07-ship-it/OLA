@@ -82,43 +82,47 @@ jobs:
             "ola:${EXPECTED_COMMIT}"
           for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8000/health >/dev/null && exit 0; sleep 1; done
           docker logs ola-nina-e2e; exit 1
-      - name: Real /agent-run with exact provenance
+      - name: Real /nina-run with exact authorized provenance
         if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
           docker exec -i -e EXPECTED_COMMIT="${EXPECTED_COMMIT}" -e OPENAI_API_KEY="${OPENAI_API_KEY}" -e OLA_LLM_MODE="${OLA_LLM_MODE}" -e OLA_LLM_MODEL="${OLA_LLM_MODEL}" ola-nina-e2e python - <<'PY' > runtime-proof.json
-          from app.api_key_hashing import api_key_fingerprint
           import hashlib,json,os,sqlite3,subprocess,urllib.request,uuid
+          from app.api_key_hashing import api_key_fingerprint
+          from app.igor_evidence_verifier import verify_chain
           db_path="/data/ola.db"; tenant_id=str(uuid.uuid4()); raw_key="ci-real-runtime-key"
           db=sqlite3.connect(db_path)
           db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tenant_id,"ci-exact-runtime"))
           db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tenant_id,api_key_fingerprint(raw_key),"tenant"))
           db.commit(); db.close()
           task="Calculate 17 * 23 and return the verified result."
-          def call():
-            req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":task}).encode(),headers={"Content-Type":"application/json","X-API-Key":raw_key},method="POST")
-            with urllib.request.urlopen(req,timeout=15) as response: return json.load(response)
-          result=call()
-          assert result["status"]=="VERIFIED" and result["task"]==task and result["final_result"]=="391",result
-          assert result["agents"]==["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"],result
-          assert result["evidence_count"]==6,result
-          assert all(item["invocation_type"]=="real_llm" for item in result["execution"]),result
-          assert all(item["provider"]=="openai" for item in result["execution"]),result
-          assert all(item["model"]==os.environ["OLA_LLM_MODEL"] for item in result["execution"]),result
-          assert all(item["response_id"] for item in result["execution"]),result
+          request_body={"task":task,"requested_tools":["safe_expression","llm_agent"],"human_approved":False}
+          req=urllib.request.Request("http://127.0.0.1:8000/nina-run",data=json.dumps(request_body).encode(),headers={"Content-Type":"application/json","X-API-Key":raw_key},method="POST")
+          with urllib.request.urlopen(req,timeout=300) as response: result=json.load(response)
+          nina=result["nina"]; provenance=result["provenance"]
+          assert nina["status"]=="VERIFIED" and nina["provider"]=="openai" and nina["model"]==os.environ["OLA_LLM_MODEL"],result
+          assert nina["invocation_type"]=="real_llm" and nina["llm_invocations"]==6,result
+          assert result["igor"]["status"]=="VERIFIED",result
+          assert provenance["status"]=="VERIFIED" and provenance["provider"]=="openai",result
+          assert provenance["model"]==os.environ["OLA_LLM_MODEL"] and provenance["invocation_type"]=="real_llm",result
+          assert provenance["llm_invocations"]==6 and len(provenance["response_ids"])==6 and all(provenance["response_ids"]),result
+          assert result["replay_verification"]["status"]=="VERIFIED",result
+          assert result["human_gate"]["status"]=="BLOCK",result
           db=sqlite3.connect(db_path); rows=db.execute("SELECT id,tenant_id,seq,record_type,payload_json,prev_hash,record_hash FROM evidence_records WHERE tenant_id=? ORDER BY seq",(tenant_id,)).fetchall(); db.close()
-          assert [r[0] for r in rows]==result["evidence_ids"]
-          expected_prev="0"*64
-          for expected_seq,row in enumerate(rows):
-            _,row_tenant,seq,_,payload_json,prev_hash,record_hash=row
-            assert row_tenant==tenant_id and seq==expected_seq and prev_hash==expected_prev
-            assert record_hash==hashlib.sha256(f"{tenant_id}|{seq}|{prev_hash}|{payload_json}".encode("utf-8")).hexdigest()
-            expected_prev=record_hash
-          verifier=subprocess.run(["python","scripts/verify_agent_runtime.py","--tenant-id",tenant_id,"--run-id",result["run_id"],"--expected-commit",os.environ["EXPECTED_COMMIT"],"--expected-task",task,"--expected-result","391","--expected-provider","openai","--expected-model",os.environ["OLA_LLM_MODEL"],"--expected-invocation-type","real_llm"],capture_output=True,text=True)
+          records=[{"id":r[0],"tenant_id":r[1],"seq":r[2],"record_type":r[3],"payload_json":r[4],"prev_hash":r[5],"record_hash":r[6]} for r in rows]
+          chain_ok,chain_reason=verify_chain(records); assert chain_ok,chain_reason
+          run_rows=[r for r in rows if json.loads(r[4]).get("run_id")==result["run_id"]]
+          agent_rows=[r for r in run_rows if r[3].startswith("agent.")]
+          assert [r[3] for r in agent_rows]==["agent.codeact","agent.react","agent.agentic_rag","agent.mcp_tool_use","agent.self_reflection","agent.multi_agent"],agent_rows
+          payloads=[json.loads(r[4]) for r in agent_rows]
+          expected_digest=hashlib.sha256(task.encode("utf-8")).hexdigest()
+          assert all(p["task_digest"]==expected_digest for p in payloads),payloads
+          assert payloads[0]["tool_output"]=="391" and payloads[-1]["final_result"]=="391",payloads
+          verifier=subprocess.run(["python","scripts/verify_agent_runtime.py","--tenant-id",tenant_id,"--run-id",result["run_id"],"--expected-commit",os.environ["EXPECTED_COMMIT"],"--expected-task",task,"--expected-result","391","--expected-provider","openai","--expected-model",os.environ["OLA_LLM_MODEL"],"--expected-invocation-type","real_llm","--db-path",db_path],capture_output=True,text=True)
           assert verifier.returncode==0,(verifier.stdout,verifier.stderr)
-          print(json.dumps({"status":"VERIFIED","commit":os.environ["EXPECTED_COMMIT"],"task":task,"final_result":"391","agents":result["agents"],"evidence_ids":result["evidence_ids"],"evidence_count":len(rows),"hash_chain":"PASS","independent_verifier":"PASS","human_gate":"PENDING","provider":"openai","model":os.environ["OLA_LLM_MODEL"],"invocation_type":"real_llm","llm_invocations":len(result["execution"]),"response_ids":[item["response_id"] for item in result["execution"]],"run_id":result["run_id"]},sort_keys=True))
+          print(json.dumps({"status":"VERIFIED","commit":os.environ["EXPECTED_COMMIT"],"task":task,"final_result":"391","agents":["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"],"evidence_ids":[r[0] for r in agent_rows],"evidence_count":len(agent_rows),"hash_chain":"PASS","independent_verifier":"PASS","human_gate":"PENDING","provider":provenance["provider"],"model":provenance["model"],"invocation_type":provenance["invocation_type"],"llm_invocations":provenance["llm_invocations"],"response_ids":provenance["response_ids"],"run_id":result["run_id"]},sort_keys=True))
           PY
           cat runtime-proof.json
       - name: Independent artifact verifier
@@ -154,7 +158,7 @@ jobs:
             exit 1
           fi
           echo "TAMPER_MUTATION=BLOCK"
-      - name: Full runtime replay
+      - name: Full NINA runtime replay
         if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -163,17 +167,19 @@ jobs:
           docker exec -i -e EXPECTED_COMMIT="${EXPECTED_COMMIT}" -e OPENAI_API_KEY="${OPENAI_API_KEY}" -e OLA_LLM_MODE="${OLA_LLM_MODE}" -e OLA_LLM_MODEL="${OLA_LLM_MODEL}" ola-nina-e2e python - <<'PY' > replay-proof.json
           import json,os,urllib.request
           task="Calculate 17 * 23 and return the verified result."
-          req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":task}).encode(),headers={"Content-Type":"application/json","X-API-Key":"ci-real-runtime-key"},method="POST")
-          with urllib.request.urlopen(req,timeout=15) as response: d=json.load(response)
-          assert d["status"]=="VERIFIED" and d["task"]==task and d["final_result"]=="391"
-          assert d["agents"]==["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"]
-          assert d["evidence_count"]==6
-          assert all(item["invocation_type"]=="real_llm" for item in d["execution"])
-          assert all(item["provider"]=="openai" for item in d["execution"])
-          assert all(item["model"]==os.environ["OLA_LLM_MODEL"] for item in d["execution"])
-          assert all(item["response_id"] for item in d["execution"])
-          assert d.get("commit",os.environ["EXPECTED_COMMIT"])==os.environ["EXPECTED_COMMIT"]
-          print(json.dumps({"status":"VERIFIED","commit":os.environ["EXPECTED_COMMIT"],"result":"391","replay":"PASS","provider":"openai","model":os.environ["OLA_LLM_MODEL"],"invocation_type":"real_llm","llm_invocations":len(d["execution"]),"run_id":d["run_id"]},sort_keys=True))
+          request_body={"task":task,"requested_tools":["safe_expression","llm_agent"],"human_approved":False}
+          req=urllib.request.Request("http://127.0.0.1:8000/nina-run",data=json.dumps(request_body).encode(),headers={"Content-Type":"application/json","X-API-Key":"ci-real-runtime-key"},method="POST")
+          with urllib.request.urlopen(req,timeout=300) as response: result=json.load(response)
+          nina=result["nina"]; provenance=result["provenance"]
+          assert nina["status"]=="VERIFIED" and nina["provider"]=="openai" and nina["model"]==os.environ["OLA_LLM_MODEL"]
+          assert nina["invocation_type"]=="real_llm" and nina["llm_invocations"]==6
+          assert result["igor"]["status"]=="VERIFIED" and provenance["status"]=="VERIFIED"
+          assert provenance["provider"]=="openai" and provenance["model"]==os.environ["OLA_LLM_MODEL"]
+          assert provenance["invocation_type"]=="real_llm" and provenance["llm_invocations"]==6
+          assert len(provenance["response_ids"])==6 and all(provenance["response_ids"])
+          assert result["replay_verification"]["status"]=="VERIFIED"
+          assert result["human_gate"]["status"]=="BLOCK"
+          print(json.dumps({"status":"VERIFIED","commit":os.environ["EXPECTED_COMMIT"],"result":"391","replay":"PASS","provider":provenance["provider"],"model":provenance["model"],"invocation_type":provenance["invocation_type"],"llm_invocations":provenance["llm_invocations"],"response_ids":provenance["response_ids"],"run_id":result["run_id"]},sort_keys=True))
           PY
           cat replay-proof.json
       - name: Human Gate

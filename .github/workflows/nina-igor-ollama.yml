@@ -154,7 +154,7 @@ jobs:
           task="Calculate 17 * 23 and return the exact verified result 391."
           request_body={
               "task":task,
-              "requested_tools":["safe_expression"],
+              "requested_tools":["safe_expression","llm_agent"],
               "human_approved":False,
               "human_actor":"ci-machine",
               "human_reason":"human confirmation intentionally left pending in CI",

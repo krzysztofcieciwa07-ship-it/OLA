@@ -64,6 +64,12 @@ def test_registered_low_risk_agent_is_allowed_and_decision_is_chained(monkeypatc
     assert rows[0][1]["task_sha256"] == hashlib.sha256(
         json.dumps("Calculate 17 * 23", separators=(",", ":")).encode()
     ).hexdigest()
+    assert rows[1][1]["authorization_mode"] == "NINA_ALLOWLIST"
+    assert rows[1][1]["authorized_capabilities"] == ["safe_expression"]
+    assert rows[-1][0] == "execution.run.end"
+    agent_rows = rows[2:-1]
+    assert len(agent_rows) == 6
+    assert all(row[1]["authorized_capabilities"] == ["safe_expression"] for row in agent_rows)
     assert verify_chain([row[2] for row in rows]) == (True, "ok")
 
 
@@ -77,6 +83,7 @@ def test_unknown_agent_is_denied_without_execution(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert [row[0] for row in _evidence(tenant_id)] == ["execution.safety_gate"]
     assert _evidence(tenant_id)[0][1]["reason"] == "unregistered_agent"
 
@@ -95,6 +102,7 @@ def test_high_risk_requires_verified_human_approval(monkeypatch, claimed_approva
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["decision"] == "DENY"
     assert _evidence(tenant_id)[0][1]["risk"] == "HIGH"
     assert _evidence(tenant_id)[0][1]["reason"] == "human_owner_approval_required"
@@ -115,6 +123,7 @@ def test_gate_exception_is_denied_without_execution(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["reason"] == "gate_exception"
     assert len(_evidence(tenant_id)) == 1
 
@@ -132,6 +141,7 @@ def test_high_risk_stays_denied_even_if_gate_returns_allow(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["decision"] == "DENY"
 
 
@@ -146,6 +156,7 @@ def test_missing_gate_decision_is_denied_without_execution(monkeypatch):
     )
 
     assert response.status_code == 403
+    assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["reason"] == "gate_denied_or_missing_decision"
 
 
@@ -164,3 +175,32 @@ def test_evidence_write_failure_blocks_runtime(monkeypatch):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "gate evidence unavailable"
+
+def test_public_agent_run_does_not_invoke_real_llm_without_llm_allowlist(monkeypatch):
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "8" * 40)
+    tenant_id, headers = _tenant()
+    calls = []
+
+    def forbidden_provider(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("public /agent-run must not invoke an unauthorized LLM")
+
+    monkeypatch.setattr("app.agent_runtime._invoke_llm", forbidden_provider)
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "risk": "LOW", "task": "Calculate 17 * 23"},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "VERIFIED"
+    assert result["execution"]
+    assert all(item["invocation_type"] == "local_deterministic_model"
+               for item in result["execution"])
+    assert calls == []
+    rows = _evidence(tenant_id)
+    assert rows[1][1]["authorization_mode"] == "NINA_ALLOWLIST"
+    assert rows[1][1]["authorized_capabilities"] == ["safe_expression"]
+

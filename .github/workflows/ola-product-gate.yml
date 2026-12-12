@@ -88,14 +88,44 @@ jobs:
           db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tid,api_key_fingerprint(key),"tenant"))
           db.commit(); db.close()
           task="Calculate 17 * 23 and return the verified result."
-          req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":task}).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
+          request_body={"task":task,"requested_tools":["safe_expression","llm_agent"],"human_approved":False}
+          req=urllib.request.Request("http://127.0.0.1:8000/nina-run",data=json.dumps(request_body).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
           with urllib.request.urlopen(req,timeout=120) as r: d=json.load(r)
-          assert d["status"]=="VERIFIED",d
-          assert d["final_result"]=="391",d
-          assert d["evidence_count"]==6,d
-          assert d["agents"]==["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"],d
-          assert all(x["invocation_type"]=="real_llm" and x["provider"]=="openai" and x["model"]==os.environ["OLA_LLM_MODEL"] and x["response_id"] for x in d["execution"]),d
-          print("REAL_SIX_AGENT_RUNTIME=VERIFIED")
+          assert d["nina"]["status"]=="VERIFIED",d
+          assert d["nina"]["provider"]=="openai",d
+          assert d["nina"]["model"]==os.environ["OLA_LLM_MODEL"],d
+          assert d["nina"]["invocation_type"]=="real_llm",d
+          assert d["nina"]["llm_invocations"]==6,d
+          assert d["igor"]["status"]=="VERIFIED",d
+          assert d["provenance"]["status"]=="VERIFIED",d
+          assert d["provenance"]["provider"]=="openai",d
+          assert d["provenance"]["model"]==os.environ["OLA_LLM_MODEL"],d
+          assert d["provenance"]["llm_invocations"]==6,d
+          assert len(d["provenance"]["response_ids"])==6 and all(d["provenance"]["response_ids"]),d
+          assert d["replay_verification"]["status"]=="VERIFIED",d
+          assert d["human_gate"]["status"]=="BLOCK",d
+          print("NINA_REAL_SIX_AGENT_RUNTIME=VERIFIED IGOR=VERIFIED HUMAN_GATE=FAIL_CLOSED")
+          PY
+      - name: Assert public agent endpoint remains LLM-restricted
+        if: ${{ env.OPENAI_AVAILABLE == 'true' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="required" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" ola-product python - <<'PY'
+          import json,sqlite3,urllib.request,uuid
+          from app.api_key_hashing import api_key_fingerprint
+          tenant_id=str(uuid.uuid4()); key="product-safe-endpoint-key"
+          db=sqlite3.connect("/data/ola.db")
+          db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tenant_id,"product-safe-endpoint"))
+          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tenant_id,api_key_fingerprint(key),"tenant"))
+          db.commit(); db.close()
+          req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":"Calculate 17 * 23"}).encode(),headers={"Content-Type":"application/json","X-API-Key":key},method="POST")
+          with urllib.request.urlopen(req,timeout=120) as response: result=json.load(response)
+          assert result["status"]=="VERIFIED",result
+          assert result["final_result"]=="391",result
+          assert all(item["invocation_type"]=="local_deterministic_model" for item in result["execution"]),result
+          print("PUBLIC_AGENT_RUN=LLM_RESTRICTED")
           PY
       - name: Verify NINA to IGOR to Human Gate
         if: ${{ env.OPENAI_AVAILABLE == 'true' }}

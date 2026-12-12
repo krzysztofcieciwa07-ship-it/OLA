@@ -209,10 +209,19 @@ def _agent_runtime_records():
     expected_commit = "d" * 40
     task = "Calculate 17 * 23 and return the verified result."
     previous = "0" * 64
-    records = []
-    for seq, role in enumerate(ROLES):
+    run_id = "v5-agent-runtime-run-1"
+    start = _record("execution.run.start", {
+        "run_id": run_id,
+        "source_commit": expected_commit,
+        "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+        "authorization_mode": "LEGACY_UNSCOPED",
+        "authorized_capabilities": None,
+    }, 0, previous)
+    records = [start]
+    previous = start["record_hash"]
+    for seq, role in enumerate(ROLES, start=1):
         payload = {
-            "run_id": "v5-agent-runtime-run-1",
+            "run_id": run_id,
             "agent": role,
             "commit": expected_commit,
             "status": "RECORDED",
@@ -246,6 +255,12 @@ def _agent_runtime_records():
         record = _record(f"agent.{role}", payload, seq, previous)
         records.append(record)
         previous = record["record_hash"]
+    end = _record("execution.run.end", {
+        "run_id": run_id,
+        "status": "COMPLETED",
+        "completed_agent_count": len(ROLES),
+    }, len(ROLES) + 1, previous)
+    records.append(end)
     return records, expected_commit
 
 
@@ -275,3 +290,199 @@ def test_agent_runtime_cli_verifies_a_complete_v5_execution(tmp_path):
     proof = json.loads(result.stdout.strip())
     assert proof["status"] == "VERIFIED"
     assert proof["evidence_count"] == 6
+
+def test_agent_runtime_cli_rejects_missing_terminal_lifecycle(tmp_path):
+    records, expected_commit = _agent_runtime_records()
+    records = [record for record in records if record["record_type"] != "execution.run.end"]
+    db_path = tmp_path / "ola-v5-agent-runtime-missing-end.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-agent-runtime-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-result", "391",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode != 0
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "BLOCK"
+    assert proof["reason"] == "complete run lifecycle evidence is required"
+
+
+def _nina_agent_runtime_records(*, real_llm=True, authorized=None):
+    expected_commit = "e" * 40
+    task = "Calculate 17 * 23 and return the exact verified result 391."
+    authorized = ["safe_expression", "llm_agent"] if authorized is None else list(authorized)
+    previous = "0" * 64
+    start = _record("execution.run.start", {
+        "run_id": "v5-nina-allowlist-run-1",
+        "source_commit": expected_commit,
+        "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+        "authorization_mode": "NINA_ALLOWLIST",
+        "authorized_capabilities": authorized,
+    }, 0, previous)
+    records = [start]
+    previous = start["record_hash"]
+    capabilities = {
+        "codeact": "executed_safe_expression" if "safe_expression" in authorized else "not_invoked",
+        "react": "reason_act_observe",
+        "agentic_rag": "not_invoked",
+        "mcp_tool_use": "not_invoked",
+        "self_reflection": "checked_previous_output",
+        "multi_agent": "aggregated_agent_outputs",
+    }
+    for seq, role in enumerate(ROLES):
+        tool_output = {
+            "codeact": "391" if "safe_expression" in authorized else "NOT_REQUESTED",
+            "react": "reason_act_observe",
+            "agentic_rag": "NOT_REQUESTED",
+            "mcp_tool_use": "NOT_REQUESTED",
+            "self_reflection": "PASS",
+            "multi_agent": "aggregated",
+        }[role]
+        payload = {
+            "run_id": "v5-nina-allowlist-run-1",
+            "agent": role,
+            "commit": expected_commit,
+            "status": "RECORDED",
+            "capability": capabilities[role],
+            "tool": role,
+            "tool_output": tool_output,
+            "result": "391",
+            "agent_instance_id": str(uuid.uuid4()),
+            "execution_boundary": "in_process",
+            "context_digest": hashlib.sha256(f"nina-context-{role}".encode()).hexdigest(),
+            "invocation_type": "real_llm" if ("llm_agent" in authorized and real_llm) else "local_deterministic_model",
+            "model": "qwen2.5:0.5b-instruct" if ("llm_agent" in authorized and real_llm) else "deterministic-runtime-v1",
+            "provider": "ollama" if ("llm_agent" in authorized and real_llm) else "local",
+            "response_id": f"ollama-response-{role}" if ("llm_agent" in authorized and real_llm) else None,
+            "task_digest": hashlib.sha256(task.encode()).hexdigest(),
+            "input_digest": hashlib.sha256(f"nina-input-{role}".encode()).hexdigest(),
+            "model_output_digest": hashlib.sha256(f"nina-output-{role}".encode()).hexdigest(),
+            "model_output_role": "advisory_only",
+            "action_result_source": "registered_capability",
+            "authorization_mode": "NINA_ALLOWLIST",
+            "authorized_capabilities": authorized,
+        }
+        if role == "multi_agent":
+            payload["final_result"] = "391"
+        record = _record(f"agent.{role}", payload, seq + 1, previous)
+        records.append(record)
+        previous = record["record_hash"]
+    end = _record("execution.run.end", {
+        "run_id": "v5-nina-allowlist-run-1",
+        "status": "COMPLETED",
+        "completed_agent_count": len(ROLES),
+    }, len(ROLES) + 1, previous)
+    records.append(end)
+    return records, expected_commit, task
+
+
+def test_agent_runtime_cli_rejects_fallback_when_llm_is_authorized(tmp_path):
+    records, expected_commit, task = _nina_agent_runtime_records(real_llm=False)
+    db_path = tmp_path / "ola-v5-nina-agent-runtime-fallback.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-nina-allowlist-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-task", task,
+            "--expected-result", "391",
+            "--expected-provider", "local",
+            "--expected-model", "deterministic-runtime-v1",
+            "--expected-invocation-type", "local_deterministic_model",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode != 0
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "BLOCK"
+    assert "did not produce a real response" in proof["reason"]
+
+
+def test_agent_runtime_cli_rejects_empty_nina_allowlist(tmp_path):
+    records, expected_commit, task = _nina_agent_runtime_records(
+        real_llm=False, authorized=[]
+    )
+    db_path = tmp_path / "ola-v5-nina-agent-runtime-empty-allowlist.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-nina-allowlist-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-task", task,
+            "--expected-result", "NOT_REQUESTED",
+            "--expected-provider", "local",
+            "--expected-model", "deterministic-runtime-v1",
+            "--expected-invocation-type", "local_deterministic_model",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode != 0
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "BLOCK"
+    assert proof["reason"] == "invalid NINA run-start capability allowlist"
+
+
+def test_agent_runtime_cli_verifies_real_llm_under_nina_allowlist(tmp_path):
+    records, expected_commit, task = _nina_agent_runtime_records()
+    db_path = tmp_path / "ola-v5-nina-agent-runtime.sqlite"
+    _write_sqlite(db_path, records)
+    env = os.environ.copy()
+    env.update(_environment())
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_agent_runtime.py",
+            "--tenant-id", TENANT,
+            "--run-id", "v5-nina-allowlist-run-1",
+            "--expected-commit", expected_commit,
+            "--expected-task", task,
+            "--expected-result", "391",
+            "--expected-provider", "ollama",
+            "--expected-model", "qwen2.5:0.5b-instruct",
+            "--expected-invocation-type", "real_llm",
+            "--db-path", str(db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    proof = json.loads(result.stdout.strip())
+    assert proof["status"] == "VERIFIED"
+    assert proof["invocations"]["agentic_rag"]["invocation_type"] == "real_llm"
+

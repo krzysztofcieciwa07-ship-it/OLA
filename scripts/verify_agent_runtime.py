@@ -73,17 +73,76 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         return fail(chain_reason)
 
     run_rows = []
+    run_start_rows = []
+    run_end_rows = []
+    run_error_rows = []
     for row in rows:
         try:
             payload = json.loads(row[3])
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, TypeError):
             continue
-        if payload.get("run_id") == run_id and row[2].startswith("agent."):
+        if payload.get("run_id") != run_id:
+            continue
+        if row[2].startswith("agent."):
             run_rows.append(row)
+        elif row[2] == "execution.run.start":
+            run_start_rows.append((row, payload))
+        elif row[2] == "execution.run.end":
+            run_end_rows.append((row, payload))
+        elif row[2] == "execution.run.error":
+            run_error_rows.append((row, payload))
 
     expected_types = [f"agent.{role}" for role in ROLES]
     if [row[2] for row in run_rows] != expected_types:
         return fail("six-agent evidence missing or out of order")
+    if len(run_start_rows) != 1 or len(run_end_rows) != 1:
+        return fail("complete run lifecycle evidence is required")
+    if run_error_rows:
+        return fail("run contains a durable execution error record")
+
+    start_row, start_payload = run_start_rows[0]
+    end_row, end_payload = run_end_rows[0]
+    if not (start_row[1] < run_rows[0][1] and run_rows[-1][1] < end_row[1]):
+        return fail("run lifecycle order is invalid")
+    if start_payload.get("source_commit") != expected_commit:
+        return fail("run-start source commit provenance mismatch")
+    if end_payload.get("status") != "COMPLETED":
+        return fail("run terminal record is not COMPLETED")
+    if end_payload.get("completed_agent_count") != len(ROLES):
+        return fail("run terminal agent count mismatch")
+
+    for lifecycle_row in (start_row, end_row):
+        lifecycle_record = {
+            "id": lifecycle_row[6], "tenant_id": lifecycle_row[0],
+            "seq": lifecycle_row[1], "record_type": lifecycle_row[2],
+            "payload_json": lifecycle_row[3], "prev_hash": lifecycle_row[4],
+            "record_hash": lifecycle_row[5],
+        }
+        if (evidence_version(lifecycle_record) not in (2, 3, 4, 5)
+                or not trusted_record(lifecycle_record)):
+            return fail("run lifecycle evidence is not trusted")
+
+    first_payload = json.loads(run_rows[0][3])
+    authorization_mode = start_payload.get("authorization_mode", "LEGACY_UNSCOPED")
+    if authorization_mode not in ("NINA_ALLOWLIST", "LEGACY_UNSCOPED"):
+        return fail("unknown authorization mode in run-start evidence")
+    if first_payload.get("authorization_mode", "LEGACY_UNSCOPED") != authorization_mode:
+        return fail("run-start authorization mode does not match agent evidence")
+    start_task_digest = start_payload.get("task_digest")
+    if (not isinstance(start_task_digest, str) or len(start_task_digest) != 64
+            or any(character not in "0123456789abcdef" for character in start_task_digest)):
+        return fail("run-start task digest is invalid")
+    if authorization_mode == "NINA_ALLOWLIST":
+        start_authorized = start_payload.get("authorized_capabilities")
+        if (not isinstance(start_authorized, list) or not start_authorized
+                or any(not isinstance(tool, str) or not tool for tool in start_authorized)
+                or len(set(start_authorized)) != len(start_authorized)
+                or not set(start_authorized).issubset({
+                    "safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"
+                })):
+            return fail("invalid NINA run-start capability allowlist")
+    elif start_payload.get("authorized_capabilities") not in (None, []):
+        return fail("legacy unscoped run must not carry a capability allowlist")
 
     capabilities = {}
     instance_ids = set()
@@ -101,6 +160,50 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         if evidence_version(record) not in (2, 3, 4, 5) or not trusted_record(record):
             return fail("legacy or unbound agent evidence")
         agent = payload.get("agent")
+        agent_authorization_mode = payload.get("authorization_mode", "LEGACY_UNSCOPED")
+        if agent_authorization_mode != authorization_mode:
+            return fail(f"authorization mode does not match run start for {agent}")
+        if payload.get("task_digest") != start_task_digest:
+            return fail(f"task digest does not match run start for {agent}")
+        if any(
+            prior.get("authorization_mode", "LEGACY_UNSCOPED") != agent_authorization_mode
+            for prior in payloads
+        ):
+            return fail("authorization mode is inconsistent across agents")
+        expected_capability = EXPECTED_CAPABILITIES.get(agent)
+        if authorization_mode == "NINA_ALLOWLIST":
+            authorized = start_authorized
+            if payload.get("authorized_capabilities") != authorized:
+                return fail(f"NINA authorization evidence does not match run start for {agent}")
+            authorization_snapshot = tuple(authorized)
+            if any(
+                prior.get("authorization_mode") != agent_authorization_mode
+                or tuple(prior.get("authorized_capabilities", ())) != authorization_snapshot
+                for prior in payloads
+            ):
+                return fail("NINA authorization evidence is inconsistent across agents")
+            expected_capability = {
+                "codeact": "executed_safe_expression" if "safe_expression" in authorized else "not_invoked",
+                "react": "reason_act_observe",
+                "agentic_rag": "not_invoked",
+                "mcp_tool_use": "invoked_tool" if "local_mcp_tool_registry.sha256" in authorized else "not_invoked",
+                "self_reflection": "checked_previous_output",
+                "multi_agent": "aggregated_agent_outputs",
+            }.get(agent)
+            if expected_invocation_type == "real_llm" and "llm_agent" not in authorized:
+                return fail("real LLM invocation expected without llm_agent authorization")
+            if payload.get("invocation_type") == "real_llm" and "llm_agent" not in authorized:
+                return fail(f"unauthorized real LLM invocation recorded for {agent}")
+            if ("llm_agent" in authorized
+                    and (payload.get("invocation_type") != "real_llm"
+                         or not isinstance(payload.get("response_id"), str)
+                         or not payload["response_id"])):
+                return fail(f"authorized LLM capability did not produce a real response for {agent}")
+        elif authorization_mode == "LEGACY_UNSCOPED":
+            if payload.get("authorized_capabilities") not in (None, []):
+                return fail(f"legacy agent record unexpectedly carries an allowlist for {agent}")
+        else:
+            return fail(f"unknown authorization mode for {agent}")
         required = {
             "capability", "tool", "tool_output", "result", "status",
             "agent_instance_id", "execution_boundary", "context_digest",
@@ -124,7 +227,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
                 return fail(f"invalid {digest_key} for {agent}")
         if agent == "self_reflection" and payload.get("tool_output") != "PASS":
             return fail("self-reflection did not pass")
-        if payload.get("capability") != EXPECTED_CAPABILITIES.get(agent):
+        if payload.get("capability") != expected_capability:
             return fail(f"unexpected capability for {agent}")
         if payload.get("execution_boundary") != "in_process":
             return fail(f"unexpected agent execution boundary for {agent}")
@@ -182,6 +285,7 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         "invocations": invocations,
         "evidence_count": len(run_rows),
         "verification_scope": [
+            "closed_run_lifecycle",
             "runtime_source_commit_binding",
             "agent_role_order_and_record_structure",
             "capability_labels_and_invocation_metadata",

@@ -118,8 +118,13 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('"human_gate":"PENDING"', proof)
         self.assertNotIn('"human_gate":"VERIFIED"', proof)
         self.assertIn('assert d["human_gate"]=="PENDING"', proof)
-        self.assertIn('assert record_hash==hashlib.sha256(', proof)
-        self.assertNotIn('assert record_hash==api_key_fingerprint(', proof)
+        self.assertIn("from app.igor_evidence_verifier import verify_chain", proof)
+        self.assertIn("chain_ok,chain_reason=verify_chain(records); assert chain_ok,chain_reason", proof)
+        verifier = (ROOT / "app/igor_evidence_verifier.py").read_text(encoding="utf-8")
+        self.assertIn("def verify_chain(records, environ=None):", verifier)
+        self.assertIn("hmac.compare_digest(expected, supplied)", verifier)
+        self.assertIn('return False, "record hash mismatch"', verifier)
+        self.assertNotIn("assert record_hash==api_key_fingerprint(", proof)
         self.assertIn('assert d["human_gate"]=="PENDING"', igor)
 
 

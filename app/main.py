@@ -687,10 +687,11 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
             "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
         })
     except Exception as exc:
-        raise HTTPException(status_code=403, detail="gate evidence unavailable") from exc
+        raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
     if not allowed:
-        raise HTTPException(status_code=403, detail=reason)
-    return run_agent_task(tenant_id, task)
+        # Keep the detailed denial reason in audit evidence, not in the HTTP response.
+        raise HTTPException(status_code=403, detail="agent run denied by safety gate")
+    return run_agent_task(tenant_id, task, allowed_tools=("safe_expression",))
 
 
 
@@ -703,7 +704,7 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
     task_text = body.get("task")
     if not isinstance(task_text, str) or not task_text.strip():
         raise HTTPException(status_code=400, detail="task is required")
-    requested_tools = body.get("requested_tools", ["llm_agent"])
+    requested_tools = body.get("requested_tools", [])
     if (not isinstance(requested_tools, list) or not requested_tools
             or not all(isinstance(tool, str) and tool.strip() for tool in requested_tools)):
         raise HTTPException(status_code=400, detail="requested_tools must be nonempty strings")

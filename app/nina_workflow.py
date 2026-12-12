@@ -98,8 +98,23 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
                       fetch_records=None, require_overlap=False, expected_provider=None):
     # The route checks NINA policy before calling this service. Defence in depth.
     supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"}
+    if (not isinstance(allowed_tools, (list, tuple))
+            or not allowed_tools
+            or any(not isinstance(tool, str) or not tool.strip() for tool in allowed_tools)):
+        raise WorkflowPlanError("invalid workflow capability allowlist")
+    if len(set(allowed_tools)) != len(allowed_tools):
+        raise WorkflowPlanError("duplicate workflow capability")
+    allowed_tools = tuple(allowed_tools)
     if not set(allowed_tools) <= supported:
         raise WorkflowPlanError("unregistered workflow tool")
+    # The public route uses the default model_plan, which always invokes an
+    # external LLM. Treat that planning call as an llm_agent capability and
+    # fail closed before any provider call unless explicitly authorized.
+    # A non-default planner is an injected internal/test implementation; it
+    # does not gain access to _invoke_llm unless that implementation chooses
+    # to call it itself.
+    if planner is model_plan and "llm_agent" not in allowed_tools:
+        raise WorkflowPlanError("llm_agent capability is required for external LLM planning")
     source_commit = runtime_source_commit()
     if not isinstance(source_commit, str) or not source_commit:
         raise WorkflowPlanError("runtime source identity unavailable")
