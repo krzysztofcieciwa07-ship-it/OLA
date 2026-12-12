@@ -187,11 +187,18 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         raise RuntimeError("strict required status checks are not enabled")
 
     review = stored["pull_request"].get("parameters", {})
-    if (review.get("required_approving_review_count") != 1
-            or not review.get("dismiss_stale_reviews_on_push")
-            or not review.get("require_last_push_approval")
-            or not review.get("required_review_thread_resolution")):
-        raise RuntimeError("independent review requirements differ from the reviewed policy")
+    effective_review = effective["pull_request"].get("parameters", {})
+    for label, parameters in (("stored", review), ("effective", effective_review)):
+        if (
+            parameters.get("required_approving_review_count") != 1
+            or not parameters.get("dismiss_stale_reviews_on_push")
+            or not parameters.get("require_last_push_approval")
+            or not parameters.get("required_review_thread_resolution")
+            or parameters.get("allowed_merge_methods") != ["merge"]
+        ):
+            raise RuntimeError(
+                f"{label} independent-review or merge-method policy differs from the reviewed policy"
+            )
 
     if detail.get("target") != "branch":
         raise RuntimeError("ruleset target is not branch")
