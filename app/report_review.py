@@ -7,7 +7,7 @@ import uuid
 
 from sqlalchemy import select
 
-from .database import SessionLocal, begin_write_transaction
+from .database import SessionLocal, begin_write_transaction, lock_tenant_human_gate_memberships
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
@@ -118,24 +118,44 @@ def _require_runtime_result_evidence(records, report, order, job, requester_id):
     return row
 
 
-def _trusted_review_evidence(records, review, order_id):
+def _trusted_review_evidence_payload(records, review, order_id):
     matches = [row for row in records if row["id"] == review.approval_evidence_id]
     if len(matches) != 1:
-        return False
+        return None
     row = matches[0]
     if row["record_type"] != "human.customer_report_approval" or not trusted_record(row):
-        return False
+        return None
     try:
         payload = json.loads(row["payload_json"])
     except (ValueError, TypeError):
-        return False
-    return (
-        isinstance(payload, dict)
-        and payload.get("order_id") == order_id
-        and payload.get("reviewer_id") == review.reviewer_id
-        and payload.get("report_sha256") == review.report_sha256
-        and payload.get("decision") == "REPORT_APPROVED"
-    )
+        return None
+    if not isinstance(payload, dict):
+        return None
+    # The signed challenge snapshots the exact Evidence tip immediately
+    # before the approval append. Bind the approval row's predecessor to that
+    # snapshot so an unrelated append cannot be interposed between review and
+    # signed release approval.
+    if row["prev_hash"] != review.reviewed_tip_hash:
+        return None
+    expected = {
+        "order_id": order_id,
+        "review_id": review.id,
+        "tenant_id": review.tenant_id,
+        "reviewer_id": review.signed_reviewer_principal_id,
+        "reviewer_role": "report_reviewer",
+        "report_sha256": review.report_sha256,
+        "signed_approval_envelope_sha256": review.signed_approval_envelope_sha256,
+        "approval_id": review.signed_approval_id,
+        "operation_id": review.signed_operation_id,
+        "nonce_ledger_id": review.nonce_ledger_id,
+        "decision": "REPORT_APPROVED",
+        "effect": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
+    }
+    return payload if all(payload.get(key) == value for key, value in expected.items()) else None
+
+
+def _trusted_review_evidence(records, review, order_id):
+    return _trusted_review_evidence_payload(records, review, order_id) is not None
 
 def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str) -> dict:
     """Read-only preview; it grants no approval or execution authority."""
@@ -394,10 +414,7 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
 
 
 def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: str) -> dict:
-    try:
-        require_human_gate_v1()
-    except HumanGateUnavailable as exc:
-        raise PaidReportReviewRejected(503, str(exc)) from exc
+    """Release only after re-verifying the distinct signed OIDC report approval."""
     with SessionLocal() as db:
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
@@ -418,8 +435,16 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
             raise PaidReportReviewRejected(409, "customer report has not been independently approved")
 
         begin_write_transaction(db, tenant_id=tenant_id)
+        lock_tenant_human_gate_memberships(db, tenant_id)
+        # Re-read after the membership lock: the earlier order/control/review
+        # objects were loaded before the transaction-wide revocation barrier.
+        db.expire_all()
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
+        ).with_for_update())
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
         ).with_for_update())
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == order_id,
@@ -429,9 +454,15 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
             CheckoutExecutionJob.order_id == order_id,
             CheckoutExecutionJob.tenant_id == tenant_id,
         ).with_for_update())
-        if review is None or review.status != "APPROVED" or job is None:
-            raise PaidReportReviewRejected(409, "approved report or execution record is unavailable")
-        if order is None or order.tenant_id != tenant_id or control.requester_id != requester_id:
+        if review is None or review.status != "APPROVED" or job is None or control is None:
+            raise PaidReportReviewRejected(409, "approved report, Human Gate or execution record is unavailable")
+        if (
+            order is None
+            or order.tenant_id != tenant_id
+            or control.tenant_id != tenant_id
+            or control.order_id != order_id
+            or control.requester_id != requester_id
+        ):
             raise PaidReportReviewRejected(403, "report is not bound to the original requester")
         try:
             job_result = json.loads(job.result_json or "")
@@ -456,13 +487,48 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
         _require_runtime_result_evidence(records, report, order, job, requester_id)
-        if not _trusted_review_evidence(records, review, order_id):
-            raise PaidReportReviewRejected(409, "trusted report approval evidence is missing or mismatched")
+        approval_evidence_payload = _trusted_review_evidence_payload(records, review, order_id)
+        if approval_evidence_payload is None:
+            raise PaidReportReviewRejected(409, "trusted signed report approval evidence is missing or mismatched")
+
+        try:
+            from .runtime_provenance import runtime_source_commit
+            from .signed_approval_runtime import (
+                SignedApprovalRuntimeRejected,
+                verify_customer_report_signed_approval,
+            )
+            verify_customer_report_signed_approval(
+                db,
+                review=review,
+                order=order,
+                control=control,
+                job=job,
+                evidence_rows=records,
+                approval_evidence_payload=approval_evidence_payload,
+                current_source_commit=runtime_source_commit(),
+            )
+        except SignedApprovalRuntimeRejected as exc:
+            raise PaidReportReviewRejected(409, f"signed report approval verification failed: {exc}") from None
 
         if review.delivery_evidence_id:
             delivery_rows = [row for row in records if row["id"] == review.delivery_evidence_id]
             if len(delivery_rows) != 1 or delivery_rows[0]["record_type"] != "revenue.report_delivered" or not trusted_record(delivery_rows[0]):
                 raise PaidReportReviewRejected(409, "trusted report delivery evidence is missing or mismatched")
+            try:
+                delivery_payload = json.loads(delivery_rows[0]["payload_json"])
+            except (ValueError, TypeError):
+                raise PaidReportReviewRejected(409, "trusted report delivery evidence payload is invalid") from None
+            if (
+                not isinstance(delivery_payload, dict)
+                or delivery_payload.get("order_id") != order_id
+                or delivery_payload.get("requester_id") != requester_id
+                or delivery_payload.get("report_sha256") != review.report_sha256
+                or delivery_payload.get("review_evidence_id") != review.approval_evidence_id
+                or delivery_payload.get("signed_approval_envelope_sha256") != review.signed_approval_envelope_sha256
+                or delivery_payload.get("approval_id") != review.signed_approval_id
+                or delivery_payload.get("nonce_ledger_id") != review.nonce_ledger_id
+            ):
+                raise PaidReportReviewRejected(409, "report delivery Evidence does not bind the signed release approval")
             evidence_id = review.delivery_evidence_id
         else:
             delivered_at = int(time.time())
@@ -471,9 +537,13 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
                 "tenant_id": tenant_id,
                 "execution_job_id": job.id,
                 "requester_id": requester_id,
-                "reviewer_id": review.reviewer_id,
+                "reviewer_id": review.signed_reviewer_principal_id,
                 "report_sha256": review.report_sha256,
                 "review_evidence_id": review.approval_evidence_id,
+                "signed_approval_envelope_sha256": review.signed_approval_envelope_sha256,
+                "approval_id": review.signed_approval_id,
+                "operation_id": review.signed_operation_id,
+                "nonce_ledger_id": review.nonce_ledger_id,
                 "delivery_channel": "authenticated_api",
                 "delivered_at": delivered_at,
             })

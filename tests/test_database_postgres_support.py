@@ -394,3 +394,61 @@ def test_evidence_v5_preflight_cli_reports_unknown_for_unsupported_database_url(
         "error_type": "ValueError",
     }
 
+
+def test_sqlite_upgrade_adds_signed_customer_report_columns_and_partial_indexes():
+    from sqlalchemy import create_engine, inspect
+
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "CREATE TABLE checkout_orders (id VARCHAR(36) PRIMARY KEY, payment_event_id VARCHAR(255))"
+            )
+            conn.exec_driver_sql(
+                "CREATE TABLE api_keys (id VARCHAR(36) PRIMARY KEY, tenant_id VARCHAR(36), key_hash VARCHAR(64))"
+            )
+            conn.exec_driver_sql(
+                "CREATE TABLE checkout_order_controls (id VARCHAR(36) PRIMARY KEY, order_id VARCHAR(36))"
+            )
+            conn.exec_driver_sql(
+                "CREATE TABLE checkout_report_reviews (id VARCHAR(36) PRIMARY KEY, reviewer_id VARCHAR(36) NOT NULL)"
+            )
+            conn.exec_driver_sql(
+                "CREATE TABLE stripe_events (event_id VARCHAR(255) PRIMARY KEY, task TEXT)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO stripe_events (event_id, task) VALUES ('evt-legacy', 'PRIVATE_TASK')"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO checkout_orders (id, payment_event_id) VALUES ('order-1', 'evt-legacy')"
+            )
+
+        database._migrate_sqlite_private_order_tasks(engine)
+
+        inspector = inspect(engine)
+        report_columns = {c["name"] for c in inspector.get_columns("checkout_report_reviews")}
+        assert {
+            "signed_reviewer_principal_id",
+            "signed_approval_envelope_json",
+            "signed_approval_envelope_sha256",
+            "signed_approval_id",
+            "signed_operation_id",
+            "nonce_ledger_id",
+        }.issubset(report_columns)
+        assert {
+            "uq_checkout_report_reviews_signed_approval_id",
+            "uq_checkout_report_reviews_signed_operation_id",
+            "uq_checkout_report_reviews_nonce_ledger_id",
+        }.issubset({i["name"] for i in inspector.get_indexes("checkout_report_reviews")})
+
+        with engine.connect() as conn:
+            migrated_task = conn.exec_driver_sql(
+                "SELECT task FROM checkout_orders WHERE id = 'order-1'"
+            ).scalar_one()
+            cleared_task = conn.exec_driver_sql(
+                "SELECT task FROM stripe_events WHERE event_id = 'evt-legacy'"
+            ).scalar_one()
+        assert migrated_task == "PRIVATE_TASK"
+        assert cleared_task is None
+    finally:
+        engine.dispose()
