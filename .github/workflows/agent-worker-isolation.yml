@@ -89,10 +89,20 @@ jobs:
           assert proof["environment"]=="LOCAL_CI_ONLY", proof
           assert proof["publicly_deployed"] is False, proof
           assert proof["system_acceptance"]=="NOT_VERIFIED", proof
-          assert proof["worker_container"]["status"]=="VERIFIED", proof
-          assert proof["isolated_agent_run"]["execution_boundary"]=="isolated_worker_container_v1", proof
-          assert proof["isolated_agent_run"]["agent_evidence_count"]==6, proof
-          assert proof["isolated_agent_run"]["human_gate"]=="BLOCK", proof
+          worker=proof["worker_container"]
+          assert worker["status"]=="VERIFIED", proof
+          assert worker["worker_init_shim_disabled"] is True, proof
+          assert worker["protected_server_is_pid1"] is True, proof
+          assert worker["worker_data_mount_count"]==0, proof
+          assert worker["worker_tmpfs_mount_count"]==1, proof
+          assert worker["published_ports"] is False, proof
+          run=proof["isolated_agent_run"]
+          assert run["execution_boundary"]=="isolated_worker_container_v1", proof
+          assert run["agent_evidence_count"]==6, proof
+          assert run["worker_instance_count"]==1, proof
+          import uuid
+          uuid.UUID(run["worker_instance_id"])
+          assert run["human_gate"]=="BLOCK", proof
           print("ISOLATED_WORKER_STAGING=PASS; PRODUCTION_APPROVAL=NOT_GRANTED")
           PY
 
