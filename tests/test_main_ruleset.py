@@ -80,6 +80,8 @@ def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
     assert "context.eventName === \"push\"" in workflow
     assert "HUMAN_GATE_GOVERNANCE_TOKEN=VERIFIED_FOR_COLLABORATOR_PERMISSION_READ" in workflow
     assert "HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE" in workflow
+    job = workflow.split("jobs:", 1)[1]
+    assert "    name: human-gate-approval" in job
 
 
 
