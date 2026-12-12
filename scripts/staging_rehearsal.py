@@ -150,13 +150,18 @@ def verify_worker_container(project):
 
     # Execute a fresh process with the same container UID and prove it
     # cannot open the environment of the protected Uvicorn PID 1.
-    proc_probe = (
-        "import errno,os,sys;"
-        "p='/proc/1/environ';"
-        "\\ntry: fd=os.open(p,os.O_RDONLY)"
-        "\\nexcept OSError as exc: sys.exit(0 if exc.errno in (errno.EACCES,errno.EPERM) else 2)"
-        "\\nelse: os.close(fd); sys.exit(1)"
-    )
+    proc_probe = """
+import errno, os, sys
+try:
+    fd = os.open("/proc/1/environ", os.O_RDONLY)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        sys.exit(0)
+    raise
+else:
+    os.close(fd)
+    sys.exit(1)
+"""
     run(*compose, "exec", "-T", "ola-agent-worker", "python", "-c", proc_probe)
 
     for service in ("ola", "ola-paid-order-worker"):
