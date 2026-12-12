@@ -55,6 +55,7 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
         "worker_tmpfs_options_verified": True,
         "published_ports": False,
         "supervisor_only_credentials_absent": True,
+        "parent_environment_access_denied": True,
         "profile": "ola-agent-worker-unprivileged-v1",
     })
 
@@ -70,6 +71,8 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
                 "status": "VERIFIED",
                 "execution_boundary": "isolated_worker_container_v1",
                 "evidence_count": 6,
+                "worker_instance_id": str(__import__("uuid").uuid4()),
+                "worker_instance_count": 1,
             })
         if args[0] == "docker" and any(str(arg).endswith("staging_verify.py") for arg in args):
             return json.dumps({
