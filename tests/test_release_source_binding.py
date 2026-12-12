@@ -145,7 +145,13 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             with self.subTest(workflow=filename):
                 content = (ROOT / filename).read_text(encoding="utf-8")
                 self.assertIn(checkout_ref, content)
-                self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
+                if filename == ".github/workflows/state-continuity.yml":
+                    self.assertIn("deploy/staging/compose.yaml", content)
+                    self.assertIn("up -d --build", content)
+                    compose = (ROOT / "deploy/staging/compose.yaml").read_text(encoding="utf-8")
+                    self.assertIn("OLA_SOURCE_COMMIT: ${OLA_RUNTIME_COMMIT:?required}", compose)
+                else:
+                    self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
                 self.assertIn("org.opencontainers.image.revision", content)
                 self.assertIn("OLA_RUNTIME_COMMIT", content)
 
@@ -308,6 +314,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         trigger_end = workflow.index("permissions:")
         triggers = workflow[:trigger_end]
         self.assertNotIn("paths:", triggers)
+
+
+    def test_all_real_docker_staging_workflows_require_userns_remap(self):
+        for workflow_name in (
+            "agent-worker-isolation.yml",
+            "staging-rehearsal.yml",
+        ):
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow_name):
+                self.assertIn("Configure userns-remap on the ephemeral Docker daemon", workflow)
+                self.assertIn("/etc/subuid", workflow)
+                self.assertIn("/etc/subgid", workflow)
+                self.assertIn("systemctl restart docker", workflow)
+                self.assertIn('name=userns', workflow)
 
 
 if __name__ == "__main__":
