@@ -166,6 +166,13 @@ def test_report_review_and_signed_approval_routes_are_registered():
     assert "/checkout-orders/{order_id}/signed-report-approval" in paths
 
 
+def test_signed_report_approval_submission_handlers_are_present():
+    from app import signed_approval_submission as submission
+
+    assert callable(submission.preview_signed_customer_report)
+    assert callable(submission.prepare_signed_customer_report_approval_challenge)
+    assert callable(submission.accept_signed_customer_report_approval)
+
 def test_signed_report_routes_reject_missing_oidc_before_processing():
     client = TestClient(app)
     preview = client.get("/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval/preview")
