@@ -1,0 +1,219 @@
+name: OLA Agent Worker Isolation
+
+on:
+  push:
+    branches:
+      - security/agent-process-isolation-20261212
+  pull_request:
+    branches:
+      - main
+      - fix/nina-dispatch-capability-enforcement-20261211
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ola-agent-worker-isolation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  worker-contract-and-container-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout exact candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install project and test dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Worker protocol, replay, fail-closed and runtime regression tests
+        run: |
+          python -m pytest -q \
+            tests/test_agent_worker.py \
+            tests/test_staging_safety.py \
+            tests/test_agent_runtime.py \
+            tests/test_agent_capabilities.py \
+            tests/test_agent_run_safety_gate.py \
+            tests/test_replay.py \
+            tests/test_real_task_final_result.py \
+            tests/test_evidence_v5_runtime_verifiers.py \
+            tests/test_nina_workflow.py \
+            tests/test_nina_workflow_api.py
+
+      - name: Create ephemeral staging-only credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, json, os, secrets, subprocess
+          values = {
+              "OLA_RUNTIME_COMMIT": subprocess.check_output(
+                  ["git", "rev-parse", "HEAD"], text=True
+              ).strip(),
+              "OLA_API_KEY_PEPPER": secrets.token_hex(32),
+              "OLA_AGENT_WORKER_CHANNEL_KEY": secrets.token_hex(32),
+              "OLA_EVIDENCE_V4_ACTIVE_KEY_ID": "ci-agent-worker-ephemeral",
+              "OLA_EVIDENCE_V4_KEYRING_JSON": json.dumps({
+                  "ci-agent-worker-ephemeral":
+                      base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+              }),
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              for name, value in values.items():
+                  print(f"::{ 'add-mask' }::{value}")
+                  handle.write(f"{name}={value}\n")
+          PY
+
+      - name: Configure userns-remap on the ephemeral Docker daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin dockremap 2>/dev/null || getent passwd dockremap >/dev/null
+          sudo python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          name = "dockremap"
+          uid_paths = (Path("/etc/subuid"), Path("/etc/subgid"))
+
+          def load_ranges(path):
+              path.touch(mode=0o644, exist_ok=True)
+              entries = []
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  if not line.strip() or line.lstrip().startswith("#"):
+                      continue
+                  fields = line.split(":")
+                  if len(fields) != 3:
+                      raise SystemExit(f"Unrecognized subordinate-ID row in {path}")
+                  try:
+                      start, count = int(fields[1]), int(fields[2])
+                  except ValueError as exc:
+                      raise SystemExit(f"Invalid subordinate-ID row in {path}") from exc
+                  if start < 0 or count <= 0 or start + count > 2**32:
+                      raise SystemExit(f"Out-of-range subordinate-ID row in {path}")
+                  entries.append((fields[0], start, count))
+              return entries
+
+          ranges = {path: load_ranges(path) for path in uid_paths}
+          use_existing = all(
+              any(owner == name and count >= 65536 for owner, _, count in rows)
+              for rows in ranges.values()
+          )
+          if not use_existing:
+              if any(sum(1 for owner, _, _ in rows if owner == name) >= 5
+                     for rows in ranges.values()):
+                  raise SystemExit("dockremap already has five subordinate ranges")
+              max_end = max(
+                  (start + count for rows in ranges.values() for _, start, count in rows),
+                  default=0,
+              )
+              base = ((max(231072, max_end) + 65535) // 65536) * 65536
+              if base + 65536 > 2**32:
+                  raise SystemExit("No free 65,536-ID subordinate range remains")
+              for path in uid_paths:
+                  with path.open("a", encoding="utf-8") as handle:
+                      handle.write(f"{name}:{base}:65536\n")
+
+          for path in uid_paths:
+              rows = load_ranges(path)
+              owned = [(start, count) for owner, start, count in rows if owner == name]
+              if not owned or not any(count >= 65536 for _, count in owned):
+                  raise SystemExit(f"{path} lacks a 65,536-ID dockremap range")
+              for index, (_, start, count) in enumerate(rows):
+                  for _, other_start, other_count in rows[index + 1:]:
+                      if start < other_start + other_count and other_start < start + count:
+                          raise SystemExit(f"Overlapping subordinate-ID ranges in {path}")
+
+          daemon_path = Path("/etc/docker/daemon.json")
+          daemon_path.parent.mkdir(parents=True, exist_ok=True)
+          config = json.loads(daemon_path.read_text(encoding="utf-8")) if daemon_path.exists() else {}
+          existing = config.get("userns-remap")
+          if existing not in (None, "dockremap", "dockremap:dockremap", "default"):
+              raise SystemExit("Refusing to overwrite an existing conflicting userns-remap setting")
+          config["userns-remap"] = name
+          temporary = daemon_path.with_suffix(".json.ci-tmp")
+          temporary.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          temporary.chmod(0o644)
+          temporary.replace(daemon_path)
+          PY
+          sudo systemctl restart docker
+          for attempt in $(seq 1 30); do
+            if raw="$(sudo docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" \
+              && printf '%s\n' "$raw" | python3 -c 'import json,sys; items=json.load(sys.stdin); raise SystemExit(0 if any("name=userns" in item.split(",") for item in items) else 1)'; then
+              echo "DOCKER_USERNS_REMAP=ENABLED"
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "Docker daemon did not report name=userns after restart" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Validate isolated staging Compose configuration
+        run: docker compose -p ola-worker-ci -f deploy/staging/compose.yaml config --quiet
+
+      - name: Build, inspect and exercise isolated worker in real Docker staging
+        run: python scripts/staging_rehearsal.py
+
+      - name: Confirm staging proof states remain non-production
+        run: |
+          python - <<'PY'
+          import json
+          proof=json.load(open("staging-proof.json", encoding="utf-8"))
+          assert proof["status"]=="PASS", proof
+          assert proof["environment"]=="LOCAL_CI_ONLY", proof
+          assert proof["publicly_deployed"] is False, proof
+          assert proof["system_acceptance"]=="NOT_VERIFIED", proof
+          worker=proof["worker_container"]
+          assert worker["status"]=="VERIFIED", proof
+          assert worker["worker_init_shim_disabled"] is True, proof
+          assert worker["protected_server_is_pid1"] is True, proof
+          assert worker["host_namespaces_not_explicitly_shared"] is True, proof
+          assert worker["user_namespace_mode"] != "host", proof
+          assert worker["cgroup_namespace_mode"] == "private", proof
+          assert worker["cgroup_namespace_isolation_verified"] is True, proof
+          assert isinstance(worker["daemon_security_options"], list), proof
+          assert worker["daemon_userns_remap_enabled"] is True, proof
+          assert worker["user_namespace_isolation_verified"] is True, proof
+          assert worker["user_namespace_effective_mapping_verified"] is True, proof
+          assert worker["worker_uid_10001_host_id"] != 10001, proof
+          assert worker["worker_gid_10001_host_id"] != 10001, proof
+          assert any("name=userns" in item.split(",") for item in worker["daemon_security_options"]), proof
+          assert worker["device_access_absent"] is True, proof
+          assert worker["worker_data_mount_count"]==0, proof
+          assert worker["worker_tmpfs_mount_count"]==1, proof
+          assert worker["worker_tmpfs_options_verified"] is True, proof
+          assert worker["parent_environment_access_denied"] is True, proof
+          assert worker["published_ports"] is False, proof
+          run=proof["isolated_agent_run"]
+          assert run["execution_boundary"]=="isolated_worker_container_v1", proof
+          assert run["agent_evidence_count"]==6, proof
+          assert run["worker_instance_count"]==1, proof
+          import uuid
+          uuid.UUID(run["worker_instance_id"])
+          assert run["human_gate"]=="BLOCK", proof
+          print("ISOLATED_WORKER_STAGING=PASS; PRODUCTION_APPROVAL=NOT_GRANTED")
+          print("USER_NAMESPACE_ISOLATION=VERIFIED_BY_DAEMON_AND_UID_GID_MAPS")
+          PY
+
+      - name: Upload bounded staging proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ola-agent-worker-staging-${{ github.sha }}
+          path: staging-proof.json
+          if-no-files-found: error
+          retention-days: 14

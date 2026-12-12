@@ -701,6 +701,14 @@ def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None
     tenant_id, requester_id = identity_from_key(x_api_key)
     if os.getenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "0") != "1":
         raise HTTPException(status_code=503, detail="parallel NINA workflows are disabled")
+    if os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower() != "in_process":
+        # The DAG executor currently calls registered tools/provider functions
+        # directly and has not yet been adapted to the isolated worker protocol.
+        # Never let this second NINA execution path bypass the worker boundary.
+        raise HTTPException(
+            status_code=503,
+            detail="parallel NINA workflows require explicit in_process mode",
+        )
     task_text = body.get("task")
     if not isinstance(task_text, str) or not task_text.strip():
         raise HTTPException(status_code=400, detail="task is required")

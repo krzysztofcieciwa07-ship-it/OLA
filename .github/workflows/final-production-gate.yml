@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/nina-dispatch-capability-enforcement-20261211
   workflow_dispatch:
 
 permissions: {}
@@ -90,6 +91,7 @@ jobs:
               "Evidence Cryptography V5 Contract",
               "OLA paid-order PostgreSQL contract",
               "Python package CI",
+              "OLA Agent Worker Isolation",
               "OLA Local Staging Rehearsal",
               "Nina TDD",
               "NINA Parallel DAG Gate",
