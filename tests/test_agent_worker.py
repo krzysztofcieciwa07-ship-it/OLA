@@ -501,6 +501,7 @@ def _attested_worker_evidence(*, allowed=("safe_expression",)):
         "worker_instance_id": agent_worker.WORKER_INSTANCE_ID,
         "task_digest": hashlib.sha256(task.encode()).hexdigest(),
         "input_digest": hashlib.sha256(canonical_json(previous).encode()).hexdigest(),
+        "prior_execution_digest": hashlib.sha256(canonical_json([]).encode()).hexdigest(),
         "profile": "ola-agent-worker-unprivileged-v1",
         "allowed_capabilities": list(allowed),
         "result": result,
@@ -520,6 +521,7 @@ def _attested_worker_evidence(*, allowed=("safe_expression",)):
         "worker_profile": "ola-agent-worker-unprivileged-v1",
         "task_digest": response["task_digest"],
         "input_digest": response["input_digest"],
+        "worker_prior_execution_digest": response["prior_execution_digest"],
         "authorized_capabilities": sorted(allowed),
         **result,
     }
@@ -747,3 +749,15 @@ def test_supervisor_response_content_length_rejected_before_stream_read(monkeypa
             max_bytes=4,
         )
     assert response.iterated is False
+
+
+
+def test_independent_worker_attestation_binds_prior_execution_digest(monkeypatch):
+    from app.agent_worker_attestation import verify_worker_attestation
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    evidence = _attested_worker_evidence()
+    evidence["worker_prior_execution_digest"] = "f" * 64
+    ok, reason = verify_worker_attestation(evidence, "codeact")
+    assert not ok
+    assert reason == "worker prior execution digest mismatch"
