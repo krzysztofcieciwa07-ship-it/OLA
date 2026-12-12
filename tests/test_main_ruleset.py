@@ -32,6 +32,9 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     assert review["required_approving_review_count"] == 1
     assert review["require_code_owner_review"] is True
     assert "human-gate-policy-tests" in module.CHECKS
+    assert "final-production" in module.CHECKS
+    assert "release-attestation" in module.CHECKS
+    assert "finalize-production-evidence" in module.CHECKS
     assert review["dismiss_stale_reviews_on_push"]
     assert review["require_last_push_approval"]
     assert review["required_review_thread_resolution"]
