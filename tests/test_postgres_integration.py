@@ -3301,3 +3301,632 @@ def test_postgres_human_gate_truncate_guard_preserves_dynamic_error_message(post
     with pytest.raises(DBAPIError, match="unexpected Human Gate truncate target: human_gate_unexpected_truncate_probe"):
         with migration_engine.begin() as conn:
             conn.exec_driver_sql("TRUNCATE TABLE human_gate_unexpected_truncate_probe")
+
+
+def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_package(postgres_db, monkeypatch):
+    import base64
+    import hashlib
+    import json
+    import time
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from app import approval_identity, database, main, report_review
+    from app.api_key_hashing import api_key_fingerprint
+    from app.approval_contract_v1 import (
+        oidc_session_fingerprint,
+        oidc_subject_fingerprint,
+        signing_input,
+        validate_approval_semantics,
+    )
+    from app.hashchain import canonical_json
+    from app.models import (
+        ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl,
+        CheckoutReportReview, EvidenceRecord, HumanGateApprovalNonce, HumanGateMembership, Tenant,
+    )
+    from app.approval_nonce_ledger import PostgresApprovalNonceLedger
+    from app.signed_approval_runtime import signed_envelope_sha256
+    from app.igor_evidence_verifier import verify_chain as verify_evidence_chain
+
+    database, _runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    monkeypatch.setattr(main, "SessionLocal", database.SessionLocal)
+    monkeypatch.setattr(report_review, "SessionLocal", database.SessionLocal)
+
+    tenant_id = str(uuid.uuid4())
+    requester_id = str(uuid.uuid4())
+    execution_approver_id = str(uuid.uuid4())
+    report_reviewer_id = str(uuid.uuid4())
+    order_id = str(uuid.uuid4())
+    job_id = str(uuid.uuid4())
+    run_id = str(uuid.uuid4())
+    requester_key = "requester-" + uuid.uuid4().hex
+    checkout_session_id = "cs_test_" + uuid.uuid4().hex
+    stripe_event_id = "evt_test_" + uuid.uuid4().hex
+    task = "Verify test invoice INV-REPORT-001 and return its verified result."
+    request_hash = hashlib.sha256(task.encode("utf-8")).hexdigest()
+    source_commit = "a" * 40
+    issuer = "https://login.example.test/tenant"
+    requester_subject = "requester:" + requester_id
+    execution_approver_subject = "execution-approver:" + execution_approver_id
+    report_reviewer_subject = "report-reviewer:" + report_reviewer_id
+    fingerprint_key = b"postgres-report-review-fingerprint-key-32-bytes!"
+    fingerprint_key_id = "pg-report-review-k1"
+    fingerprint_key_b64 = base64.urlsafe_b64encode(fingerprint_key).rstrip(b"=").decode("ascii")
+
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", source_commit)
+    monkeypatch.setenv("OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_B64", fingerprint_key_b64)
+    monkeypatch.setenv("OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_ID", fingerprint_key_id)
+    monkeypatch.setenv("OLA_APPROVAL_POLICY_VERSION", "human-gate-v1")
+    monkeypatch.setenv("OLA_APPROVAL_POLICY_SHA256", "c" * 64)
+    monkeypatch.setenv("OLA_REPORT_APPROVAL_POLICY_VERSION", "customer-report-review-v1")
+    monkeypatch.setenv("OLA_REPORT_APPROVAL_POLICY_SHA256", "d" * 64)
+    monkeypatch.setenv("OLA_APPROVAL_REQUIRED_ACR", "urn:example:loa:2")
+    monkeypatch.setenv("OLA_APPROVAL_REQUIRED_AMR", "webauthn,mfa")
+    monkeypatch.setenv("OLA_VANTAGE_ADVISORY_ENABLED", "false")
+
+    execution_private_key = Ed25519PrivateKey.generate()
+    report_private_key = Ed25519PrivateKey.generate()
+    execution_key_id = "pg-execution-approver-k1"
+    report_key_id = "pg-report-reviewer-k1"
+    execution_public = base64.urlsafe_b64encode(
+        execution_private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).rstrip(b"=").decode("ascii")
+    report_public = base64.urlsafe_b64encode(
+        report_private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).rstrip(b"=").decode("ascii")
+    monkeypatch.setenv("OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON", json.dumps({
+        execution_key_id: execution_public,
+        report_key_id: report_public,
+    }))
+    monkeypatch.setenv("OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON", json.dumps({
+        execution_key_id: execution_approver_id,
+        report_key_id: report_reviewer_id,
+    }))
+
+    requester_fp = oidc_subject_fingerprint(
+        fingerprint_key, fingerprint_key_id, tenant_id, issuer, requester_subject,
+    )["value"]
+    execution_approver_fp = oidc_subject_fingerprint(
+        fingerprint_key, fingerprint_key_id, tenant_id, issuer, execution_approver_subject,
+    )["value"]
+    report_reviewer_fp = oidc_subject_fingerprint(
+        fingerprint_key, fingerprint_key_id, tenant_id, issuer, report_reviewer_subject,
+    )["value"]
+
+    with database.SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="signed-customer-report-release"))
+        db.commit()
+        db.add(ApiKey(
+            id=requester_id,
+            tenant_id=tenant_id,
+            key_hash=api_key_fingerprint(requester_key),
+        ))
+        db.add(CheckoutOrder(
+            id=order_id,
+            tenant_id=tenant_id,
+            idempotency_key_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+            request_hash=request_hash,
+            task=task,
+            status="PAID_PENDING_REVIEW",
+            stripe_session_id=checkout_session_id,
+            checkout_url="https://checkout.stripe.test/session",
+            payment_event_id=stripe_event_id,
+        ))
+        db.add(CheckoutOrderControl(
+            id=str(uuid.uuid4()),
+            order_id=order_id,
+            tenant_id=tenant_id,
+            requester_id=requester_id,
+            status="PAID_PENDING_REVIEW",
+        ))
+        db.commit()
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    auth_time = int(now.timestamp()) - 10
+    auth_time_text = datetime.fromtimestamp(auth_time, tz=timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+    execution_session_id = "execution-session-" + uuid.uuid4().hex
+    report_session_id = "report-session-" + uuid.uuid4().hex
+
+    with _migration_engine.begin() as conn:
+        for principal_id, subject_fp, role in (
+            (requester_id, requester_fp, "requester"),
+            (execution_approver_id, execution_approver_fp, "execution_approver"),
+            (report_reviewer_id, report_reviewer_fp, "report_reviewer"),
+        ):
+            conn.exec_driver_sql(
+                """
+                INSERT INTO human_gate_memberships
+                    (id, tenant_id, issuer, subject_fingerprint, fingerprint_key_id,
+                     role, membership_version, active, revoked_at, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, 1, TRUE, NULL, %s)
+                """,
+                (principal_id, tenant_id, issuer, subject_fp, fingerprint_key_id, role, int(time.time())),
+            )
+
+    checkout_record = database.append_evidence_atomic(tenant_id, "stripe.checkout_created", {
+        "ola_order_id": order_id,
+        "tenant_id": tenant_id,
+        "requester_id": requester_id,
+        "checkout_session_id": checkout_session_id,
+        "request_hash": request_hash,
+    })
+    payment_record = database.append_evidence_atomic(tenant_id, "stripe.payment_confirmed", {
+        "ola_order_id": order_id,
+        "stripe_event_id": stripe_event_id,
+        "checkout_session_id": checkout_session_id,
+        "offer": "ola-execution-audit",
+        "product": "OLA Execution Audit",
+        "amount_total": 9900,
+        "currency": "eur",
+        "request_hash": request_hash,
+        "execution_authorized": False,
+        "review_required": True,
+    })
+
+    def actor(principal_id, subject_fp, role):
+        return {
+            "principal_id": principal_id,
+            "tenant_id": tenant_id,
+            "issuer": issuer,
+            "subject_fingerprint": subject_fp,
+            "fingerprint_key_id": fingerprint_key_id,
+            "role": role,
+            "membership_version": 1,
+        }
+
+    requester_actor = actor(requester_id, requester_fp, "requester")
+    execution_approver_actor = actor(
+        execution_approver_id, execution_approver_fp, "execution_approver",
+    )
+    execution_session_fingerprint = oidc_session_fingerprint(
+        fingerprint_key, fingerprint_key_id, tenant_id, issuer,
+        execution_approver_subject, execution_session_id,
+    )["value"]
+    original_payload = {
+        "schema": "ola.signed-approval/v1",
+        "approval_id": str(uuid.uuid4()),
+        "tenant_id": tenant_id,
+        "operation_id": job_id,
+        "request": {
+            "action": "EXECUTE_PAID_ORDER",
+            "resource_type": "checkout_order",
+            "resource_id": order_id,
+            "sha256": request_hash,
+        },
+        "effect": {
+            "action": "QUEUE_SINGLE_EXECUTION",
+            "target_id": order_id,
+            "target_sha256": request_hash,
+        },
+        "decision": "ALLOW",
+        "effect_authorized": True,
+        "execution_observed": "NOT_STARTED",
+        "author": requester_actor,
+        "reviewer": execution_approver_actor,
+        "prior_approvers": [],
+        "reviewer_authentication": {
+            "auth_time": auth_time_text,
+            "acr": "urn:example:loa:2",
+            "amr": ["webauthn", "mfa"],
+            "session_fingerprint": execution_session_fingerprint,
+        },
+        "policy": {"version": "human-gate-v1", "sha256": "c" * 64},
+        "evidence": {
+            "tip_hash": payment_record["record_hash"],
+            "records": [
+                {
+                    "id": checkout_record["id"],
+                    "sequence": checkout_record["seq"],
+                    "record_type": "stripe.checkout_created",
+                    "record_hash": checkout_record["record_hash"],
+                },
+                {
+                    "id": payment_record["id"],
+                    "sequence": payment_record["seq"],
+                    "record_type": "stripe.payment_confirmed",
+                    "record_hash": payment_record["record_hash"],
+                },
+            ],
+        },
+        "runtime": {"source_commit": source_commit},
+        "reason": "Execution approved for this exact paid order and task digest.",
+        "nonce": str(uuid.uuid4()),
+        "issued_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "expires_at": (now + timedelta(seconds=300)).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "closure": {"operational": "OPEN", "epistemic": "OPEN", "remedial": "OPEN"},
+    }
+    validate_approval_semantics(original_payload, now=now)
+    original_signing_input = signing_input(original_payload)
+    original_envelope = {
+        "payload": original_payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": execution_key_id,
+            "value": base64.urlsafe_b64encode(
+                execution_private_key.sign(original_signing_input)
+            ).rstrip(b"=").decode("ascii"),
+        },
+    }
+    original_envelope_digest = signed_envelope_sha256(original_envelope)
+    execution_approval_record = database.append_evidence_atomic(
+        tenant_id,
+        "human.revenue_execution_approval",
+        {
+            "event": "human.revenue_execution_approval",
+            "order_id": order_id,
+            "tenant_id": tenant_id,
+            "requester_id": requester_id,
+            "approver_id": execution_approver_id,
+            "approver_role": "execution_approver",
+            "reason": original_payload["reason"],
+            "checkout_session_id": checkout_session_id,
+            "stripe_event_id": stripe_event_id,
+            "checkout_evidence_id": checkout_record["id"],
+            "checkout_evidence_hash": checkout_record["record_hash"],
+            "payment_evidence_id": payment_record["id"],
+            "payment_evidence_hash": payment_record["record_hash"],
+            "request_hash": request_hash,
+            "approved_tip_hash": payment_record["record_hash"],
+            "source_commit": source_commit,
+            "approved_at": int(now.timestamp()),
+            "decision": "APPROVED_FOR_EXECUTION",
+            "execution_authorized": True,
+            "deployment_authorized": False,
+            "production_authorized": False,
+            "signed_approval_envelope_sha256": original_envelope_digest,
+            "approval_id": original_payload["approval_id"],
+            "operation_id": original_payload["operation_id"],
+            "nonce": original_payload["nonce"],
+        },
+    )
+
+    with database.SessionLocal() as db:
+        order_row = db.get(CheckoutOrder, order_id)
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id
+        ))
+        control.status = "APPROVED_FOR_EXECUTION"
+        control.payment_evidence_id = payment_record["id"]
+        control.signed_approval_principal_id = execution_approver_id
+        control.signed_approval_envelope_json = json.dumps(
+            original_envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
+        control.approval_record_hash = execution_approval_record["record_hash"]
+        control.approved_tip_hash = payment_record["record_hash"]
+        control.approval_reason = original_payload["reason"]
+        control.approved_at = int(now.timestamp())
+        order_row.status = "PAID_PENDING_REVIEW"
+        db.add(CheckoutExecutionJob(
+            id=job_id,
+            tenant_id=tenant_id,
+            order_id=order_id,
+            approval_record_hash=execution_approval_record["record_hash"],
+            task=task,
+            status="EXECUTED_REVIEW_REQUIRED",
+            attempt_count=1,
+            started_at=int(now.timestamp()),
+            finished_at=int(now.timestamp()),
+            run_id=run_id,
+        ))
+        db.commit()
+
+    with database.SessionLocal() as db:
+        original_nonce_id = PostgresApprovalNonceLedger().consume(
+            db,
+            tenant_id=tenant_id,
+            approval_id=original_payload["approval_id"],
+            nonce=original_payload["nonce"],
+            operation_id=job_id,
+            action="EXECUTE_PAID_ORDER",
+            resource_type="checkout_order",
+            resource_id=order_id,
+            envelope_sha256=original_envelope_digest,
+            consumed_at=int(now.timestamp()),
+        )
+        db.commit()
+    assert original_nonce_id
+
+    runtime_result = {
+        "invoice_id": "INV-REPORT-001",
+        "gross_total": "1210.00",
+        "status": "VERIFIED",
+        "exceptions": [],
+    }
+    runtime_record = database.append_evidence_atomic(tenant_id, "provenance.runtime", {
+        "run_id": run_id,
+        "commit": source_commit,
+        "task": task,
+        "result": runtime_result,
+        "provider": "test",
+        "model": "signed-report-postgres-fixture",
+        "invocation_type": "local_deterministic_model",
+        "llm_invocations": 0,
+        "response_ids": [],
+        "requester_id": requester_id,
+        "order_id": order_id,
+        "execution_job_id": job_id,
+    })
+    decision_material = {
+        "task": task,
+        "summary": "Invoice result verified.",
+        "evidence_ids": [runtime_record["id"]],
+    }
+    decision_digest = hashlib.sha256(
+        canonical_json(decision_material).encode("utf-8")
+    ).hexdigest()
+    decision_report = {**decision_material, "report_sha256": decision_digest}
+    report_package = {
+        "run_id": run_id,
+        "nina": {"status": "VERIFIED"},
+        "igor": {"status": "VERIFIED"},
+        "provenance": {"status": "VERIFIED", "commit": source_commit},
+        "replay_verification": {"status": "VERIFIED"},
+        "decision_report": decision_report,
+        "runtime_result": runtime_result,
+        "runtime_result_evidence_id": runtime_record["id"],
+        "status": "REVIEW",
+        "customer_report_schema": "ola.customer-report-package.v1",
+        "order_id": order_id,
+        "execution_job_id": job_id,
+    }
+    report_digest = hashlib.sha256(
+        canonical_json(report_package).encode("utf-8")
+    ).hexdigest()
+    database.append_evidence_atomic(tenant_id, "revenue.execution_completed", {
+        "order_id": order_id,
+        "execution_job_id": job_id,
+        "run_id": run_id,
+        "status": "EXECUTED_REVIEW_REQUIRED",
+        "decision_report_sha256": decision_digest,
+        "customer_report_sha256": report_digest,
+    })
+    job_result = {
+        "status": "EXECUTED_REVIEW_REQUIRED",
+        "run_id": run_id,
+        "nina_status": "VERIFIED",
+        "igor_status": "VERIFIED",
+        "provenance_status": "VERIFIED",
+        "replay_status": "VERIFIED",
+        "decision_report_sha256": decision_digest,
+        "customer_report_sha256": report_digest,
+        "report": report_package,
+    }
+    with database.SessionLocal() as db:
+        order_row = db.get(CheckoutOrder, order_id)
+        job = db.get(CheckoutExecutionJob, job_id)
+        order_row.status = "EXECUTED_REVIEW_REQUIRED"
+        job.result_json = json.dumps(
+            job_result, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
+        db.commit()
+
+    report_subject = approval_identity.VerifiedSubject(
+        issuer=issuer,
+        subject=report_reviewer_subject,
+        tenant_id=tenant_id,
+        auth_time=auth_time,
+        acr="urn:example:loa:2",
+        amr=("webauthn", "mfa"),
+        session_id=report_session_id,
+    )
+    monkeypatch.setattr(approval_identity, "verify_subject_token", lambda token: report_subject)
+    client = TestClient(main.app)
+    oidc_headers = {"Authorization": "Bearer verified-report-reviewer-token"}
+
+    preview = client.get(
+        f"/checkout-orders/{order_id}/signed-report-approval/preview",
+        headers=oidc_headers,
+    )
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["status"] == "REPORT_PREVIEW_READY"
+    assert preview_body["report_sha256"] == report_digest
+    assert preview_body["report"]["runtime_result"] == runtime_result
+    assert preview_body["report"]["runtime_result_evidence_id"] == runtime_record["id"]
+    assert preview_body["read_only"] is True
+    assert preview_body["approval_created"] is False
+    assert preview_body["customer_delivery"] == "NOT_DELIVERED"
+
+    challenge = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval/challenge",
+        headers=oidc_headers,
+        json={"reason": "Independent reviewer verified the exact customer report and its source evidence."},
+    )
+    assert challenge.status_code == 200, challenge.text
+    challenge_body = challenge.json()
+    assert challenge_body["status"] == "CHALLENGE_READY"
+    assert challenge_body["report_sha256"] == report_digest
+    assert challenge_body["payload"]["request"]["action"] == "APPROVE_CUSTOMER_REPORT"
+    assert challenge_body["payload"]["request"]["resource_type"] == "customer_report"
+    assert challenge_body["payload"]["effect"]["action"] == "RELEASE_REPORT_TO_ORIGINAL_REQUESTER"
+    assert challenge_body["authorization_status"] == "AWAITING_EXTERNAL_SIGNATURE"
+    assert challenge_body["effect_authorized"] is False
+    assert challenge_body["proposed_effect"] == "RELEASE_REPORT_TO_ORIGINAL_REQUESTER"
+    assert challenge_body["payload"]["effect_authorized"] is True
+    assert challenge_body["payload"]["author"]["principal_id"] == requester_id
+    assert challenge_body["payload"]["prior_approvers"] == [execution_approver_actor]
+    assert challenge_body["payload"]["reviewer"]["principal_id"] == report_reviewer_id
+    assert challenge_body["payload"]["evidence"]["tip_hash"] == preview_body["tip_hash"]
+    assert challenge_body["private_key_available_in_ola"] is False
+    assert report_key_id in challenge_body["signing"]["key_ids"]
+    assert execution_key_id not in challenge_body["signing"]["key_ids"]
+
+    # A new Evidence append invalidates this exact challenge snapshot.
+    # The stale signature must be rejected before the report nonce is consumed.
+    database.append_evidence_atomic(tenant_id, "audit.report_context_changed", {
+        "order_id": order_id,
+        "reason": "exercise stale Evidence tip rejection",
+    })
+    stale_report_payload = challenge_body["payload"]
+    stale_signature = base64.urlsafe_b64encode(
+        report_private_key.sign(signing_input(stale_report_payload))
+    ).rstrip(b"=").decode("ascii")
+    stale_envelope = {
+        "payload": stale_report_payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": report_key_id,
+            "value": stale_signature,
+        },
+    }
+    stale_response = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval",
+        headers=oidc_headers,
+        json={"envelope": stale_envelope},
+    )
+    assert stale_response.status_code == 409, stale_response.text
+    with database.SessionLocal() as db:
+        stale_nonce = db.scalar(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_id,
+            HumanGateApprovalNonce.approval_id == stale_report_payload["approval_id"],
+        ))
+        stale_review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id,
+        ))
+    assert stale_nonce is None
+    assert stale_review is None
+
+    # Fetch a fresh challenge over the new Evidence tip before the real approval.
+    challenge = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval/challenge",
+        headers=oidc_headers,
+        json={"reason": "Independent reviewer verified the exact customer report and its source evidence."},
+    )
+    assert challenge.status_code == 200, challenge.text
+    challenge_body = challenge.json()
+    assert challenge_body["status"] == "CHALLENGE_READY"
+    assert challenge_body["payload"]["evidence"]["tip_hash"] != stale_report_payload["evidence"]["tip_hash"]
+
+    report_payload = challenge_body["payload"]
+    report_signing_input = signing_input(report_payload)
+    signature = base64.urlsafe_b64encode(
+        report_private_key.sign(report_signing_input)
+    ).rstrip(b"=").decode("ascii")
+    report_envelope = {
+        "payload": report_payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": report_key_id,
+            "value": signature,
+        },
+    }
+    approval_response = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval",
+        headers=oidc_headers,
+        json={"envelope": report_envelope},
+    )
+    assert approval_response.status_code == 200, approval_response.text
+    approval_result = approval_response.json()
+    assert approval_result["status"] == "REPORT_APPROVED"
+    assert approval_result["report_sha256"] == report_digest
+    assert approval_result["reviewer_principal_id"] == report_reviewer_id
+    assert approval_result["customer_delivery"] == "NOT_DELIVERED"
+    assert approval_result["production_authorized"] is False
+    assert approval_result["deployment_authorized"] is False
+
+    with database.SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id
+        ))
+        order = db.get(CheckoutOrder, order_id)
+        approval_records = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all()
+        report_nonces = db.scalars(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_id,
+            HumanGateApprovalNonce.approval_id == report_payload["approval_id"],
+        )).all()
+        approval_payload = json.loads(approval_records[0].payload_json)
+    assert review is not None
+    assert review.reviewer_id is None  # OIDC membership, not an API key, is the approval identity.
+    assert review.signed_reviewer_principal_id == report_reviewer_id
+    assert json.loads(review.signed_approval_envelope_json) == report_envelope
+    assert review.signed_approval_envelope_sha256 == signed_envelope_sha256(report_envelope)
+    assert len(approval_records) == 1
+    assert approval_payload["signed_approval_envelope_sha256"] == review.signed_approval_envelope_sha256
+    assert approval_payload["execution_source_commit"] == source_commit
+    assert len(report_nonces) == 1
+    assert report_nonces[0].action == "APPROVE_CUSTOMER_REPORT"
+    assert report_nonces[0].resource_id == order_id
+    assert order.status == "REPORT_APPROVED"
+
+    # Delivery is requester-only and re-verifies signature, membership,
+    # consumed nonce, both signed digests and the trusted runtime result.
+    wrong_user = client.get(
+        f"/checkout-orders/{order_id}/report",
+        headers={"Authorization": "Bearer not-the-requester"},
+    )
+    assert wrong_user.status_code in {401, 403}
+    delivered = client.get(
+        f"/checkout-orders/{order_id}/report",
+        headers={"Authorization": f"Bearer {requester_key}"},
+    )
+    assert delivered.status_code == 200, delivered.text
+    delivery_body = delivered.json()
+    assert delivery_body["status"] == "REPORT_DELIVERED"
+    assert delivery_body["report_sha256"] == report_digest
+    assert delivery_body["report"]["runtime_result"] == runtime_result
+    assert delivery_body["report"]["order_id"] == order_id
+    assert delivery_body["report"]["execution_job_id"] == job_id
+
+    replay = client.get(
+        f"/checkout-orders/{order_id}/report",
+        headers={"Authorization": f"Bearer {requester_key}"},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["report_sha256"] == report_digest
+
+    with database.SessionLocal() as db:
+        database.set_human_gate_tenant_scope(db, tenant_id)
+        final_review = db.get(CheckoutReportReview, review.id)
+        final_order = db.get(CheckoutOrder, order_id)
+        approval_events = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all()
+        delivery_events = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+        rows = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id
+        ).order_by(EvidenceRecord.seq.asc())).all()
+    chain = [{
+        "id": row.id,
+        "tenant_id": row.tenant_id,
+        "seq": row.seq,
+        "record_type": row.record_type,
+        "payload_json": row.payload_json,
+        "prev_hash": row.prev_hash,
+        "record_hash": row.record_hash,
+    } for row in rows]
+    chain_ok, chain_reason = verify_evidence_chain(chain)
+    assert chain_ok, chain_reason
+    assert final_review.status == "APPROVED"
+    assert final_review.delivery_evidence_id is not None
+    assert final_order.status == "REPORT_DELIVERED"
+    assert len(approval_events) == 1
+    assert len(delivery_events) == 1
+    delivery_payload = json.loads(delivery_events[0].payload_json)
+    assert delivery_payload["report_sha256"] == report_digest
+    assert delivery_payload["signed_approval_envelope_sha256"] == final_review.signed_approval_envelope_sha256
+    assert delivery_payload["approval_id"] == report_payload["approval_id"]
+    assert delivery_payload["nonce_ledger_id"] == final_review.nonce_ledger_id
+
+    # A previously signed report grant cannot be replayed as a new approval.
+    duplicate_approval = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval",
+        headers=oidc_headers,
+        json={"envelope": report_envelope},
+    )
+    assert duplicate_approval.status_code == 409, duplicate_approval.text
+    assert len(approval_records) == 1
+    assert len(delivery_events) == 1

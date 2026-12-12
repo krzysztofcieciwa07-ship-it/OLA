@@ -25,6 +25,11 @@ from .approval_contract_v1 import (
     validate_approval_semantics,
     verify_signed_approval_envelope,
 )
+from .approval_nonce_ledger import (
+    ApprovalNonceLedgerUnavailable,
+    ApprovalNonceReplayError,
+    PostgresApprovalNonceLedger,
+)
 from .approval_identity import VerifiedSubject
 from .approval_membership import (
     HumanGateMembershipError,
@@ -36,8 +41,11 @@ from .igor_evidence_verifier import trusted_record
 from .models import (
     ApiKey,
     CheckoutExecutionJob,
+    CheckoutOrder,
     CheckoutOrderControl,
+    CheckoutReportReview,
     EvidenceRecord,
+    HumanGateApprovalNonce,
     HumanGateMembership,
 )
 from .order_approval import _validate_paid_order
@@ -1001,6 +1009,926 @@ def accept_signed_paid_order_approval(
         "execution": "QUEUED",
         "execution_job_status": "QUEUED",
         "next_gate": "EXECUTION_DISPATCH",
+        "deployment_authorized": False,
+        "production_authorized": False,
+    }
+
+def _report_member_actor(membership: HumanGateMembership) -> dict:
+    return {
+        "principal_id": membership.id,
+        "tenant_id": membership.tenant_id,
+        "issuer": membership.issuer,
+        "subject_fingerprint": membership.subject_fingerprint,
+        "fingerprint_key_id": membership.fingerprint_key_id,
+        "role": membership.role,
+        "membership_version": membership.membership_version,
+    }
+
+
+def _report_approval_policy() -> tuple[str, str]:
+    version = os.getenv("OLA_REPORT_APPROVAL_POLICY_VERSION", "")
+    digest = os.getenv("OLA_REPORT_APPROVAL_POLICY_SHA256", "")
+    if (
+        not isinstance(version, str)
+        or not version
+        or len(version) > 128
+        or not isinstance(digest, str)
+        or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+    ):
+        raise SignedApprovalSubmissionRejected(
+            503, "signed customer-report approval policy is not configured"
+        )
+    return version, digest
+
+
+def _parse_signed_payload_time(value: object, field: str) -> datetime:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise SignedApprovalSubmissionRejected(400, f"signed approval {field} timestamp is invalid")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError:
+        raise SignedApprovalSubmissionRejected(400, f"signed approval {field} timestamp is invalid") from None
+    if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+        raise SignedApprovalSubmissionRejected(400, f"signed approval {field} timestamp must be UTC")
+    return parsed.astimezone(timezone.utc)
+
+
+def _report_evidence_reference(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "sequence": row["seq"],
+        "record_type": row["record_type"],
+        "record_hash": row["record_hash"],
+    }
+
+
+def _load_signed_report_approval_context(
+    db,
+    *,
+    tenant_id: str,
+    order_id: str,
+    reviewer_principal_id: str,
+) -> dict:
+    """Load and independently verify the completed paid-order report before sign-off."""
+    from .report_review import (
+        PaidReportReviewRejected,
+        _require_runtime_result_evidence,
+        _tenant_records,
+        _verified_customer_report_digest,
+        _verified_report_digest,
+    )
+    from .igor_evidence_verifier import verify_chain
+
+    order = db.scalar(select(CheckoutOrder).where(
+        CheckoutOrder.id == order_id,
+        CheckoutOrder.tenant_id == tenant_id,
+    ))
+    control = db.scalar(select(CheckoutOrderControl).where(
+        CheckoutOrderControl.order_id == order_id,
+        CheckoutOrderControl.tenant_id == tenant_id,
+    ))
+    job = db.scalar(select(CheckoutExecutionJob).where(
+        CheckoutExecutionJob.order_id == order_id,
+        CheckoutExecutionJob.tenant_id == tenant_id,
+    ))
+    if order is None or control is None or job is None:
+        raise SignedApprovalSubmissionRejected(404, "completed paid order was not found")
+    if (
+        order.status != "EXECUTED_REVIEW_REQUIRED"
+        or job.status != "EXECUTED_REVIEW_REQUIRED"
+        or control.status != "APPROVED_FOR_EXECUTION"
+        or control.approver_id is not None
+        or not control.signed_approval_envelope_json
+        or not control.approval_record_hash
+        or not control.signed_approval_principal_id
+    ):
+        raise SignedApprovalSubmissionRejected(409, "order is not eligible for signed customer-report review")
+    existing = db.scalar(select(CheckoutReportReview).where(
+        CheckoutReportReview.order_id == order_id,
+        CheckoutReportReview.tenant_id == tenant_id,
+    ))
+    if existing is not None:
+        raise SignedApprovalSubmissionRejected(409, "customer report already has an approval or review record")
+
+    # OIDC membership is the approval identity. A separate API-key preview
+    # identity is optional and is never used as proof of the signed reviewer.
+    reviewer_key = db.get(ApiKey, reviewer_principal_id)
+    if reviewer_key is not None and (
+        reviewer_key.tenant_id != tenant_id or reviewer_key.role != "report_reviewer"
+    ):
+        reviewer_key = None
+
+    requester_membership = db.get(HumanGateMembership, control.requester_id)
+    execution_approver_membership = db.get(
+        HumanGateMembership, control.signed_approval_principal_id,
+    )
+    if requester_membership is None or execution_approver_membership is None:
+        raise SignedApprovalSubmissionRejected(403, "current requester or execution-approver membership is missing")
+    _actor_matches_membership(
+        _report_member_actor(requester_membership),
+        requester_membership,
+        tenant_id=tenant_id,
+        role="requester",
+    )
+    _actor_matches_membership(
+        _report_member_actor(execution_approver_membership),
+        execution_approver_membership,
+        tenant_id=tenant_id,
+        role="execution_approver",
+    )
+    if (
+        requester_membership.id in {reviewer_principal_id, execution_approver_membership.id}
+        or reviewer_principal_id == execution_approver_membership.id
+    ):
+        raise SignedApprovalSubmissionRejected(403, "report reviewer must be distinct from requester and execution approver")
+    requester_key = db.get(ApiKey, control.requester_id)
+    if requester_key is None or requester_key.tenant_id != tenant_id:
+        raise SignedApprovalSubmissionRejected(403, "original requester technical identity is unavailable")
+
+    try:
+        job_result = json.loads(job.result_json or "")
+    except (ValueError, TypeError):
+        raise SignedApprovalSubmissionRejected(409, "stored execution result is unavailable") from None
+    if not isinstance(job_result, dict) or job_result.get("status") != "EXECUTED_REVIEW_REQUIRED":
+        raise SignedApprovalSubmissionRejected(409, "stored execution result is not reviewable")
+    for key in ("nina_status", "igor_status", "provenance_status", "replay_status"):
+        if job_result.get(key) != "VERIFIED":
+            raise SignedApprovalSubmissionRejected(409, f"execution result failed independent verification: {key}")
+    report = job_result.get("report")
+    decision_report = report.get("decision_report") if isinstance(report, dict) else None
+    nested_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
+    package_digest = job_result.get("customer_report_sha256")
+    if (
+        not isinstance(report, dict)
+        or report.get("customer_report_schema") != "ola.customer-report-package.v1"
+        or report.get("order_id") != order_id
+        or report.get("execution_job_id") != job.id
+        or job_result.get("decision_report_sha256") != nested_digest
+        or _verified_report_digest(report) != nested_digest
+        or not isinstance(package_digest, str)
+        or _verified_customer_report_digest(report) != package_digest
+        or not isinstance(report.get("provenance"), dict)
+        or not isinstance(report["provenance"].get("commit"), str)
+        or re.fullmatch(r"[0-9a-f]{40}", report["provenance"]["commit"]) is None
+    ):
+        raise SignedApprovalSubmissionRejected(409, "full customer report package is invalid or mismatched")
+
+    _rows, records = _tenant_records(db, tenant_id)
+    chain_ok, chain_reason = verify_chain(records)
+    if not chain_ok or not records:
+        raise SignedApprovalSubmissionRejected(409, f"tenant Evidence chain is invalid: {chain_reason}")
+    try:
+        runtime_record = _require_runtime_result_evidence(
+            records, report, order, job, control.requester_id,
+        )
+    except PaidReportReviewRejected as exc:
+        raise SignedApprovalSubmissionRejected(exc.code, str(exc)) from None
+
+    completions = []
+    approval_records = [
+        row for row in records
+        if row["record_type"] == "human.revenue_execution_approval"
+        and row["record_hash"] == control.approval_record_hash
+    ]
+    for row in records:
+        if row["record_type"] != "revenue.execution_completed":
+            continue
+        try:
+            candidate = json.loads(row["payload_json"])
+        except (ValueError, TypeError):
+            raise SignedApprovalSubmissionRejected(409, "execution-completion Evidence is invalid") from None
+        if (
+            isinstance(candidate, dict)
+            and candidate.get("order_id") == order_id
+            and candidate.get("execution_job_id") == job.id
+        ):
+            completions.append((row, candidate))
+    if len(approval_records) != 1 or len(completions) != 1:
+        raise SignedApprovalSubmissionRejected(409, "unique execution approval and completion Evidence are required")
+    approval_record = approval_records[0]
+    completion_record, completion_payload = completions[0]
+    if (
+        not trusted_record(approval_record)
+        or not trusted_record(completion_record)
+        or completion_payload.get("status") != "EXECUTED_REVIEW_REQUIRED"
+        or completion_payload.get("customer_report_sha256") != package_digest
+        or completion_payload.get("decision_report_sha256") != nested_digest
+    ):
+        raise SignedApprovalSubmissionRejected(409, "trusted execution Evidence does not bind this customer report")
+
+    try:
+        original_envelope = json.loads(control.signed_approval_envelope_json)
+        trusted_public_keys = _trusted_public_keys()
+        verify_signed_approval_envelope(original_envelope, trusted_public_keys)
+        original_payload = original_envelope["payload"]
+        original_issued_at = _parse_signed_payload_time(original_payload.get("issued_at"), "original issued_at")
+        validate_approval_semantics(original_payload, now=original_issued_at)
+    except (ValueError, TypeError, KeyError, ApprovalContractError, SignedApprovalRuntimeRejected) as exc:
+        raise SignedApprovalSubmissionRejected(409, f"persisted execution approval is invalid: {exc}") from None
+    original_digest = signed_envelope_sha256(original_envelope)
+    original_signer_key_id = original_envelope["signature"]["key_id"]
+    original_key_principals = _trusted_key_principals(trusted_public_keys)
+    original_approval_payload = json.loads(approval_record["payload_json"])
+    original_reviewer = original_payload.get("reviewer")
+    if (
+        original_key_principals.get(original_signer_key_id) != control.signed_approval_principal_id
+        or original_payload.get("tenant_id") != tenant_id
+        or original_payload.get("request", {}).get("action") != "EXECUTE_PAID_ORDER"
+        or original_payload.get("request", {}).get("resource_type") != "checkout_order"
+        or original_payload.get("request", {}).get("resource_id") != order_id
+        or original_payload.get("request", {}).get("sha256") != order.request_hash
+        or original_payload.get("effect", {}).get("action") != "QUEUE_SINGLE_EXECUTION"
+        or original_payload.get("effect", {}).get("target_id") != order_id
+        or original_payload.get("effect", {}).get("target_sha256") != order.request_hash
+        or original_payload.get("operation_id") != job.id
+        or original_payload.get("author", {}).get("principal_id") != control.requester_id
+        or not isinstance(original_reviewer, dict)
+        or original_reviewer.get("principal_id") != control.signed_approval_principal_id
+        or original_reviewer.get("role") != "execution_approver"
+        or original_payload.get("runtime", {}).get("source_commit") != report["provenance"].get("commit")
+        or original_approval_payload.get("signed_approval_envelope_sha256") != original_digest
+        or original_approval_payload.get("approval_id") != original_payload.get("approval_id")
+        or original_approval_payload.get("operation_id") != original_payload.get("operation_id")
+        or original_approval_payload.get("nonce") != original_payload.get("nonce")
+        or original_approval_payload.get("approver_id") != control.signed_approval_principal_id
+        or original_approval_payload.get("requester_id") != control.requester_id
+        or original_approval_payload.get("decision") != "APPROVED_FOR_EXECUTION"
+        or original_approval_payload.get("source_commit") != original_payload.get("runtime", {}).get("source_commit")
+        or original_approval_payload.get("approved_tip_hash") != original_payload.get("evidence", {}).get("tip_hash")
+        or approval_record.get("prev_hash") != original_payload.get("evidence", {}).get("tip_hash")
+    ):
+        raise SignedApprovalSubmissionRejected(409, "persisted execution approval does not match the executed order")
+    original_nonce = db.scalar(select(HumanGateApprovalNonce).where(
+        HumanGateApprovalNonce.tenant_id == tenant_id,
+        HumanGateApprovalNonce.approval_id == original_payload["approval_id"],
+        HumanGateApprovalNonce.nonce == original_payload["nonce"],
+        HumanGateApprovalNonce.operation_id == original_payload["operation_id"],
+        HumanGateApprovalNonce.action == "EXECUTE_PAID_ORDER",
+        HumanGateApprovalNonce.resource_type == "checkout_order",
+        HumanGateApprovalNonce.resource_id == order_id,
+        HumanGateApprovalNonce.envelope_sha256 == original_digest,
+    ))
+    if original_nonce is None:
+        raise SignedApprovalSubmissionRejected(409, "original execution approval nonce was not durably consumed")
+    try:
+        original_issued_at = _parse_signed_payload_time(original_payload.get("issued_at"), "original issued_at")
+        original_expires_at = _parse_signed_payload_time(original_payload.get("expires_at"), "original expires_at")
+        original_nonce_time = datetime.fromtimestamp(
+            int(original_nonce.consumed_at), tz=timezone.utc,
+        )
+        if (
+            not original_issued_at <= original_nonce_time < original_expires_at
+            or approval_is_current(original_payload, now=original_nonce_time) is not True
+        ):
+            raise SignedApprovalSubmissionRejected(
+                409, "original execution approval nonce was not consumed during its signed validity window"
+            )
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise SignedApprovalSubmissionRejected(
+            409, f"original execution approval nonce timing is invalid: {exc}"
+        ) from None
+
+    original_author_membership = db.get(HumanGateMembership, original_payload["author"]["principal_id"])
+    _actor_matches_membership(
+        original_payload["author"], original_author_membership,
+        tenant_id=tenant_id, role="requester",
+    )
+    _actor_matches_membership(
+        original_reviewer, execution_approver_membership,
+        tenant_id=tenant_id, role="execution_approver",
+    )
+    if (
+        report["provenance"].get("commit") != original_payload.get("runtime", {}).get("source_commit")
+        or report.get("runtime_result_evidence_id") != runtime_record["id"]
+    ):
+        raise SignedApprovalSubmissionRejected(409, "customer report source does not match the signed execution provenance")
+
+    rows_by_id = {row["id"]: row for row in records}
+    references_by_id = {}
+    for reference in original_payload.get("evidence", {}).get("records", []):
+        row = rows_by_id.get(reference.get("id")) if isinstance(reference, dict) else None
+        if (
+            row is None
+            or row["seq"] != reference.get("sequence")
+            or row["record_type"] != reference.get("record_type")
+            or row["record_hash"] != reference.get("record_hash")
+        ):
+            raise SignedApprovalSubmissionRejected(409, "original execution approval evidence reference is stale")
+        references_by_id[row["id"]] = _report_evidence_reference(row)
+    for row in (approval_record, runtime_record, completion_record, records[-1]):
+        references_by_id[row["id"]] = _report_evidence_reference(row)
+    references = sorted(references_by_id.values(), key=lambda item: item["sequence"])
+    if not references or references[-1]["record_hash"] != records[-1]["record_hash"]:
+        raise SignedApprovalSubmissionRejected(409, "current tenant Evidence tip is not included in report challenge")
+    return {
+        "order": order,
+        "control": control,
+        "job": job,
+        "report": report,
+        "report_sha256": package_digest,
+        "decision_report_sha256": nested_digest,
+        "requester_membership": requester_membership,
+        "execution_approver_membership": execution_approver_membership,
+        "reviewer_key": reviewer_key,
+        "runtime_record": runtime_record,
+        "approval_record": approval_record,
+        "completion_record": completion_record,
+        "completion_payload": completion_payload,
+        "original_envelope": original_envelope,
+        "original_payload": original_payload,
+        "original_nonce": original_nonce,
+        "records": records,
+        "tip_hash": records[-1]["record_hash"],
+        "evidence_references": references,
+    }
+
+
+
+
+
+def preview_signed_customer_report(
+    db,
+    *,
+    order_id: str,
+    verified_subject: VerifiedSubject,
+    now: datetime | None = None,
+) -> dict:
+    """Return a read-only customer report preview to a live OIDC report reviewer."""
+    if db.get_bind().dialect.name != "postgresql":
+        raise SignedApprovalSubmissionRejected(
+            503, "signed customer-report preview requires PostgreSQL"
+        )
+    if not isinstance(order_id, str):
+        raise SignedApprovalSubmissionRejected(400, "order_id is invalid")
+    try:
+        canonical_order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError):
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a UUID") from None
+    if canonical_order_id != order_id:
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a canonical lowercase UUID")
+    if not isinstance(verified_subject, VerifiedSubject):
+        raise SignedApprovalSubmissionRejected(401, "verified OIDC reviewer identity is required")
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
+        raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
+    fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
+    required_acr, required_amr = _required_step_up_policy()
+    now_seconds = int(current.timestamp())
+    if (
+        verified_subject.auth_time is None
+        or verified_subject.auth_time > now_seconds
+        or now_seconds - verified_subject.auth_time > _MAX_STEP_UP_AGE_SECONDS
+        or verified_subject.acr != required_acr
+        or not required_amr.issubset(set(verified_subject.amr))
+        or not verified_subject.session_id
+    ):
+        raise SignedApprovalSubmissionRejected(401, "OIDC report-review step-up authentication is stale or insufficient")
+    try:
+        reviewer = resolve_human_gate_membership(
+            db,
+            verified_subject,
+            resource_tenant_id=verified_subject.tenant_id,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            required_role="report_reviewer",
+        )
+    except HumanGateMembershipError as exc:
+        raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+
+    context = _load_signed_report_approval_context(
+        db,
+        tenant_id=verified_subject.tenant_id,
+        order_id=order_id,
+        reviewer_principal_id=reviewer.principal_id,
+    )
+    return {
+        "status": "REPORT_PREVIEW_READY",
+        "order_id": order_id,
+        "execution_job_id": context["job"].id,
+        "report_sha256": context["report_sha256"],
+        "decision_report_sha256": context["decision_report_sha256"],
+        "tip_hash": context["tip_hash"],
+        "reviewer_principal_id": reviewer.principal_id,
+        "reviewer_membership_version": reviewer.membership_version,
+        "report": context["report"],
+        "read_only": True,
+        "approval_created": False,
+        "customer_delivery": "NOT_DELIVERED",
+    }
+
+
+def prepare_signed_customer_report_approval_challenge(
+    db,
+    *,
+    order_id: str,
+    reason: str,
+    verified_subject: VerifiedSubject,
+    now: datetime | None = None,
+) -> dict:
+    """Prepare a separate, signed OIDC challenge to release one exact report."""
+    if db.get_bind().dialect.name != "postgresql":
+        raise SignedApprovalSubmissionRejected(
+            503, "signed customer-report approval requires PostgreSQL"
+        )
+    if not isinstance(order_id, str):
+        raise SignedApprovalSubmissionRejected(400, "order_id is invalid")
+    try:
+        canonical_order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError):
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a UUID") from None
+    if canonical_order_id != order_id:
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a canonical lowercase UUID")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > _MAX_REASON_CHARS:
+        raise SignedApprovalSubmissionRejected(400, "approval reason must contain 1 to 1000 characters")
+    if not isinstance(verified_subject, VerifiedSubject):
+        raise SignedApprovalSubmissionRejected(401, "verified OIDC reviewer identity is required")
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
+        raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
+    fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
+    source_commit = runtime_source_commit()
+    policy_version, policy_sha256 = _report_approval_policy()
+    required_acr, required_amr = _required_step_up_policy()
+    if (
+        not isinstance(source_commit, str)
+        or re.fullmatch(r"[0-9a-f]{40}", source_commit) is None
+        or verified_subject.auth_time is None
+        or verified_subject.acr != required_acr
+        or not required_amr.issubset(set(verified_subject.amr))
+        or not verified_subject.session_id
+    ):
+        raise SignedApprovalSubmissionRejected(401, "OIDC session, source or report-review policy is unavailable")
+    now_seconds = int(current.timestamp())
+    if verified_subject.auth_time > now_seconds or now_seconds - verified_subject.auth_time > _MAX_STEP_UP_AGE_SECONDS:
+        raise SignedApprovalSubmissionRejected(401, "OIDC report-review step-up authentication is too old or in the future")
+
+    try:
+        resolved_reviewer = resolve_human_gate_membership(
+            db,
+            verified_subject,
+            resource_tenant_id=verified_subject.tenant_id,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            required_role="report_reviewer",
+        )
+    except HumanGateMembershipError as exc:
+        raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+    context = _load_signed_report_approval_context(
+        db,
+        tenant_id=verified_subject.tenant_id,
+        order_id=order_id,
+        reviewer_principal_id=resolved_reviewer.principal_id,
+    )
+    requester = _report_member_actor(context["requester_membership"])
+    execution_approver = _report_member_actor(context["execution_approver_membership"])
+    reviewer = {
+        "principal_id": resolved_reviewer.principal_id,
+        "tenant_id": resolved_reviewer.tenant_id,
+        "issuer": resolved_reviewer.issuer,
+        "subject_fingerprint": resolved_reviewer.subject_fingerprint,
+        "fingerprint_key_id": resolved_reviewer.fingerprint_key_id,
+        "role": resolved_reviewer.role,
+        "membership_version": resolved_reviewer.membership_version,
+    }
+    if reviewer["principal_id"] in {requester["principal_id"], execution_approver["principal_id"]}:
+        raise SignedApprovalSubmissionRejected(403, "report reviewer must be distinct from requester and execution approver")
+
+    auth_time_text = datetime.fromtimestamp(
+        verified_subject.auth_time, tz=timezone.utc,
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
+    session_fingerprint = oidc_session_fingerprint(
+        fingerprint_key,
+        fingerprint_key_id,
+        verified_subject.tenant_id,
+        verified_subject.issuer,
+        verified_subject.subject,
+        verified_subject.session_id,
+    )["value"]
+    payload = {
+        "schema": "ola.signed-approval/v1",
+        "approval_id": str(uuid.uuid4()),
+        "tenant_id": verified_subject.tenant_id,
+        "operation_id": str(uuid.uuid4()),
+        "request": {
+            "action": "APPROVE_CUSTOMER_REPORT",
+            "resource_type": "customer_report",
+            "resource_id": order_id,
+            "sha256": context["report_sha256"],
+        },
+        "effect": {
+            "action": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
+            "target_id": order_id,
+            "target_sha256": context["report_sha256"],
+        },
+        "decision": "ALLOW",
+        "effect_authorized": True,
+        "execution_observed": "NOT_STARTED",
+        "author": requester,
+        "reviewer": reviewer,
+        "prior_approvers": [execution_approver],
+        "reviewer_authentication": {
+            "auth_time": auth_time_text,
+            "acr": verified_subject.acr,
+            "amr": list(verified_subject.amr),
+            "session_fingerprint": session_fingerprint,
+        },
+        "policy": {"version": policy_version, "sha256": policy_sha256},
+        "evidence": {
+            "tip_hash": context["tip_hash"],
+            "records": context["evidence_references"],
+        },
+        "runtime": {"source_commit": source_commit},
+        "reason": reason.strip(),
+        "nonce": str(uuid.uuid4()),
+        "issued_at": current.astimezone(timezone.utc).isoformat(
+            timespec="seconds",
+        ).replace("+00:00", "Z"),
+        "expires_at": (current + timedelta(seconds=300)).astimezone(
+            timezone.utc,
+        ).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "closure": {"operational": "OPEN", "epistemic": "OPEN", "remedial": "OPEN"},
+    }
+    try:
+        validate_approval_semantics(payload, now=current)
+        if not approval_is_current(payload, now=current):
+            raise ApprovalContractError("newly prepared report approval is outside its validity window")
+        _validate_live_reviewer_session(
+            payload,
+            verified_subject,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            now=current,
+        )
+        trusted_public_keys = _trusted_public_keys()
+        key_principals = _trusted_key_principals(trusted_public_keys)
+        key_ids = sorted(
+            key_id for key_id, principal_id in key_principals.items()
+            if principal_id == resolved_reviewer.principal_id
+        )
+        if not key_ids:
+            raise SignedApprovalRuntimeRejected(
+                "no trusted Ed25519 signing key is bound to the current report-reviewer principal"
+            )
+    except ApprovalContractError as exc:
+        raise SignedApprovalSubmissionRejected(409, f"report approval challenge contract is invalid: {exc}") from None
+    except SignedApprovalRuntimeRejected as exc:
+        raise SignedApprovalSubmissionRejected(503, f"report approval signing trust configuration is unavailable: {exc}") from None
+
+    signing_bytes = signing_input(payload)
+    if len(signing_bytes) > 65_600:
+        raise SignedApprovalSubmissionRejected(413, "canonical report approval signing input exceeds size limit")
+    return {
+        "status": "CHALLENGE_READY",
+        "order_id": order_id,
+        "report_sha256": context["report_sha256"],
+        "decision_report_sha256": context["decision_report_sha256"],
+        "evidence_tip_hash": context["tip_hash"],
+        "requester_principal_id": requester["principal_id"],
+        "execution_approver_principal_id": execution_approver["principal_id"],
+        "report_reviewer_principal_id": reviewer["principal_id"],
+        "payload": payload,
+        "signing": {
+            "algorithm": "Ed25519",
+            "domain": "OLA-SIGNED-APPROVAL/v1",
+            "key_ids": key_ids,
+            "input_encoding": "base64url",
+            "input": base64.urlsafe_b64encode(signing_bytes).rstrip(b"=").decode("ascii"),
+            "input_sha256": hashlib.sha256(signing_bytes).hexdigest(),
+        },
+        "expires_at": payload["expires_at"],
+        "authorization_status": "AWAITING_EXTERNAL_SIGNATURE",
+        "requires_external_signature": True,
+        "private_key_available_in_ola": False,
+        # The signed payload describes the effect the reviewer is being asked
+        # to authorize; this unsigned challenge has not authorized it yet.
+        "effect_authorized": False,
+        "proposed_effect": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
+        "execution_authorized": False,
+        "deployment_authorized": False,
+        "production_authorized": False,
+    }
+
+
+def accept_signed_customer_report_approval(
+    db,
+    *,
+    order_id: str,
+    envelope: object,
+    verified_subject: VerifiedSubject,
+    now: datetime | None = None,
+) -> dict:
+    """Atomically consume one OIDC/Ed25519 report-release approval and record Evidence."""
+    if db.get_bind().dialect.name != "postgresql":
+        raise SignedApprovalSubmissionRejected(
+            503, "signed customer-report approval acceptance requires PostgreSQL"
+        )
+    if not isinstance(order_id, str):
+        raise SignedApprovalSubmissionRejected(400, "order_id is invalid")
+    try:
+        canonical_order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError):
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a UUID") from None
+    if canonical_order_id != order_id:
+        raise SignedApprovalSubmissionRejected(400, "order_id must be a canonical lowercase UUID")
+    if not isinstance(verified_subject, VerifiedSubject):
+        raise SignedApprovalSubmissionRejected(401, "verified OIDC report-reviewer identity is required")
+
+    try:
+        encoded = json.dumps(
+            envelope,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError):
+        raise SignedApprovalSubmissionRejected(400, "signed report approval envelope is invalid JSON data") from None
+    if len(encoded) > _MAX_ENVELOPE_BYTES:
+        raise SignedApprovalSubmissionRejected(413, "signed report approval envelope exceeds size limit")
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
+        raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
+    fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
+    policy_version, policy_sha256 = _report_approval_policy()
+    current_source = runtime_source_commit()
+    if not isinstance(current_source, str) or re.fullmatch(r"[0-9a-f]{40}", current_source) is None:
+        raise SignedApprovalSubmissionRejected(503, "current OLA source commit is unavailable")
+
+    try:
+        trusted_public_keys = _trusted_public_keys()
+        key_principals = _trusted_key_principals(trusted_public_keys)
+        verify_signed_approval_envelope(envelope, trusted_public_keys)
+    except (ApprovalContractError, TypeError, ValueError, SignedApprovalRuntimeRejected) as exc:
+        raise SignedApprovalSubmissionRejected(401, f"signed report approval signature is invalid: {exc}") from None
+
+    payload = envelope["payload"]
+    _strict_object(payload, _PAYLOAD_KEYS, "payload")
+    _strict_object(payload["author"], _ACTOR_KEYS, "author")
+    _strict_object(payload["reviewer"], _ACTOR_KEYS, "reviewer")
+    _strict_object(payload["request"], {"action", "resource_type", "resource_id", "sha256"}, "request")
+    _strict_object(payload["effect"], {"action", "target_id", "target_sha256"}, "effect")
+    _strict_object(
+        payload["reviewer_authentication"],
+        {"auth_time", "acr", "amr", "session_fingerprint"},
+        "reviewer authentication",
+    )
+    _strict_object(payload["policy"], {"version", "sha256"}, "policy")
+    _strict_object(payload["evidence"], {"tip_hash", "records"}, "evidence")
+    _strict_object(payload["runtime"], {"source_commit"}, "runtime")
+    _strict_object(payload["closure"], {"operational", "epistemic", "remedial"}, "closure")
+    if not isinstance(payload["prior_approvers"], list):
+        raise SignedApprovalSubmissionRejected(400, "report approval prior_approvers must be an array")
+    for index, actor in enumerate(payload["prior_approvers"]):
+        _strict_object(actor, _ACTOR_KEYS, f"prior approver {index}")
+    if not isinstance(payload["evidence"]["records"], list):
+        raise SignedApprovalSubmissionRejected(400, "report approval evidence records must be an array")
+    for index, reference in enumerate(payload["evidence"]["records"]):
+        _strict_object(
+            reference,
+            {"id", "sequence", "record_type", "record_hash"},
+            f"evidence record {index}",
+        )
+    if (
+        not isinstance(payload["reason"], str)
+        or not payload["reason"].strip()
+        or len(payload["reason"]) > _MAX_REASON_CHARS
+    ):
+        raise SignedApprovalSubmissionRejected(400, "report approval reason is invalid")
+
+    try:
+        validate_approval_semantics(payload, now=current)
+        if not approval_is_current(payload, now=current):
+            raise ApprovalContractError("signed report approval is expired or not yet valid")
+    except ApprovalContractError as exc:
+        raise SignedApprovalSubmissionRejected(400, f"signed report approval contract is invalid: {exc}") from None
+
+    signer_key_id = envelope["signature"]["key_id"]
+    reviewer_actor = payload["reviewer"]
+    if (
+        key_principals.get(signer_key_id) != reviewer_actor["principal_id"]
+        or payload["tenant_id"] != verified_subject.tenant_id
+        or payload["request"]["action"] != "APPROVE_CUSTOMER_REPORT"
+        or payload["request"]["resource_type"] != "customer_report"
+        or payload["request"]["resource_id"] != order_id
+        or payload["effect"]["action"] != "RELEASE_REPORT_TO_ORIGINAL_REQUESTER"
+        or payload["effect"]["target_id"] != order_id
+        or payload["effect"]["target_sha256"] != payload["request"]["sha256"]
+        or payload["decision"] != "ALLOW"
+        or payload["effect_authorized"] is not True
+        or payload["runtime"]["source_commit"] != current_source
+        or payload["policy"]["version"] != policy_version
+        or payload["policy"]["sha256"] != policy_sha256
+    ):
+        raise SignedApprovalSubmissionRejected(
+            403, "signed report approval is not bound to the exact report release action, source and policy"
+        )
+
+    try:
+        _validate_live_reviewer_session(
+            payload,
+            verified_subject,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            now=current,
+        )
+        resolved_reviewer = resolve_human_gate_membership(
+            db,
+            verified_subject,
+            resource_tenant_id=payload["tenant_id"],
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            required_role="report_reviewer",
+        )
+    except HumanGateMembershipError as exc:
+        raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+
+    def _actor_matches_resolved(actor, resolved):
+        return (
+            actor["principal_id"] == resolved.principal_id
+            and actor["tenant_id"] == resolved.tenant_id
+            and actor["issuer"] == resolved.issuer
+            and actor["subject_fingerprint"] == resolved.subject_fingerprint
+            and actor["fingerprint_key_id"] == resolved.fingerprint_key_id
+            and actor["role"] == resolved.role
+            and actor["membership_version"] == resolved.membership_version
+        )
+
+    if not _actor_matches_resolved(reviewer_actor, resolved_reviewer):
+        raise SignedApprovalSubmissionRejected(403, "signed report reviewer does not match the live OIDC membership")
+
+    # The tenant chain lock serializes report approval against any other
+    # Evidence append for this tenant. Membership revocation uses its own
+    # advisory lock; acquire it before the final live-principal reads.
+    begin_write_transaction(db, tenant_id=payload["tenant_id"])
+    lock_tenant_human_gate_memberships(db, payload["tenant_id"])
+    # The first membership resolution occurred before the advisory lock.
+    # Expire identity-map objects so the post-lock check observes committed
+    # grants/revocations rather than reusing a stale ORM instance.
+    db.expire_all()
+    try:
+        locked_reviewer = resolve_human_gate_membership(
+            db,
+            verified_subject,
+            resource_tenant_id=payload["tenant_id"],
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            required_role="report_reviewer",
+        )
+    except HumanGateMembershipError as exc:
+        raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+    if not _actor_matches_resolved(reviewer_actor, locked_reviewer):
+        raise SignedApprovalSubmissionRejected(403, "report reviewer membership changed before approval persistence")
+
+    try:
+        context = _load_signed_report_approval_context(
+            db,
+            tenant_id=payload["tenant_id"],
+            order_id=order_id,
+            reviewer_principal_id=locked_reviewer.principal_id,
+        )
+    except SignedApprovalSubmissionRejected:
+        raise
+    except (ValueError, TypeError, KeyError) as exc:
+        raise SignedApprovalSubmissionRejected(409, f"report approval state is invalid: {exc}") from None
+
+    requester_actor = _report_member_actor(context["requester_membership"])
+    execution_approver_actor = _report_member_actor(context["execution_approver_membership"])
+    if (
+        payload["author"] != requester_actor
+        or payload["prior_approvers"] != [execution_approver_actor]
+        or payload["reviewer"] != {
+            "principal_id": locked_reviewer.principal_id,
+            "tenant_id": locked_reviewer.tenant_id,
+            "issuer": locked_reviewer.issuer,
+            "subject_fingerprint": locked_reviewer.subject_fingerprint,
+            "fingerprint_key_id": locked_reviewer.fingerprint_key_id,
+            "role": locked_reviewer.role,
+            "membership_version": locked_reviewer.membership_version,
+        }
+        or payload["request"]["sha256"] != context["report_sha256"]
+        or payload["effect"]["target_sha256"] != context["report_sha256"]
+        or payload["evidence"]["tip_hash"] != context["tip_hash"]
+        or payload["evidence"]["records"] != context["evidence_references"]
+    ):
+        raise SignedApprovalSubmissionRejected(
+            409, "signed report approval author, reviewer, prior approver, package digest or Evidence snapshot is stale"
+        )
+
+    existing_operation = db.scalar(select(CheckoutReportReview).where(
+        CheckoutReportReview.tenant_id == payload["tenant_id"],
+        CheckoutReportReview.signed_operation_id == payload["operation_id"],
+    ))
+    existing_approval = db.scalar(select(CheckoutReportReview).where(
+        CheckoutReportReview.tenant_id == payload["tenant_id"],
+        CheckoutReportReview.signed_approval_id == payload["approval_id"],
+    ))
+    if existing_operation is not None or existing_approval is not None:
+        raise SignedApprovalSubmissionRejected(409, "report approval operation or approval ID has already been used")
+
+    envelope_digest = signed_envelope_sha256(envelope)
+    consumed_at = int(current.timestamp())
+    try:
+        nonce_record_id = PostgresApprovalNonceLedger().consume(
+            db,
+            tenant_id=payload["tenant_id"],
+            approval_id=payload["approval_id"],
+            nonce=payload["nonce"],
+            operation_id=payload["operation_id"],
+            action="APPROVE_CUSTOMER_REPORT",
+            resource_type="customer_report",
+            resource_id=order_id,
+            envelope_sha256=envelope_digest,
+            consumed_at=consumed_at,
+        )
+    except ApprovalNonceReplayError:
+        raise SignedApprovalSubmissionRejected(409, "signed report approval nonce or approval ID was already consumed") from None
+    except (ApprovalNonceLedgerUnavailable, ValueError) as exc:
+        raise SignedApprovalSubmissionRejected(503, f"signed report approval nonce ledger is unavailable: {exc}") from None
+
+    review_id = str(uuid.uuid4())
+    approval_payload = {
+        "event": "human.customer_report_approval",
+        "order_id": order_id,
+        "tenant_id": payload["tenant_id"],
+        "execution_job_id": context["job"].id,
+        "review_id": review_id,
+        "requester_id": context["control"].requester_id,
+        "reviewer_id": locked_reviewer.principal_id,
+        "reviewer_role": "report_reviewer",
+        "execution_approver_id": context["control"].signed_approval_principal_id,
+        "reason": payload["reason"],
+        "report_sha256": context["report_sha256"],
+        "decision_report_sha256": context["decision_report_sha256"],
+        "runtime_result_evidence_id": context["runtime_record"]["id"],
+        "execution_approval_evidence_id": context["approval_record"]["id"],
+        "execution_completion_evidence_id": context["completion_record"]["id"],
+        "reviewed_tip_hash": context["tip_hash"],
+        "source_commit": current_source,
+        "execution_source_commit": context["original_payload"]["runtime"]["source_commit"],
+        "policy_version": policy_version,
+        "policy_sha256": policy_sha256,
+        "reviewed_at": consumed_at,
+        "decision": "REPORT_APPROVED",
+        "effect": "RELEASE_REPORT_TO_ORIGINAL_REQUESTER",
+        "signed_approval_envelope_sha256": envelope_digest,
+        "approval_id": payload["approval_id"],
+        "operation_id": payload["operation_id"],
+        "nonce": payload["nonce"],
+        "nonce_ledger_id": nonce_record_id,
+    }
+    approval_record = append_evidence_v4_locked(
+        db,
+        payload["tenant_id"],
+        "human.customer_report_approval",
+        approval_payload,
+        producer_id="ola_runtime",
+    )
+    review = CheckoutReportReview(
+        id=review_id,
+        order_id=order_id,
+        tenant_id=payload["tenant_id"],
+        reviewer_id=context["reviewer_key"].id if context["reviewer_key"] is not None else None,
+        status="APPROVED",
+        report_sha256=context["report_sha256"],
+        reviewed_tip_hash=context["tip_hash"],
+        reason=payload["reason"],
+        approval_evidence_id=approval_record["id"],
+        reviewed_at=consumed_at,
+        signed_reviewer_principal_id=locked_reviewer.principal_id,
+        signed_approval_envelope_json=json.dumps(
+            envelope,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ),
+        signed_approval_envelope_sha256=envelope_digest,
+        signed_approval_id=payload["approval_id"],
+        signed_operation_id=payload["operation_id"],
+        nonce_ledger_id=nonce_record_id,
+    )
+    db.add(review)
+    context["order"].status = "REPORT_APPROVED"
+    db.flush()
+
+    # Persist the approval Evidence and the immutable signed envelope in one
+    # transaction. The follow-up delivery verifier rechecks the signature,
+    # membership, consumed nonce, package digest and this exact Evidence row.
+    db.commit()
+    return {
+        "status": "REPORT_APPROVED",
+        "order_id": order_id,
+        "execution_job_id": context["job"].id,
+        "report_sha256": context["report_sha256"],
+        "reviewer_principal_id": locked_reviewer.principal_id,
+        "approval_evidence_id": approval_record["id"],
+        "approval_evidence_hash": approval_record["record_hash"],
+        "signed_approval_envelope_sha256": envelope_digest,
+        "nonce_ledger_id": nonce_record_id,
+        "customer_delivery": "NOT_DELIVERED",
         "deployment_authorized": False,
         "production_authorized": False,
     }
