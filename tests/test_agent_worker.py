@@ -765,7 +765,7 @@ def test_supervisor_response_content_length_rejected_before_stream_read(monkeypa
         def __exit__(self, *args):
             return False
 
-        def iter_bytes(self):
+        def iter_raw(self, chunk_size=None):
             self.iterated = True
             yield b"x"
 
