@@ -16,6 +16,17 @@ from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
 
 
+def _tip(ctx):
+    """Read the current tenant evidence tip for an approval-bound report test."""
+    with SessionLocal() as db:
+        return db.scalar(
+            select(EvidenceRecord.record_hash)
+            .where(EvidenceRecord.tenant_id == ctx["tenant_id"])
+            .order_by(EvidenceRecord.seq.desc())
+            .limit(1)
+        )
+
+
 @pytest.fixture(autouse=True)
 def _sqlite_report_worker_nonce_adapter(monkeypatch):
     """Report-review unit tests run on SQLite; PostgreSQL nonce is proven separately."""
@@ -28,6 +39,7 @@ def _sqlite_report_worker_nonce_adapter(monkeypatch):
 
 def _completed_order(monkeypatch):
     from app import nina_execution
+    from app.hashchain import canonical_json
 
     ctx = _seed_paid_order(monkeypatch)
     approved = _approve_signed(ctx, monkeypatch)
@@ -39,31 +51,81 @@ def _completed_order(monkeypatch):
         job_id = job.id
 
     confidential = "CONFIDENTIAL_REPORT_BODY_" + ctx["order_id"]
-    report_body = {"summary": confidential, "report_id": ctx["order_id"]}
-    report_digest = hashlib.sha256(
-        json.dumps(report_body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-    decision_report = {**report_body, "report_sha256": report_digest}
-    def runner(*args, **kwargs):
-        return {
-            "run_id": "run-" + ctx["order_id"],
+    runtime_result = {
+        "summary": confidential,
+        "invoice_id": ctx["order_id"],
+        "gross_total": "1210.00",
+        "status": "VERIFIED",
+    }
+    run_id = "run-" + ctx["order_id"]
+    runtime_commit = "a" * 40
+    runner_state = {}
+
+    def runner(tenant_id, requester_id, task_text, requested_tools, *, execution_context=None):
+        runtime_record = nina_execution.append_record(
+            tenant_id,
+            "provenance.runtime",
+            {
+                "run_id": run_id,
+                "commit": runtime_commit,
+                "task": task_text,
+                "result": runtime_result,
+                "provider": "test",
+                "model": "report-review-fixture",
+                "invocation_type": "local_deterministic_model",
+                "llm_invocations": 0,
+                "response_ids": [],
+                "requester_id": requester_id,
+                **(execution_context or {}),
+            },
+        )
+        decision_report_material = {
+            "summary": confidential,
+            "report_id": ctx["order_id"],
+            "task": task_text,
+            "evidence_ids": [runtime_record["id"]],
+        }
+        decision_report_digest = hashlib.sha256(
+            canonical_json(decision_report_material).encode("utf-8")
+        ).hexdigest()
+        runner_result = {
+            "run_id": run_id,
             "nina": {"status": "VERIFIED"},
             "igor": {"status": "VERIFIED"},
-            "provenance": {"status": "VERIFIED"},
+            "provenance": {"status": "VERIFIED", "commit": runtime_commit},
             "replay_verification": {"status": "VERIFIED"},
-            "decision_report": decision_report,
+            "decision_report": {
+                **decision_report_material,
+                "report_sha256": decision_report_digest,
+            },
+            "runtime_result": runtime_result,
+            "runtime_result_evidence_id": runtime_record["id"],
             "status": "REVIEW",
         }
+        runner_state.update({
+            "result": runner_result,
+            "decision_report_digest": decision_report_digest,
+            "runtime_record_id": runtime_record["id"],
+        })
+        return runner_result
+
     result = execute_paid_order_job(job_id, runner=runner)
     assert result["status"] == "EXECUTED_REVIEW_REQUIRED"
-    ctx.update({"job_id": job_id, "report_digest": report_digest, "confidential": confidential})
+    assert result["report"]["runtime_result_evidence_id"] == runner_state["runtime_record_id"]
+    assert result["report"]["runtime_result"] == runtime_result
+    assert result["report"]["decision_report"]["evidence_ids"] == [runner_state["runtime_record_id"]]
+    assert result["customer_report_sha256"] == hashlib.sha256(
+        canonical_json(result["report"]).encode("utf-8")
+    ).hexdigest()
+    ctx.update({
+        "job_id": job_id,
+        "report_digest": result["customer_report_sha256"],
+        "decision_report_digest": runner_state["decision_report_digest"],
+        "runtime_result": runtime_result,
+        "runtime_result_evidence_id": runner_state["runtime_record_id"],
+        "confidential": confidential,
+    })
     return ctx
-
-
-def _tip(ctx):
-    response = TestClient(app).get("/evidence/tip", headers={"X-API-Key": ctx["requester_key"]})
-    assert response.status_code == 200, response.text
-    return response.json()["tip_hash"]
 
 
 def _review(ctx, *, reviewer_key=None, tip_hash=None, report_sha256=None):
@@ -94,9 +156,10 @@ def test_checkout_retry_never_discloses_completed_report(monkeypatch):
     assert ctx["confidential"] not in serialized
 
 
-def test_report_review_and_download_routes_are_registered():
+def test_report_review_preview_and_download_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/checkout-orders/{order_id}/review-report" in paths
+    assert "/checkout-orders/{order_id}/report/preview" in paths
     assert "/checkout-orders/{order_id}/report" in paths
 
 
@@ -151,7 +214,12 @@ def test_reviewed_report_is_delivered_only_to_original_requester(monkeypatch):
     )
     assert delivered.status_code == 200, delivered.text
     assert delivered.json()["status"] == "REPORT_DELIVERED"
+    assert delivered.json()["report_sha256"] == ctx["report_digest"]
+    assert delivered.json()["report"]["customer_report_schema"] == "ola.customer-report-package.v1"
+    assert delivered.json()["report"]["order_id"] == ctx["order_id"]
+    assert delivered.json()["report"]["execution_job_id"] == ctx["job_id"]
     assert delivered.json()["report"]["decision_report"]["summary"] == ctx["confidential"]
+    assert delivered.json()["report"]["runtime_result"] == ctx["runtime_result"]
 
     repeated = TestClient(app).get(
         f"/checkout-orders/{ctx['order_id']}/report",
@@ -253,3 +321,139 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
     assert order.status == "REPORT_APPROVED"
     assert review.delivery_evidence_id is None
     assert deliveries == []
+
+
+def test_report_package_must_match_source_runtime_evidence_result(monkeypatch):
+    from app.models import CheckoutOrder
+    from app.report_review import _require_runtime_result_evidence, _tenant_records, PaidReportReviewRejected
+
+    ctx = _completed_order(monkeypatch)
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        job = db.get(CheckoutExecutionJob, ctx["job_id"])
+        _rows, records = _tenant_records(db, ctx["tenant_id"])
+        report = json.loads(job.result_json)["report"]
+
+        # Keep Evidence untouched and try to replace the business result in the
+        # exact customer package. Hashing alone would authenticate the altered
+        # package, but source-Evidence binding must reject the divergence.
+        report["runtime_result"] = {
+            **report["runtime_result"],
+            "gross_total": "0.00",
+        }
+        with pytest.raises(PaidReportReviewRejected, match="runtime result"):
+            _require_runtime_result_evidence(
+                records, report, order, job, ctx["requester_id"],
+            )
+
+
+def test_report_review_rejects_outer_package_mutation_even_if_decision_report_is_unchanged(monkeypatch):
+    ctx = _completed_order(monkeypatch)
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, ctx["job_id"])
+        job_result = json.loads(job.result_json)
+        job_result["report"]["runtime_result"]["gross_total"] = "0.00"
+        job.result_json = json.dumps(job_result, sort_keys=True, separators=(",", ":"))
+        db.commit()
+
+    response = _review(ctx)
+    assert response.status_code == 409, response.text
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+    assert review is None
+
+
+def test_report_delivery_rejects_outer_package_mutation_after_approval(monkeypatch):
+    ctx = _completed_order(monkeypatch)
+    approved = _review(ctx)
+    assert approved.status_code == 200, approved.text
+
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, ctx["job_id"])
+        job_result = json.loads(job.result_json)
+        job_result["report"]["provenance"]["status"] = "BLOCK"
+        job.result_json = json.dumps(job_result, sort_keys=True, separators=(",", ":"))
+        db.commit()
+
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report",
+        headers={"Authorization": f"Bearer {ctx['requester_key']}"},
+    )
+    assert response.status_code == 409, response.text
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        deliveries = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+    assert review.status == "APPROVED"
+    assert review.delivery_evidence_id is None
+    assert order.status == "REPORT_APPROVED"
+    assert deliveries == []
+
+
+def test_reviewer_can_preview_exact_full_package_before_approval(monkeypatch):
+    ctx = _completed_order(monkeypatch)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report/preview",
+        headers={"Authorization": f"Bearer {ctx['reviewer_key']}"},
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["status"] == "REPORT_PREVIEW_READY"
+    assert preview["order_id"] == ctx["order_id"]
+    assert preview["execution_job_id"] == ctx["job_id"]
+    assert preview["report_sha256"] == ctx["report_digest"]
+    assert preview["tip_hash"] == _tip(ctx)
+    assert preview["read_only"] is True
+    assert preview["approval_created"] is False
+    assert preview["customer_delivery"] == "NOT_DELIVERED"
+    assert preview["report"]["runtime_result"] == ctx["runtime_result"]
+    assert preview["report"]["customer_report_schema"] == "ola.customer-report-package.v1"
+
+    with SessionLocal() as db:
+        review = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == ctx["order_id"]
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all()
+        deliveries = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "revenue.report_delivered",
+        )).all()
+    assert review is None
+    assert approvals == []
+    assert deliveries == []
+
+
+def test_read_only_preview_remains_available_while_human_approval_is_fail_closed(monkeypatch):
+    from app import report_review as review_module
+    from app.human_gate import require_human_gate_v1
+
+    ctx = _completed_order(monkeypatch)
+    # The production Human Gate remains deliberately unavailable. Preview is
+    # read-only and must not invoke or weaken that approval boundary.
+    monkeypatch.setattr(review_module, "require_human_gate_v1", require_human_gate_v1)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report/preview",
+        headers={"Authorization": f"Bearer {ctx['reviewer_key']}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["approval_created"] is False
+    assert response.json()["customer_delivery"] == "NOT_DELIVERED"
+
+
+def test_report_preview_rejects_non_reviewer_identity(monkeypatch):
+    ctx = _completed_order(monkeypatch)
+    response = TestClient(app).get(
+        f"/checkout-orders/{ctx['order_id']}/report/preview",
+        headers={"Authorization": f"Bearer {ctx['requester_key']}"},
+    )
+    assert response.status_code == 403

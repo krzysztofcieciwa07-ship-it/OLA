@@ -2,7 +2,7 @@ name: OLA paid-order PostgreSQL contract
 
 on:
   pull_request:
-    branches: [main, integrate/signed-human-gate-v1-20261205]
+    branches: [main, integrate/signed-human-gate-v1-20261205, feature/customer-report-package-v1-20261207]
   push:
     branches: [main]
     paths:
