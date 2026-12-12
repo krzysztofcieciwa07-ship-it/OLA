@@ -175,6 +175,17 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         raise ValueError("isolated worker task is invalid")
     request_id = str(uuid.uuid4())
     timestamp = str(int(time.time()))
+    prior_execution_payload = [
+        {
+            "agent": item.get("agent"),
+            "capability": item.get("capability"),
+            "tool_output": item.get("tool_output"),
+        }
+        for item in prior_execution
+    ]
+    prior_execution_digest = hashlib.sha256(
+        canonical_json(prior_execution_payload).encode("utf-8")
+    ).hexdigest()
     payload = {
         "schema": "ola.agent-worker-request.v1",
         "request_id": request_id,
@@ -182,14 +193,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         "role": role,
         "task": task,
         "previous_output": previous_output,
-        "prior_execution": [
-            {
-                "agent": item.get("agent"),
-                "capability": item.get("capability"),
-                "tool_output": item.get("tool_output"),
-            }
-            for item in prior_execution
-        ],
+        "prior_execution": prior_execution_payload,
         "allowed_capabilities": list(allowed_capabilities),
     }
     body = canonical_json(payload).encode("utf-8")
@@ -228,8 +232,8 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         raise RuntimeError("isolated worker response is not valid JSON") from None
     expected_keys = {
         "schema", "request_id", "role", "task_digest",
-        "input_digest", "profile", "worker_instance_id",
-        "allowed_capabilities", "result",
+        "input_digest", "prior_execution_digest", "profile",
+        "worker_instance_id", "allowed_capabilities", "result",
     }
     if not isinstance(body_data, dict) or set(body_data) != expected_keys:
         raise RuntimeError("isolated worker response schema mismatch")
@@ -242,6 +246,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
             or body_data["role"] != role
             or body_data["task_digest"] != task_digest
             or body_data["input_digest"] != input_digest
+            or body_data["prior_execution_digest"] != prior_execution_digest
             or body_data["profile"] != WORKER_PROFILE
             or body_data["worker_instance_id"] != worker_instance_id
             or body_data["allowed_capabilities"] != list(allowed_capabilities)
@@ -259,6 +264,7 @@ def execute_agent_role(*, role, task, previous_output, prior_execution,
         "worker_instance_id": worker_instance_id,
         "worker_timestamp": timestamp,
         "worker_response_signature": actual,
+        "worker_prior_execution_digest": prior_execution_digest,
         "worker_response_body": raw.decode("utf-8"),
         "worker_response_digest": hashlib.sha256(raw).hexdigest(),
         "worker_protocol": "ola.agent-worker.v1",
