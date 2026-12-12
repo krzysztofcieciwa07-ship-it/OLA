@@ -266,5 +266,5 @@ def test_parallel_dag_is_blocked_outside_legacy_mode(monkeypatch, execution_mode
         json={"task": "calculate 2+2", "requested_tools": ["safe_expression"]},
     )
     assert response.status_code == 503
-    assert "isolated worker" in response.json()["detail"]
+    assert response.json()["detail"] == "parallel NINA workflows require explicit in_process mode"
     assert invoked == []
