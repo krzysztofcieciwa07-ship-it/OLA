@@ -974,7 +974,7 @@ def verify_agent_run(tenant_id, run_id):
         "status": "VERIFIED",
         "reason": (
             "closed lifecycle, source/task binding, NINA capability authorization, "
-            "invocation provenance, independently verified worker response HMAC, "
+            "invocation provenance, independently verified worker response HMAC and upstream-context digest, "
             "unique agent identity, trusted Evidence signatures and tenant hash-chain integrity passed"
             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
             else "closed lifecycle, source/task binding, NINA capability authorization, "
