@@ -307,6 +307,10 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
         "agent_instance_count": len(instance_ids),
         "unique_context_count": len(context_digests),
         "execution_boundary": execution_boundary,
+        "worker_instance_id": (
+            next(iter(worker_instance_ids)) if worker_instance_ids else None
+        ),
+        "worker_instance_count": len(worker_instance_ids),
         "verifier_boundary": "separate_process",
         "invocations": invocations,
         "evidence_count": len(run_rows),
