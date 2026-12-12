@@ -564,7 +564,7 @@ def test_independent_worker_attestation_rejects_incomplete_signed_role_result(mo
 
     ok, reason = verify_worker_attestation(evidence, "codeact")
     assert not ok
-    assert reason == "worker result is missing required fields"
+    assert reason == "worker role result schema mismatch"
 
 
 
