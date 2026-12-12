@@ -519,6 +519,27 @@ jobs:
           subject-path: evidence/ola-release-image.tar
           sbom-path: evidence/ola-release-image.spdx.json
 
+      - name: Install pinned GitHub CLI for strict attestation identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="2.107.0"
+          archive="$RUNNER_TEMP/gh_${version}_linux_amd64.tar.gz"
+          install_dir="$RUNNER_TEMP/gh-pinned-${version}"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_amd64.tar.gz" \
+            --output "$archive"
+          echo "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270  $archive" | sha256sum --check --strict
+          mkdir -p "$install_dir"
+          tar -xzf "$archive" -C "$install_dir"
+          tool_dir="$install_dir/gh_${version}_linux_amd64/bin"
+          test -x "$tool_dir/gh"
+          mkdir -p "$RUNNER_TEMP/gh-pinned-bin"
+          install -m 0755 "$tool_dir/gh" "$RUNNER_TEMP/gh-pinned-bin/gh"
+          echo "$RUNNER_TEMP/gh-pinned-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gh-pinned-bin/gh" version | tee "$RUNNER_TEMP/gh-pinned-version.txt"
+          grep -Eq '^gh version 2\.107\.0([[:space:]]|$)' "$RUNNER_TEMP/gh-pinned-version.txt"
+
       - name: Independently verify release attestations
         env:
           GH_TOKEN: ${{ github.token }}
