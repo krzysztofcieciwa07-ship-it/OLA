@@ -81,6 +81,11 @@ _MAX_REASON_CHARS = 1000
 _MAX_STEP_UP_AGE_SECONDS = 300
 
 
+def _utc_now() -> datetime:
+    """Return a fresh UTC clock reading; injectable for lock-wait expiry tests."""
+    return datetime.now(timezone.utc)
+
+
 def _strict_object(value, expected: set[str], name: str) -> dict:
     if not isinstance(value, dict) or set(value) != expected:
         raise SignedApprovalSubmissionRejected(400, f"signed approval {name} shape is invalid")
@@ -1648,7 +1653,7 @@ def accept_signed_customer_report_approval(
     if len(encoded) > _MAX_ENVELOPE_BYTES:
         raise SignedApprovalSubmissionRejected(413, "signed report approval envelope exceeds size limit")
 
-    current = now or datetime.now(timezone.utc)
+    current = now or _utc_now()
     if current.tzinfo is None or current.utcoffset() != timezone.utc.utcoffset(current):
         raise SignedApprovalSubmissionRejected(500, "approval validation clock must be timezone-aware UTC")
     fingerprint_key, fingerprint_key_id = _identity_fingerprint_config()
@@ -1828,8 +1833,26 @@ def accept_signed_customer_report_approval(
     if existing_operation is not None or existing_approval is not None:
         raise SignedApprovalSubmissionRejected(409, "report approval operation or approval ID has already been used")
 
+    # Re-evaluate the signed five-minute window and OIDC step-up after the
+    # tenant and membership locks have been acquired. A lock wait must not
+    # extend a report-release authorization.
+    accepted_at = now or _utc_now()
+    try:
+        validate_approval_semantics(payload, now=accepted_at)
+        if not approval_is_current(payload, now=accepted_at):
+            raise ApprovalContractError("signed report approval expired while waiting for the Human Gate locks")
+        _validate_live_reviewer_session(
+            payload,
+            verified_subject,
+            fingerprint_key=fingerprint_key,
+            fingerprint_key_id=fingerprint_key_id,
+            now=accepted_at,
+        )
+    except ApprovalContractError as exc:
+        raise SignedApprovalSubmissionRejected(400, f"report approval expired or became invalid before persistence: {exc}") from None
+
     envelope_digest = signed_envelope_sha256(envelope)
-    consumed_at = int(current.timestamp())
+    consumed_at = int(accepted_at.timestamp())
     try:
         nonce_record_id = PostgresApprovalNonceLedger().consume(
             db,
