@@ -38,7 +38,9 @@ jobs:
       - name: Start deployment image with source provenance
         run: |
           set -euo pipefail
-          docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 --name ola-provenance -p 8000:8000 \
+          # Provenance/tamper compatibility producer only; worker Docker staging
+          # is the separate proof of isolated agent execution.
+          docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 -e OLA_AGENT_EXECUTION_MODE=in_process --name ola-provenance -p 8000:8000 \
             -e OLA_RUNTIME_COMMIT="${OLA_SOURCE_SHA}" \
             ola:${OLA_SOURCE_SHA}
           for i in $(seq 1 30); do
