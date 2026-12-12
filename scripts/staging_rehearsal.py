@@ -120,6 +120,13 @@ def verify_worker_container(project):
         mount for mount in mounts
         if not (mount.get("Type") == "tmpfs" and mount.get("Destination") == "/tmp")
     ]
+    tmpfs_config = host.get("Tmpfs") or {}
+    if set(tmpfs_config) != {"/tmp"}:
+        raise RuntimeError("worker must have exactly one bounded /tmp tmpfs")
+    tmpfs_options = tmpfs_config.get("/tmp", "")
+    if not all(option in tmpfs_options.split(",")
+               for option in ("rw", "nosuid", "nodev", "size=16m")):
+        raise RuntimeError("worker /tmp tmpfs options do not match the reviewed profile")
     if unexpected_mounts or host.get("Binds"):
         raise RuntimeError("worker must not have data or host mounts")
     if host.get("PortBindings") not in (None, {}):
@@ -162,7 +169,8 @@ def verify_worker_container(project):
             and "app.agent_worker:app" in " ".join(config.get("Cmd", [])),
         "network_internal": network.get("Internal"),
         "worker_data_mount_count": len(unexpected_mounts),
-        "worker_tmpfs_mount_count": len(mounts) - len(unexpected_mounts),
+        "worker_tmpfs_mount_count": len(tmpfs_config),
+        "worker_tmpfs_options_verified": True,
         "published_ports": bool(host.get("PortBindings")),
         "supervisor_only_credentials_absent": True,
         "profile": "ola-agent-worker-unprivileged-v1",
