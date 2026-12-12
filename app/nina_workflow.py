@@ -100,7 +100,7 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
     # Until a worker-backed DAG adapter exists, block it in isolated container
     # mode even when called internally rather than through the public route.
     from .agent_runtime import _agent_execution_mode
-    if _agent_execution_mode() == "isolated_worker":
+    if _agent_execution_mode() != "in_process":
         raise WorkflowPlanError(
             "parallel NINA workflows are unavailable with isolated worker execution"
         )
