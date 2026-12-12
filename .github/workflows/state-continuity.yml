@@ -84,6 +84,8 @@ jobs:
           assert first["result_status"]=="VERIFIED", first
           assert first["final_result"]=="391", first
           assert first["execution_count"]==6, first
+          assert first["worker_instance_count"]==1, first
+          assert isinstance(first["worker_instance_id"], str) and first["worker_instance_id"], first
           assert checkpoint["chain_status"]=="VERIFIED", checkpoint
           assert checkpoint["count"]>0, checkpoint
           PY
@@ -126,6 +128,8 @@ jobs:
           assert second["result_status"]=="VERIFIED", second
           assert second["final_result"]=="437", second
           assert second["execution_count"]==6, second
+          assert second["worker_instance_count"]==1, second
+          assert second["worker_instance_id"]==json.load(open("first.json", encoding="utf-8"))["worker_instance_id"], (first,second)
           assert final["chain_status"]=="VERIFIED", final
           assert final["count"]>before, (before,final)
           assert final["next_seq"]==final["count"]
