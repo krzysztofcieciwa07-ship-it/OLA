@@ -1,5 +1,6 @@
 """Negative operational tests: dirty build source and failing Docker teardown."""
 import json
+import pytest
 import uuid
 from types import SimpleNamespace
 
