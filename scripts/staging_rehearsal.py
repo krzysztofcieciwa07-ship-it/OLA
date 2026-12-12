@@ -194,7 +194,7 @@ else:
         "nano_cpus": host.get("NanoCpus"),
         "pids_limit": host.get("PidsLimit"),
         "worker_init_shim_disabled": host.get("Init") is not True,
-        "host_namespaces_isolated": (
+        "host_namespaces_not_explicitly_shared": (
             host.get("NetworkMode") == network_name
             and host.get("PidMode") != "host"
             and host.get("IpcMode") != "host"
@@ -202,6 +202,8 @@ else:
             and host.get("UsernsMode") != "host"
             and host.get("CgroupnsMode") != "host"
         ),
+        "user_namespace_mode": host.get("UsernsMode") or "daemon_default",
+        "cgroup_namespace_mode": host.get("CgroupnsMode") or "daemon_default",
         "device_access_absent": not host.get("Devices") and not host.get("DeviceRequests"),
         "protected_server_is_pid1": host.get("Init") is not True
             and "app.agent_worker:app" in " ".join(config.get("Cmd", [])),
