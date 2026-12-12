@@ -93,3 +93,14 @@ def test_evidence_cryptography_contract_runs_on_every_pr_and_main_push():
     assert "  push:" in triggers
     assert "    branches: [main]" in triggers
     assert "paths:" not in triggers
+
+
+def test_postgres_contract_runs_for_every_pr_and_main_push():
+    triggers = trigger_block(workflow("paid-order-postgres.yml"), "permissions")
+    pull_request = triggers[triggers.index("  pull_request:"):triggers.index("  push:")]
+    push = triggers[triggers.index("  push:"):]
+
+    assert pull_request.strip() == "pull_request:"
+    assert "branches: [main]" in push
+    assert "paths:" not in triggers
+
