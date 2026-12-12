@@ -4,6 +4,7 @@ No implicit deterministic fallback: planning requires a real configured LLM.
 All executable capabilities are already allowlisted by NINA.
 """
 import json
+import os
 
 from .runtime_provenance import runtime_source_commit
 from .workflow_engine import WorkflowEngine, WorkflowPlanError, validate_plan
@@ -99,8 +100,7 @@ def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
     # This DAG executor invokes providers and registered operations directly.
     # Until a worker-backed DAG adapter exists, block it in isolated container
     # mode even when called internally rather than through the public route.
-    from .agent_runtime import _agent_execution_mode
-    if _agent_execution_mode() != "in_process":
+    if os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower() != "in_process":
         raise WorkflowPlanError(
             "parallel NINA workflows require explicit in_process mode"
         )
