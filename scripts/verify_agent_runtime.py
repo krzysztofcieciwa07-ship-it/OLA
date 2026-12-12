@@ -339,6 +339,9 @@ def verify(tenant_id, run_id, expected_commit, expected_task=None, expected_resu
             ("worker_response_hmac_body_and_capability_binding"
              if execution_boundary == "isolated_worker_container_v1"
              else "legacy_in_process_no_worker_hmac"),
+            ("prior_execution_context_reconstructed_from_previous_evidence"
+             if execution_boundary == "isolated_worker_container_v1"
+             else "no_worker_prior_execution_context_binding_for_legacy_run"),
             ("single_worker_process_instance_across_all_roles"
              if execution_boundary == "isolated_worker_container_v1"
              else "no_worker_instance_binding_for_legacy_run"),
