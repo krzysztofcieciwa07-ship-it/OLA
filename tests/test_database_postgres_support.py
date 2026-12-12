@@ -117,3 +117,167 @@ def test_postgres_runtime_schema_only_verifies_and_never_runs_ddl(monkeypatch):
 def test_database_url_rejects_unsupported_dialects():
     with pytest.raises(ValueError, match="PostgreSQL/psycopg or SQLite"):
         database.database_url_from_env({"OLA_DATABASE_URL": "mysql://ola:secret@db/ola"})
+
+
+def test_evidence_v5_preflight_cli_imports_from_outside_repository_without_database():
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    environment = os.environ.copy()
+    for variable in (
+        "OLA_DATABASE_PREFLIGHT_URL",
+        "OLA_DATABASE_URL",
+        "DATABASE_URL",
+    ):
+        environment.pop(variable, None)
+    # A migration credential must never be accepted as the standalone
+    # read-only preflight credential.
+    environment["OLA_DATABASE_MIGRATION_URL"] = "postgresql+psycopg://must-not-be-used"
+
+    with tempfile.TemporaryDirectory() as working_directory:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=Path(working_directory),
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+
+    assert result.returncode != 0
+    assert "OLA_DATABASE_PREFLIGHT_URL is required" in result.stderr
+    assert "ModuleNotFoundError" not in result.stderr
+    script_source = script.read_text(encoding="utf-8")
+    assert "connection.exec_driver_sql(\"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY\")" in script_source
+    assert "OLA_DATABASE_MIGRATION_URL" not in script_source
+
+
+
+def test_evidence_v5_preflight_cli_reports_unknown_without_exposing_exception(monkeypatch, capsys):
+    import importlib.util
+    import json
+    from contextlib import nullcontext
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script_path = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    spec = importlib.util.spec_from_file_location("ola_v5_preflight_cli_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv(
+        "OLA_DATABASE_PREFLIGHT_URL",
+        "postgresql+psycopg://readonly:placeholder@localhost/ola_test",
+    )
+
+    class FakeConnection:
+        def begin(self):
+            return nullcontext()
+
+        def exec_driver_sql(self, statement):
+            assert statement == (
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
+
+    class FakeEngine:
+        disposed = False
+
+        def connect(self):
+            return nullcontext(FakeConnection())
+
+        def dispose(self):
+            self.disposed = True
+
+    fake_engine = FakeEngine()
+    monkeypatch.setattr(module, "create_engine", lambda *args, **kwargs: fake_engine)
+
+    def fail_preflight(_connection):
+        raise RuntimeError("sensitive connection detail must not be printed")
+
+    monkeypatch.setattr(module, "preflight_postgres_evidence_v5_migration", fail_preflight)
+
+    assert module.main() == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "read_only": True,
+        "status": "UNKNOWN",
+        "ready_for_operator_review": False,
+        "mode_cache_mismatch": None,
+        "blockers": ["preflight_query_failed"],
+        "error_type": "RuntimeError",
+    }
+    assert fake_engine.disposed is True
+
+
+
+def test_evidence_v5_preflight_cli_reports_unknown_when_engine_creation_fails(
+    monkeypatch, capsys,
+):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script_path = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    spec = importlib.util.spec_from_file_location("ola_v5_preflight_engine_failure_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv(
+        "OLA_DATABASE_PREFLIGHT_URL",
+        "postgresql+psycopg://readonly:placeholder@localhost/ola_test",
+    )
+
+    def fail_engine_creation(*_args, **_kwargs):
+        raise RuntimeError("sensitive engine construction detail must not be printed")
+
+    monkeypatch.setattr(module, "create_engine", fail_engine_creation)
+
+    assert module.main() == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "read_only": True,
+        "status": "UNKNOWN",
+        "ready_for_operator_review": False,
+        "mode_cache_mismatch": None,
+        "blockers": ["preflight_query_failed"],
+        "error_type": "RuntimeError",
+    }
+
+
+
+def test_evidence_v5_preflight_cli_reports_unknown_for_unsupported_database_url(
+    monkeypatch, capsys,
+):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    script_path = repository_root / "scripts" / "preflight_postgres_evidence_v5.py"
+    spec = importlib.util.spec_from_file_location("ola_v5_preflight_invalid_url_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv("OLA_DATABASE_PREFLIGHT_URL", "mysql://readonly:placeholder@localhost/ola_test")
+
+    assert module.main() == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "read_only": True,
+        "status": "UNKNOWN",
+        "ready_for_operator_review": False,
+        "mode_cache_mismatch": None,
+        "blockers": ["preflight_query_failed"],
+        "error_type": "ValueError",
+    }
+

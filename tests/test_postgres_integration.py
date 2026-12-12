@@ -528,6 +528,8 @@ def test_postgres_startup_rejects_runtime_owned_security_definer_trigger_functio
 
 
 
+
+
 def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkeypatch):
     import base64
 
@@ -587,3 +589,470 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
         "prev_hash": row.prev_hash, "record_hash": row.record_hash,
     } for row in rows]
     assert verify_chain(records) == (True, "ok")
+
+
+def _insert_preflight_evidence_record(migration_engine, tenant_id, payload):
+    import json
+    import uuid
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                str(uuid.uuid4()), tenant_id, 0, "customer.note",
+                json.dumps(payload), "0" * 64, "1" * 64,
+            ),
+        )
+
+
+def test_postgres_evidence_v5_preflight_is_read_only_and_accepts_empty_cache(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.connect() as conn:
+        before_evidence = conn.exec_driver_sql("SELECT COUNT(*) FROM evidence_records").scalar_one()
+        before_modes = conn.exec_driver_sql("SELECT COUNT(*) FROM ola_evidence_chain_modes").scalar_one()
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+        after_evidence = conn.exec_driver_sql("SELECT COUNT(*) FROM evidence_records").scalar_one()
+        after_modes = conn.exec_driver_sql("SELECT COUNT(*) FROM ola_evidence_chain_modes").scalar_one()
+
+    assert report["read_only"] is True
+    assert report["ready_for_operator_review"] is True
+    assert report["mode_cache_mismatch"] is False
+    assert report["orphan_mode_cache_entries"] == []
+    assert before_evidence == after_evidence == report["evidence_record_count"] == 0
+    assert before_modes == after_modes == report["mode_cache_entry_count"] == 0
+
+
+def test_postgres_evidence_v5_preflight_marks_orphan_mode_cache_entry_without_repair(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    orphan_tenant = "orphan-" + __import__("uuid").uuid4().hex[:24]
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+            VALUES (%s, %s, %s)
+            """,
+            (orphan_tenant, 7, False),
+        )
+
+    with migration_engine.connect() as conn:
+        before = conn.exec_driver_sql(
+            "SELECT tenant_id, last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (orphan_tenant,),
+        ).one()
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+        after = conn.exec_driver_sql(
+            "SELECT tenant_id, last_seq, v5_activated FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (orphan_tenant,),
+        ).one()
+
+    assert report["mode_cache_mismatch"] is True
+    assert report["ready_for_operator_review"] is False
+    assert "orphan_mode_cache_entries" in report["blockers"]
+    assert report["orphan_mode_cache_entries"] == [{
+        "tenant_id": orphan_tenant,
+        "last_seq": 7,
+        "v5_activated": False,
+        "state": "orphan_mode_cache_entry",
+    }]
+    assert tuple(before) == tuple(after) == (orphan_tenant, 7, False)
+
+
+def test_postgres_evidence_v5_preflight_blocks_last_seq_cache_mismatch(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = "mismatch-" + __import__("uuid").uuid4().hex[:20]
+    _insert_preflight_evidence_record(migration_engine, tenant_id, {"legacy": "v4"})
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE ola_evidence_chain_modes SET last_seq = 9 WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["mode_cache_mismatch"] is True
+    assert report["ready_for_operator_review"] is False
+    assert report["cache_mismatches"][0]["tenant_id"] == tenant_id
+    assert report["cache_mismatches"][0]["last_seq_mismatch"] is True
+    assert report["cache_mismatches"][0]["v5_activation_mismatch"] is False
+
+
+def test_postgres_evidence_v5_preflight_blocks_v5_activation_cache_mismatch(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = "mismatch-" + __import__("uuid").uuid4().hex[:20]
+    _insert_preflight_evidence_record(migration_engine, tenant_id, {"legacy": "v4"})
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE ola_evidence_chain_modes SET v5_activated = TRUE WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["mode_cache_mismatch"] is True
+    assert report["ready_for_operator_review"] is False
+    assert report["cache_mismatches"][0]["tenant_id"] == tenant_id
+    assert report["cache_mismatches"][0]["last_seq_mismatch"] is False
+    assert report["cache_mismatches"][0]["v5_activation_mismatch"] is True
+
+
+@pytest.mark.parametrize("payload", [
+    {"application_data": "legacy v1"},
+    {"__ola_evidence_v2__": {"version": 2}},
+    {"__ola_evidence_v3__": {"version": 3}},
+    {"__ola_evidence_v4__": {"version": 4}},
+    {
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "preflight-test-key",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    },
+])
+def test_postgres_migration_blocks_missing_mode_cache_for_any_evidence_version(postgres_db, payload):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = "legacy-" + __import__("uuid").uuid4().hex[:20]
+    _insert_preflight_evidence_record(migration_engine, tenant_id, payload)
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_table_missing" in report["blockers"]
+
+    with pytest.raises(RuntimeError, match="preflight blocked: mode_cache_table_missing"):
+        database.migrate_postgres_schema(migration_engine)
+
+    inspector = __import__("sqlalchemy").inspect(migration_engine)
+    assert inspector.has_table("evidence_records")
+    assert not inspector.has_table("ola_evidence_chain_modes")
+
+
+def test_postgres_evidence_v5_preflight_allows_missing_cache_only_with_empty_history(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["evidence_record_count"] == 0
+    assert report["mode_cache_table_present"] is False
+    assert report["ready_for_operator_review"] is True
+    assert report["mode_cache_mismatch"] is False
+
+
+def test_postgres_evidence_v5_preflight_rejects_invalid_cache_schema(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) PRIMARY KEY
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+
+
+
+
+def test_postgres_evidence_v5_preflight_rejects_nullable_or_wrong_cache_columns(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) PRIMARY KEY,
+                last_seq BIGINT,
+                v5_activated BOOLEAN NOT NULL DEFAULT FALSE
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+
+
+def test_postgres_evidence_v5_preflight_rejects_cache_without_primary_key(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id VARCHAR(36) NOT NULL,
+                last_seq INTEGER NOT NULL,
+                v5_activated BOOLEAN NOT NULL DEFAULT FALSE
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+
+
+def test_postgres_migration_creates_missing_cache_only_for_empty_history(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+    assert report["evidence_record_count"] == 0
+    assert report["ready_for_operator_review"] is True
+
+    database.migrate_postgres_schema(migration_engine)
+
+    inspector = __import__("sqlalchemy").inspect(migration_engine)
+    assert inspector.has_table("ola_evidence_chain_modes")
+    with migration_engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes"
+        ).scalar_one() == 0
+
+
+
+@pytest.mark.parametrize("payload", [
+    {"application_data": "legacy v1"},
+    {"__ola_evidence_v2__": {"version": 2}},
+    {"__ola_evidence_v3__": {"version": 3}},
+    {"__ola_evidence_v4__": {"version": 4}},
+    {
+        "__ola_evidence_v5__": {
+            "version": 5,
+            "key_id": "preflight-missing-entry",
+            "record_type": "customer.note",
+            "producer": "ola_runtime",
+        }
+    },
+])
+def test_postgres_preflight_blocks_missing_tenant_cache_row_without_repair(postgres_db, payload):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_id = "missing-" + __import__("uuid").uuid4().hex[:20]
+    _insert_preflight_evidence_record(migration_engine, tenant_id, payload)
+
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "DELETE FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+
+    with migration_engine.connect() as conn:
+        before_evidence = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM evidence_records WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+        before_cache = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+        after_evidence = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM evidence_records WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+        after_cache = conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one()
+
+    assert report["mode_cache_mismatch"] is True
+    assert report["ready_for_operator_review"] is False
+    assert "missing_mode_cache_entries" in report["blockers"]
+    assert {
+        "tenant_id": tenant_id,
+        "evidence_last_seq": 0,
+        "evidence_v5_activated": "__ola_evidence_v5__" in payload,
+        "state": "missing_mode_cache_entry",
+    } in report["missing_mode_cache_entries"]
+    assert before_evidence == after_evidence == 1
+    assert before_cache == after_cache == 0
+
+    with pytest.raises(RuntimeError, match="preflight blocked: missing_mode_cache_entries"):
+        database.migrate_postgres_schema(migration_engine)
+
+    with migration_engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT COUNT(*) FROM ola_evidence_chain_modes WHERE tenant_id = %s",
+            (tenant_id,),
+        ).scalar_one() == 0
+
+
+
+def test_postgres_evidence_v5_preflight_rejects_noncanonical_cache_column_types(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE ola_evidence_chain_modes")
+        conn.exec_driver_sql("""
+            CREATE TABLE ola_evidence_chain_modes (
+                tenant_id TEXT NOT NULL PRIMARY KEY,
+                last_seq BIGINT NOT NULL,
+                v5_activated SMALLINT NOT NULL DEFAULT 0
+            )
+        """)
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is True
+    assert "mode_cache_schema_invalid" in report["blockers"]
+
+
+
+def test_postgres_evidence_v5_preflight_rejects_noncanonical_evidence_seq_type(postgres_db):
+    database, _runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ALTER COLUMN seq TYPE TEXT USING seq::text"
+        )
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is False
+    assert "evidence_records_schema_invalid" in report["blockers"]
+
+
+def test_postgres_evidence_v5_preflight_rejects_missing_tenant_sequence_uniqueness(postgres_db):
+    database, _runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert report["mode_cache_mismatch"] is False
+    assert "evidence_records_schema_invalid" in report["blockers"]
+
+def test_postgres_preflight_rejects_partial_unique_evidence_index(postgres_db):
+    database, _runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "ALTER TABLE evidence_records DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX ix_evidence_partial_tenant_seq "
+            "ON evidence_records (tenant_id, seq) WHERE seq > 0"
+        )
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert "evidence_records_schema_invalid" in report["blockers"]
+
+
+def test_postgres_preflight_rejects_invalid_unique_evidence_index(postgres_db):
+    database, _runtime_engine, migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    tenant_id = str(uuid.uuid4())
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DROP CONSTRAINT uq_evidence_tenant_seq"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DISABLE TRIGGER evidence_no_v5_downgrade"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "DISABLE TRIGGER evidence_advance_v5_chain_mode"
+        )
+        for _ in range(2):
+            conn.exec_driver_sql(
+                f'INSERT INTO "{schema}".evidence_records '
+                "(id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()),
+                    tenant_id,
+                    7,
+                    "ci_invalid_unique_index",
+                    "{}",
+                    "0" * 64,
+                    "1" * 64,
+                ),
+            )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ENABLE TRIGGER evidence_no_v5_downgrade"
+        )
+        conn.exec_driver_sql(
+            f'ALTER TABLE "{schema}".evidence_records '
+            "ENABLE TRIGGER evidence_advance_v5_chain_mode"
+        )
+
+    with admin_engine.connect() as base_connection:
+        connection = base_connection.execution_options(isolation_level="AUTOCOMMIT")
+        with pytest.raises(DBAPIError):
+            connection.exec_driver_sql(
+                f'CREATE UNIQUE INDEX CONCURRENTLY ix_evidence_invalid_tenant_seq '
+                f'ON "{schema}".evidence_records (tenant_id, seq)'
+            )
+
+    with admin_engine.connect() as conn:
+        invalid = conn.exec_driver_sql(
+            """
+            SELECT i.indisvalid
+            FROM pg_catalog.pg_index AS i
+            JOIN pg_catalog.pg_class AS t ON t.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = t.relnamespace
+            JOIN pg_catalog.pg_class AS x ON x.oid = i.indexrelid
+            WHERE n.nspname = %s
+              AND t.relname = 'evidence_records'
+              AND x.relname = 'ix_evidence_invalid_tenant_seq'
+            """,
+            (schema,),
+        ).scalar_one()
+        assert invalid is False
+        reflected = [
+            index for index in __import__("sqlalchemy").inspect(conn).get_indexes(
+                "evidence_records", schema=schema
+            )
+            if index.get("name") == "ix_evidence_invalid_tenant_seq"
+        ]
+        assert len(reflected) == 1
+        assert reflected[0].get("dialect_options", {}).get("postgresql_invalid") is True
+
+    # Keep cache state consistent so the invalid-index assertion cannot be
+    # satisfied by the independent missing-tenant-cache blocker.
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            INSERT INTO ola_evidence_chain_modes (tenant_id, last_seq, v5_activated)
+            VALUES (%s, %s, %s)
+            """,
+            (tenant_id, 7, False),
+        )
+
+    with migration_engine.connect() as conn:
+        report = database.preflight_postgres_evidence_v5_migration(conn)
+
+    assert report["ready_for_operator_review"] is False
+    assert "evidence_records_schema_invalid" in report["blockers"]
