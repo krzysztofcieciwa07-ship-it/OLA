@@ -14,10 +14,10 @@ REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 
-# These exact check-run contexts were refreshed from canonical main SHA
-# 951116a2b96f16e74b192b7d508fd19c64e338f8 on 2026-12-03.
-# Matrix job contexts include their workflow/job path prefixes; GitHub requires
-# exact names and does not infer them from workflow display names.
+# Exact required contexts are pinned to GitHub Actions' check-run names.
+# Keep the dedicated release-attestation and finalize-production-evidence jobs
+# required separately from final-production: a successful image build alone
+# is not a successful final production-evidence run.
 CHECKS = (
     "CodeQL / actions",
     "CodeQL / python",
@@ -28,6 +28,8 @@ CHECKS = (
     "evidence-graph",
     "evidence-graph-ubuntu26-compat",
     "final-production",
+    "release-attestation",
+    "finalize-production-evidence",
     "gitleaks",
     "human-gate-policy-tests",
     "real_ollama_flow / nina-igor-ollama-full-flow",
