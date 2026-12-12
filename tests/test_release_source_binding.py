@@ -331,6 +331,8 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("def require_subject(items, expected_name, expected_sha256, label):", attestation)
         self.assertIn("require_subject(image_sbom, \"ola-release-image.tar\", image_sha256,", attestation)
         self.assertIn('sbom.get("spdxVersion") != "SPDX-2.3"', attestation)
+        self.assertIn('statement.get("predicate") == sbom', attestation)
+        self.assertIn("RELEASE_IMAGE_SPDX_SBOM_CONTENT_MISMATCH", attestation)
         self.assertNotIn("\\${TARGET_SOURCE_SHA}", attestation)
 
 
