@@ -123,13 +123,14 @@ jobs:
           python - "$before" <<'PY'
           import json,sys
           before=int(sys.argv[1])
+          first=json.load(open("first.json", encoding="utf-8"))
           second=json.load(open("second.json", encoding="utf-8"))
           final=json.load(open("final-checkpoint.json", encoding="utf-8"))
           assert second["result_status"]=="VERIFIED", second
           assert second["final_result"]=="437", second
           assert second["execution_count"]==6, second
           assert second["worker_instance_count"]==1, second
-          assert second["worker_instance_id"]==json.load(open("first.json", encoding="utf-8"))["worker_instance_id"], (first,second)
+          assert second["worker_instance_id"]==first["worker_instance_id"], (first,second)
           assert final["chain_status"]=="VERIFIED", final
           assert final["count"]>before, (before,final)
           assert final["next_seq"]==final["count"]
