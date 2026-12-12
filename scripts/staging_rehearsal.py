@@ -158,7 +158,8 @@ def verify_worker_container(project):
         "nano_cpus": host.get("NanoCpus"),
         "pids_limit": host.get("PidsLimit"),
         "worker_init_shim_disabled": host.get("Init") is not True,
-        "protected_server_is_pid1": host.get("Init") is not True,
+        "protected_server_is_pid1": host.get("Init") is not True
+            and "app.agent_worker:app" in " ".join(config.get("Cmd", [])),
         "network_internal": network.get("Internal"),
         "worker_data_mount_count": len(unexpected_mounts),
         "worker_tmpfs_mount_count": len(mounts) - len(unexpected_mounts),
