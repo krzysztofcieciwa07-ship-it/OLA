@@ -819,7 +819,7 @@ def test_supervisor_response_total_duration_limit_stops_slow_stream(monkeypatch)
         def __exit__(self, *args):
             return False
 
-        def iter_raw(self):
+        def iter_raw(self, chunk_size=None):
             chunks_read.append("first")
             yield b"1"
             chunks_read.append("second")
@@ -878,13 +878,13 @@ def test_supervisor_rejects_compressed_worker_response_before_read(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def iter_raw(self):
+        def iter_raw(self, chunk_size=None):
             self.iterated = True
             yield b"compressed"
 
     response = CompressedResponse()
     monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: response)
-    with pytest.raises(RuntimeError, match="compressed responses are not accepted"):
+    with pytest.raises(RuntimeError, match="encoded isolated worker responses are not permitted"):
         _post_limited(
             "http://ola-agent-worker:8090/v1/execute",
             content=b"request",
