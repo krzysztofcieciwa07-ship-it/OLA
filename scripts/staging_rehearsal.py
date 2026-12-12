@@ -102,7 +102,9 @@ def verify_worker_container(project):
     if "no-new-privileges:true" not in (host.get("SecurityOpt") or []):
         raise RuntimeError("worker no-new-privileges is missing")
     if (host.get("Privileged") is True or host.get("PidMode") == "host"
-            or host.get("IpcMode") == "host" or host.get("UTSMode") == "host"):
+            or host.get("IpcMode") == "host" or host.get("UTSMode") == "host"
+            or host.get("UsernsMode") == "host"
+            or host.get("CgroupnsMode") == "host"):
         raise RuntimeError("worker has privileged or host-shared namespaces")
     if host.get("Devices") or host.get("DeviceRequests"):
         raise RuntimeError("worker must not receive host devices or device requests")
@@ -193,9 +195,12 @@ else:
         "pids_limit": host.get("PidsLimit"),
         "worker_init_shim_disabled": host.get("Init") is not True,
         "host_namespaces_isolated": (
-            host.get("PidMode") != "host"
+            host.get("NetworkMode") == network_name
+            and host.get("PidMode") != "host"
             and host.get("IpcMode") != "host"
             and host.get("UTSMode") != "host"
+            and host.get("UsernsMode") != "host"
+            and host.get("CgroupnsMode") != "host"
         ),
         "device_access_absent": not host.get("Devices") and not host.get("DeviceRequests"),
         "protected_server_is_pid1": host.get("Init") is not True
