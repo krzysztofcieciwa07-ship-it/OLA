@@ -716,6 +716,7 @@ def test_supervisor_response_stream_limit_stops_before_reading_excess_body(monke
             headers={},
             timeout=1,
             max_bytes=4,
+            max_duration_seconds=1,
         )
     assert chunks_read == ["first", "second"]
 
@@ -761,3 +762,44 @@ def test_independent_worker_attestation_binds_prior_execution_digest(monkeypatch
     ok, reason = verify_worker_attestation(evidence, "codeact")
     assert not ok
     assert reason == "worker prior execution digest mismatch"
+
+
+
+def test_supervisor_response_total_duration_limit_stops_slow_stream(monkeypatch):
+    chunks_read = []
+    times = iter((100.0, 100.5, 102.0))
+
+    class SlowResponse:
+        status_code = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_bytes(self):
+            chunks_read.append("first")
+            yield b"1"
+            chunks_read.append("second")
+            yield b"2"
+            chunks_read.append("third")
+            yield b"never-read"
+
+    monkeypatch.setattr(
+        "app.agent_worker_client.time.monotonic", lambda: next(times)
+    )
+    monkeypatch.setattr(
+        "httpx.stream", lambda *args, **kwargs: SlowResponse()
+    )
+    with pytest.raises(RuntimeError, match="response exceeded time limit"):
+        _post_limited(
+            "http://ola-agent-worker:8090/v1/execute",
+            content=b"request",
+            headers={},
+            timeout=1,
+            max_bytes=100,
+            max_duration_seconds=1,
+        )
+    assert chunks_read == ["first", "second"]
