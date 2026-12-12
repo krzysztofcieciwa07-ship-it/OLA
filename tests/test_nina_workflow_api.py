@@ -259,7 +259,10 @@ def test_parallel_dag_is_blocked_outside_legacy_mode(monkeypatch, execution_mode
     key = f"workflow-worker-boundary-{uuid.uuid4()}"
     _tenant(key)
     monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
-    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", execution_mode)
+    if execution_mode is None:
+        monkeypatch.delenv("OLA_AGENT_EXECUTION_MODE", raising=False)
+    else:
+        monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", execution_mode)
     invoked = []
     monkeypatch.setattr(
         main_module, "run_nina_workflow",
