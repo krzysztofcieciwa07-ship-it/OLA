@@ -246,7 +246,8 @@ def test_public_evidence_rejects_non_object_payload_without_poisoning_tenant():
 
 
 
-def test_parallel_dag_is_blocked_in_isolated_worker_mode(monkeypatch):
+@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode"])
+def test_parallel_dag_is_blocked_outside_legacy_mode(monkeypatch, execution_mode):
     import app.main as main_module
 
     key = f"workflow-worker-boundary-{uuid.uuid4()}"
