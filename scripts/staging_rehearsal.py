@@ -358,6 +358,8 @@ def main():
                 "tenant_id": agent_tenant_id,
                 "execution_boundary": agent_proof["execution_boundary"],
                 "agent_evidence_count": agent_proof["evidence_count"],
+                "worker_instance_id": agent_proof["worker_instance_id"],
+                "worker_instance_count": agent_proof["worker_instance_count"],
                 "nina": nina_result["nina"]["status"],
                 "igor": nina_result["igor"]["status"],
                 "replay": nina_result["replay_verification"]["status"],
