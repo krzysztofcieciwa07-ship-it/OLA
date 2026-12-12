@@ -98,6 +98,7 @@ jobs:
           assert worker["worker_data_mount_count"]==0, proof
           assert worker["worker_tmpfs_mount_count"]==1, proof
           assert worker["worker_tmpfs_options_verified"] is True, proof
+          assert worker["parent_environment_access_denied"] is True, proof
           assert worker["published_ports"] is False, proof
           run=proof["isolated_agent_run"]
           assert run["execution_boundary"]=="isolated_worker_container_v1", proof
