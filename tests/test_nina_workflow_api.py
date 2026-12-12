@@ -252,7 +252,7 @@ def test_public_evidence_rejects_non_object_payload_without_poisoning_tenant():
 
 
 
-@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode"])
+@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode", None])
 def test_parallel_dag_is_blocked_outside_legacy_mode(monkeypatch, execution_mode):
     import app.main as main_module
 
