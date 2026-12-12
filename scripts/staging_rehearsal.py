@@ -134,7 +134,7 @@ def verify_worker_container(project):
         "IpcMode": {"", "private"},
         "UTSMode": {"", "private"},
         "UsernsMode": {"", "private"},
-        "CgroupnsMode": {"", "private"},
+        "CgroupnsMode": {"private"},
     }
     for field, allowed_modes in allowed_namespace_modes.items():
         if (host.get(field) or "") not in allowed_modes:
@@ -241,6 +241,7 @@ else:
         ),
         "user_namespace_mode": host.get("UsernsMode") or "daemon_default",
         "cgroup_namespace_mode": host.get("CgroupnsMode") or "daemon_default",
+        "cgroup_namespace_isolation_verified": host.get("CgroupnsMode") == "private",
         **daemon_userns,
         "device_access_absent": (
             not host.get("Devices") and not host.get("DeviceRequests")
