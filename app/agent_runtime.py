@@ -1000,6 +1000,9 @@ def verify_agent_run(tenant_id, run_id):
             ("worker_response_hmac_body_and_capability_binding"
              if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
              else "no_worker_response_hmac_binding_for_legacy_run"),
+            ("prior_execution_context_reconstructed_from_previous_evidence"
+             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+             else "no_worker_prior_execution_context_binding_for_legacy_run"),
         ],
         "not_established": [
             ("worker_compromise_resistance_between_roles"
