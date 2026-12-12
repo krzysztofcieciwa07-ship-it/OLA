@@ -526,51 +526,75 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
-          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          gh attestation verify "evidence/ola-source-\${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --format json > source-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --format json > image-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 --format json > image-sbom-attestation-verification.json
           python - <<'PY'
           import hashlib
           import json
           import os
-          import sys
           from pathlib import Path
 
           def statements(path):
               data = json.loads(Path(path).read_text(encoding="utf-8"))
-              if not isinstance(data, list):
-                  raise SystemExit("Unexpected attestation response shape: " + path)
+              if not isinstance(data, list) or not data:
+                  raise SystemExit("Unexpected or empty attestation response: " + path)
               return [item.get("verificationResult", {}).get("statement", {}) for item in data]
 
+          def require(items, predicate, label):
+              if not any(
+                  item.get("_type") == in_toto and item.get("predicateType") == predicate
+                  for item in items
+              ):
+                  raise SystemExit(label + "_MISSING_OR_UNVERIFIED")
+
+          def require_subject(items, expected_name, expected_sha256, label):
+              for statement in items:
+                  for subject in statement.get("subject", []):
+                      digest = (subject.get("digest") or {}).get("sha256")
+                      if subject.get("name") == expected_name and digest == expected_sha256:
+                          return
+              raise SystemExit(label + "_SUBJECT_MISMATCH")
+
+          evidence = Path("evidence")
+          source_sha256 = (evidence / "source-sha256.txt").read_text(encoding="utf-8").split()[0]
+          image_sha256 = (evidence / "image-sha256.txt").read_text(encoding="utf-8").split()[0]
+          source_name = "ola-source-" + os.environ["TARGET_SOURCE_SHA"] + ".tar.gz"
           source = statements("source-attestation-verification.json")
           image = statements("image-attestation-verification.json")
+          image_sbom = statements("image-sbom-attestation-verification.json")
           in_toto = "https://in-toto.io/Statement/v1"
           slsa = "https://slsa.dev/provenance/v1"
-          spdx = "https://spdx.dev/Document"
-
-          def require(items, predicate, label):
-              if not any(item.get("_type") == in_toto and item.get("predicateType") == predicate for item in items):
-                  raise SystemExit(label + "_MISSING_OR_UNVERIFIED")
+          spdx = "https://spdx.dev/Document/v2.3"
 
           require(source, slsa, "SOURCE_SLSA_PROVENANCE")
           require(image, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
-          require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")
-          evidence = Path("evidence")
+          require(image_sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          require_subject(source, source_name, source_sha256, "SOURCE_SLSA_PROVENANCE")
+          require_subject(image, "ola-release-image.tar", image_sha256, "RELEASE_IMAGE_SLSA_PROVENANCE")
+          require_subject(image_sbom, "ola-release-image.tar", image_sha256, "RELEASE_IMAGE_SPDX_SBOM")
+
+          sbom = json.loads((evidence / "ola-release-image.spdx.json").read_text(encoding="utf-8"))
+          if sbom.get("spdxVersion") != "SPDX-2.3":
+              raise SystemExit("SBOM version is not SPDX-2.3")
           summary = {
               "schema": "ola-release-attestation-v1",
               "source_sha": os.environ["TARGET_SOURCE_SHA"],
-              "source_snapshot_sha256": (evidence / "source-sha256.txt").read_text().split()[0],
-              "release_image_sha256": (evidence / "image-sha256.txt").read_text().split()[0],
+              "source_snapshot_sha256": source_sha256,
+              "release_image_sha256": image_sha256,
               "release_image_config_digest": (evidence / "release-image-config-digest.txt").read_text().strip(),
               "sbom_sha256": hashlib.sha256((evidence / "ola-release-image.spdx.json").read_bytes()).hexdigest(),
+              "sbom_predicate_type": spdx,
               "source_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
               "image_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
-              "sbom_attestation": "VERIFIED_FOR_RELEASE_IMAGE",
+              "sbom_attestation": "VERIFIED_SPDX_2_3_FOR_RELEASE_IMAGE",
               "human_gate": "PENDING"
           }
           Path("release-attestation-summary.json").write_text(json.dumps(summary, sort_keys=True) + "\n", encoding="utf-8")
           print("SOURCE_SLSA_PROVENANCE=VERIFIED")
           print("RELEASE_IMAGE_SLSA_PROVENANCE=VERIFIED")
           print("RELEASE_IMAGE_SPDX_SBOM=VERIFIED")
+          print("RELEASE_ATTESTATION_SUBJECT_DIGESTS=VERIFIED")
           PY
 
       - name: Publish release attestation evidence
@@ -582,6 +606,7 @@ jobs:
           path: |
             source-attestation-verification.json
             image-attestation-verification.json
+            image-sbom-attestation-verification.json
             release-attestation-summary.json
 
   finalize-production-evidence:
