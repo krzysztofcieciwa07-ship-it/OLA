@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - name: Resolve target source SHA
         id: target
@@ -65,8 +65,9 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
-          # Producer DAG gate permits up to 25 min; cover it plus queue latency.
-          max_attempts=120
+          # Allow the nested NINA/IGOR producer and independent IGOR job to leave the queue.
+          # Bound the wait to 90 minutes and keep 30 minutes for image/Trivy/SBOM work.
+          max_attempts=360
           sleep_seconds=15
 
           for attempt in $(seq 1 "$max_attempts"); do
@@ -519,6 +520,27 @@ jobs:
           subject-path: evidence/ola-release-image.tar
           sbom-path: evidence/ola-release-image.spdx.json
 
+      - name: Install pinned GitHub CLI for strict attestation identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="2.107.0"
+          archive="$RUNNER_TEMP/gh_${version}_linux_amd64.tar.gz"
+          install_dir="$RUNNER_TEMP/gh-pinned-${version}"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_amd64.tar.gz" \
+            --output "$archive"
+          echo "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270  $archive" | sha256sum --check --strict
+          mkdir -p "$install_dir"
+          tar -xzf "$archive" -C "$install_dir"
+          tool_dir="$install_dir/gh_${version}_linux_amd64/bin"
+          test -x "$tool_dir/gh"
+          mkdir -p "$RUNNER_TEMP/gh-pinned-bin"
+          install -m 0755 "$tool_dir/gh" "$RUNNER_TEMP/gh-pinned-bin/gh"
+          echo "$RUNNER_TEMP/gh-pinned-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gh-pinned-bin/gh" version | tee "$RUNNER_TEMP/gh-pinned-version.txt"
+          grep -Eq '^gh version 2\.107\.0([[:space:]]|$)' "$RUNNER_TEMP/gh-pinned-version.txt"
+
       - name: Independently verify release attestations
         env:
           GH_TOKEN: ${{ github.token }}
@@ -526,51 +548,82 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
-          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml" --format json > source-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://slsa.dev/provenance/v1 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml" --format json > image-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml" --format json > image-sbom-attestation-verification.json
           python - <<'PY'
           import hashlib
           import json
           import os
-          import sys
           from pathlib import Path
 
           def statements(path):
               data = json.loads(Path(path).read_text(encoding="utf-8"))
-              if not isinstance(data, list):
-                  raise SystemExit("Unexpected attestation response shape: " + path)
+              if not isinstance(data, list) or not data:
+                  raise SystemExit("Unexpected or empty attestation response: " + path)
               return [item.get("verificationResult", {}).get("statement", {}) for item in data]
 
+          def require(items, predicate, label):
+              if not any(
+                  item.get("_type") == in_toto and item.get("predicateType") == predicate
+                  for item in items
+              ):
+                  raise SystemExit(label + "_MISSING_OR_UNVERIFIED")
+
+          def require_subject(items, expected_name, expected_sha256, label):
+              for statement in items:
+                  for subject in statement.get("subject", []):
+                      digest = (subject.get("digest") or {}).get("sha256")
+                      if subject.get("name") == expected_name and digest == expected_sha256:
+                          return
+              raise SystemExit(label + "_SUBJECT_MISMATCH")
+
+          evidence = Path("evidence")
+          source_sha256 = (evidence / "source-sha256.txt").read_text(encoding="utf-8").split()[0]
+          image_sha256 = (evidence / "image-sha256.txt").read_text(encoding="utf-8").split()[0]
+          source_name = "ola-source-" + os.environ["TARGET_SOURCE_SHA"] + ".tar.gz"
           source = statements("source-attestation-verification.json")
           image = statements("image-attestation-verification.json")
+          image_sbom = statements("image-sbom-attestation-verification.json")
           in_toto = "https://in-toto.io/Statement/v1"
           slsa = "https://slsa.dev/provenance/v1"
-          spdx = "https://spdx.dev/Document"
-
-          def require(items, predicate, label):
-              if not any(item.get("_type") == in_toto and item.get("predicateType") == predicate for item in items):
-                  raise SystemExit(label + "_MISSING_OR_UNVERIFIED")
+          spdx = "https://spdx.dev/Document/v2.3"
 
           require(source, slsa, "SOURCE_SLSA_PROVENANCE")
           require(image, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
-          require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")
-          evidence = Path("evidence")
+          require(image_sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          require_subject(source, source_name, source_sha256, "SOURCE_SLSA_PROVENANCE")
+          require_subject(image, "ola-release-image.tar", image_sha256, "RELEASE_IMAGE_SLSA_PROVENANCE")
+          require_subject(image_sbom, "ola-release-image.tar", image_sha256, "RELEASE_IMAGE_SPDX_SBOM")
+
+          sbom = json.loads((evidence / "ola-release-image.spdx.json").read_text(encoding="utf-8"))
+          if sbom.get("spdxVersion") != "SPDX-2.3":
+              raise SystemExit("SBOM version is not SPDX-2.3")
+          if not any(
+              statement.get("_type") == in_toto
+              and statement.get("predicateType") == spdx
+              and statement.get("predicate") == sbom
+              for statement in image_sbom
+          ):
+              raise SystemExit("RELEASE_IMAGE_SPDX_SBOM_CONTENT_MISMATCH")
           summary = {
               "schema": "ola-release-attestation-v1",
               "source_sha": os.environ["TARGET_SOURCE_SHA"],
-              "source_snapshot_sha256": (evidence / "source-sha256.txt").read_text().split()[0],
-              "release_image_sha256": (evidence / "image-sha256.txt").read_text().split()[0],
+              "source_snapshot_sha256": source_sha256,
+              "release_image_sha256": image_sha256,
               "release_image_config_digest": (evidence / "release-image-config-digest.txt").read_text().strip(),
               "sbom_sha256": hashlib.sha256((evidence / "ola-release-image.spdx.json").read_bytes()).hexdigest(),
+              "sbom_predicate_type": spdx,
               "source_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
               "image_attestation": "VERIFIED_BY_GITHUB_ACTIONS_ATTESTATION",
-              "sbom_attestation": "VERIFIED_FOR_RELEASE_IMAGE",
+              "sbom_attestation": "VERIFIED_SPDX_2_3_FOR_RELEASE_IMAGE",
               "human_gate": "PENDING"
           }
           Path("release-attestation-summary.json").write_text(json.dumps(summary, sort_keys=True) + "\n", encoding="utf-8")
           print("SOURCE_SLSA_PROVENANCE=VERIFIED")
           print("RELEASE_IMAGE_SLSA_PROVENANCE=VERIFIED")
           print("RELEASE_IMAGE_SPDX_SBOM=VERIFIED")
+          print("RELEASE_ATTESTATION_SUBJECT_DIGESTS=VERIFIED")
           PY
 
       - name: Publish release attestation evidence
@@ -582,6 +635,7 @@ jobs:
           path: |
             source-attestation-verification.json
             image-attestation-verification.json
+            image-sbom-attestation-verification.json
             release-attestation-summary.json
 
   finalize-production-evidence:
