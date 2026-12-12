@@ -812,3 +812,21 @@ def test_supervisor_response_total_duration_limit_stops_slow_stream(monkeypatch)
             max_duration_seconds=1,
         )
     assert chunks_read == ["first", "second"]
+
+
+
+def test_independent_worker_attestation_rejects_context_digest_not_reconstructed_from_prior_agents(monkeypatch):
+    from app.agent_worker_attestation import verify_worker_attestation
+
+    monkeypatch.setenv("OLA_AGENT_WORKER_CHANNEL_KEY", CHANNEL_KEY)
+    evidence = _attested_worker_evidence()
+    evidence["worker_prior_execution_digest"] = hashlib.sha256(
+        b"[]"
+    ).hexdigest()
+    ok, reason = verify_worker_attestation(
+        evidence,
+        "codeact",
+        expected_prior_execution_digest="f" * 64,
+    )
+    assert not ok
+    assert reason == "worker prior execution context digest mismatch"
