@@ -55,6 +55,7 @@ services:
       - "8090"
     networks:
       - agent-worker-internal
+    cgroup: private
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=16m
