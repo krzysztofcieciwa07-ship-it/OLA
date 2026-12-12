@@ -106,17 +106,14 @@ def test_final_gate_verifies_sbom_with_explicit_spdx_predicate():
     assert 'require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")' not in source
 
 
-def test_postgres_contract_runs_for_every_main_pull_request_and_scopes_main_push():
+def test_postgres_contract_runs_for_every_pr_and_main_push():
     triggers = trigger_block(workflow("paid-order-postgres.yml"), "permissions")
     pull_request = triggers[triggers.index("  pull_request:"):triggers.index("  push:")]
     push = triggers[triggers.index("  push:"):]
 
-    assert "branches: [main, integrate/signed-human-gate-v1-20261205]" in pull_request
-    assert "paths:" not in pull_request
+    assert pull_request.strip() == "pull_request:"
     assert "branches: [main]" in push
-    assert "paths:" in push
-    assert '".github/workflows/final-production-gate.yml"' in push
-    assert '"tests/test_autoflow_workflow_contract.py"' in push
+    assert "paths:" not in triggers
 
 
 def test_final_production_gate_wait_budget_covers_nested_12h_producers():
