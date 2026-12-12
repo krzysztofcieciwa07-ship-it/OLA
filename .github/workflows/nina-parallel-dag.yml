@@ -42,7 +42,10 @@ jobs:
   real-parallel-ollama:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Provider/DAG compatibility test only. The dedicated worker Docker
+    # staging gate is the isolation proof; this legacy host Ollama job is not.
     env:
+      OLA_AGENT_EXECUTION_MODE: in_process
       OLA_LLM_PROVIDER: ollama
       OLA_LLM_MODE: required
       OLA_LLM_MODEL: qwen2.5:0.5b-instruct
