@@ -31,6 +31,7 @@ CHECKS = (
     "release-attestation",
     "finalize-production-evidence",
     "gitleaks",
+    "human-gate-approval",
     "human-gate-policy-tests",
     "real_ollama_flow / nina-igor-ollama-full-flow",
     "ollama-real-runtime",
