@@ -14,35 +14,13 @@ REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 
-# These exact check-run contexts were refreshed from canonical main SHA
-# 951116a2b96f16e74b192b7d508fd19c64e338f8 on 2026-12-03.
-# Matrix job contexts include their workflow/job path prefixes; GitHub requires
-# exact names and does not infer them from workflow display names.
+# This is the single aggregate check produced by the current
+# .github/workflows/final-production-gate.yml. Its finalizer fails unless
+# every exact-source workflow gate, nested evidence producer, release
+# attestation and final manifest is complete and verified. Requiring the
+# aggregate avoids a brittle list of transient matrix job names.
 CHECKS = (
-    "CodeQL / actions",
-    "CodeQL / python",
-    "continuity",
-    "dag-tests",
-    "decision-evidence",
-    "e2e",
-    "evidence-graph",
-    "evidence-graph-ubuntu26-compat",
-    "final-production",
-    "gitleaks",
-    "real_ollama_flow / nina-igor-ollama-full-flow",
-    "ollama-real-runtime",
-    "real_ollama_flow / pr2-focused-tests",
-    "product-gate",
-    "provenance-gate-final",
-    "provenance-mutation",
-    "real-parallel-ollama",
-    "revenue-surface",
-    "runtime-proof",
-    "security-image",
-    "stress",
-    "test",
-    "verify",
-    "zizmor",
+    "finalize-production-evidence",
 )
 
 
@@ -72,7 +50,7 @@ def policy():
             {
                 "type": "pull_request",
                 "parameters": {
-                    "allowed_merge_methods": ["merge", "squash"],
+                    "allowed_merge_methods": ["merge"],
                     "dismiss_stale_reviews_on_push": True,
                     "require_code_owner_review": False,
                     "require_last_push_approval": True,
@@ -90,6 +68,19 @@ def policy():
             },
         ],
     }
+
+
+def validate_main_commit_signature(payload, expected_sha):
+    """Require GitHub to verify the exact main HEAD signature before policy activation."""
+    if not isinstance(payload, dict) or payload.get("sha") != expected_sha:
+        raise RuntimeError("main commit response does not match the exact target SHA")
+    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+    verification = (payload.get("commit") or {}).get("verification") or {}
+    if verification.get("verified") is not True or verification.get("reason") != "valid":
+        raise RuntimeError("main HEAD commit does not have a GitHub-verified valid signature")
+    return {"sha": expected_sha, "signature": "GITHUB_VERIFIED"}
+
 
 
 def validate_check_runs(payload, expected_sha):
@@ -209,11 +200,18 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         raise RuntimeError("strict required status checks are not enabled")
 
     review = stored["pull_request"].get("parameters", {})
-    if (review.get("required_approving_review_count") != 1
-            or not review.get("dismiss_stale_reviews_on_push")
-            or not review.get("require_last_push_approval")
-            or not review.get("required_review_thread_resolution")):
-        raise RuntimeError("independent review requirements differ from the reviewed policy")
+    effective_review = effective["pull_request"].get("parameters", {})
+    for label, parameters in (("stored", review), ("effective", effective_review)):
+        if (
+            parameters.get("required_approving_review_count") != 1
+            or not parameters.get("dismiss_stale_reviews_on_push")
+            or not parameters.get("require_last_push_approval")
+            or not parameters.get("required_review_thread_resolution")
+            or parameters.get("allowed_merge_methods") != ["merge"]
+        ):
+            raise RuntimeError(
+                f"{label} independent-review or merge-method policy differs from the reviewed policy"
+            )
 
     if detail.get("target") != "branch":
         raise RuntimeError("ruleset target is not branch")
@@ -232,6 +230,8 @@ def apply():
     if branch.get("name") != "main":
         raise RuntimeError("Target main branch not verified")
     target_sha = (branch.get("commit") or {}).get("sha")
+    commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
+    signature_proof = validate_main_commit_signature(commit, target_sha)
     checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
     check_proof = validate_check_runs(checks, target_sha)
 
@@ -250,6 +250,7 @@ def apply():
     detail = gh("GET", f"repos/{REPO}/rulesets/{ruleset_id}")
     effective = gh("GET", f"repos/{REPO}/rules/branches/main")
     result = verify_ruleset(detail, effective, target_sha)
+    result["main_signature"] = signature_proof
     result["check_preflight"] = check_proof
     print(json.dumps(result, sort_keys=True))
 
