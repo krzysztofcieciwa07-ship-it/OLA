@@ -79,8 +79,8 @@ def verify_worker_attestation(evidence, expected_role):
         )
         expected_keys = {
             "schema", "request_id", "role", "task_digest",
-            "input_digest", "profile", "worker_instance_id",
-            "allowed_capabilities", "result",
+            "input_digest", "prior_execution_digest", "profile",
+            "worker_instance_id", "allowed_capabilities", "result",
         }
         if not isinstance(response, dict) or set(response) != expected_keys:
             return False, "worker response schema invalid"
@@ -94,6 +94,11 @@ def verify_worker_attestation(evidence, expected_role):
             return False, "worker task digest mismatch"
         if response.get("input_digest") != evidence.get("input_digest"):
             return False, "worker input digest mismatch"
+        prior_execution_digest = response.get("prior_execution_digest")
+        if (not isinstance(prior_execution_digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", prior_execution_digest)
+                or prior_execution_digest != evidence.get("worker_prior_execution_digest")):
+            return False, "worker prior execution digest mismatch"
 
         capabilities = response.get("allowed_capabilities")
         authorized = evidence.get("authorized_capabilities")
