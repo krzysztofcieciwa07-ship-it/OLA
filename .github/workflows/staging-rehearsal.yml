@@ -30,10 +30,13 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import os, secrets
-          value = secrets.token_hex(32)
-          print("::add-mask::" + value)
+          pepper = secrets.token_hex(32)
+          worker_key = secrets.token_hex(32)
+          for value in (pepper, worker_key):
+              print("::add-mask::" + value)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-              output.write("OLA_API_KEY_PEPPER=" + value + "\n")
+              output.write("OLA_API_KEY_PEPPER=" + pepper + "\n")
+              output.write("OLA_AGENT_WORKER_CHANNEL_KEY=" + worker_key + "\n")
               output.write("OLA_EVIDENCE_V4_KEYRING_JSON={\"ci-v4-2026\":\"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ==\"}\n")
               output.write("OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026\n")
           PY
