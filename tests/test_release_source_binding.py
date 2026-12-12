@@ -317,6 +317,11 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             "      - name: Publish release attestation evidence", 1
         )[0]
         self.assertIn("--predicate-type https://slsa.dev/provenance/v1", attestation)
+        self.assertIn("Install pinned GitHub CLI for strict attestation identity", workflow)
+        self.assertIn('version="2.107.0"', workflow)
+        self.assertIn("3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270", workflow)
+        self.assertIn('echo "$RUNNER_TEMP/gh-pinned-bin" >> "$GITHUB_PATH"', workflow)
+        self.assertIn('"$RUNNER_TEMP/gh-pinned-bin/gh" version', workflow)
         self.assertIn("--predicate-type https://spdx.dev/Document/v2.3", attestation)
         self.assertEqual(attestation.count("--signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml\""), 3)
         self.assertIn("image-sbom-attestation-verification.json", attestation)
