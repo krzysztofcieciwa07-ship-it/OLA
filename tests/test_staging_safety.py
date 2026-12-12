@@ -121,7 +121,9 @@ def test_teardown_failure_invalidates_receipt_and_return_code(monkeypatch, tmp_p
 
 
 
-def _install_worker_inspect_run(monkeypatch, project, host_overrides=None):
+def _install_worker_inspect_run(
+    monkeypatch, project, host_overrides=None, daemon_security_options=None
+):
     network_name = project + "_agent-worker-internal"
     host = {
         "ReadonlyRootfs": True,
@@ -147,6 +149,10 @@ def _install_worker_inspect_run(monkeypatch, project, host_overrides=None):
         "PortBindings": {},
     }
     host.update(host_overrides or {})
+    daemon_security_options = (
+        ["name=seccomp,profile=builtin"]
+        if daemon_security_options is None else daemon_security_options
+    )
     worker = {
         "State": {"Health": {"Status": "healthy"}},
         "Config": {
@@ -184,6 +190,8 @@ def _install_worker_inspect_run(monkeypatch, project, host_overrides=None):
             return json.dumps([worker if target == "worker-id" else supervisor])
         if args[:2] == ("docker", "network") and args[2] == "inspect":
             return json.dumps([{"Internal": True}])
+        if args[:2] == ("docker", "info"):
+            return json.dumps(daemon_security_options)
         if args[:2] == ("docker", "compose") and "exec" in args:
             return ""
         raise AssertionError("unexpected Docker staging command: " + repr(args))
@@ -198,8 +206,34 @@ def test_worker_container_inspection_accepts_private_namespace_profile(monkeypat
     assert profile["status"] == "VERIFIED"
     assert profile["host_namespaces_not_explicitly_shared"] is True
     assert profile["user_namespace_mode"] == "daemon_default"
+    assert profile["daemon_userns_remap_enabled"] is False
+    assert profile["daemon_rootless_enabled"] is False
+    assert profile["user_namespace_isolation_verified"] is False
     assert profile["cgroup_namespace_mode"] == "private"
     assert profile["device_access_absent"] is True
+
+
+
+@pytest.mark.parametrize(
+    ("daemon_security_options", "userns_remap", "rootless", "verified"),
+    [
+        (["name=seccomp,profile=builtin", "name=userns"], True, False, True),
+        (["name=rootless", "name=seccomp,profile=builtin"], False, True, True),
+        (["name=seccomp,profile=builtin", "name=cgroupns"], False, False, False),
+    ],
+)
+def test_worker_container_inspection_reports_daemon_user_namespace_assurance(
+    monkeypatch, daemon_security_options, userns_remap, rootless, verified
+):
+    project = "worker-inspect-userns"
+    _install_worker_inspect_run(
+        monkeypatch, project, daemon_security_options=daemon_security_options
+    )
+    profile = stage.verify_worker_container(project)
+    assert profile["daemon_userns_remap_enabled"] is userns_remap
+    assert profile["daemon_rootless_enabled"] is rootless
+    assert profile["user_namespace_isolation_verified"] is verified
+    assert profile["daemon_security_options"] == daemon_security_options
 
 
 @pytest.mark.parametrize(
