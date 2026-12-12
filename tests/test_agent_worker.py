@@ -748,6 +748,7 @@ def test_supervisor_response_content_length_rejected_before_stream_read(monkeypa
             headers={},
             timeout=1,
             max_bytes=4,
+            max_duration_seconds=1,
         )
     assert response.iterated is False
 
@@ -768,6 +769,14 @@ def test_independent_worker_attestation_binds_prior_execution_digest(monkeypatch
 def test_supervisor_response_total_duration_limit_stops_slow_stream(monkeypatch):
     chunks_read = []
     times = iter((100.0, 100.5, 102.0))
+    last_time = [102.0]
+
+    def fake_monotonic():
+        try:
+            last_time[0] = next(times)
+        except StopIteration:
+            pass
+        return last_time[0]
 
     class SlowResponse:
         status_code = 200
@@ -788,7 +797,7 @@ def test_supervisor_response_total_duration_limit_stops_slow_stream(monkeypatch)
             yield b"never-read"
 
     monkeypatch.setattr(
-        "app.agent_worker_client.time.monotonic", lambda: next(times)
+        "app.agent_worker_client.time.monotonic", fake_monotonic
     )
     monkeypatch.setattr(
         "httpx.stream", lambda *args, **kwargs: SlowResponse()
