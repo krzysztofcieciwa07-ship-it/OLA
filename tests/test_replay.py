@@ -163,3 +163,129 @@ def test_replay_rejects_empty_records():
     result = verify_replay([], expected_run_id="r1", expected_tenant_id="tenant-1", expected_record_count=0, expected_tip_hash=None)
     assert result["status"] == "UNKNOWN"
     assert result["reason"] == "replay is empty"
+
+
+def _isolated_worker_replay_rows(*, corrupt_last_prior_digest=False):
+    import hashlib
+    import uuid
+
+    run_id = "isolated-run"
+    tenant_id = "tenant-isolated"
+    worker_instance_id = str(uuid.uuid4())
+    roles = (
+        "codeact", "react", "agentic_rag",
+        "mcp_tool_use", "self_reflection", "multi_agent",
+    )
+    rows = [{
+        "id": "run-start",
+        "tenant_id": tenant_id,
+        "seq": 0,
+        "prev_hash": GENESIS_HASH,
+        "record_hash": "0" * 64,
+        "record_type": "execution.run.start",
+        "payload_json": json.dumps({
+            "run_id": run_id,
+            "execution_boundary": "isolated_worker_container_v1",
+        }),
+    }]
+    prior = []
+    for index, role in enumerate(roles, start=1):
+        normalized_prior = [
+            {
+                "agent": item["agent"],
+                "capability": item["capability"],
+                "tool_output": item["tool_output"],
+            }
+            for item in prior
+        ]
+        prior_digest = hashlib.sha256(
+            json.dumps(
+                normalized_prior, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        payload = {
+            "run_id": run_id,
+            "agent": role,
+            "capability": f"capability-{role}",
+            "tool_output": f"output-{role}",
+            "status": "RECORDED",
+            "execution_boundary": "isolated_worker_container_v1",
+            "worker_request_id": str(uuid.uuid4()),
+            "worker_instance_id": worker_instance_id,
+            "worker_response_digest": "a" * 64,
+            "worker_prior_execution_digest": (
+                "f" * 64 if corrupt_last_prior_digest and role == "multi_agent"
+                else prior_digest
+            ),
+            "worker_protocol": "ola.agent-worker.v1",
+            "worker_profile": "ola-agent-worker-unprivileged-v1",
+            "model_output_role": "advisory_only",
+            "action_result_source": "registered_capability",
+        }
+        rows.append({
+            "id": f"agent-{role}",
+            "tenant_id": tenant_id,
+            "seq": index,
+            "prev_hash": "0" * 64,
+            "record_hash": "0" * 64,
+            "record_type": f"agent.{role}",
+            "payload_json": json.dumps(payload),
+        })
+        prior.append(payload)
+    return rows
+
+
+def test_isolated_worker_replay_reconstructs_prior_execution_digest(monkeypatch):
+    import hashlib
+    import app.replay as replay_module
+
+    rows = _isolated_worker_replay_rows()
+    checked = []
+
+    monkeypatch.setattr(replay_module, "verify_chain", lambda _rows: (True, "ok"))
+    monkeypatch.setattr(replay_module, "trusted_record", lambda _record: True)
+
+    def verify_attestation(payload, role, expected_prior_execution_digest=None):
+        checked.append((role, expected_prior_execution_digest))
+        return (
+            payload["worker_prior_execution_digest"] == expected_prior_execution_digest,
+            "prior execution digest mismatch",
+        )
+
+    monkeypatch.setattr(replay_module, "verify_worker_attestation", verify_attestation)
+    result = replay_module.verify_replay(
+        rows, expected_run_id="isolated-run", expected_tenant_id="tenant-isolated"
+    )
+
+    assert result["status"] == "VERIFIED", result
+    assert [role for role, _ in checked] == [
+        "codeact", "react", "agentic_rag",
+        "mcp_tool_use", "self_reflection", "multi_agent",
+    ]
+    assert len(checked) == 6
+    assert checked[0][1] == hashlib.sha256(b"[]").hexdigest()
+    assert checked[-1][1] != hashlib.sha256(b"[]").hexdigest()
+
+
+def test_isolated_worker_replay_blocks_prior_execution_digest_mismatch(monkeypatch):
+    import app.replay as replay_module
+
+    rows = _isolated_worker_replay_rows(corrupt_last_prior_digest=True)
+    monkeypatch.setattr(replay_module, "verify_chain", lambda _rows: (True, "ok"))
+    monkeypatch.setattr(replay_module, "trusted_record", lambda _record: True)
+    monkeypatch.setattr(
+        replay_module,
+        "verify_worker_attestation",
+        lambda payload, role, expected_prior_execution_digest=None: (
+            payload["worker_prior_execution_digest"] == expected_prior_execution_digest,
+            "prior execution digest mismatch",
+        ),
+    )
+
+    result = replay_module.verify_replay(
+        rows, expected_run_id="isolated-run", expected_tenant_id="tenant-isolated"
+    )
+
+    assert result["status"] == "BLOCK"
+    assert result["reason"] == "prior execution digest mismatch"
