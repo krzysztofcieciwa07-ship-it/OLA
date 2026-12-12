@@ -16,6 +16,17 @@ from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
 
 
+def _tip(ctx):
+    """Read the current tenant evidence tip for an approval-bound report test."""
+    with SessionLocal() as db:
+        return db.scalar(
+            select(EvidenceRecord.record_hash)
+            .where(EvidenceRecord.tenant_id == ctx["tenant_id"])
+            .order_by(EvidenceRecord.seq.desc())
+            .limit(1)
+        )
+
+
 @pytest.fixture(autouse=True)
 def _sqlite_report_worker_nonce_adapter(monkeypatch):
     """Report-review unit tests run on SQLite; PostgreSQL nonce is proven separately."""
