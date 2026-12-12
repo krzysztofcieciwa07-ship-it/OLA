@@ -148,6 +148,17 @@ def verify_worker_container(project):
     if env_names & forbidden:
         raise RuntimeError("worker received a supervisor-only credential or endpoint")
 
+    # Execute a fresh process with the same container UID and prove it
+    # cannot open the environment of the protected Uvicorn PID 1.
+    proc_probe = (
+        "import errno,os,sys;"
+        "p='/proc/1/environ';"
+        "\\ntry: fd=os.open(p,os.O_RDONLY)"
+        "\\nexcept OSError as exc: sys.exit(0 if exc.errno in (errno.EACCES,errno.EPERM) else 2)"
+        "\\nelse: os.close(fd); sys.exit(1)"
+    )
+    run(*compose, "exec", "-T", "ola-agent-worker", "python", "-c", proc_probe)
+
     for service in ("ola", "ola-paid-order-worker"):
         service_id = run(*compose, "ps", "-q", service)
         if not service_id:
@@ -175,6 +186,7 @@ def verify_worker_container(project):
         "worker_tmpfs_options_verified": True,
         "published_ports": bool(host.get("PortBindings")),
         "supervisor_only_credentials_absent": True,
+        "parent_environment_access_denied": True,
         "profile": "ola-agent-worker-unprivileged-v1",
     }
 
