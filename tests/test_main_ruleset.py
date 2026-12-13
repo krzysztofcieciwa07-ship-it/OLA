@@ -163,6 +163,52 @@ def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_
     with pytest.raises(RuntimeError, match="effective independent-review"):
         module.verify_ruleset(detail, bad_effective["rules"], sha)
 
+def test_ruleset_verification_requires_strict_status_checks_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
+    with pytest.raises(RuntimeError, match="stored strict required status checks"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
+    with pytest.raises(RuntimeError, match="effective strict required status checks"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
+
+
+def test_ruleset_verification_requires_checks_to_apply_to_new_refs_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
+    with pytest.raises(RuntimeError, match="stored required checks must apply"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
+    with pytest.raises(RuntimeError, match="effective required checks must apply"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
+
+
 def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
     sha = "a" * 40
     good = module.policy()
