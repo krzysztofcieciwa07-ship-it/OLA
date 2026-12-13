@@ -14,6 +14,10 @@ def test_policy_is_active_nobypass_main_only():
     p = module.policy()
     assert p["target"] == "branch"
     assert p["enforcement"] == "active"
+    staged = module.policy(enforcement="disabled")
+    assert staged["enforcement"] == "disabled"
+    with pytest.raises(ValueError, match="must be active or disabled"):
+        module.policy(enforcement="invalid")
     assert p["bypass_actors"] == []
     assert p["conditions"]["ref_name"] == {
         "include": ["refs/heads/main"],
@@ -399,6 +403,66 @@ def test_candidate_stack_rejects_merge_commit_not_present_on_main():
     with pytest.raises(RuntimeError, match="not an ancestor"):
         module.validate_candidate_stack(pull_requests, comparisons, sha)
 
+
+
+
+def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_rules(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123}
+    active = {**module.policy(enforcement="active"), "id": 123}
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == path:
+            return disabled if sum(1 for m, p, _ in calls if m == "GET" and p == path) == 1 else active
+        if method == "PATCH" and request_path == path:
+            assert data == {"enforcement": "active"}
+            return {"enforcement": "active"}
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            return module.policy()["rules"]
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.create_and_verify_ruleset({"id": 123}, sha)
+    assert result["status"] == "VERIFIED"
+    assert result["staging_preflight"]["status"] == "VERIFIED_DISABLED"
+    assert result["enforcement"] == "active"
+    assert [(method, request_path) for method, request_path, _ in calls] == [
+        ("GET", path),
+        ("PATCH", path),
+        ("GET", path),
+        ("GET", f"repos/{module.REPO}/rules/branches/main"),
+    ]
+
+
+def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123}
+    active_bad = {**module.policy(enforcement="active"), "id": 123}
+    next(rule for rule in active_bad["rules"] if rule["type"] == "required_signatures")["type"] = "deletion"
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == path:
+            detail_reads = sum(1 for m, p, _ in calls if m == "GET" and p == path)
+            return disabled if detail_reads == 1 else active_bad
+        if method == "PATCH" and request_path == path:
+            return {"enforcement": "active"}
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            return module.policy()["rules"]
+        if method == "DELETE" and request_path == path:
+            return None
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="was deleted"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert ("PATCH", path, {"enforcement": "active"}) in calls
+    assert any(method == "DELETE" and request_path == path for method, request_path, _ in calls)
 
 def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
     sha = "a" * 40
