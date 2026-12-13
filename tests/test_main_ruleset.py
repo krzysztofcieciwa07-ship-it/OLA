@@ -783,12 +783,27 @@ def test_fetch_all_pull_request_reviews_paginates_until_short_page(monkeypatch):
     assert [path.rsplit("page=", 1)[1] for _, path in calls] == ["1", "2"]
 
 
+def test_fetch_all_pull_request_reviews_accepts_exactly_1000_after_empty_sentinel_page(monkeypatch):
+    calls = []
+
+    def fake_gh(method, path):
+        calls.append(path)
+        page = int(path.rsplit("page=", 1)[1])
+        return [{"id": (page - 1) * 100 + index, "state": "COMMENTED"} for index in range(100)] if page <= 10 else []
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.fetch_all_pull_request_reviews(368)
+    assert len(result) == 1000
+    assert len(calls) == 11
+    assert calls[-1].endswith("page=11")
+
+
 def test_fetch_all_pull_request_reviews_fails_closed_after_1000_entries(monkeypatch):
-    monkeypatch.setattr(
-        module,
-        "gh",
-        lambda method, path: [{"id": index, "state": "COMMENTED"} for index in range(100)],
-    )
+    def fake_gh(method, path):
+        page = int(path.rsplit("page=", 1)[1])
+        return [{"id": (page - 1) * 100 + index, "state": "COMMENTED"} for index in range(100)]
+
+    monkeypatch.setattr(module, "gh", fake_gh)
     with pytest.raises(RuntimeError, match="exceeds the bounded 1000-entry"):
         module.fetch_all_pull_request_reviews(368)
 
