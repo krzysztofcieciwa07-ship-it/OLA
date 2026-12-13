@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - fix/nina-dispatch-capability-enforcement-20261211
   schedule:
     - cron: "17 4 * * 3"
   workflow_dispatch:
