@@ -326,9 +326,11 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         pull_request_branches = triggers[triggers.index("  pull_request:") + 1:]
         self.assertIn("      - main", pull_request_branches)
         self.assertIn("      - feature/signed-report-release-v1b-20261207", pull_request_branches)
+        self.assertIn("      - integrate/signed-human-gate-v1-20261205", pull_request_branches)
         final_gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         final_gate_branches = final_gate.split("permissions:", 1)[0].splitlines()
         self.assertIn("      - feature/signed-report-release-v1b-20261207", final_gate_branches)
+        self.assertIn("      - integrate/signed-human-gate-v1-20261205", final_gate_branches)
         self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
         self.assertIn("timeout-minutes: 45", workflow)
 
