@@ -37,7 +37,10 @@ from .revenue import create_checkout, retrieve_checkout, payment_verified
 from .stripe_webhook import process_checkout_event
 from .order_approval import approve_paid_order, PaidOrderApprovalRejected
 from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
-from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
+from .report_review import (
+    approve_paid_order_report, deliver_paid_order_report, preview_paid_order_report,
+    PaidReportReviewRejected,
+)
 
 
 
@@ -1149,6 +1152,20 @@ def review_checkout_order_report(
             tenant_id=tenant_id, reviewer_id=reviewer_id, order_id=order_id,
             tip_hash=body.get("tip_hash"), report_sha256=body.get("report_sha256"),
             reason=body.get("reason"),
+        )
+    except PaidReportReviewRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
+
+
+@app.get("/checkout-orders/{order_id}/report/preview")
+def preview_checkout_order_report(
+    order_id: str,
+    authorization: str | None = Header(default=None),
+):
+    tenant_id, reviewer_id = bearer_identity(authorization)
+    try:
+        return preview_paid_order_report(
+            tenant_id=tenant_id, reviewer_id=reviewer_id, order_id=order_id,
         )
     except PaidReportReviewRejected as exc:
         raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
