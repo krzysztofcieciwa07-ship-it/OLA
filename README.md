@@ -6,7 +6,7 @@ This repository is the canonical OLA runtime source. A successful test or CI wor
 
 ## Features
 
-- **Controlled agent execution** — registered agents run through explicit execution and risk controls.
+- **Controlled agent execution** — registered agents run through server-owned risk policy; the authorized effect is invoked inside the execution gate.
 - **NINA orchestration** — bounded task planning and execution through registered capabilities.
 - **IGOR verification** — independent checks over runtime results and evidence records.
 - **Tenant isolation** — API-key-based tenant identity and tenant-scoped evidence access.
@@ -68,7 +68,7 @@ The inspected application source defines these HTTP routes:
 | POST | `/evidence` | Appends tenant-submitted evidence, while rejecting reserved internal evidence types. |
 | GET | `/evidence/{record_id}` | Reads one evidence record within the authenticated tenant boundary. |
 | POST | `/audit` | Runs the currently supported controlled fault-and-recovery audit scenario. |
-| POST | `/agent-run` | Requests a registered agent execution through the execution safety controls. |
+| POST | `/agent-run` | Runs the server-allowlisted deterministic capability through the execution gate; caller-supplied risk or human-approval fields are rejected. |
 | POST | `/nina-run` | Runs the bounded NINA orchestration path and returns IGOR, provenance, replay, policy, and Human Gate results. |
 | POST | `/nina-run/{run_id}/approve` | Records a second-identity approval bound to the current evidence-chain tip. |
 | POST | `/nina-workflow` | Starts the opt-in bounded parallel workflow path; disabled unless explicitly enabled by configuration. |
@@ -83,7 +83,7 @@ Check `app/main.py` for the complete route contract and current request/response
 - Unknown, malformed, or unverifiable states must not be promoted to `VERIFIED` or `ALLOW`.
 - NINA is a bounded orchestration layer over registered capabilities; it does not create verification evidence.
 - IGOR is an independent verification component in the application flow; its presence in code is not proof that every execution is independently verified in production.
-- The current `ExecutionSafetyGate` denies unknown actions and returns `REVIEW` for HIGH-risk actions. Its source explicitly says a caller-controlled boolean is not trusted Human Gate approval and that a trusted approval verifier is not yet integrated at that execution boundary.
+- `/agent-run` currently exposes only the deterministic `safe_expression` capability. Its risk classification is fixed by server policy, the runtime effect is executed inside `ExecutionSafetyGate`, and caller-supplied `risk` or `human_approved` fields are rejected. The gate still returns `REVIEW` for HIGH-risk actions; a caller-controlled boolean is not trusted Human Gate approval, and a trusted approval verifier is not yet integrated at that execution boundary.
 - The current `HumanGate` model checks the review actor, approval decision, and candidate status. Do not treat this small decision model alone as proof of a complete authenticated production approval workflow.
 - A local hash chain supports integrity checking; it does not independently prove the truth of submitted observations or the identity of an external source.
 - Stripe integration code is present. A configured checkout path or passing mocked test is not proof of a live paid order, successful fulfillment, or production revenue. Those require exact live Stripe event/session evidence and a verified execution result.
