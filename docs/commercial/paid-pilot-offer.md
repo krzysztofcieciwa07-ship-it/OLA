@@ -1,65 +1,72 @@
-# OLA Execution Evidence Review — paid pilot
+# OLA AI Workflow Evidence Readiness Review — paid pilot
 
 **Document status: DRAFT FOR CUSTOMER DISCOVERY — NOT A BINDING OFFER**
 
 ## The problem
 
-When an AI agent reports that it completed a task, a team still needs to establish what was requested, which actions were recorded, what evidence supports the result, and which parts cannot be independently checked.
+A team may have deployed an AI agent into a consequential workflow but still lack a clear inventory of what is recorded, what a reviewer can reconstruct, which approvals are evidenced, and where important claims remain unsupported.
 
 ## The pilot
 
-OLA Execution Evidence Review is a one-time, human-operated technical assessment of **one agreed AI-agent workflow**. The purpose is to test whether a supplied, sanitized evidence package supports a defensible, bounded account of that workflow.
+OLA AI Workflow Evidence Readiness Review is a one-time, human-led assessment of **one agreed AI-agent workflow**. It maps the workflow as described by the customer, inventories the evidence sources and controls the customer says exist, and identifies gaps that prevent a reviewer from reconstructing the process.
 
-The initial pilot is an assessment service using a controlled, non-production test process. It is not a hosted production control plane or unattended monitoring service.
-
-### Current technical boundary — read before quoting
-
-The current OLA repository does **not** provide generic connectors or turnkey importers for third-party agent telemetry, arbitrary log formats, vendor platforms, or customer production systems. Its current evidence API accepts structured JSON records, while the independent verifier only establishes the specific structural, integrity and test assertions implemented for the supported evidence format.
-
-Therefore:
-- The pilot starts with a synthetic evidence package in a format agreed in advance and compatible with the current verifier.
-- Any manual translation of a customer's example into the OLA record structure must be disclosed in the report. A translation does not authenticate the original source or prove that the claimed event happened.
-- OLA's hash chain establishes integrity of the records after they have been accepted into that chain; it does not, by itself, prove source identity, truth of the payload, that a human really approved an action, or that a third-party system performed the action.
-- If the buyer requires direct source-system verification, vendor-specific import, production connectors, or cryptographic proof that is not available in the agreed test, the requirement is marked NOT_VERIFIED or excluded. Do not promise it as part of this pilot.
+This is a readiness and gap-assessment service. It is **not** an independent audit of a live third-party system, a technical certification, or proof that the customer's agent performed the actions claimed.
 
 ## What the customer receives
 
-- A workflow and evidence map showing the claims, records and gaps reviewed.
-- A bounded consistency and integrity review of the agreed structured test evidence.
-- Up to three agreed test cases, such as a normal result, incomplete evidence, and a tampered or replayed record, but only where the supplied format and current test harness support them.
-- A written findings report with VERIFIED, PARTIAL, NOT_VERIFIED, or BLOCKED labels and prioritized next steps.
-- A 30-minute findings readout.
+- A one-page process map for one workflow, based on the discovery session and customer-provided documentation.
+- An evidence-source inventory: what is recorded, where it is held, who controls it, and how long it is retained, based on the information supplied.
+- A claim-to-evidence matrix distinguishing direct source material, customer assertions, analyst interpretation and missing evidence.
+- A gap register covering identity, timestamps, action/result linkage, approval/handoff, provenance, replay/tamper detection, retention and incident reconstruction.
+- Up to three prioritized recommendations and a short remediation sequence.
+- A findings report and a 30-minute readout.
 
-Unsupported evidence formats, missing source records and checks that cannot be run are reported as NOT_VERIFIED; they are not silently treated as passes.
+All customer-specific conclusions are limited to the information supplied and the checks actually performed. A statement that a log, screenshot, export or control exists is not independently authenticated merely because the customer supplied it.
+
+## Current OLA technical capability — important qualification
+
+The current OLA repository contains narrow verification tools for its own OLA-format evidence records. The agent-runtime verifier expects a specific lifecycle, six fixed role records, a full source commit SHA, tenant evidence records and a local deterministic invocation unless explicitly configured otherwise. It requires a local SQLite evidence store and the applicable verifier keyring. It checks record integrity, structure, role/capability labels and selected result bindings.
+
+The invoice demonstration is even narrower: six fixed records, a test invoice payload, a hard-coded 21% test VAT policy, and a final state of `READY_NOT_SENT`.
+
+These tools do **not**:
+- import arbitrary customer logs or telemetry from Vectrix, SAP, TAS, LangSmith, Langfuse or other vendors;
+- independently authenticate a third-party source system or human identity;
+- prove that a logged event actually occurred or that its content is true;
+- prove semantic correctness of an AI agent's decisions;
+- establish process isolation for the agents in the demonstrated runtime;
+- establish production safety, regulatory compliance, or successful customer delivery.
+
+For this first service, the report is prepared through human review of the agreed documentation and synthetic examples. The OLA verifier may only be used as an explicitly labelled demonstration of OLA's own narrow format. It must not be presented as a validator of the customer's system.
 
 ## What is not included
 
-- Production deployment, production monitoring, or live agent execution.
-- Generic connectors or integration into customer mailboxes, ERP, CRM, TMS, cloud environments or vendor telemetry.
-- Permission to make payments, send messages, create orders, change customer records, or perform any other external side effect.
-- A live Stripe checkout, customer tenant provisioning, or an automatic customer-delivery workflow.
-- Penetration testing, a formal security certification, legal advice, or a guarantee of GDPR, AI Act, financial-services, or other regulatory compliance.
+- Production deployment, monitoring, live agent execution or live integrations.
+- Generic connectors or importers for third-party logs.
+- Source-system attestation, forensic certification or proof of the truth of customer-supplied records.
+- Permission to make payments, send messages, create orders, change customer records, or perform any external side effect.
+- A compliance certification, legal advice, penetration test, formal security audit, or guarantee of GDPR, AI Act, financial-services or other regulatory compliance.
 - Belgian Peppol / EN 16931 invoicing software.
-- An exclusive software licence, transfer of exclusive intellectual property, or a service-level agreement.
+- An exclusive software licence, transfer of exclusive intellectual property, or service-level agreement.
 
-## Customer inputs
+## Customer inputs and data boundary
 
-The customer supplies one workflow description, the expected result, and one synthetic or genuinely anonymized evidence package in a format accepted during the pre-engagement compatibility check. The customer confirms that it is authorized to share the material.
+The customer supplies one workflow description, the expected outcome, a list of relevant systems and controls, and synthetic or genuinely anonymized illustrative examples. The customer confirms that it is authorized to share the material.
 
 The initial pilot does not accept production credentials, API keys, payment card information, personal data, special-category data, or confidential production logs. Pseudonymized data may still identify a person and is not accepted as anonymous.
 
-If the use case cannot be performed without personal or confidential production data, the work stops before data transfer until the parties have reviewed security controls, retention, subprocessors, and the required contractual terms, including a data-processing agreement where applicable.
+If the use case cannot be assessed without personal or confidential production data, the work stops before data transfer until security controls, retention, subprocessors, contractual roles and the required terms have been reviewed.
 
 ## Indicative price
 
-**€490 is the working price hypothesis for one pilot of the scope above.** It is not an active checkout price or a binding quotation. The final amount, tax treatment, supplier identity, payment terms and delivery date must appear in a formal written offer after the seller's legal and invoicing status is verified.
+**€490 is the working price hypothesis for one bounded review of the scope above.** It is not an active checkout price or a binding quotation. The final amount, tax treatment, supplier identity, payment terms and delivery date must appear in a formal written offer after the seller's legal and invoicing status is verified and the delivery cost has been measured.
 
 No payment link is currently offered through this repository.
 
 ## Next step
 
-A short discovery call establishes whether one workflow is suitable. The next step is a compatibility check using a synthetic example only. If the evidence format is unsupported or the buyer requires source verification that OLA cannot perform, do not issue a quotation for that scope.
+A short discovery call determines whether the workflow has a genuine evidence-readiness problem. Before any binding scope or quote, the supplier must confirm that the work can be completed using the permitted inputs and that the expected outcome is within this service boundary.
 
 ## Important qualification
 
-The pilot is a limited technical assessment. It does not establish that the current OLA repository is production-ready, and it does not promise that every customer workflow can be verified. Results are limited to the evidence actually supplied and checks actually completed.
+The review reports the state of evidence readiness based on supplied material; it does not certify that the customer's system is safe, compliant, correct or production-ready. Findings may be incomplete, partial or not verified.
