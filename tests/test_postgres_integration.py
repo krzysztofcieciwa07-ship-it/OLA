@@ -3387,6 +3387,12 @@ def test_postgres_schema_fails_closed_when_signed_report_approval_contract_drift
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(
             f'ALTER TABLE {quoted_schema}.checkout_report_reviews '
+            'ADD COLUMN signed_reviewer_principal_id VARCHAR(36)'
+        )
+
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE {quoted_schema}.checkout_report_reviews '
             'ALTER COLUMN reviewer_id SET NOT NULL'
         )
     with pytest.raises(
