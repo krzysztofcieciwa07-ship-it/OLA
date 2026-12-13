@@ -67,6 +67,63 @@ Ixor's published story describes an agent that prepares draft quotations in SAP 
 
 **Next action:** retain as second discovery candidate. Consider whether a warm introduction through Ixor is possible; do not imply that one exists.
 
+## Lead BE-003 — Verkooijen Veem NV
+
+**Stage:** IDENTIFIED / NOT QUALIFIED  
+**Type:** direct SME discovery candidate  
+**Sector:** logistics, warehousing and transport  
+**Location:** Industrieweg 33, 2320 Hoogstraten, Belgium  
+**Public generic contact:** info@verkooijen.be  
+**Official contact page:** https://verkooijen.be/en/contact/
+
+### Public evidence
+
+AdamI publishes a case describing an AI dashboard that transforms emailed PDF orders into ERP-ready orders, with human review and adjustment before export. The case reports 50–70 orders per day and an estimated average processing time reduction from about 15 minutes to 5 minutes per order. These are provider-published figures, not independent OLA measurements.
+
+Sources:
+- https://www.adami.ai/cases/verkooijen-veem-order-processing
+- https://verkooijen.be/en/contact/
+
+### OLA fit hypothesis
+
+Possible issue to validate: can the team reconstruct and explain a particular order from its original email/PDF through extraction, employee correction, approval and ERP export?
+
+The existing dashboard may already provide adequate evidence. No need, budget or buyer intent is public.
+
+### Next action
+
+No outreach yet. Retain as a lower-confidence third discovery hypothesis. Any future discussion must use only the generic company mailbox and wait until the supplier identity and lawful outbound gate are verified.
+
+### Disqualifiers
+
+- Existing dashboard gives the team sufficient reconstruction and audit evidence.
+- Buyer expects OLA to integrate with AdamI, the ERP or live documents in the initial pilot.
+- Buyer expects proof of source authenticity or production certification.
+- Buyer cannot provide a safe synthetic or genuinely anonymized example.
+
+## Lead BE-004 — Van Gils Sweet Creations
+
+**Stage:** IDENTIFIED / LOW PRIORITY / NOT QUALIFIED  
+**Type:** direct SME hypothesis with negative-fit signal  
+**Sector:** food manufacturing / retail supply  
+**Location:** Elzenstraat 53, B-2381 Weelde, Belgium  
+**Public generic contact:** info@van-gils.be  
+**Official contact page:** https://van-gils.be/contact/
+
+### Public evidence and disqualification signal
+
+Sixth Generation describes an AI order-processing application that extracts emailed purchase orders, presents them for human review, exports them to ERP/WMS systems, and maintains a complete processing history with traceability and audit capabilities. The vendor reports an 80% processing-time reduction.
+
+Source: https://www.sixthgeneration.io/projects/van-gils
+
+### OLA fit hypothesis
+
+Low until the company itself identifies a gap not already addressed by the published traceability and audit functions. Do not contact merely because an AI workflow exists.
+
+### Next action
+
+No outreach. Reconsider only after evidence of an unmet need is obtained from a buyer.
+
 ## Channel / competitor candidates — do not count as direct leads
 
 - **Ixor** — implementer of Orakel's agent; potential partner or competitor.
