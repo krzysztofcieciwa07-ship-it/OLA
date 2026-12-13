@@ -1191,6 +1191,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         predicate = re.sub(
             r"\s+", "", str(options.get("postgresql_where") or "").lower()
         ).replace('"', "")
+        while predicate.startswith("(") and predicate.endswith(")"):
+            predicate = predicate[1:-1]
         actual_report_review_indexes[name] = (
             bool(index.get("unique")),
             columns,
