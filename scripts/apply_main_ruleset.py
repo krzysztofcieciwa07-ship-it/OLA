@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Owner-only activation of OLA's protected-main policy.
 
-Default is read-only. Requires gh CLI logged in as repository administrator.
-Never handles a private signing key, signs a commit, or approves a PR.
+Default is read-only. Apply only after the open candidate stack is integrated,
+the independent write-level CODEOWNER is present on main, and the exact-main
+release-attestation check has passed. Current unsigned candidate branches must
+not be merged after signed-commit enforcement is activated.
+
+Requires gh CLI logged in as repository administrator. Never handles a private
+signing key, signs a commit, or approves a PR.
 """
 import argparse
 import base64
@@ -18,10 +23,12 @@ INDEPENDENT_CODEOWNER = "krzys167-crypto"
 REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
 
 # This is the single aggregate check produced by the current
-# .github/workflows/final-production-gate.yml. Its finalizer fails unless
-# every exact-source workflow gate, nested evidence producer, release
-# attestation and final manifest is complete and verified. Requiring the
-# aggregate avoids a brittle list of transient matrix job names.
+# .github/workflows/final-production-gate.yml. On pull_request, it represents
+# exact-source pre-merge CI/build/Trivy/SBOM acceptance; the release-attestation
+# job is intentionally skipped. On a push to main, the same context succeeds
+# only when source, image and SPDX attestations are independently verified and
+# the final manifest is valid. The apply preflight below checks the exact main
+# SHA, not a PR result, before activating this policy.
 CHECKS = (
     "finalize-production-evidence",
 )
