@@ -685,3 +685,37 @@ def test_effective_rules_baseline_requires_exact_known_source_rules():
     assert module.validate_effective_ruleset_baseline(good)["status"] == "VERIFIED"
     with pytest.raises(RuntimeError, match="differ from"):
         module.validate_effective_ruleset_baseline(good + [{"type": "update", "ruleset_id": 88, "ruleset_source_type": "Organization", "ruleset_source": "example"}])
+
+
+def test_gh_optional_404_only_treats_http_404_as_absence(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="gh: HTTP 404: Not Found",
+        ),
+    )
+    assert module.gh_optional_404(f"repos/{module.REPO}/branches/main/protection") is None
+
+
+def test_gh_optional_404_does_not_confuse_permission_denial_with_absence(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="gh: HTTP 403: Resource not accessible by integration",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="not proof of absence"):
+        module.gh_optional_404(f"repos/{module.REPO}/branches/main/protection")
+
+
+def test_classic_branch_protection_preflight_requires_confirmed_absence():
+    assert module.validate_classic_branch_protection(None)["status"] == "VERIFIED_ABSENT"
+    with pytest.raises(RuntimeError, match="classic main branch protection exists"):
+        module.validate_classic_branch_protection({"required_status_checks": {}, "enforce_admins": True})
+
