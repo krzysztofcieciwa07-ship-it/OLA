@@ -9,21 +9,45 @@ from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal
 from app.igor_evidence_verifier import trusted_record
 from app.main import app
-from app.models import ApiKey, Tenant, EvidenceRecord, CheckoutOrder
+from app.models import (
+    ApiKey, Tenant, EvidenceRecord, CheckoutOrder, HumanGateMembership,
+)
 from sqlalchemy import select
 
 
-def _client_and_key(*, raise_server_exceptions=True):
+def _client_and_key(
+    *,
+    raise_server_exceptions=True,
+    include_membership=True,
+    membership_role="requester",
+    membership_active=True,
+    membership_revoked_at=None,
+):
     tenant_id = str(uuid.uuid4())
+    requester_id = str(uuid.uuid4())
     raw_key = f"checkout-key-{tenant_id}"
     with SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="checkout-idempotency-test"))
         db.commit()
         db.add(ApiKey(
-            id=str(uuid.uuid4()),
+            id=requester_id,
             tenant_id=tenant_id,
             key_hash=api_key_fingerprint(raw_key),
         ))
+        if include_membership:
+            db.add(HumanGateMembership(
+                id=requester_id,
+                tenant_id=tenant_id,
+                issuer="https://issuer.example.test/tenant",
+                subject_fingerprint=hashlib.sha256(
+                    f"{tenant_id}:{requester_id}".encode("utf-8")
+                ).hexdigest(),
+                fingerprint_key_id="checkout-test-k1",
+                role=membership_role,
+                membership_version=1,
+                active=membership_active,
+                revoked_at=membership_revoked_at,
+            ))
         db.commit()
     return TestClient(app, raise_server_exceptions=raise_server_exceptions), raw_key
 
@@ -37,6 +61,35 @@ def _checkout(client, key, idempotency_key, task="verify workflow"):
         },
         json={"task": task},
     )
+
+
+def test_checkout_requires_active_requester_membership_before_payment(monkeypatch):
+    cases = (
+        {"include_membership": False},
+        {"membership_role": "execution_approver"},
+        {"membership_active": False, "membership_revoked_at": 1730000000},
+    )
+    for index, fixture_options in enumerate(cases):
+        client, key = _client_and_key(**fixture_options)
+        provider_calls = []
+        monkeypatch.setattr(
+            main, "create_checkout",
+            lambda *args, **kwargs: provider_calls.append((args, kwargs)),
+        )
+        response = _checkout(
+            client, key, f"requester-membership-check-{index}-1234",
+        )
+        assert response.status_code == 403, response.text
+        assert provider_calls == []
+
+        with SessionLocal() as db:
+            key_row = db.scalar(select(ApiKey).where(
+                ApiKey.key_hash == api_key_fingerprint(key)
+            ))
+            assert key_row is not None
+            assert db.scalar(select(CheckoutOrder).where(
+                CheckoutOrder.tenant_id == key_row.tenant_id
+            )) is None
 
 
 def test_checkout_reuses_existing_session_for_same_idempotency_key(monkeypatch):

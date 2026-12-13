@@ -19,8 +19,15 @@ from .afe_event_ingest import (
     append_afe_event_atomic,
     validate_afe_event,
 )
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards
-from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
+from .database import (
+    Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema,
+    set_human_gate_tenant_scope, verify_postgres_schema,
+    verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards,
+)
+from .models import (
+    Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl,
+    CheckoutExecutionJob, HumanGateMembership,
+)
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain
@@ -431,6 +438,29 @@ def create_checkout_session(
     reused_order = None
     existing_payment_state = None
     with SessionLocal() as db:
+        # A paid checkout must not be created before the authenticated requester
+        # has an active, tenant-scoped Human Gate requester membership. This
+        # prevents collecting payment for an order that cannot enter the
+        # signed approval flow.
+        try:
+            set_human_gate_tenant_scope(db, tenant_id)
+            requester_membership = db.scalar(select(HumanGateMembership).where(
+                HumanGateMembership.id == requester_id,
+                HumanGateMembership.tenant_id == tenant_id,
+                HumanGateMembership.role == "requester",
+                HumanGateMembership.active.is_(True),
+                HumanGateMembership.revoked_at.is_(None),
+            ))
+        except (ValueError, RuntimeError, SQLAlchemyError):
+            raise HTTPException(
+                status_code=503,
+                detail="requester Human Gate membership could not be verified; checkout is blocked",
+            ) from None
+        if requester_membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="an active tenant-scoped requester Human Gate membership is required before checkout",
+            )
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.tenant_id == tenant_id,
             CheckoutOrder.idempotency_key_hash == key_hash,

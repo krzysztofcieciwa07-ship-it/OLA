@@ -139,7 +139,7 @@ The current checkout integration is sandbox-only. Configure these values through
 - `OLA_STRIPE_PRICE_ID` — the exact Stripe Price ID accepted for the OLA offer. The webhook retrieves the authoritative Checkout Session with expanded line items and verifies this Price ID, EUR currency, quantity 1, and `amount_total == unit_amount`. The source no longer hardcodes a EUR 99.00 amount.
 - `OLA_PUBLIC_BASE_URL` — the server-owned public origin used for Stripe success and cancel redirects. HTTPS is required except for localhost development.
 
-`POST /checkout` requires both tenant authentication (`X-API-Key`) and an `Idempotency-Key` header containing 8–128 characters from `A-Z a-z 0-9 . _ : -`. The same key and same task must be reused when retrying a request. Reusing the key with a different task returns HTTP 409. A new logical checkout requires a new key.
+`POST /checkout` requires tenant API-key authentication (`X-API-Key`), an active tenant-scoped Human Gate `requester` membership already bound to that technical identity, and an `Idempotency-Key` header containing 8–128 characters from `A-Z a-z 0-9 . _ : -`. Missing, wrong-role or revoked requester membership is rejected before an order is reserved or Stripe is called. The same key and same task must be reused when retrying a request. Reusing the key with a different task returns HTTP 409. A new logical checkout requires a new key.
 
 Example (replace the environment variables with values from your local secret store):
 
