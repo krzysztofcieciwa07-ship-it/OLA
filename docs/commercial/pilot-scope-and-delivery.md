@@ -2,103 +2,100 @@
 
 **Internal operational draft. Do not use for customer data until the first-sale readiness gate is satisfied.**
 
-## 0. Evidence-format compatibility gate — mandatory before quotation
+## 0. Capability and scope gate — mandatory before quotation
 
-The current repository does not include generic vendor-trace connectors or general-purpose importers for arbitrary customer logs. The public evidence API accepts structured JSON records, but a successful API write or a valid local hash chain does not prove that the claimed source event occurred.
+The service is a human-led evidence-readiness and gap assessment, not an automated audit of a customer's live agent.
 
-Before quoting, create a synthetic sample that matches the exact proposed format and run the current verifier against it.
+The current OLA agent verifier is narrow. It expects a specific run lifecycle, six fixed agent roles, tenant-scoped evidence records, a full source commit SHA, a local SQLite evidence store and applicable keyring configuration. The invoice verifier is a separate fixed test flow with a six-record invoice workflow, a hard-coded 21% test VAT rate and a `READY_NOT_SENT` result. Neither is a general-purpose importer for third-party agent telemetry.
 
-- Confirm every required field, record type, sequence rule and supported assertion.
-- Separate source records from analyst-authored annotations and manually normalized fields.
-- Document any transformation from the customer's original example into the OLA structure.
-- Do not claim that a transformed record is independently source-authenticated.
-- Do not claim actor identity, human approval, third-party execution, or event truth unless the specific claim is independently supported by a source capable of establishing it.
-- Do not accept vendor-specific telemetry or a production export as "supported" merely because it can be converted to JSON.
-- If the required format or claim is unsupported, mark it NOT_VERIFIED, narrow the scope in writing, or decline the pilot.
-
-The first pilot must be demonstrated end-to-end on disposable synthetic fixtures on the exact source SHA intended for the engagement. A CI run from another SHA is not a substitute.
+Before quoting:
+- Confirm that one workflow can be mapped from an interview, system description and synthetic examples.
+- Define which sources are customer assertions, which are supplied documents, and which claims (if any) can be independently checked.
+- Do not offer automated processing of arbitrary vendor log files, API integrations, live access or source-system verification.
+- Do not claim that a valid OLA hash chain authenticates the truth or original source of a customer-supplied event.
+- Decide whether OLA's narrow verifier is relevant to the engagement at all. If used, label it as a demonstration of OLA's own evidence format, not a customer's system.
+- If the buyer expects certification, live audit, forensic proof or third-party integration, decline or scope that as a separate future product requiring engineering and security review.
 
 ## 1. Entry criteria
 
 Accept a pilot only when:
 - there is one named business buyer and one accountable technical contact;
-- the workflow and expected outcome are documented;
-- the customer confirms its authority to supply the evidence;
-- the sample is synthetic or genuinely anonymized;
-- the requested scope fits a non-production, human-operated assessment;
-- the evidence-format compatibility gate has passed;
-- legal, invoicing, security and retention prerequisites are cleared.
+- one workflow and its expected outcome are documented;
+- the customer confirms its authority to supply the material;
+- inputs are limited to synthetic or genuinely anonymized examples and non-sensitive documentation;
+- the requested scope fits a human-led readiness assessment;
+- legal, invoicing, security, retention and delivery prerequisites are cleared.
 
-Reject or pause a request for live execution, broad platform deployment, legal certification, unsanitized production logs, credentials, or personal data.
+Reject or pause requests for live execution, broad platform deployment, certification, unsanitized production logs, credentials, personal data or production access.
 
 ## 2. Scope freeze
 
-The statement of work must name:
-- one workflow and its boundary;
-- one evidence package and its supported format;
-- which fields are original source material, which are customer assertions, and which are analyst-normalized;
-- the agreed test cases (maximum three for the initial pilot);
-- the checks to be performed and the checks explicitly excluded;
+The written scope must name:
+- one workflow and its start/end boundary;
+- the business objective and important failure/exception cases;
+- the systems and evidence sources described by the customer;
+- which materials are provided and their classification;
+- the deliverables and explicit exclusions;
 - the customer contact and acceptance contact;
-- the deliverables and acceptance method;
-- price, taxes, payment terms, and agreed delivery date;
+- price, taxes, payment terms and delivery date;
 - data handling, retention and deletion terms.
 
-Any extra workflow, data source, integration or test case requires a written scope change before work continues.
+Any extra workflow, data source, integration, or requested test requires written scope change before work continues.
 
 ## 3. Intake
 
-1. Receive the signed scope and required payment under the approved invoicing process.
-2. Confirm that the evidence package contains no credentials, personal data or production secrets.
-3. Record the package checksum, file inventory, declared source and receipt date.
-4. Preserve the distinction between customer assertions, original supplied records and independently checked facts.
-5. Record all normalization or transformation steps.
+1. Receive the signed scope under the approved contract and invoicing process.
+2. Confirm that received materials contain no credentials, personal data or production secrets.
+3. Record the file inventory, declared source, receipt date and checksum where practical.
+4. Distinguish customer statements, supplied source material, analyst interpretation and independently checked facts.
+5. Record any transformation or normalization. Do not imply it authenticates the original source.
 6. Refuse ambiguous, malformed or unsupported evidence rather than guessing.
 
 ## 4. Assessment
 
-1. Map the declared workflow: request, intended actions, recorded actions, result and claimed approvals.
-2. Identify missing identifiers, timestamps, provenance fields and gaps between events.
-3. Run only the agreed checks that the current code and local test environment demonstrably support.
-4. Test tamper/replay behaviour only on a disposable copy of the supplied synthetic evidence.
-5. Record the exact source SHA, environment, commands, results and limitations for every executed check.
-6. Do not convert a local or CI result into a production claim.
-7. Do not execute customer actions or connect to live customer systems.
-8. Treat the OLA hash chain as evidence of record integrity within its boundary, not as proof of the truth or original source of the record.
+1. Conduct one workflow discovery session.
+2. Map the declared trigger, actors, tools, decisions, action boundaries, human handoffs and expected outcomes.
+3. Inventory the logs, identifiers, timestamps, approval records, result records, retention and incident-reconstruction procedures described by the customer.
+4. Identify missing links, provenance fields, control owners and gaps between events.
+5. Use synthetic examples only for any demonstration or controlled test.
+6. Record exact source SHA, environment, commands and results only when OLA's own narrow verifier is actually run.
+7. Do not convert a local or CI result into a claim about a customer's production system.
+8. Do not execute customer actions or connect to live customer systems.
 
 ## 5. Report labels
 
-- VERIFIED: the specific claim was directly checked and the result supports it within the stated test boundary.
-- PARTIAL: some supporting evidence exists, but material elements are missing or outside the test.
-- NOT_VERIFIED: the required source, format, environment, identity or test is unavailable.
+- OBSERVED: directly present in the supplied material and accurately described.
+- CUSTOMER_ASSERTED: stated by the customer but not independently checked.
+- RECONCILED: two or more supplied sources were compared and matched within a defined boundary.
+- NOT_VERIFIED: the required source, format, identity, test or independent confirmation is unavailable.
 - BLOCKED: a safety, authorization, integrity or scope condition prevented the check.
 
-Never label an entire customer system VERIFIED based on a selected sample.
+Reserve VERIFIED for a narrow technical check actually executed by a defined verifier. Do not use it as an overall report grade or as a claim about a customer's system.
 
 ## 6. Deliverables
 
-- workflow/evidence map;
-- test register with exact test boundary and observed result;
-- findings report with limitations and prioritized recommendations;
-- source and evidence checksum manifest, where supported;
-- transformations/normalization register, if any;
+- one-workflow process map;
+- evidence-source inventory;
+- claim-to-evidence matrix;
+- prioritized gap register;
+- up to three recommendations and a remediation sequence;
 - one 30-minute findings readout.
 
-No production credentials, raw personal data, or customer secrets are included in the report.
+No production credentials, raw personal data or customer secrets are included in the report.
 
 ## 7. Acceptance
 
-A pilot is complete when the named deliverables have been provided in the agreed format and the customer has had the readout. The report may contain PARTIAL, NOT_VERIFIED, or BLOCKED findings; a clean result is not a condition of acceptance.
+A pilot is complete when the named deliverables have been provided in the agreed format and the customer has had the readout. The report may contain CUSTOMER_ASSERTED, NOT_VERIFIED or BLOCKED findings; a clean result is not a condition of acceptance.
 
-The customer is not buying a guarantee that its system is safe, compliant, or production-ready.
+The customer is not buying a guarantee that its system is safe, compliant, correct or production-ready.
 
 ## 8. Demonstration boundary
 
-The repository includes [a synthetic CI sample report](sample-evidence-review-report.md in the same folder) to show the report structure and the limits of the current verifier. It is not a customer example, does not demonstrate a live payment or transfer, and must not be presented as a third-party assurance opinion. Before a paid pilot is accepted, rehearse the agreed scope and report with disposable synthetic data on the exact source SHA intended for the engagement.
+The repository's synthetic CI sample report demonstrates only a fixed OLA test workflow. It is not a customer example, does not demonstrate a live payment or transfer, and must not be presented as independent assurance of a customer's platform.
 
 ## 9. Closeout
 
-- Record whether the deliverables were accepted or disputed.
+- Record whether deliverables were accepted or disputed.
 - Record payment and delivery evidence in the internal commercial register.
 - Apply the retention/deletion terms in the signed agreement.
 - Capture permission before publishing any customer name, quote, logo or case study.
