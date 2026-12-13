@@ -8,6 +8,12 @@ from app.main import app
 from app.database import SessionLocal
 from app.models import Tenant, ApiKey
 import app.agent_runtime as agent_runtime
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _select_legacy_dag_test_mode(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
 
 
 def _tenant(key):
@@ -162,10 +168,11 @@ def test_nina_parallel_gate_checks_out_exact_head_on_pr_and_runs_on_main_push():
     source = (Path(__file__).resolve().parents[1]
               / ".github/workflows/nina-parallel-dag.yml").read_text()
     assert "\n  push:\n    branches: [main]\n" in source
-    assert "\n  pull_request:\n    branches: [main]\n" in source
+    assert "\n  pull_request:\n    branches:\n      - main\n      - fix/nina-dispatch-capability-enforcement-20261211\n" in source
     assert "    paths:" not in source  # required gate cannot be skipped by path filters
     assert "ref: ${{ github.event.pull_request.head.sha || github.sha }}" in source
     assert "git rev-parse HEAD" in source
+    assert "OLA_AGENT_EXECUTION_MODE: in_process" in source
 
 
 def test_final_production_gate_attests_actual_checked_out_commit():
@@ -242,3 +249,31 @@ def test_public_evidence_rejects_non_object_payload_without_poisoning_tenant():
     valid = client.post("/evidence", headers={"X-API-Key": key},
         json={"record_type": "customer.proof", "payload": {"kind": "valid"}})
     assert valid.status_code == 200, valid.text
+
+
+
+@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode", None])
+def test_parallel_dag_is_blocked_outside_legacy_mode(monkeypatch, execution_mode):
+    import app.main as main_module
+
+    key = f"workflow-worker-boundary-{uuid.uuid4()}"
+    _tenant(key)
+    monkeypatch.setenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "1")
+    if execution_mode is None:
+        monkeypatch.delenv("OLA_AGENT_EXECUTION_MODE", raising=False)
+    else:
+        monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", execution_mode)
+    invoked = []
+    monkeypatch.setattr(
+        main_module, "run_nina_workflow",
+        lambda **kwargs: invoked.append(kwargs) or {"status": "UNEXPECTED"},
+    )
+
+    response = TestClient(app).post(
+        "/nina-workflow",
+        headers={"X-API-Key": key},
+        json={"task": "calculate 2+2", "requested_tools": ["safe_expression"]},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "parallel NINA workflows require explicit in_process mode"
+    assert invoked == []
