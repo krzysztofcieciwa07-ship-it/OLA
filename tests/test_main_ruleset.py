@@ -55,10 +55,8 @@ def test_policy_is_active_nobypass_main_only():
         "include": ["refs/heads/main"],
         "exclude": [],
     }
-    assert {
-        "required_signatures", "pull_request", "required_status_checks",
-        "non_fast_forward", "deletion",
-    } <= {rule["type"] for rule in p["rules"]}
+    assert {rule["type"] for rule in p["rules"]} == module.CANDIDATE_RULE_TYPES
+    assert not (module.EXISTING_BASELINE_RULE_TYPES & module.CANDIDATE_RULE_TYPES)
 
 
 def test_policy_requires_exact_verified_check_contexts_from_actions_app():
@@ -718,4 +716,13 @@ def test_classic_branch_protection_preflight_requires_confirmed_absence():
     assert module.validate_classic_branch_protection(None)["status"] == "VERIFIED_ABSENT"
     with pytest.raises(RuntimeError, match="classic main branch protection exists"):
         module.validate_classic_branch_protection({"required_status_checks": {}, "enforce_admins": True})
+
+
+
+def test_new_candidate_does_not_duplicate_existing_deletion_or_force_push_rules():
+    candidate = {rule["type"] for rule in module.policy()["rules"]}
+    baseline = module.EXISTING_BASELINE_RULE_TYPES
+    assert candidate == module.CANDIDATE_RULE_TYPES
+    assert not candidate & baseline
+    assert module.REQUIRED_EFFECTIVE_RULE_TYPES == candidate | baseline
 
