@@ -53,6 +53,7 @@ def _append_locked(db, tenant_id, record_type, payload):
 
 
 def _verified_report_digest(report):
+    """Verify the nested decision-report sub-digest."""
     if not isinstance(report, dict):
         return None
     decision_report = report.get("decision_report")
@@ -62,6 +63,59 @@ def _verified_report_digest(report):
     supplied = material.pop("report_sha256", None)
     computed = hashlib.sha256(canonical_json(material).encode("utf-8")).hexdigest()
     return computed if supplied == computed else None
+
+
+def _verified_customer_report_digest(report):
+    """Hash the exact full customer-deliverable package, including business output."""
+    if not isinstance(report, dict):
+        return None
+    if report.get("customer_report_schema") != "ola.customer-report-package.v1":
+        return None
+    try:
+        canonical = canonical_json(report)
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _require_runtime_result_evidence(records, report, order, job, requester_id):
+    """Prove the customer result is the exact result in the trusted run Evidence."""
+    evidence_id = report.get("runtime_result_evidence_id") if isinstance(report, dict) else None
+    if not isinstance(evidence_id, str) or not evidence_id:
+        raise PaidReportReviewRejected(409, "customer report has no runtime-result Evidence reference")
+    matches = [row for row in records if row["id"] == evidence_id]
+    if len(matches) != 1:
+        raise PaidReportReviewRejected(409, "runtime-result Evidence reference is missing or ambiguous")
+    row = matches[0]
+    if row["record_type"] != "provenance.runtime" or not trusted_record(row):
+        raise PaidReportReviewRejected(409, "runtime-result Evidence is not a trusted provenance.runtime record")
+    try:
+        payload = json.loads(row["payload_json"])
+    except (ValueError, TypeError):
+        raise PaidReportReviewRejected(409, "runtime-result Evidence payload is invalid") from None
+    decision_report = report.get("decision_report")
+    evidence_ids = decision_report.get("evidence_ids") if isinstance(decision_report, dict) else None
+    provenance = report.get("provenance")
+    if not isinstance(provenance, dict) or not isinstance(evidence_ids, list):
+        raise PaidReportReviewRejected(409, "customer report provenance references are incomplete")
+    task = payload.get("task") if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("run_id") != report.get("run_id")
+        or payload.get("order_id") != order.id
+        or payload.get("execution_job_id") != job.id
+        or payload.get("requester_id") != requester_id
+        or not isinstance(task, str)
+        or task != order.task
+        or task != job.task
+        or hashlib.sha256(task.encode("utf-8")).hexdigest() != order.request_hash
+        or decision_report.get("task") != task
+        or payload.get("result") != report.get("runtime_result")
+        or payload.get("commit") != provenance.get("commit")
+        or evidence_id not in evidence_ids
+    ):
+        raise PaidReportReviewRejected(409, "customer runtime result is not bound to its trusted provenance Evidence record")
+    return row
 
 
 def _trusted_review_evidence(records, review, order_id):
@@ -82,6 +136,108 @@ def _trusted_review_evidence(records, review, order_id):
         and payload.get("report_sha256") == review.report_sha256
         and payload.get("decision") == "REPORT_APPROVED"
     )
+
+def preview_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str) -> dict:
+    """Read-only preview; it grants no approval or execution authority."""
+    with SessionLocal() as db:
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.id == order_id,
+            CheckoutOrder.tenant_id == tenant_id,
+        ))
+        if order is None:
+            raise PaidReportReviewRejected(404, "paid order not found")
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ))
+        reviewer = db.get(ApiKey, reviewer_id)
+        if reviewer is None or reviewer.tenant_id != tenant_id or reviewer.role != "report_reviewer":
+            raise PaidReportReviewRejected(403, "a tenant-scoped report_reviewer API identity is required")
+        if control is None:
+            raise PaidReportReviewRejected(409, "Human Gate record is missing")
+        if reviewer_id in {
+            control.requester_id, control.approver_id, control.signed_approval_principal_id,
+        }:
+            raise PaidReportReviewRejected(403, "report reviewer must be distinct from requester and execution approver")
+        if order.status != "EXECUTED_REVIEW_REQUIRED":
+            raise PaidReportReviewRejected(409, "order is not awaiting customer report review")
+        existing = db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id,
+            CheckoutReportReview.tenant_id == tenant_id,
+        ))
+        if existing is not None:
+            raise PaidReportReviewRejected(409, "report has already been reviewed")
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == order_id,
+            CheckoutExecutionJob.tenant_id == tenant_id,
+        ))
+        if job is None or job.status != "EXECUTED_REVIEW_REQUIRED":
+            raise PaidReportReviewRejected(409, "execution job is not awaiting customer report review")
+        try:
+            job_result = json.loads(job.result_json or "")
+        except (ValueError, TypeError):
+            raise PaidReportReviewRejected(409, "stored execution result is unavailable") from None
+        if not isinstance(job_result, dict) or job_result.get("status") != "EXECUTED_REVIEW_REQUIRED":
+            raise PaidReportReviewRejected(409, "stored execution result is not reviewable")
+        for key in ("nina_status", "igor_status", "provenance_status", "replay_status"):
+            if job_result.get(key) != "VERIFIED":
+                raise PaidReportReviewRejected(409, f"report failed independent execution check: {key}")
+
+        report = job_result.get("report")
+        decision_report = report.get("decision_report") if isinstance(report, dict) else None
+        nested_decision_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
+        if (
+            not isinstance(report, dict)
+            or report.get("order_id") != order_id
+            or report.get("execution_job_id") != job.id
+            or job_result.get("decision_report_sha256") != nested_decision_digest
+            or _verified_report_digest(report) != nested_decision_digest
+            or not isinstance(job_result.get("customer_report_sha256"), str)
+            or _verified_customer_report_digest(report) != job_result.get("customer_report_sha256")
+        ):
+            raise PaidReportReviewRejected(409, "stored customer report package is invalid or mismatched")
+
+        _rows, records = _tenant_records(db, tenant_id)
+        chain_ok, chain_reason = verify_chain(records)
+        if not chain_ok:
+            raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        _require_runtime_result_evidence(records, report, order, job, control.requester_id)
+        if not records:
+            raise PaidReportReviewRejected(409, "tenant Evidence chain is empty")
+        completion = []
+        for record in records:
+            if record["record_type"] != "revenue.execution_completed":
+                continue
+            try:
+                payload = json.loads(record["payload_json"])
+            except (ValueError, TypeError):
+                raise PaidReportReviewRejected(409, "execution completion evidence is invalid") from None
+            if isinstance(payload, dict) and payload.get("order_id") == order_id and payload.get("execution_job_id") == job.id:
+                completion.append((record, payload))
+        if len(completion) != 1:
+            raise PaidReportReviewRejected(409, "unique trusted execution-completion evidence is required")
+        completion_record, completion_payload = completion[0]
+        if (
+            not trusted_record(completion_record)
+            or completion_payload.get("decision_report_sha256") != nested_decision_digest
+            or completion_payload.get("customer_report_sha256") != job_result.get("customer_report_sha256")
+            or completion_payload.get("status") != "EXECUTED_REVIEW_REQUIRED"
+        ):
+            raise PaidReportReviewRejected(409, "execution Evidence does not bind the customer report package")
+
+        return {
+            "status": "REPORT_PREVIEW_READY",
+            "order_id": order_id,
+            "execution_job_id": job.id,
+            "tip_hash": records[-1]["record_hash"],
+            "report_sha256": job_result["customer_report_sha256"],
+            "decision_report_sha256": nested_decision_digest,
+            "report": report,
+            "read_only": True,
+            "approval_created": False,
+            "customer_delivery": "NOT_DELIVERED",
+        }
+
 
 def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str,
                               tip_hash: str, report_sha256: str, reason: str) -> dict:
@@ -119,7 +275,9 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
         ).with_for_update())
         if control is None or job is None:
             raise PaidReportReviewRejected(409, "execution or Human Gate record is missing")
-        if reviewer_id in {control.requester_id, control.approver_id}:
+        if reviewer_id in {
+            control.requester_id, control.approver_id, control.signed_approval_principal_id,
+        }:
             raise PaidReportReviewRejected(403, "report reviewer must be distinct from requester and execution approver")
         if order.status != "EXECUTED_REVIEW_REQUIRED" or job.status != "EXECUTED_REVIEW_REQUIRED":
             raise PaidReportReviewRejected(409, "order is not awaiting customer report review")
@@ -140,22 +298,29 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
                 raise PaidReportReviewRejected(409, f"report failed independent execution check: {key}")
         report = job_result.get("report")
         decision_report = report.get("decision_report") if isinstance(report, dict) else None
-        stored_digest = job_result.get("decision_report_sha256")
-        nested_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
-        computed_digest = _verified_report_digest(report)
+        stored_decision_digest = job_result.get("decision_report_sha256")
+        nested_decision_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
+        stored_customer_digest = job_result.get("customer_report_sha256")
+        computed_decision_digest = _verified_report_digest(report)
+        computed_customer_digest = _verified_customer_report_digest(report)
         if (
             not isinstance(report, dict)
-            or not isinstance(stored_digest, str)
-            or stored_digest != report_sha256
-            or nested_digest != report_sha256
-            or computed_digest != report_sha256
+            or not isinstance(stored_decision_digest, str)
+            or stored_decision_digest != nested_decision_digest
+            or computed_decision_digest != nested_decision_digest
+            or not isinstance(stored_customer_digest, str)
+            or stored_customer_digest != report_sha256
+            or computed_customer_digest != report_sha256
+            or report.get("order_id") != order_id
+            or report.get("execution_job_id") != job.id
         ):
-            raise PaidReportReviewRejected(409, "report digest does not match the independently recomputed report")
+            raise PaidReportReviewRejected(409, "full customer report digest does not match the independently recomputed package")
 
         rows, records = _tenant_records(db, tenant_id)
         chain_ok, chain_reason = verify_chain(records)
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        _require_runtime_result_evidence(records, report, order, job, control.requester_id)
         if not records or records[-1]["record_hash"] != tip_hash:
             raise PaidReportReviewRejected(409, "evidence tip is stale or unknown")
         completion = []
@@ -173,7 +338,8 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
         completion_record, completion_payload = completion[0]
         if (
             not trusted_record(completion_record)
-            or completion_payload.get("decision_report_sha256") != report_sha256
+            or completion_payload.get("decision_report_sha256") != nested_decision_digest
+            or completion_payload.get("customer_report_sha256") != report_sha256
             or completion_payload.get("status") != "EXECUTED_REVIEW_REQUIRED"
         ):
             raise PaidReportReviewRejected(409, "execution evidence does not bind the submitted report digest")
@@ -272,17 +438,24 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         except (ValueError, TypeError):
             raise PaidReportReviewRejected(409, "stored report is unavailable") from None
         report = job_result.get("report") if isinstance(job_result, dict) else None
+        decision_report = report.get("decision_report") if isinstance(report, dict) else None
+        nested_decision_digest = decision_report.get("report_sha256") if isinstance(decision_report, dict) else None
         if (
             not isinstance(report, dict)
-            or job_result.get("decision_report_sha256") != review.report_sha256
-            or _verified_report_digest(report) != review.report_sha256
+            or report.get("order_id") != order_id
+            or report.get("execution_job_id") != job.id
+            or job_result.get("customer_report_sha256") != review.report_sha256
+            or _verified_customer_report_digest(report) != review.report_sha256
+            or job_result.get("decision_report_sha256") != nested_decision_digest
+            or _verified_report_digest(report) != nested_decision_digest
         ):
-            raise PaidReportReviewRejected(409, "approved report no longer matches the independently recomputed execution result")
+            raise PaidReportReviewRejected(409, "approved customer report package no longer matches the independently recomputed execution result")
 
         rows, records = _tenant_records(db, tenant_id)
         chain_ok, chain_reason = verify_chain(records)
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
+        _require_runtime_result_evidence(records, report, order, job, requester_id)
         if not _trusted_review_evidence(records, review, order_id):
             raise PaidReportReviewRejected(409, "trusted report approval evidence is missing or mismatched")
 
