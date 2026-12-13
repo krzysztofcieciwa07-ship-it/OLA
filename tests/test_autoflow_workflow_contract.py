@@ -119,7 +119,7 @@ def test_final_production_gate_wait_budget_covers_nested_12h_producers():
     source = workflow("final-production-gate.yml")
 
     assert "timeout-minutes: 120" in source
-    assert "max_attempts=240" in source
+    assert "max_attempts=360" in source
     assert "sleep_seconds=15" in source
     assert "IGOR Independent Ollama Evidence Gate" in source
     assert "OLA 12h Evidence Aggregator" in source
