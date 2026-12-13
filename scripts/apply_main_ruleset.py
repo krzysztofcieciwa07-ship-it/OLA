@@ -95,6 +95,19 @@ def policy(enforcement="active"):
     }
 
 
+def verify_exact_main_ref(expected_sha):
+    """Fail closed if main moves while the governance preflight is running."""
+    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+    branch = gh("GET", f"repos/{REPO}/branches/main")
+    actual_sha = (branch.get("commit") or {}).get("sha") if isinstance(branch, dict) else None
+    if branch.get("name") != "main" or actual_sha != expected_sha:
+        raise RuntimeError(
+            "main HEAD changed during governance preflight; restart against the new exact SHA"
+        )
+    return {"status": "VERIFIED_STABLE", "sha": expected_sha}
+
+
 def validate_main_commit_signature(payload, expected_sha):
     """Require GitHub to verify the exact main HEAD signature before policy activation."""
     if not isinstance(payload, dict) or payload.get("sha") != expected_sha:
@@ -688,6 +701,10 @@ def create_and_verify_ruleset(created, expected_sha):
             raise RuntimeError("staged ruleset read-back id does not match the created candidate")
         staging_proof = verify_disabled_ruleset(staged, expected_sha)
 
+        # Re-read main after the disabled candidate is staged. This closes the
+        # race between the potentially long review/check preflight and activation.
+        main_pre_activation = verify_exact_main_ref(expected_sha)
+
         # GitHub's repository-ruleset update endpoint is PUT and replaces the
         # complete policy body. Re-send the full reviewed policy, changing only
         # enforcement from disabled to active.
@@ -697,6 +714,12 @@ def create_and_verify_ruleset(created, expected_sha):
             raise RuntimeError("active ruleset read-back id does not match the staged candidate")
         effective = gh("GET", f"repos/{REPO}/rules/branches/main")
         result = verify_ruleset(detail, effective, expected_sha)
+
+        # Detect a main ref update during activation/read-back. A moved ref
+        # invalidates the exact-SHA preflight; rollback the candidate ruleset.
+        main_post_activation = verify_exact_main_ref(expected_sha)
+        result["main_ref_pre_activation"] = main_pre_activation
+        result["main_ref_post_activation"] = main_post_activation
         result["staging_preflight"] = staging_proof
         return result
     except Exception as verification_error:
@@ -795,6 +818,9 @@ def apply():
     classic_protection = gh_optional_404(f"repos/{REPO}/branches/main/protection")
     classic_protection_proof = validate_classic_branch_protection(classic_protection)
 
+    # The branch may have moved during reviews, signature and ruleset reads.
+    # Do not even create a candidate unless the original exact SHA still matches.
+    main_ref_proof = verify_exact_main_ref(target_sha)
     created = gh("POST", f"repos/{REPO}/rulesets", policy(enforcement="disabled"))
     result = create_and_verify_ruleset(created, target_sha)
     result["main_signature"] = signature_proof
@@ -805,6 +831,7 @@ def apply():
     result["existing_rulesets"] = existing_proof
     result["effective_baseline"] = baseline_proof
     result["classic_branch_protection"] = classic_protection_proof
+    result["main_ref_pre_create"] = main_ref_proof
     print(json.dumps(result, sort_keys=True))
 
 
