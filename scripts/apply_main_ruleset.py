@@ -46,6 +46,7 @@ REQUIRED_EFFECTIVE_RULE_TYPES = EXISTING_BASELINE_RULE_TYPES | CANDIDATE_RULE_TY
 CHECKS = (
     "finalize-production-evidence",
     "worker-contract-and-container-staging",
+    "human-gate-approval",
 )
 # These workflows must be enabled in GitHub Actions for the main-guard
 # preflight to be meaningful. A source file that is manually disabled does

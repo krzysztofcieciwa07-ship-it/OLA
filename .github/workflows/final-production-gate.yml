@@ -94,6 +94,7 @@ jobs:
               "OLA paid-order PostgreSQL contract",
               "Python package CI",
               "Human Gate Policy Unit Tests",
+              "Human Gate — GitHub Approval Enforcement",
               "OLA Agent Worker Isolation",
               "OLA Local Staging Rehearsal",
               "Nina TDD",

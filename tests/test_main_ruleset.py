@@ -81,10 +81,12 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     assert module.CHECKS == (
         "finalize-production-evidence",
         "worker-contract-and-container-staging",
+        "human-gate-approval",
     )
     assert {entry["context"] for entry in entries} == {
         "finalize-production-evidence",
         "worker-contract-and-container-staging",
+        "human-gate-approval",
     }
 
 
@@ -96,6 +98,7 @@ def test_main_activation_requires_isolated_worker_pr_and_check():
     assert 391 not in module.REQUIRED_MERGED_PULL_REQUESTS
     assert 394 not in module.REQUIRED_MERGED_PULL_REQUESTS
     assert "worker-contract-and-container-staging" in module.CHECKS
+    assert "human-gate-approval" in module.CHECKS
 
 
 def _check(context, sha, conclusion="success", app_id=None):
@@ -126,6 +129,7 @@ def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
     assert "HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE" in workflow
     job = workflow.split("jobs:", 1)[1]
     assert "    name: human-gate-approval" in job
+    assert "HUMAN_GATE_GOVERNANCE_TOKEN" in workflow
 
 
 def test_check_preflight_accepts_all_required_contexts_on_exact_sha():

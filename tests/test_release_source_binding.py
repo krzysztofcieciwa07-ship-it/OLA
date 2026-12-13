@@ -47,6 +47,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "Human Gate Policy Unit Tests",
+            "Human Gate — GitHub Approval Enforcement",
             "OLA Local Staging Rehearsal",
         ):
             with self.subTest(gate=gate):
