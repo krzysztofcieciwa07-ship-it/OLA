@@ -2,7 +2,7 @@
 
 **Status: DRAFT / NOT A LIVE OFFER / NOT APPROVED FOR CHECKOUT**
 
-This folder prepares one narrow, human-led route to a first customer. It does not declare the OLA runtime production-ready and does not enable checkout, live Stripe, public customer onboarding or autonomous execution.
+This folder prepares one narrow, human-led route to test demand for OLA. It does not declare the OLA runtime production-ready and does not enable checkout, live Stripe, public customer onboarding or autonomous execution.
 
 ## Commercial decision
 
@@ -10,19 +10,22 @@ The first product to test is **OLA AI Workflow Evidence Readiness Review**: a hu
 
 It is not an independent audit or certification of the customer's live system.
 
-## Files
+## Package contents
 
-- Pilot offer — customer-facing offer draft and technical limitations.
-- Scope and delivery — exact work boundary and acceptance.
-- Product capability boundary — implemented, not implemented and prohibited claims.
-- Sales playbook — qualification and discovery process.
-- Outreach email — drafts only; do not send until supplier identity and outbound prerequisites are verified.
-- Pricing hypothesis — provisional €490 price test, not an active quote.
+- Pilot offer — fixed service scope and current technical limitations.
+- Scope and delivery — entry criteria, fixed deliverables, effort budget and change control.
+- Pricing hypothesis — €490 one-time test hypothesis, not a quote or active price.
+- Sales playbook — qualification, discovery and Belgian outbound guardrails.
 - Prospect research shortlist — Belgium/EU candidate accounts; no verified leads or purchase intent.
-- Lead register — account hypotheses, evidence and next action.
-- Discovery call kit — call agenda and notes template.
-- [Sample evidence report](sample-evidence-review-report.md) — a synthetic CI example for OLA's own narrow runtime format, not a customer report.
-- First-sale readiness gate — conditions before accepting money or customer data.
+- First lead register — status and next action for Transport C. Vermeulen and Orakel.
+- Discovery call kit — 20–25 minute interview guide and qualification notes.
+- Product capability boundary — implemented features, missing capabilities and forbidden claims.
+- First-sale readiness gate — supplier, VAT, privacy, IP, delivery and payment prerequisites.
+- Outreach drafts — English and Dutch; not sent.
+- Statement of Work template — legal review required; do not sign as-is.
+- Illustrative readiness report — fictional training example, not a customer report.
+- Fulfilment quality checklist — internal delivery and stop-condition controls.
+- Synthetic CI sample report — narrow OLA runtime demonstration only, not a customer's system.
 
 ## Non-negotiable boundaries
 
