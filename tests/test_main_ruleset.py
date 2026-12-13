@@ -90,8 +90,8 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
 
 
 def test_main_activation_requires_isolated_worker_pr_and_check():
-    assert 399 in module.REQUIRED_MERGED_PULL_REQUESTS
     assert 400 in module.REQUIRED_MERGED_PULL_REQUESTS
+    assert 399 not in module.REQUIRED_MERGED_PULL_REQUESTS
     assert 390 not in module.REQUIRED_MERGED_PULL_REQUESTS
     assert 391 not in module.REQUIRED_MERGED_PULL_REQUESTS
     assert 394 not in module.REQUIRED_MERGED_PULL_REQUESTS

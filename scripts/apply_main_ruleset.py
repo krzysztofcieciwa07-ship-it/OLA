@@ -24,8 +24,9 @@ REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
 # The integrated Human Gate, AFE, report, worker/SPDX and ruleset PRs must be on main
 # before the signed-commit ruleset is activated. PR merge status alone is
 # insufficient: each merge commit is checked as an ancestor of the exact main SHA.
-# PR #399 supersedes the older separate #390 worker and #391 SPDX candidates.
-REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 399, 400)
+# PR #400 is the complete combined candidate and supersedes the separate #390 worker,
+# #391 SPDX and intermediate #399 integration candidates.
+REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 400)
 EXISTING_BASELINE_RULESET_ID = 25853037
 EXISTING_BASELINE_RULESET_NAME = "SECURITY.md"
 EXISTING_BASELINE_RULE_TYPES = {"deletion", "non_fast_forward"}
@@ -40,7 +41,7 @@ REQUIRED_EFFECTIVE_RULE_TYPES = EXISTING_BASELINE_RULE_TYPES | CANDIDATE_RULE_TY
 
 # Main protection requires both independent release evidence and the isolated
 # NINA worker contract. The first is the aggregate source/image/SPDX release
-# gate; the second runs on pull_request and, after PR #399 is merged, on every
+# gate; the second runs on pull_request and, after PR #400 is merged, on every
 # push to main. Both contexts must be successful on the exact protected SHA.
 CHECKS = (
     "finalize-production-evidence",
