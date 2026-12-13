@@ -177,7 +177,7 @@ test("Human Gate policy re-evaluates closed Issues and inline review-comment cha
   assert.equal(source.includes("pull_request_review_thread:"), false);
 });
 
-test("Human Gate policy unit tests run on every PR to main and every main push", () => {
+test("Human Gate policy unit tests run on main and stacked PR targets, and every main push", () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const source = fs.readFileSync(
@@ -189,7 +189,11 @@ test("Human Gate policy unit tests run on every PR to main and every main push",
   const pullRequestIndex = lines.indexOf("  pull_request:", onIndex);
   const pushIndex = lines.indexOf("  push:", onIndex);
   assert.notEqual(onIndex, -1);
-  assert.equal(lines[pullRequestIndex + 1].trim(), "branches: [main]");
+  const pullRequestBranches = lines.slice(pullRequestIndex + 1, pushIndex).map(line => line.trim());
+  assert.ok(pullRequestBranches.includes("branches:"));
+  assert.ok(pullRequestBranches.includes("- main"));
+  assert.ok(pullRequestBranches.includes("- feature/signed-report-release-v1b-20261207"));
+  assert.ok(pullRequestBranches.includes("- integrate/signed-human-gate-v1-20261205"));
   assert.ok(pushIndex > pullRequestIndex);
   assert.equal(lines[pushIndex + 1].trim(), "branches: [main]");
   assert.equal(lines.some(line => line.trim() === "paths:"), false);
