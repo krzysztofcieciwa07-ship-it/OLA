@@ -7,6 +7,7 @@ attests to them. This module never executes or authorizes side effects.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import asyncio
 import copy
 import hashlib
 import hmac
@@ -19,12 +20,14 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
+from .api_key_hashing import api_key_fingerprint
 from .database import SessionLocal, begin_write_transaction
 from .evidence_v4 import V4_META_KEY
 from .evidence_writer import append_evidence_v4_locked
 from .hashchain import canonical_json
-from .models import EvidenceRecord
+from .models import ApiKey, EvidenceRecord
 
 
 _SCHEMA_PATH = Path(__file__).resolve().parents[1] / "contracts" / "afe-api-v1" / "afe-event-envelope-v1.schema.json"
@@ -312,6 +315,35 @@ def _parse_finite_json_float(value):
     return parsed
 
 
+def _authenticate_afe_producer_api_key(raw_key: str) -> tuple[int, str, str] | None:
+    """Authenticate the dedicated AFE producer role before consuming request bytes.
+
+    The route handler repeats this check when it binds the event to the tenant.
+    This early check exists solely to keep unauthenticated callers out of the
+    body-buffering and strict-JSON parsing path.
+    """
+    if not isinstance(raw_key, str) or not raw_key:
+        return 401, "API_KEY_INVALID", "API key is invalid"
+    try:
+        key_hash = api_key_fingerprint(raw_key)
+    except ValueError:
+        return 401, "API_KEY_INVALID", "API key is invalid"
+    except RuntimeError:
+        return 503, "API_KEY_AUTH_UNAVAILABLE", "API key authentication is temporarily unavailable"
+
+    try:
+        with SessionLocal() as db:
+            key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
+    except SQLAlchemyError:
+        return 503, "API_KEY_AUTH_UNAVAILABLE", "API key authentication is temporarily unavailable"
+
+    if key is None:
+        return 401, "API_KEY_INVALID", "API key is invalid"
+    if key.role != "afe_producer":
+        return 403, "API_KEY_ROLE_FORBIDDEN", "API key role is not permitted for this endpoint"
+    return None
+
+
 class AFEEventRequestBodyMiddleware:
     """Bound and strictly parse only the dedicated AFE evidence-ingress route."""
 
@@ -347,9 +379,22 @@ class AFEEventRequestBodyMiddleware:
         for name, value in scope.get("headers", []):
             headers.setdefault(name.lower(), []).append(value)
 
-        if len(headers.get(b"x-api-key", [])) != 1:
+        api_key_values = headers.get(b"x-api-key", [])
+        if len(api_key_values) != 1:
             await self._reject(send, 401, "API_KEY_REQUIRED", "exactly one X-API-Key header is required")
             return
+        try:
+            raw_api_key = api_key_values[0].decode("ascii", errors="strict")
+        except UnicodeDecodeError:
+            await self._reject(send, 401, "API_KEY_INVALID", "API key is invalid")
+            return
+
+        auth_error = await asyncio.to_thread(_authenticate_afe_producer_api_key, raw_api_key)
+        if auth_error is not None:
+            status_code, error_code, message = auth_error
+            await self._reject(send, status_code, error_code, message)
+            return
+
         if len(headers.get(b"idempotency-key", [])) != 1:
             await self._reject(send, 400, "IDEMPOTENCY_KEY_REQUIRED", "exactly one Idempotency-Key header is required")
             return
