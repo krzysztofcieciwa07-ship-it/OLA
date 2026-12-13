@@ -520,7 +520,7 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
         raise AssertionError((method, request_path, data))
 
     monkeypatch.setattr(module, "gh", fake_gh)
-    with pytest.raises(RuntimeError, match="was deleted"):
+    with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
         module.create_and_verify_ruleset({"id": 123}, sha)
     assert ("PUT", path, module.policy(enforcement="active")) in calls
     assert any(method == "DELETE" and request_path == path for method, request_path, _ in calls)
@@ -540,26 +540,80 @@ def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
         raise AssertionError((method, path))
 
     monkeypatch.setattr(module, "gh", fake_gh)
-    with pytest.raises(RuntimeError, match="was deleted"):
+    with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
         module.create_and_verify_ruleset({"id": 123}, sha)
     assert ("DELETE", f"repos/{module.REPO}/rulesets/123") in calls
 
 
-def test_ruleset_readback_failure_reports_failed_rollback(monkeypatch):
+def test_ruleset_readback_reports_uncertain_state_when_delete_and_disable_fallback_fail(monkeypatch):
     sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad["rules"] = [rule for rule in active_bad["rules"] if rule["type"] != "required_signatures"]
+    detail_reads = {"count": 0}
 
-    def fake_gh(method, path, data=None):
-        if method == "GET" and path.endswith("/rulesets/123"):
-            return {"id": 123, "enforcement": "disabled"}
-        if method == "GET" and path.endswith("/rules/branches/main"):
+    def fake_gh(method, request_path, data=None):
+        if method == "GET" and request_path == path:
+            detail_reads["count"] += 1
+            return disabled if detail_reads["count"] == 1 else active_bad
+        if method == "PUT":
+            raise RuntimeError("permission denied")
+        if method == "GET" and request_path.endswith("/rules/branches/main"):
             return []
         if method == "DELETE":
             raise RuntimeError("permission denied")
-        raise AssertionError((method, path))
+        raise AssertionError((method, request_path, data))
 
     monkeypatch.setattr(module, "gh", fake_gh)
-    with pytest.raises(RuntimeError, match="rollback also failed"):
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: active_bad)
+    with pytest.raises(RuntimeError, match="may remain active"):
         module.create_and_verify_ruleset({"id": 123}, sha)
+
+
+def test_ruleset_readback_forces_disabled_when_delete_rollback_fails(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad["rules"] = [rule for rule in active_bad["rules"] if rule["type"] != "required_signatures"]
+    detail_reads = {"count": 0}
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == path:
+            detail_reads["count"] += 1
+            if detail_reads["count"] == 1:
+                return disabled
+            if detail_reads["count"] == 2:
+                return active_bad
+            return disabled
+        if method == "PUT" and request_path == path:
+            if data["enforcement"] == "active":
+                return active_bad
+            assert data == module.policy(enforcement="disabled")
+            return disabled
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
+        if method == "DELETE":
+            raise RuntimeError("transient delete failure")
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: active_bad)
+    with pytest.raises(RuntimeError, match="VERIFIED_DISABLED"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert ("PUT", path, module.policy(enforcement="disabled")) in calls
 
 
 
