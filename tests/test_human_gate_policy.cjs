@@ -202,6 +202,6 @@ test("trusted CODEOWNERS assigns a second write-enabled owner to every protected
   const rules = policy.parseCodeowners(source);
   for (const filename of [".github/workflows/release.yml", "scripts/release.py", "app/main.py"]) {
     const owners = [...policy.ownersForPath(filename, rules)].sort();
-    assert.deepEqual(owners, ["krzysztofcieciwa07-ship-it", "krzys167-crypto"]);
+    assert.deepEqual(owners, ["krzys167-crypto", "krzysztofcieciwa07-ship-it"]);
   }
 });
