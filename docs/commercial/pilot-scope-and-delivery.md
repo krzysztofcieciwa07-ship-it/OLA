@@ -71,7 +71,11 @@ A pilot is complete when the named deliverables have been provided in the agreed
 
 The customer is not buying a guarantee that its system is safe, compliant, or production-ready.
 
-## 8. Closeout
+## 8. Demonstration boundary
+
+The repository includes [a synthetic CI sample report](sample-evidence-review-report.md in the same folder) to show the report structure and the limits of the current verifier. It is not a customer example, does not demonstrate a live payment or transfer, and must not be presented as a third-party assurance opinion. Before a paid pilot is accepted, rehearse the agreed scope and report with disposable synthetic data on the exact source SHA intended for the engagement.
+
+## 9. Closeout
 
 - Record whether the deliverables were accepted or disputed.
 - Record payment and delivery evidence in the internal commercial register.
