@@ -396,6 +396,31 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             with self.subTest(workflow=workflow_name):
                 self.assertIn("feature/signed-report-release-v1b-20261207", triggers)
 
+
+    def test_final_gate_fails_fast_when_mandatory_governance_workflow_is_disabled(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        preflight = workflow.split(
+            "      - name: Verify mandatory governance workflows are active", 1
+        )[1].split(
+            "      - name: Verify required evidence gates", 1
+        )[0]
+        for required in (
+            "human-gate-approval.yml",
+            "human-gate-policy-unit.yml",
+            "final-production-gate.yml",
+            "agent-worker-isolation.yml",
+            "paid-order-postgres.yml",
+            "state-continuity.yml",
+            "staging-rehearsal.yml",
+            "codeql.yml",
+            "supply-chain-evidence.yml",
+        ):
+            with self.subTest(workflow=required):
+                self.assertIn(required, preflight)
+        self.assertIn('metadata.get("state") != "active"', preflight)
+        self.assertIn("MANDATORY_GOVERNANCE_WORKFLOW_PREFLIGHT=BLOCKED", preflight)
+        self.assertIn("raise SystemExit(1)", preflight)
+
 if __name__ == "__main__":
     unittest.main()
 
