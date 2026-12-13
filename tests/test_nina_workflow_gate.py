@@ -11,6 +11,7 @@ from app.workflow_engine import validate_plan
 
 
 def setup_workflow(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
     # Legacy API-key behavior is exercised only behind a local test-only bypass.
     import app.nina_workflow_gate as workflow_gate
     from app.human_gate import GateResult
