@@ -435,3 +435,56 @@ def test_ruleset_readback_failure_reports_failed_rollback(monkeypatch):
     monkeypatch.setattr(module, "gh", fake_gh)
     with pytest.raises(RuntimeError, match="rollback also failed"):
         module.create_and_verify_ruleset({"id": 123}, sha)
+
+
+
+def test_candidate_reviews_require_current_head_approval_from_independent_codeowner():
+    owners = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    pull_requests = {}
+    reviews = {}
+    for number in module.REQUIRED_MERGED_PULL_REQUESTS:
+        head = str(number % 10) * 40
+        author = "krzys167-crypto" if number in {368, 373, 374} else "krzysztofcieciwa07-ship-it"
+        reviewer = "krzysztofcieciwa07-ship-it" if author == "krzys167-crypto" else "krzys167-crypto"
+        pull_requests[str(number)] = {
+            "head": {"sha": head},
+            "user": {"login": author},
+        }
+        reviews[str(number)] = [{
+            "state": "APPROVED",
+            "commit_id": head,
+            "user": {"login": reviewer},
+        }]
+    result = module.validate_candidate_reviews(pull_requests, reviews, owners)
+    assert result["status"] == "VERIFIED"
+    assert result["approved_pull_requests"] == list(module.REQUIRED_MERGED_PULL_REQUESTS)
+
+
+def test_candidate_reviews_reject_stale_or_self_approval():
+    owners = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    pull_requests = {}
+    reviews = {}
+    for number in module.REQUIRED_MERGED_PULL_REQUESTS:
+        head = str(number % 10) * 40
+        author = "krzys167-crypto" if number in {368, 373, 374} else "krzysztofcieciwa07-ship-it"
+        pull_requests[str(number)] = {
+            "head": {"sha": head},
+            "user": {"login": author},
+        }
+        reviews[str(number)] = [{
+            "state": "APPROVED",
+            "commit_id": head[:-1] + "f",
+            "user": {"login": author},
+        }]
+    with pytest.raises(RuntimeError, match="current-head CODEOWNER approvals"):
+        module.validate_candidate_reviews(pull_requests, reviews, owners)
