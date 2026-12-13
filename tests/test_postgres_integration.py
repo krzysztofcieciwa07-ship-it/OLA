@@ -93,12 +93,50 @@ def postgres_db(monkeypatch):
         if runtime_engine is not None:
             runtime_engine.dispose()
         migration_engine.dispose()
-        with admin_engine.begin() as conn:
-            # Drop the isolated schema first: security regression tests may
-            # deliberately transfer a trigger function to the runtime role.
-            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-            conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
-            conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
+        # A leaked PostgreSQL transaction can hold relation locks and make
+        # DROP SCHEMA wait until the entire CI job is cancelled. Bound cleanup
+        # and emit the remaining sessions/locks so the exact blocker is visible.
+        with admin_engine.connect() as conn:
+            conn.exec_driver_sql("SET lock_timeout = '10s'")
+            conn.exec_driver_sql("SET statement_timeout = '30s'")
+            conn.commit()
+            try:
+                with conn.begin():
+                    # Drop the isolated schema first: security regression tests may
+                    # deliberately transfer a trigger function to the runtime role.
+                    conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            except DBAPIError as exc:
+                conn.rollback()
+                sessions = conn.execute(text("""
+                    SELECT pid, usename, application_name, state,
+                           wait_event_type, wait_event,
+                           EXTRACT(EPOCH FROM (clock_timestamp() - xact_start)) AS xact_age_seconds,
+                           LEFT(query, 500) AS query
+                    FROM pg_stat_activity
+                    WHERE datname = current_database()
+                      AND pid <> pg_backend_pid()
+                      AND (xact_start IS NOT NULL OR state <> 'idle')
+                    ORDER BY xact_start NULLS LAST
+                """)).mappings().all()
+                locks = conn.execute(text("""
+                    SELECT activity.pid, namespace.nspname, relation.relname,
+                           locks.mode, locks.granted, activity.state,
+                           LEFT(activity.query, 500) AS query
+                    FROM pg_locks AS locks
+                    JOIN pg_stat_activity AS activity ON activity.pid = locks.pid
+                    LEFT JOIN pg_class AS relation ON relation.oid = locks.relation
+                    LEFT JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+                    WHERE namespace.nspname = :schema
+                      AND activity.pid <> pg_backend_pid()
+                    ORDER BY activity.pid, relation.relname, locks.mode
+                """), {"schema": schema}).mappings().all()
+                raise RuntimeError(
+                    f"PostgreSQL test cleanup could not drop schema {schema!r}; "
+                    f"active_sessions={list(sessions)!r}; schema_locks={list(locks)!r}"
+                ) from exc
+            with conn.begin():
+                conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
+                conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
         admin_engine.dispose()
 
 
