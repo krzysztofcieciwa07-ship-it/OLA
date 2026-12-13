@@ -28,13 +28,14 @@ REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 391, 394)
 EXISTING_BASELINE_RULESET_ID = 25853037
 EXISTING_BASELINE_RULESET_NAME = "SECURITY.md"
 EXISTING_BASELINE_RULE_TYPES = {"deletion", "non_fast_forward"}
-REQUIRED_EFFECTIVE_RULE_TYPES = {
-    "deletion",
-    "non_fast_forward",
+# These three rules are added by the new candidate; deletion and force-push
+# remain solely in the existing SECURITY.md ruleset to avoid duplicate rules.
+CANDIDATE_RULE_TYPES = {
     "required_signatures",
     "pull_request",
     "required_status_checks",
 }
+REQUIRED_EFFECTIVE_RULE_TYPES = EXISTING_BASELINE_RULE_TYPES | CANDIDATE_RULE_TYPES
 
 # This is the single aggregate check produced by the current
 # .github/workflows/final-production-gate.yml. On pull_request, it represents
@@ -70,8 +71,6 @@ def policy(enforcement="active"):
             }
         },
         "rules": [
-            {"type": "deletion"},
-            {"type": "non_fast_forward"},
             {"type": "required_signatures"},
             {
                 "type": "pull_request",
@@ -479,8 +478,8 @@ def verify_stored_ruleset(detail, expected_sha, expected_enforcement):
         if isinstance(item, dict)
     ]
     if (
-        set(stored_rule_types) != REQUIRED_EFFECTIVE_RULE_TYPES
-        or len(stored_rule_types) != len(REQUIRED_EFFECTIVE_RULE_TYPES)
+        set(stored_rule_types) != CANDIDATE_RULE_TYPES
+        or len(stored_rule_types) != len(CANDIDATE_RULE_TYPES)
     ):
         raise RuntimeError("stored ruleset differs from the exact reviewed policy")
 
