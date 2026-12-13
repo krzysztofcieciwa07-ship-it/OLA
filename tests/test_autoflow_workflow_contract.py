@@ -133,3 +133,19 @@ def test_final_production_gate_wait_budget_covers_nested_queue_latency():
     assert "max_attempts=360" in final_job
     assert "sleep_seconds=15" in final_job
     assert "max_attempts=120" not in final_job
+
+
+def test_nina_ollama_reusable_job_has_bounded_runtime():
+    source = workflow("nina-igor-ollama.yml")
+    job = source.split("  nina-igor-ollama-full-flow:", 1)[1].split(
+        "  igor-independent-ollama:", 1
+    )[0]
+    assert "timeout-minutes: 30" in job
+
+
+def test_independent_igor_reusable_job_has_bounded_runtime():
+    source = workflow("igor-independent-ollama-evidence.yml")
+    job = source.split("  igor-ollama:", 1)[1].split(
+        "    steps:", 1
+    )[0]
+    assert "timeout-minutes: 15" in job
