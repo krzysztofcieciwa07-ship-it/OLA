@@ -3904,6 +3904,69 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
     assert report_key_id in challenge_body["signing"]["key_ids"]
     assert execution_key_id not in challenge_body["signing"]["key_ids"]
 
+    # A report-reviewer membership revoked after challenge issuance must
+    # invalidate the signed envelope before nonce consumption or Evidence writes.
+    revoked_payload = challenge_body["payload"]
+    revoked_signature = base64.urlsafe_b64encode(
+        report_private_key.sign(signing_input(revoked_payload))
+    ).rstrip(b"=").decode("ascii")
+    revoked_envelope = {
+        "payload": revoked_payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": report_key_id,
+            "value": revoked_signature,
+        },
+    }
+    with _migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            UPDATE human_gate_memberships
+            SET active = FALSE, revoked_at = %s, membership_version = membership_version + 1
+            WHERE id = %s
+            """,
+            (int(time.time()), report_reviewer_id),
+        )
+    revoked_reviewer_response = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval",
+        headers=oidc_headers,
+        json={"envelope": revoked_envelope},
+    )
+    assert revoked_reviewer_response.status_code == 403, revoked_reviewer_response.text
+    with database.SessionLocal() as db:
+        assert db.scalar(select(CheckoutReportReview).where(
+            CheckoutReportReview.order_id == order_id,
+        )) is None
+        assert db.scalar(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_id,
+            HumanGateApprovalNonce.approval_id == revoked_payload["approval_id"],
+        )) is None
+        assert db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == tenant_id,
+            EvidenceRecord.record_type == "human.customer_report_approval",
+        )).all() == []
+
+    # Reactivation must advance the membership version. The old challenge
+    # remains stale; only a newly issued challenge may be signed.
+    with _migration_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            UPDATE human_gate_memberships
+            SET active = TRUE, revoked_at = NULL, membership_version = membership_version + 1
+            WHERE id = %s
+            """,
+            (report_reviewer_id,),
+        )
+    refreshed_membership_challenge = client.post(
+        f"/checkout-orders/{order_id}/signed-report-approval/challenge",
+        headers=oidc_headers,
+        json={"reason": "Independent reviewer verified the exact customer report and its source evidence."},
+    )
+    assert refreshed_membership_challenge.status_code == 200, refreshed_membership_challenge.text
+    challenge_body = refreshed_membership_challenge.json()
+    assert challenge_body["payload"]["reviewer"]["membership_version"] == 3
+    assert challenge_body["payload"]["approval_id"] != revoked_payload["approval_id"]
+
     # A new Evidence append invalidates this exact challenge snapshot.
     # The stale signature must be rejected before the report nonce is consumed.
     database.append_evidence_atomic(tenant_id, "audit.report_context_changed", {
