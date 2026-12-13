@@ -147,7 +147,7 @@ jobs:
               "model_generated_action_results": "NOT_ESTABLISHED",
           }
           pathlib.Path("igor-verifier-scope.json").write_text(
-              json.dumps(scope, sort_keys=True) + "\\n",
+              json.dumps(scope, sort_keys=True) + "\n",
               encoding="utf-8",
           )
           print("IGOR_OLLAMA_EVIDENCE=VERIFIED")
