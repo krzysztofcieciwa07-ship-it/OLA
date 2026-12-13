@@ -4,12 +4,16 @@
 
 ## A. Seller identity and legal ability to trade
 
-- [ ] Identify the supplier (natural person or legal entity) and exact registered business name.
-- [ ] Verify Crossroads Bank for Enterprises (CBE/KBO) registration and applicable activity codes.
-- [ ] Confirm VAT status and tax treatment with the competent adviser or authority.
-- [ ] Confirm a business payment account and bookkeeping process.
+- [ ] Identify the supplier (natural person or legal entity), legal form, and exact registered business name.
+- [ ] Confirm legal capacity and eligibility to carry out the activity in Belgium. Where applicable, check professional-card requirements; the official guidance says non-EU/EEA/Swiss nationals may need one unless exempt.
+- [ ] Verify Crossroads Bank for Enterprises (CBE/KBO) registration, establishment unit(s), and the correct NACEBEL activity codes.
+- [ ] For a self-employed natural person, confirm affiliation to a social insurance fund before starting the activity.
+- [ ] If the registered head office is in Brussels-Capital or Wallonia, ask the accredited business counter which entrepreneurial/basic-management or professional-skill requirements apply to this activity.
+- [ ] Confirm VAT status and tax treatment with the competent adviser or authority. If VAT-liable, activate the VAT identification before starting operations.
+- [ ] If considering the small-enterprise VAT exemption (annual turnover threshold €25,000), verify eligibility and invoice wording with an adviser. Do not assume it removes Belgian B2B e-invoicing obligations.
+- [ ] Confirm a traceable payment account and bookkeeping process. For a sole proprietorship a separate business account is recommended for privacy and accounting, although the official guidance does not describe it as a condition for registration.
 - [ ] Confirm the supplier can issue a valid invoice for the proposed service.
-- [ ] For Belgian B2B transactions within the mandate, confirm structured e-invoicing / Peppol capability from 1 January 2026.
+- [ ] For Belgian B2B transactions within the mandate, confirm structured e-invoicing via Peppol (sending and receiving) or another compliant EN 16931 arrangement. A PDF sent by email is not sufficient for an in-scope B2B invoice from 1 January 2026. Assess statutory exceptions against the actual supplier, customer and transaction; do not assume one applies.
 
 ## B. Contract and data protection
 
@@ -50,8 +54,12 @@
 
 Until these conditions are met, use discovery conversations only. Do not accept money, publish a binding offer, enable a payment link or upload customer evidence.
 
-## Verified legal reference points
+## Verified legal reference points (checked 14 December 2026)
 
-- Belgian official guidance states that businesses must register with the Crossroads Bank for Enterprises and check VAT obligations before operating: https://business.belgium.be/start-a-business
-- Belgian structured B2B e-invoicing applies from 1 January 2026 to in-scope transactions between Belgian VAT-liable businesses: https://einvoice.belgium.be/en/FAQ/general-questions-b2b
-- GDPR Article 28 requires a binding arrangement when processing is carried out on behalf of a controller: https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/
+- FPS Economy: self-employed eligibility, CBE registration, possible professional-card requirement, regional competence requirements, social-insurance affiliation and VAT identification: https://economie.fgov.be/en/themes/enterprises/starting-business/procedures-self-employed
+- Belgian official portal: sole-proprietorship setup, CBE registration, VAT activation, small-enterprise exemption information and account guidance: https://business.belgium.be/4
+- Belgian official e-invoicing FAQ: obligation applies to the small-enterprise exemption scheme (turnover not exceeding €25,000) and requires connected software for sending/receiving structured invoices: https://einvoice.belgium.be/en/FAQ/general-questions-b2b
+- Belgian official B2B e-invoicing scope and exceptions, effective 1 January 2026: https://efacture.belgium.be/fr/article/pour-qui-la-facturation-electronique-deviendra-t-elle-obligatoire
+- GDPR Article 28: where a processor processes personal data on behalf of a controller, processing must be governed by a binding contract or other legal act: https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/
+
+This is an operational readiness checklist, not legal or tax advice. The exact supplier, activity, customer and transaction must be reviewed before launch.
