@@ -2,23 +2,8 @@ name: OLA paid-order PostgreSQL contract
 
 on:
   pull_request:
-    branches:
-      - main
-      - integrate/signed-human-gate-v1-20261205
-      - afe/tenant-evidence-ingress-preview-20261205
-      - feature/customer-report-package-v1-20261207
   push:
     branches: [main]
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "scripts/preflight_postgres_evidence_v5.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/final-production-gate.yml"
-      - "tests/test_autoflow_workflow_contract.py"
-      - ".github/workflows/paid-order-postgres.yml"
 
 permissions:
   contents: read
