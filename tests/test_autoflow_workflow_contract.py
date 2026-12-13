@@ -123,3 +123,41 @@ def test_final_production_gate_wait_budget_covers_nested_12h_producers():
     assert "sleep_seconds=15" in source
     assert "IGOR Independent Ollama Evidence Gate" in source
     assert "OLA 12h Evidence Aggregator" in source
+
+def test_final_production_gate_wait_budget_covers_nested_queue_latency():
+    source = workflow("final-production-gate.yml")
+    final_job = source.split("  final-production:", 1)[1].split(
+        "  release-attestation:", 1
+    )[0]
+    assert "timeout-minutes: 120" in final_job
+    assert "max_attempts=360" in final_job
+    assert "sleep_seconds=15" in final_job
+    assert "max_attempts=120" not in final_job
+
+
+def test_nina_ollama_reusable_job_has_bounded_runtime():
+    source = workflow("nina-igor-ollama.yml")
+    job = source.split("  nina-igor-ollama-full-flow:", 1)[1].split(
+        "  igor-independent-ollama:", 1
+    )[0]
+    assert "timeout-minutes: 30" in job
+
+
+def test_independent_igor_reusable_job_has_bounded_runtime():
+    source = workflow("igor-independent-ollama-evidence.yml")
+    job = source.split("  igor-ollama:", 1)[1].split(
+        "    steps:", 1
+    )[0]
+    assert "timeout-minutes: 15" in job
+
+
+def test_12h_aggregate_claim_is_narrow_and_carries_agent_limitations():
+    source = workflow("ola-12h-autoflow.yml")
+    assert '"schema": "ola-auto-evidence-v4"' in source
+    assert 'status="RUNTIME_EVIDENCE_CHAIN_VERIFIED"' in source
+    assert '"verified_evidence_chain":' in source
+    assert '"production_acceptance": "NOT_ESTABLISHED"' in source
+    assert '"agent_process_isolation": "NOT_ESTABLISHED"' in source
+    assert '"capability_semantics": "NOT_ESTABLISHED"' in source
+    assert '"model_generated_action_results": "NOT_ESTABLISHED"' in source
+    assert 'result["production_acceptance"] == "NOT_ESTABLISHED"' in source
