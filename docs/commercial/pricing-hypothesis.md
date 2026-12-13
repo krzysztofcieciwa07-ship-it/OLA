@@ -4,40 +4,42 @@
 
 ## Recommended test
 
-Use **€490 one-time** as the initial price hypothesis for the bounded OLA Execution Evidence Review described in paid-pilot-offer.md.
+Use **€490 one-time** as an initial willingness-to-pay hypothesis for the bounded, human-led OLA AI Workflow Evidence Readiness Review described in `paid-pilot-offer.md`.
 
-This is a test of willingness to pay, not a valuation, a recurring-revenue forecast, or evidence of product-market fit. The price must not be used in a checkout until the seller's legal identity, tax treatment, invoicing and delivery cost are known.
+This is a hypothesis, not a valuation, recurring-revenue forecast, or evidence of product-market fit. It must not be used in a checkout or binding quotation until the seller's legal identity, tax treatment, invoicing, exact scope and delivery cost are known.
 
-## Why one fixed-scope service first
+## Why this offer
 
-- The current repository checkout is not an active public sales path.
-- The current production Human Gate blocks execution/report approval until the full identity and signing path is integrated.
-- The current runtime is not being sold as a production SaaS.
-- A bounded service can test whether buyers value evidence review before a subscription or platform claim is justified.
+The current OLA repository does not provide generic third-party connectors, arbitrary customer log import or independent source-system attestation. Its verifier supports narrow OLA-format records and fixed runtime schemas. The first sellable experiment is therefore a human-led readiness assessment, not an automated verification of a buyer's platform.
 
-## Price consistency
+The price is for the analyst's defined deliverables: one workflow map, evidence-source inventory, claim-to-evidence matrix, gap register, up to three prioritized recommendations and a readout. It does not purchase a production security audit, compliance certification, live integration or proof of agent correctness.
 
-There are currently different historical price signals:
-- €99 appears in the repository static page as a planned one-time audit price; the page explicitly says checkout is unavailable and the offer is not active.
-- €490 appears in a separate public enquiry page as an indicative pilot price; it is not evidence of a completed order or payment.
+## Historical price signals
 
-Recommendation: treat €99 as a historical placeholder and test €490 for the narrower, human-led pilot. Do not silently publish this change; first align the offer, legal seller information, tax treatment and page source.
+- €99 appears in the repository static page as a planned one-time audit price; the page states checkout is unavailable and the offer is not active.
+- €490 appears in a separate enquiry page as an indicative pilot price; it is not evidence of a completed order or payment.
+
+Treat €99 as a historical placeholder and €490 as the test hypothesis for the newly narrowed service. Do not silently publish either amount.
 
 ## Cost and margin validation
 
-Before issuing the first final quote, record:
-- estimated hours for intake, review, report and readout;
-- direct hosting / compute / model costs (if any);
-- payment and invoicing costs;
-- any subcontractor or professional-review cost;
-- expected rework and support;
-- tax/accounting treatment.
+Before issuing a final quote, record:
+- hours for preparation, interview, analysis, report and readout;
+- direct hosting / compute / model costs;
+- any external reviewer or adviser costs;
+- payment processing and invoicing costs;
+- taxes and expected rework.
 
-Calculate contribution margin from actual costs. Do not infer margin from the sticker price.
+Then calculate contribution before tax:
 
-## Pricing rules
+`Contribution = net service revenue - direct delivery costs`
 
-- No recurring subscription until repeat usage and renewal intent are evidenced.
-- No unlimited scope, guaranteed turnaround, SLA, custom integration or production support at this price.
-- No discount below the approved floor without recording the reason and cost.
-- The final amount and tax treatment belong in the signed offer and valid invoice, not in an unverified website button.
+`Contribution margin = contribution / net service revenue`
+
+Do not count founder labour as zero. Record the hours even if no salary is currently paid.
+
+## Price decision rule
+
+Proceed with €490 only if the service can be delivered within the measured scope and expected hours, the seller can invoice lawfully, and at least one buyer confirms that the problem is worth addressing. Otherwise narrow scope, revise the price or stop the offer.
+
+No €490 checkout, payment link or public price is enabled.
