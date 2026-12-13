@@ -106,16 +106,17 @@ def validate_check_runs(payload, expected_sha):
             missing.append(context)
             continue
 
-        # GitHub can return more than one run with the same context. Inspect
-        # the newest run, not an older success that hides a newer failure.
-        newest = max(
-            matching,
-            key=lambda item: (
-                item.get("completed_at") or "",
-                item.get("started_at") or "",
-                item.get("id") or 0,
-            ),
-        )
+        # GitHub can return more than one run with the same context.
+        # Check-run IDs are assigned on creation; ordering by completed_at
+        # is unsafe because a newer queued/in-progress run has no completion
+        # timestamp and could be hidden by an older successful run.
+        def creation_order(item):
+            run_id = item.get("id")
+            if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+                raise RuntimeError("GitHub check-runs response includes an invalid numeric run id")
+            return run_id
+
+        newest = max(matching, key=creation_order)
         if newest.get("status") != "completed" or newest.get("conclusion") != "success":
             blocked.append({
                 "context": context,
