@@ -21,6 +21,10 @@ NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 INDEPENDENT_CODEOWNER = "krzys167-crypto"
 REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
+# These stacked release candidates must be on main before the signed-commit
+# ruleset is activated. PR merge status alone is insufficient: each merge
+# commit is also checked as an ancestor of the exact main SHA.
+REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 391, 394)
 
 # This is the single aggregate check produced by the current
 # .github/workflows/final-production-gate.yml. On pull_request, it represents
@@ -192,6 +196,50 @@ def validate_check_runs(payload, expected_sha):
     return {"sha": expected_sha, "passed_contexts": len(CHECKS)}
 
 
+def validate_candidate_stack(pull_requests, comparisons, expected_main_sha):
+    """Require each reviewed candidate PR to be merged into this exact main history."""
+    if not isinstance(expected_main_sha, str) or len(expected_main_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+
+    blocked = []
+    for number in REQUIRED_MERGED_PULL_REQUESTS:
+        key = str(number)
+        pull_request = pull_requests.get(key) if isinstance(pull_requests, dict) else None
+        comparison = comparisons.get(key) if isinstance(comparisons, dict) else None
+        if not isinstance(pull_request, dict):
+            blocked.append({"pr": number, "reason": "pull request metadata missing"})
+            continue
+        if (
+            pull_request.get("state") != "closed"
+            or pull_request.get("merged") is not True
+            or not pull_request.get("merged_at")
+        ):
+            blocked.append({"pr": number, "reason": "not merged"})
+            continue
+
+        merge_sha = pull_request.get("merge_commit_sha")
+        if not isinstance(merge_sha, str) or len(merge_sha) != 40:
+            blocked.append({"pr": number, "reason": "merge commit SHA missing"})
+            continue
+        if not isinstance(comparison, dict) or comparison.get("status") not in {"ahead", "identical"}:
+            blocked.append({
+                "pr": number,
+                "reason": "merge commit is not an ancestor of exact main",
+                "comparison_status": (comparison or {}).get("status") if isinstance(comparison, dict) else None,
+            })
+
+    if blocked:
+        raise RuntimeError(
+            "candidate stack is not fully integrated into exact main: "
+            + json.dumps(blocked, sort_keys=True)
+        )
+    return {
+        "status": "VERIFIED",
+        "main_sha": expected_main_sha,
+        "merged_pull_requests": list(REQUIRED_MERGED_PULL_REQUESTS),
+    }
+
+
 def gh(method, path, data=None):
     command = ["gh", "api", "--method", method, path]
     if data is not None:
@@ -208,6 +256,8 @@ def gh(method, path, data=None):
             f"GitHub API {method} {path} failed (exit {done.returncode}); "
             "verify repository Administration:write and Checks:read permissions"
         )
+    if not done.stdout.strip():
+        return None
     try:
         return json.loads(done.stdout)
     except json.JSONDecodeError as exc:
@@ -289,6 +339,31 @@ def verify_ruleset(detail, effective_rules, expected_sha):
     }
 
 
+def create_and_verify_ruleset(created, expected_sha):
+    """Create the ruleset, then remove it if stored/effective read-back fails."""
+    ruleset_id = created.get("id") if isinstance(created, dict) else None
+    if not ruleset_id:
+        raise RuntimeError("Created response lacked ruleset id; no verified activation is claimed")
+
+    ruleset_path = f"repos/{REPO}/rulesets/{ruleset_id}"
+    try:
+        detail = gh("GET", ruleset_path)
+        effective = gh("GET", f"repos/{REPO}/rules/branches/main")
+        return verify_ruleset(detail, effective, expected_sha)
+    except Exception as verification_error:
+        try:
+            gh("DELETE", ruleset_path)
+        except Exception as rollback_error:
+            raise RuntimeError(
+                "ruleset read-back verification failed and rollback also failed; "
+                f"ruleset {ruleset_id} may remain active. Verification error: "
+                f"{verification_error}; rollback error: {rollback_error}"
+            ) from rollback_error
+        raise RuntimeError(
+            f"ruleset read-back verification failed; newly created ruleset {ruleset_id} was deleted"
+        ) from verification_error
+
+
 def apply():
     branch = gh("GET", f"repos/{REPO}/branches/main")
     if branch.get("name") != "main":
@@ -296,6 +371,20 @@ def apply():
     target_sha = (branch.get("commit") or {}).get("sha")
     commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
     signature_proof = validate_main_commit_signature(commit, target_sha)
+
+    candidate_prs = {}
+    candidate_comparisons = {}
+    for number in REQUIRED_MERGED_PULL_REQUESTS:
+        pull_request = gh("GET", f"repos/{REPO}/pulls/{number}")
+        candidate_prs[str(number)] = pull_request
+        merge_sha = (pull_request or {}).get("merge_commit_sha")
+        if isinstance(merge_sha, str) and len(merge_sha) == 40:
+            candidate_comparisons[str(number)] = gh(
+                "GET", f"repos/{REPO}/compare/{merge_sha}...{target_sha}",
+            )
+    candidate_proof = validate_candidate_stack(
+        candidate_prs, candidate_comparisons, target_sha,
+    )
 
     codeowners_file = gh("GET", f"repos/{REPO}/contents/.github/CODEOWNERS?ref=main")
     if codeowners_file.get("encoding") != "base64" or not codeowners_file.get("content"):
@@ -325,14 +414,9 @@ def apply():
         )
 
     created = gh("POST", f"repos/{REPO}/rulesets", policy())
-    ruleset_id = created.get("id")
-    if not ruleset_id:
-        raise RuntimeError("Created response lacked ruleset id; verify manually")
-
-    detail = gh("GET", f"repos/{REPO}/rulesets/{ruleset_id}")
-    effective = gh("GET", f"repos/{REPO}/rules/branches/main")
-    result = verify_ruleset(detail, effective, target_sha)
+    result = create_and_verify_ruleset(created, target_sha)
     result["main_signature"] = signature_proof
+    result["candidate_stack"] = candidate_proof
     result["independent_codeowner"] = codeowner_proof
     result["check_preflight"] = check_proof
     print(json.dumps(result, sort_keys=True))
