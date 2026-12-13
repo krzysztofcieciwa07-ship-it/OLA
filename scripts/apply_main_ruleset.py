@@ -251,6 +251,26 @@ def validate_candidate_stack(pull_requests, comparisons, expected_main_sha):
     }
 
 
+def fetch_all_pull_request_reviews(pull_request_number):
+    """Retrieve the complete review history; never validate an unverified partial page."""
+    if isinstance(pull_request_number, bool) or not isinstance(pull_request_number, int) or pull_request_number <= 0:
+        raise ValueError("pull request number must be a positive integer")
+    result = []
+    for page in range(1, 11):
+        batch = gh(
+            "GET",
+            f"repos/{REPO}/pulls/{pull_request_number}/reviews?per_page=100&page={page}",
+        )
+        if not isinstance(batch, list):
+            raise RuntimeError(f"review history for PR #{pull_request_number} is malformed")
+        result.extend(batch)
+        if len(batch) < 100:
+            return result
+    raise RuntimeError(
+        f"review history for PR #{pull_request_number} exceeds the bounded 1000-entry preflight"
+    )
+
+
 def validate_candidate_reviews(pull_requests, reviews_by_pr, codeowners_content):
     """Require a current-head approval by a CODEOWNER other than the PR author."""
     if not isinstance(codeowners_content, str) or not codeowners_content.strip():
@@ -284,18 +304,37 @@ def validate_candidate_reviews(pull_requests, reviews_by_pr, codeowners_content)
             blocked.append({"pr": number, "reason": "pull request head or author is missing"})
             continue
 
-        current_approvals = []
+        latest_by_reviewer = {}
         for review in reviews:
-            if not isinstance(review, dict) or review.get("state") != "APPROVED":
+            if not isinstance(review, dict):
                 continue
             reviewer = (review.get("user") or {}).get("login")
+            submitted_at = review.get("submitted_at")
+            review_id = review.get("id")
             if (
-                reviewer
+                not reviewer
+                or not isinstance(submitted_at, str)
+                or not submitted_at
+                or isinstance(review_id, bool)
+                or not isinstance(review_id, int)
+                or review_id <= 0
+            ):
+                continue
+            sort_key = (submitted_at, review_id)
+            prior = latest_by_reviewer.get(reviewer)
+            if prior is None or sort_key > prior[0]:
+                latest_by_reviewer[reviewer] = (sort_key, review)
+
+        current_approvals = [
+            reviewer
+            for reviewer, (_sort_key, review) in latest_by_reviewer.items()
+            if (
+                review.get("state") == "APPROVED"
                 and reviewer != author
                 and reviewer in codeowners
                 and review.get("commit_id") == head_sha
-            ):
-                current_approvals.append(reviewer)
+            )
+        ]
         if not current_approvals:
             blocked.append({
                 "pr": number,
@@ -672,9 +711,7 @@ def apply():
     )
     candidate_reviews = {}
     for number in REQUIRED_MERGED_PULL_REQUESTS:
-        candidate_reviews[str(number)] = gh(
-            "GET", f"repos/{REPO}/pulls/{number}/reviews?per_page=100",
-        )
+        candidate_reviews[str(number)] = fetch_all_pull_request_reviews(number)
     review_proof = validate_candidate_reviews(
         candidate_prs, candidate_reviews, codeowners_content,
     )
