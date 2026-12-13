@@ -52,7 +52,7 @@ def policy():
                 "parameters": {
                     "allowed_merge_methods": ["merge"],
                     "dismiss_stale_reviews_on_push": True,
-                    "require_code_owner_review": False,
+                    "require_code_owner_review": True,
                     "require_last_push_approval": True,
                     "required_approving_review_count": 1,
                     "required_review_thread_resolution": True,
@@ -206,6 +206,7 @@ def verify_ruleset(detail, effective_rules, expected_sha):
             parameters.get("required_approving_review_count") != 1
             or not parameters.get("dismiss_stale_reviews_on_push")
             or not parameters.get("require_last_push_approval")
+            or not parameters.get("require_code_owner_review")
             or not parameters.get("required_review_thread_resolution")
             or parameters.get("allowed_merge_methods") != ["merge"]
         ):
