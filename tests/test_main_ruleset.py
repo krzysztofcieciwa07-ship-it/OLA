@@ -581,7 +581,9 @@ def test_candidate_reviews_require_current_head_approval_from_independent_codeow
             "user": {"login": author},
         }
         reviews[str(number)] = [{
+            "id": 1000 + number,
             "state": "APPROVED",
+            "submitted_at": "2026-12-13T06:00:00Z",
             "commit_id": head,
             "user": {"login": reviewer},
         }]
@@ -607,7 +609,9 @@ def test_candidate_reviews_reject_stale_or_self_approval():
             "user": {"login": author},
         }
         reviews[str(number)] = [{
+            "id": 2000 + number,
             "state": "APPROVED",
+            "submitted_at": "2026-12-13T06:00:00Z",
             "commit_id": head[:-1] + "f",
             "user": {"login": author},
         }]
@@ -725,4 +729,66 @@ def test_new_candidate_does_not_duplicate_existing_deletion_or_force_push_rules(
     assert candidate == module.CANDIDATE_RULE_TYPES
     assert not candidate & baseline
     assert module.REQUIRED_EFFECTIVE_RULE_TYPES == candidate | baseline
+
+
+
+def test_candidate_reviews_reject_approval_superseded_by_newer_changes_requested():
+    owners = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    pull_requests = {}
+    reviews = {}
+    for number in module.REQUIRED_MERGED_PULL_REQUESTS:
+        head = str(number % 10) * 40
+        author = "krzys167-crypto" if number in {368, 373, 374} else "krzysztofcieciwa07-ship-it"
+        reviewer = "krzysztofcieciwa07-ship-it" if author == "krzys167-crypto" else "krzys167-crypto"
+        pull_requests[str(number)] = {"head": {"sha": head}, "user": {"login": author}}
+        reviews[str(number)] = [
+            {
+                "id": 3000 + number,
+                "state": "APPROVED",
+                "submitted_at": "2026-12-13T06:00:00Z",
+                "commit_id": head,
+                "user": {"login": reviewer},
+            },
+            {
+                "id": 4000 + number,
+                "state": "CHANGES_REQUESTED",
+                "submitted_at": "2026-12-13T06:01:00Z",
+                "commit_id": head,
+                "user": {"login": reviewer},
+            },
+        ]
+    with pytest.raises(RuntimeError, match="current-head CODEOWNER approvals"):
+        module.validate_candidate_reviews(pull_requests, reviews, owners)
+
+
+def test_fetch_all_pull_request_reviews_paginates_until_short_page(monkeypatch):
+    calls = []
+
+    def fake_gh(method, path):
+        calls.append((method, path))
+        if path.endswith("page=1"):
+            return [{"id": number, "state": "COMMENTED"} for number in range(1, 101)]
+        if path.endswith("page=2"):
+            return [{"id": 101, "state": "APPROVED"}]
+        raise AssertionError(path)
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.fetch_all_pull_request_reviews(368)
+    assert len(result) == 101
+    assert [path.rsplit("page=", 1)[1] for _, path in calls] == ["1", "2"]
+
+
+def test_fetch_all_pull_request_reviews_fails_closed_after_1000_entries(monkeypatch):
+    monkeypatch.setattr(
+        module,
+        "gh",
+        lambda method, path: [{"id": index, "state": "COMMENTED"} for index in range(100)],
+    )
+    with pytest.raises(RuntimeError, match="exceeds the bounded 1000-entry"):
+        module.fetch_all_pull_request_reviews(368)
 
