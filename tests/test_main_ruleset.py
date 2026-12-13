@@ -141,6 +141,18 @@ def test_independent_codeowner_preflight_accepts_second_write_owner_for_all_path
     }
 
 
+def test_independent_codeowner_preflight_rejects_specific_override_without_second_owner():
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/payments/ @krzysztofcieciwa07-ship-it
+"""
+    with pytest.raises(RuntimeError, match="overriding patterns missing reviewer"):
+        module.validate_independent_codeowner(content, "write")
+
+
 def test_independent_codeowner_preflight_rejects_missing_path_coverage():
     content = """
 * @krzysztofcieciwa07-ship-it @krzys167-crypto
