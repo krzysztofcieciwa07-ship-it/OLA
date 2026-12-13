@@ -3,6 +3,7 @@ name: OLA Agent Worker Isolation
 on:
   push:
     branches:
+      - main
       - security/agent-process-isolation-20261212
   pull_request:
     branches:
