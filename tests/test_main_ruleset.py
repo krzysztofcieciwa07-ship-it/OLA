@@ -258,14 +258,16 @@ def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     assert module.main() == 0
     assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
 
-def test_policy_requires_release_manifest_and_worker_contract_checks():
+def test_policy_requires_release_manifest_worker_and_human_gate_checks():
     assert module.CHECKS == (
         "finalize-production-evidence",
         "worker-contract-and-container-staging",
+        "human-gate-approval",
     )
-    assert "final-production-gate.yml" in (
+    final_gate = (
         PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
     ).read_text(encoding="utf-8")
+    assert '"Human Gate — GitHub Approval Enforcement"' in final_gate
 
 
 def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_policy():
