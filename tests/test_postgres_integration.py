@@ -3387,7 +3387,17 @@ def test_postgres_schema_fails_closed_when_signed_report_approval_contract_drift
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(
             f'ALTER TABLE {quoted_schema}.checkout_report_reviews '
-            'ADD COLUMN signed_reviewer_principal_id VARCHAR(36)'
+            'ALTER COLUMN reviewer_id SET NOT NULL'
+        )
+    with pytest.raises(
+        RuntimeError,
+        match="checkout_report_reviews.reviewer_id has an invalid type or nullability contract",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE {quoted_schema}.checkout_report_reviews '
+            'ALTER COLUMN reviewer_id DROP NOT NULL'
         )
 
     # Database-level uniqueness must survive partial-index deletion or drift.
