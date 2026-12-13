@@ -98,6 +98,32 @@ def test_check_preflight_rejects_latest_failed_duplicate():
         module.validate_check_runs({"check_runs": payload}, sha)
 
 
+@pytest.mark.parametrize("new_status", ["queued", "in_progress"])
+def test_check_preflight_rejects_newer_pending_duplicate_even_when_older_run_succeeded(new_status):
+    sha = "a" * 40
+    older_success = _check(module.CHECKS[0], sha)
+    newer_pending = {
+        **_check(module.CHECKS[0], sha),
+        "id": 2,
+        "status": new_status,
+        "conclusion": None,
+        "started_at": "2026-11-05T06:02:00Z" if new_status == "in_progress" else None,
+        "completed_at": None,
+    }
+    # The newer check has no completed_at, which used to make max() choose
+    # the older completed success. The newest run must always control.
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": [older_success, newer_pending]}, sha)
+
+
+def test_check_preflight_rejects_missing_or_invalid_check_run_id():
+    sha = "a" * 40
+    invalid = _check(module.CHECKS[0], sha)
+    invalid["id"] = None
+    with pytest.raises(RuntimeError, match="invalid numeric run id"):
+        module.validate_check_runs({"check_runs": [invalid]}, sha)
+
+
 def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["apply_main_ruleset.py"])
     monkeypatch.setattr(
