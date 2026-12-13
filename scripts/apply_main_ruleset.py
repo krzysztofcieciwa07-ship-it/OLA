@@ -197,8 +197,11 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         raise RuntimeError("stored required status-check contexts differ from the reviewed policy")
     if entries(effective_checks) != expected_entries:
         raise RuntimeError("effective main required status-check contexts differ from the reviewed policy")
-    if not stored_checks.get("strict_required_status_checks_policy"):
-        raise RuntimeError("strict required status checks are not enabled")
+    for label, parameters in (("stored", stored_checks), ("effective", effective_checks)):
+        if parameters.get("strict_required_status_checks_policy") is not True:
+            raise RuntimeError(f"{label} strict required status checks are not enabled")
+        if parameters.get("do_not_enforce_on_create") is not False:
+            raise RuntimeError(f"{label} required checks must apply to newly created refs")
 
     review = stored["pull_request"].get("parameters", {})
     effective_review = effective["pull_request"].get("parameters", {})
