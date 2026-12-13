@@ -115,10 +115,19 @@ def validate_independent_codeowner(content, permission):
         pattern for pattern in REQUIRED_CODEOWNERS_PATTERNS
         if expected_owner not in assignments.get(pattern, set())
     ]
-    if missing:
+    overriding = [
+        pattern for pattern, owners in assignments.items()
+        if expected_owner not in owners
+    ]
+    if missing or overriding:
+        details = []
+        if missing:
+            details.append("required patterns missing reviewer: " + ", ".join(missing))
+        if overriding:
+            details.append("overriding patterns missing reviewer: " + ", ".join(overriding))
         raise RuntimeError(
             "main CODEOWNERS does not assign the independent reviewer to all governed paths: "
-            + ", ".join(missing)
+            + "; ".join(details)
         )
     if permission not in {"write", "maintain", "admin"}:
         raise RuntimeError(
