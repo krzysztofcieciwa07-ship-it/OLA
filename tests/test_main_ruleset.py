@@ -329,3 +329,109 @@ def test_main_ruleset_preflight_requires_github_verified_head_signature():
     with pytest.raises(RuntimeError, match="does not match"):
         module.validate_main_commit_signature(mismatched, sha)
 
+
+
+
+def test_candidate_stack_requires_all_reviewed_prs_merged_into_exact_main():
+    sha = "a" * 40
+    pull_requests = {
+        str(number): {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-13T00:00:00Z",
+            "merge_commit_sha": str(number % 10) * 40,
+        }
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    comparisons = {
+        str(number): {"status": "ahead"}
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    result = module.validate_candidate_stack(pull_requests, comparisons, sha)
+    assert result == {
+        "status": "VERIFIED",
+        "main_sha": sha,
+        "merged_pull_requests": list(module.REQUIRED_MERGED_PULL_REQUESTS),
+    }
+
+
+def test_candidate_stack_rejects_open_pr_even_when_its_base_branch_is_updated():
+    sha = "a" * 40
+    pull_requests = {
+        str(number): {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-13T00:00:00Z",
+            "merge_commit_sha": str(number % 10) * 40,
+        }
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    pull_requests[str(module.REQUIRED_MERGED_PULL_REQUESTS[1])] = {
+        "state": "open",
+        "merged": False,
+        "merged_at": None,
+        "merge_commit_sha": None,
+    }
+    comparisons = {
+        str(number): {"status": "ahead"}
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    with pytest.raises(RuntimeError, match="not merged"):
+        module.validate_candidate_stack(pull_requests, comparisons, sha)
+
+
+def test_candidate_stack_rejects_merge_commit_not_present_on_main():
+    sha = "a" * 40
+    pull_requests = {
+        str(number): {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-13T00:00:00Z",
+            "merge_commit_sha": str(number % 10) * 40,
+        }
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    comparisons = {
+        str(number): {"status": "ahead"}
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    comparisons[str(module.REQUIRED_MERGED_PULL_REQUESTS[-1])] = {"status": "diverged"}
+    with pytest.raises(RuntimeError, match="not an ancestor"):
+        module.validate_candidate_stack(pull_requests, comparisons, sha)
+
+
+def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
+    sha = "a" * 40
+    calls = []
+
+    def fake_gh(method, path, data=None):
+        calls.append((method, path))
+        if method == "GET" and path.endswith("/rulesets/123"):
+            return {"id": 123, "enforcement": "disabled"}
+        if method == "GET" and path.endswith("/rules/branches/main"):
+            return []
+        if method == "DELETE":
+            return None
+        raise AssertionError((method, path))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="was deleted"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert ("DELETE", f"repos/{module.REPO}/rulesets/123") in calls
+
+
+def test_ruleset_readback_failure_reports_failed_rollback(monkeypatch):
+    sha = "a" * 40
+
+    def fake_gh(method, path, data=None):
+        if method == "GET" and path.endswith("/rulesets/123"):
+            return {"id": 123, "enforcement": "disabled"}
+        if method == "GET" and path.endswith("/rules/branches/main"):
+            return []
+        if method == "DELETE":
+            raise RuntimeError("permission denied")
+        raise AssertionError((method, path))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="rollback also failed"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
