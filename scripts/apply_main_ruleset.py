@@ -341,6 +341,39 @@ def gh(method, path, data=None):
         raise RuntimeError(f"GitHub API returned invalid JSON for {method} {path}") from exc
 
 
+def gh_optional_404(path):
+    """GET an optional GitHub resource; only a genuine HTTP 404 is treated as absent."""
+    done = subprocess.run(
+        ["gh", "api", path],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if done.returncode:
+        diagnostic = (done.stderr or "") + "\\n" + (done.stdout or "")
+        if "HTTP 404" in diagnostic:
+            return None
+        raise RuntimeError(
+            f"GitHub API GET {path} failed (exit {done.returncode}); "
+            "an access denial or transport failure is not proof of absence"
+        )
+    if not done.stdout.strip():
+        raise RuntimeError(f"GitHub API returned an empty body for {path}")
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"GitHub API returned invalid JSON for GET {path}") from exc
+
+
+def validate_classic_branch_protection(protection):
+    """Reject any unreviewed classic protection; absence must be a confirmed 404."""
+    if protection is not None:
+        raise RuntimeError(
+            "classic main branch protection exists; inspect and reconcile it before creating a ruleset"
+        )
+    return {"status": "VERIFIED_ABSENT", "endpoint": "branches/main/protection"}
+
+
 def _rule_map(rules):
     return {item.get("type"): item for item in rules if isinstance(item, dict)}
 
@@ -687,6 +720,8 @@ def apply():
     existing_proof = validate_existing_rulesets(existing, existing_details)
     baseline_effective = gh("GET", f"repos/{REPO}/rules/branches/main")
     baseline_proof = validate_effective_ruleset_baseline(baseline_effective)
+    classic_protection = gh_optional_404(f"repos/{REPO}/branches/main/protection")
+    classic_protection_proof = validate_classic_branch_protection(classic_protection)
 
     created = gh("POST", f"repos/{REPO}/rulesets", policy(enforcement="disabled"))
     result = create_and_verify_ruleset(created, target_sha)
@@ -697,6 +732,7 @@ def apply():
     result["check_preflight"] = check_proof
     result["existing_rulesets"] = existing_proof
     result["effective_baseline"] = baseline_proof
+    result["classic_branch_protection"] = classic_protection_proof
     print(json.dumps(result, sort_keys=True))
 
 
