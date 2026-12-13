@@ -323,7 +323,11 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("    branches:", triggers[push_index + 1:push_index + 4])
         self.assertIn("      - main", triggers[push_index + 1:push_index + 4])
         self.assertIn("  pull_request:", triggers)
-        self.assertIn("      - main", triggers[triggers.index("  pull_request:") + 1:])
+        pull_request_branches = triggers[triggers.index("  pull_request:") + 1:]
+        self.assertIn("      - main", pull_request_branches)
+        self.assertIn("      - feature/signed-report-release-v1b-20261207", pull_request_branches)
+        final_gate_branches = final_gate.split("permissions:", 1)[0].splitlines()
+        self.assertIn("      - feature/signed-report-release-v1b-20261207", final_gate_branches)
         self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
         self.assertIn("timeout-minutes: 45", workflow)
 
