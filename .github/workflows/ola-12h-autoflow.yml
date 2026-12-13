@@ -182,10 +182,20 @@ jobs:
           assert manifest["igor"] == "VERIFIED"
           assert manifest["tamper"] == "BLOCK"
           assert manifest["human_gate"] == "PENDING"
+          assert manifest["execution_boundary"] == "in_process"
+          assert manifest["verifier_boundary"] == "separate_process"
+          assert manifest["agent_process_isolation"] == "NOT_ESTABLISHED"
+          assert manifest["capability_semantics"] == "NOT_ESTABLISHED"
+          assert manifest["model_generated_action_results"] == "NOT_ESTABLISHED"
           assert result["source_commit"] == os.environ["SOURCE_COMMIT"]
           assert result["status"] == "VERIFIED"
           assert result["tamper"] == "BLOCK"
           assert result["human_gate"] == "PENDING"
+          assert result["execution_boundary"] == "in_process"
+          assert result["verifier_boundary"] == "separate_process"
+          assert result["agent_process_isolation"] == "NOT_ESTABLISHED"
+          assert result["capability_semantics"] == "NOT_ESTABLISHED"
+          assert result["model_generated_action_results"] == "NOT_ESTABLISHED"
           PY
             then
               independent_igor_evidence="VERIFIED"
@@ -197,7 +207,7 @@ jobs:
           fi
 
           if [ "$PREFLIGHT_RESULT" = "success" ] && [ "$OLLAMA_RESULT" = "success" ] && [ "$preflight_evidence" = "VERIFIED" ] && [ "$ollama_evidence" = "VERIFIED" ] && [ "$independent_igor_evidence" = "VERIFIED" ]; then
-            status="RUNTIME_CHAIN_VERIFIED"
+            status="RUNTIME_EVIDENCE_CHAIN_VERIFIED"
             reason="PREFLIGHT_REAL_OLLAMA_INDEPENDENT_IGOR_PROVENANCE_AND_REPLAY_EVIDENCE_VERIFIED"
           elif [ "$reason" = "unknown" ]; then
             reason="evidence_missing_or_integrity_check_failed"
@@ -205,7 +215,7 @@ jobs:
 
           cat > ola-auto-evidence.json <<EOF
           {
-            "schema": "ola-auto-evidence-v3",
+            "schema": "ola-auto-evidence-v4",
             "source_commit": "$OLA_SOURCE_SHA",
             "trigger": "$GITHUB_EVENT_NAME",
             "provider": "ollama",
@@ -218,7 +228,14 @@ jobs:
             "status": "$status",
             "reason": "$reason",
             "openai_required": false,
-            "verified_claim": $([ "$status" = "RUNTIME_CHAIN_VERIFIED" ] && echo true || echo false),
+            "verified_evidence_chain": $([ "$status" = "RUNTIME_EVIDENCE_CHAIN_VERIFIED" ] && echo true || echo false),
+            "claim_scope": "source-bound Ollama invocation metadata, provenance, replay, hash-chain integrity and tamper rejection only; not production acceptance",
+            "execution_boundary": "in_process",
+            "verifier_boundary": "separate_process",
+            "agent_process_isolation": "NOT_ESTABLISHED",
+            "capability_semantics": "NOT_ESTABLISHED",
+            "model_generated_action_results": "NOT_ESTABLISHED",
+            "production_acceptance": "NOT_ESTABLISHED",
             "human_gate": "required_for_terminal_execution",
             "fail_closed": true
           }
@@ -243,7 +260,7 @@ jobs:
         run: |
           set -euo pipefail
           status="$(python -c 'import json; print(json.load(open("ola-auto-evidence.json"))["status"])')"
-          test "$status" = "RUNTIME_CHAIN_VERIFIED"
+          test "$status" = "RUNTIME_EVIDENCE_CHAIN_VERIFIED"
 
   attest-aggregate-evidence:
     needs: classify
@@ -275,7 +292,12 @@ jobs:
           source_sha = os.environ["OLA_SOURCE_SHA"]
           result = json.loads((root / "ola-auto-evidence.json").read_text(encoding="utf-8"))
           assert result["source_commit"] == source_sha, result
-          assert result["status"] == "RUNTIME_CHAIN_VERIFIED", result
+          assert result["status"] == "RUNTIME_EVIDENCE_CHAIN_VERIFIED", result
+          assert result["verified_evidence_chain"] is True, result
+          assert result["production_acceptance"] == "NOT_ESTABLISHED", result
+          assert result["agent_process_isolation"] == "NOT_ESTABLISHED", result
+          assert result["capability_semantics"] == "NOT_ESTABLISHED", result
+          assert result["model_generated_action_results"] == "NOT_ESTABLISHED", result
           assert result["preflight_artifact_integrity"] == "VERIFIED", result
           assert result["ollama_artifact_integrity"] == "VERIFIED", result
           assert result["independent_igor_artifact_integrity"] == "VERIFIED", result
@@ -288,8 +310,14 @@ jobs:
           assert manifest["igor"] == "VERIFIED", manifest
           assert manifest["tamper"] == "BLOCK", manifest
           assert manifest["human_gate"] == "PENDING", manifest
+          assert manifest["agent_process_isolation"] == "NOT_ESTABLISHED", manifest
+          assert manifest["capability_semantics"] == "NOT_ESTABLISHED", manifest
+          assert manifest["model_generated_action_results"] == "NOT_ESTABLISHED", manifest
           assert igor["source_commit"] == source_sha, igor
           assert igor["status"] == "VERIFIED", igor
+          assert igor["agent_process_isolation"] == "NOT_ESTABLISHED", igor
+          assert igor["capability_semantics"] == "NOT_ESTABLISHED", igor
+          assert igor["model_generated_action_results"] == "NOT_ESTABLISHED", igor
           PY
           (cd evidence/downloaded/independent-igor && sha256sum --check --strict igor-ollama-evidence-bundle.sha256)
           (cd evidence/downloaded/independent-igor && sha256sum --check --strict evidence-bundle/integrity/bundle-files.sha256)

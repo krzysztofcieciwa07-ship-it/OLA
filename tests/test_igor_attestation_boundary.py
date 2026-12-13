@@ -48,4 +48,17 @@ def test_12h_oidc_attestation_is_separate_and_main_push_only():
     assert "OLA_SOURCE_SHA: ${{ env.OLA_SOURCE_SHA }}" not in block
     assert "uses: actions/attest-build-provenance@" in block
     assert "gh attestation verify" in block
-    assert 'result["status"] == "RUNTIME_CHAIN_VERIFIED"' in block
+    assert 'result["status"] == "RUNTIME_EVIDENCE_CHAIN_VERIFIED"' in block
+    assert 'result["production_acceptance"] == "NOT_ESTABLISHED"' in block
+    assert 'result["agent_process_isolation"] == "NOT_ESTABLISHED"' in block
+    assert 'result["capability_semantics"] == "NOT_ESTABLISHED"' in block
+    assert 'result["model_generated_action_results"] == "NOT_ESTABLISHED"' in block
+
+
+def test_independent_igor_exports_exact_unestablished_scope():
+    source = (WORKFLOWS / "igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
+    assert '"semantic_correctness_of_registered_capabilities"' in source
+    assert '"model_generated_action_results"' in source
+    assert '"agent_process_isolation": "NOT_ESTABLISHED"' in source
+    assert '"capability_semantics": "NOT_ESTABLISHED"' in source
+    assert '"model_generated_action_results": "NOT_ESTABLISHED"' in source
