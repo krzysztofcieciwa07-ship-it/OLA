@@ -350,6 +350,30 @@ def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
         module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
 
 
+def test_exact_main_ref_preflight_accepts_the_same_sha(monkeypatch):
+    sha = "a" * 40
+    monkeypatch.setattr(
+        module,
+        "gh",
+        lambda method, path: {"name": "main", "commit": {"sha": sha}},
+    )
+    assert module.verify_exact_main_ref(sha) == {
+        "status": "VERIFIED_STABLE",
+        "sha": sha,
+    }
+
+
+def test_exact_main_ref_preflight_rejects_a_moved_or_wrong_branch(monkeypatch):
+    sha = "a" * 40
+    monkeypatch.setattr(
+        module,
+        "gh",
+        lambda method, path: {"name": "main", "commit": {"sha": "b" * 40}},
+    )
+    with pytest.raises(RuntimeError, match="main HEAD changed during governance preflight"):
+        module.verify_exact_main_ref(sha)
+
+
 def test_main_ruleset_preflight_requires_github_verified_head_signature():
     sha = "a" * 40
     payload = {
@@ -457,6 +481,8 @@ def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_ru
 
     def fake_gh(method, request_path, data=None):
         calls.append((method, request_path, data))
+        if method == "GET" and request_path == f"repos/{module.REPO}/branches/main":
+            return {"name": "main", "commit": {"sha": sha}}
         if method == "GET" and request_path == path:
             return disabled if sum(1 for m, p, _ in calls if m == "GET" and p == path) == 1 else active
         if method == "PUT" and request_path == path:
@@ -482,9 +508,11 @@ def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_ru
     assert result["enforcement"] == "active"
     assert [(method, request_path) for method, request_path, _ in calls] == [
         ("GET", path),
+        ("GET", f"repos/{module.REPO}/branches/main"),
         ("PUT", path),
         ("GET", path),
         ("GET", f"repos/{module.REPO}/rules/branches/main"),
+        ("GET", f"repos/{module.REPO}/branches/main"),
     ]
 
 
@@ -498,6 +526,8 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
 
     def fake_gh(method, request_path, data=None):
         calls.append((method, request_path, data))
+        if method == "GET" and request_path == f"repos/{module.REPO}/branches/main":
+            return {"name": "main", "commit": {"sha": sha}}
         if method == "GET" and request_path == path:
             detail_reads = sum(1 for m, p, _ in calls if m == "GET" and p == path)
             return disabled if detail_reads == 1 else active_bad
@@ -554,6 +584,8 @@ def test_ruleset_readback_reports_uncertain_state_when_delete_and_disable_fallba
     detail_reads = {"count": 0}
 
     def fake_gh(method, request_path, data=None):
+        if method == "GET" and request_path == f"repos/{module.REPO}/branches/main":
+            return {"name": "main", "commit": {"sha": sha}}
         if method == "GET" and request_path == path:
             detail_reads["count"] += 1
             return disabled if detail_reads["count"] == 1 else active_bad
@@ -582,6 +614,8 @@ def test_ruleset_readback_forces_disabled_when_delete_rollback_fails(monkeypatch
 
     def fake_gh(method, request_path, data=None):
         calls.append((method, request_path, data))
+        if method == "GET" and request_path == f"repos/{module.REPO}/branches/main":
+            return {"name": "main", "commit": {"sha": sha}}
         if method == "GET" and request_path == path:
             detail_reads["count"] += 1
             if detail_reads["count"] == 1:
@@ -615,6 +649,52 @@ def test_ruleset_readback_forces_disabled_when_delete_rollback_fails(monkeypatch
         module.create_and_verify_ruleset({"id": 123}, sha)
     assert ("PUT", path, module.policy(enforcement="disabled")) in calls
 
+
+
+
+
+
+def test_ruleset_activation_rolls_back_if_main_moves_during_activation(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    branch_reads = {"count": 0}
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == f"repos/{module.REPO}/branches/main":
+            branch_reads["count"] += 1
+            observed_sha = sha if branch_reads["count"] == 1 else "b" * 40
+            return {"name": "main", "commit": {"sha": observed_sha}}
+        if method == "GET" and request_path == path:
+            detail_reads = sum(1 for m, p, _ in calls if m == "GET" and p == path)
+            return disabled if detail_reads == 1 else active
+        if method == "PUT" and request_path == path:
+            assert data == module.policy(enforcement="active")
+            return active
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
+        if method == "DELETE" and request_path == path:
+            return None
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="rollback result=VERIFIED_ABSENT"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert branch_reads["count"] == 2
+    assert any(method == "PUT" and data == module.policy(enforcement="active") for method, _, data in calls)
+    assert any(method == "DELETE" and request_path == path for method, request_path, _ in calls)
 
 
 def test_candidate_reviews_require_current_head_approval_from_independent_codeowner():
