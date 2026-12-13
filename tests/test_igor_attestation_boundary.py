@@ -62,3 +62,8 @@ def test_independent_igor_exports_exact_unestablished_scope():
     assert '"agent_process_isolation": "NOT_ESTABLISHED"' in source
     assert '"capability_semantics": "NOT_ESTABLISHED"' in source
     assert '"model_generated_action_results": "NOT_ESTABLISHED"' in source
+
+def test_igor_scope_json_uses_a_real_line_terminator():
+    source = (WORKFLOWS / "igor-independent-ollama-evidence.yml").read_text(encoding="utf-8")
+    assert 'json.dumps(scope, sort_keys=True) + "\\n"' in source
+    assert 'json.dumps(scope, sort_keys=True) + "\\\\n"' not in source
