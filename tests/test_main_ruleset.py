@@ -220,7 +220,10 @@ def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_
     good = module.policy()
     detail = {
         "id": 123,
+        "name": module.NAME,
         "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
         "enforcement": "active",
         "bypass_actors": [],
         "conditions": good["conditions"],
@@ -242,7 +245,10 @@ def test_ruleset_verification_requires_strict_status_checks_in_stored_and_effect
     good = module.policy()
     detail = {
         "id": 123,
+        "name": module.NAME,
         "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
         "enforcement": "active",
         "bypass_actors": [],
         "conditions": good["conditions"],
@@ -265,7 +271,10 @@ def test_ruleset_verification_requires_checks_to_apply_to_new_refs_in_stored_and
     good = module.policy()
     detail = {
         "id": 123,
+        "name": module.NAME,
         "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
         "enforcement": "active",
         "bypass_actors": [],
         "conditions": good["conditions"],
@@ -288,7 +297,10 @@ def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
     good = module.policy()
     detail = {
         "id": 123,
+        "name": module.NAME,
         "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
         "enforcement": "active",
         "bypass_actors": [],
         "conditions": good["conditions"],
@@ -409,17 +421,17 @@ def test_candidate_stack_rejects_merge_commit_not_present_on_main():
 def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_rules(monkeypatch):
     sha = "a" * 40
     path = f"repos/{module.REPO}/rulesets/123"
-    disabled = {**module.policy(enforcement="disabled"), "id": 123}
-    active = {**module.policy(enforcement="active"), "id": 123}
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
     calls = []
 
     def fake_gh(method, request_path, data=None):
         calls.append((method, request_path, data))
         if method == "GET" and request_path == path:
             return disabled if sum(1 for m, p, _ in calls if m == "GET" and p == path) == 1 else active
-        if method == "PATCH" and request_path == path:
-            assert data == {"enforcement": "active"}
-            return {"enforcement": "active"}
+        if method == "PUT" and request_path == path:
+            assert data == module.policy(enforcement="active")
+            return {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
         if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
             return module.policy()["rules"]
         raise AssertionError((method, request_path, data))
@@ -431,7 +443,7 @@ def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_ru
     assert result["enforcement"] == "active"
     assert [(method, request_path) for method, request_path, _ in calls] == [
         ("GET", path),
-        ("PATCH", path),
+        ("PUT", path),
         ("GET", path),
         ("GET", f"repos/{module.REPO}/rules/branches/main"),
     ]
@@ -440,9 +452,9 @@ def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_ru
 def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch):
     sha = "a" * 40
     path = f"repos/{module.REPO}/rulesets/123"
-    disabled = {**module.policy(enforcement="disabled"), "id": 123}
-    active_bad = {**module.policy(enforcement="active"), "id": 123}
-    next(rule for rule in active_bad["rules"] if rule["type"] == "required_signatures")["type"] = "deletion"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    next(rule for rule in active_bad["rules"] if rule["type"] == "required_signatures")["parameters"] = {"invalid": True}
     calls = []
 
     def fake_gh(method, request_path, data=None):
@@ -461,7 +473,7 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
     monkeypatch.setattr(module, "gh", fake_gh)
     with pytest.raises(RuntimeError, match="was deleted"):
         module.create_and_verify_ruleset({"id": 123}, sha)
-    assert ("PATCH", path, {"enforcement": "active"}) in calls
+    assert ("PUT", path, module.policy(enforcement="active")) in calls
     assert any(method == "DELETE" and request_path == path for method, request_path, _ in calls)
 
 def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
@@ -552,3 +564,73 @@ def test_candidate_reviews_reject_stale_or_self_approval():
         }]
     with pytest.raises(RuntimeError, match="current-head CODEOWNER approvals"):
         module.validate_candidate_reviews(pull_requests, reviews, owners)
+
+
+def test_existing_ruleset_inventory_accepts_only_security_baseline():
+    summary = [{
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "enforcement": "active",
+    }]
+    detail = {
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": {"ref_name": {"include": [], "exclude": []}},
+        "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+    }
+    result = module.validate_existing_rulesets(summary, {str(module.EXISTING_BASELINE_RULESET_ID): detail})
+    assert result["status"] == "VERIFIED"
+    assert result["bypass_actors"] == []
+
+
+def test_existing_ruleset_inventory_rejects_unknown_active_rule_set():
+    summary = [
+        {"id": module.EXISTING_BASELINE_RULESET_ID, "name": module.EXISTING_BASELINE_RULESET_NAME, "target": "branch", "enforcement": "active"},
+        {"id": 999, "name": "unexpected", "target": "branch", "enforcement": "active"},
+    ]
+    detail = {
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": {"ref_name": {"include": [], "exclude": []}},
+        "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+    }
+    with pytest.raises(RuntimeError, match="inventory differs"):
+        module.validate_existing_rulesets(summary, {str(module.EXISTING_BASELINE_RULESET_ID): detail})
+
+
+def test_existing_ruleset_inventory_rejects_bypass_or_extra_rule():
+    summary = [{"id": module.EXISTING_BASELINE_RULESET_ID, "name": module.EXISTING_BASELINE_RULESET_NAME, "target": "branch", "enforcement": "active"}]
+    detail = {
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [{"actor_type": "RepositoryRole", "bypass_mode": "always"}],
+        "conditions": {"ref_name": {"include": [], "exclude": []}},
+        "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "pull_request"}],
+    }
+    with pytest.raises(RuntimeError, match="identity, scope or bypass"):
+        module.validate_existing_rulesets(summary, {str(module.EXISTING_BASELINE_RULESET_ID): detail})
+
+
+def test_effective_rules_baseline_requires_exact_known_source_rules():
+    good = [
+        {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+        {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+    ]
+    assert module.validate_effective_ruleset_baseline(good)["status"] == "VERIFIED"
+    with pytest.raises(RuntimeError, match="differ from"):
+        module.validate_effective_ruleset_baseline(good + [{"type": "update", "ruleset_id": 88, "ruleset_source_type": "Organization", "ruleset_source": "example"}])
