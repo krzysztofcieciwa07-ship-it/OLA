@@ -326,12 +326,12 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         pull_request_branches = triggers[triggers.index("  pull_request:") + 1:]
         self.assertIn("      - main", pull_request_branches)
         self.assertIn("      - feature/signed-report-release-v1b-20261207", pull_request_branches)
+        final_gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         final_gate_branches = final_gate.split("permissions:", 1)[0].splitlines()
         self.assertIn("      - feature/signed-report-release-v1b-20261207", final_gate_branches)
         self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
         self.assertIn("timeout-minutes: 45", workflow)
 
-        final_gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         self.assertIn('\"OLA Agent Worker Isolation\",', final_gate)
 
     def test_all_real_docker_staging_workflows_require_userns_remap(self):
