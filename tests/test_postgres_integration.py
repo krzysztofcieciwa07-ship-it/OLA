@@ -3371,6 +3371,68 @@ def test_postgres_human_gate_truncate_guard_preserves_dynamic_error_message(post
             conn.exec_driver_sql("TRUNCATE TABLE human_gate_unexpected_truncate_probe")
 
 
+def test_postgres_schema_fails_closed_when_signed_report_approval_contract_drifts(postgres_db):
+    database, runtime_engine, _migration_engine, admin_engine, _runtime_role, schema = postgres_db
+    quoted_schema = admin_engine.dialect.identifier_preparer.quote_schema(schema)
+
+    # The signed-report columns are part of the production schema contract,
+    # not optional fields that may fail later when a request first touches them.
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE {quoted_schema}.checkout_report_reviews '
+            'DROP COLUMN signed_reviewer_principal_id'
+        )
+    with pytest.raises(RuntimeError, match="checkout_report_reviews is missing required columns"):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'ALTER TABLE {quoted_schema}.checkout_report_reviews '
+            'ADD COLUMN signed_reviewer_principal_id VARCHAR(36)'
+        )
+
+    # Database-level uniqueness must survive partial-index deletion or drift.
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DROP INDEX {quoted_schema}.uq_checkout_report_reviews_signed_operation_id'
+        )
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL signed report approval unique index is invalid: "
+              "uq_checkout_report_reviews_signed_operation_id",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'CREATE UNIQUE INDEX uq_checkout_report_reviews_signed_operation_id '
+            f'ON {quoted_schema}.checkout_report_reviews(signed_operation_id) '
+            'WHERE signed_operation_id IS NOT NULL'
+        )
+
+    # A table shape alone is not proof that the signed-report migration ran.
+    migration_version = "ola_signed_customer_report_approval_v1"
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'DELETE FROM {quoted_schema}.ola_schema_migrations WHERE version = %s',
+            (migration_version,),
+        )
+    with pytest.raises(
+        RuntimeError,
+        match="PostgreSQL signed customer-report approval migration version is missing",
+    ):
+        database.verify_postgres_schema(runtime_engine)
+    with admin_engine.begin() as conn:
+        conn.exec_driver_sql(
+            f'INSERT INTO {quoted_schema}.ola_schema_migrations(version, description) '
+            'VALUES (%s, %s)',
+            (
+                migration_version,
+                "Persist signed report-review OIDC principal, envelope, digest and one-time nonce binding",
+            ),
+        )
+
+    database.verify_postgres_schema(runtime_engine)
+
+
 def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_package(postgres_db, monkeypatch):
     import base64
     import hashlib
