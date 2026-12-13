@@ -189,8 +189,16 @@ test("Human Gate policy unit tests run on every PR to main and every main push",
   const pullRequestIndex = lines.indexOf("  pull_request:", onIndex);
   const pushIndex = lines.indexOf("  push:", onIndex);
   assert.notEqual(onIndex, -1);
-  assert.equal(lines[pullRequestIndex + 1].trim(), "branches: [main]");
   assert.ok(pushIndex > pullRequestIndex);
+  const pullRequestBranches = lines
+    .slice(pullRequestIndex + 1, pushIndex)
+    .map(line => line.trim())
+    .filter(Boolean);
+  assert.deepEqual(pullRequestBranches, [
+    "branches:",
+    "- main",
+    "- feature/signed-report-release-v1b-20261207",
+  ]);
   assert.equal(lines[pushIndex + 1].trim(), "branches: [main]");
   assert.equal(lines.some(line => line.trim() === "paths:"), false);
 });
