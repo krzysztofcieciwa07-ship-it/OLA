@@ -256,19 +256,25 @@ def fetch_all_pull_request_reviews(pull_request_number):
     if isinstance(pull_request_number, bool) or not isinstance(pull_request_number, int) or pull_request_number <= 0:
         raise ValueError("pull request number must be a positive integer")
     result = []
-    for page in range(1, 11):
+    # Ten data pages cover the 1000-entry bound. An eleventh empty page is
+    # required to prove that exactly 1000 is complete rather than truncated.
+    for page in range(1, 12):
         batch = gh(
             "GET",
             f"repos/{REPO}/pulls/{pull_request_number}/reviews?per_page=100&page={page}",
         )
         if not isinstance(batch, list):
             raise RuntimeError(f"review history for PR #{pull_request_number} is malformed")
+        if page == 11:
+            if batch:
+                raise RuntimeError(
+                    f"review history for PR #{pull_request_number} exceeds the bounded 1000-entry preflight"
+                )
+            return result
         result.extend(batch)
         if len(batch) < 100:
             return result
-    raise RuntimeError(
-        f"review history for PR #{pull_request_number} exceeds the bounded 1000-entry preflight"
-    )
+    raise RuntimeError(f"review history for PR #{pull_request_number} could not be proven complete")
 
 
 def validate_candidate_reviews(pull_requests, reviews_by_pr, codeowners_content):
