@@ -35,7 +35,19 @@ Therefore, the initial offer is **not** an independent audit of a customer's liv
 
 **Sources:** [Ixor — Orakel quotation automation case](https://www.ixor.be/blog-article/orakel-group---start-ai-traject); [Orakel official contact page](https://orakel.com/en-eu/contact); [Ixor official contact page](https://www.ixor.be/contact).
 
-## Priority 3 — Group Induver (Belgium, insurance use-case discovery)
+## Priority 3 — Verkooijen Veem NV (Belgium, direct SME discovery candidate)
+
+**Public use case:** A public AdamI case describes Verkooijen Veem's order administration using an AI dashboard to turn emailed PDF orders into ERP-ready orders. The provider reports 50–70 orders per day and estimated processing time falling from 15 to 5 minutes per order. These are provider-published case figures, not independently verified OLA evidence.
+
+**Why it may fit:** The workflow crosses email/PDF intake, AI extraction, employee review/adjustment and ERP export. A useful discovery question is whether an operator can reconstruct the relationship between the original request, extracted fields, human corrections, approved order and ERP export.
+
+**Commercial risk:** The case already describes a review dashboard and an implemented workflow. It does not show a gap in traceability, provenance or approval records, and it does not show any demand for OLA. This is an unqualified hypothesis only.
+
+**Public contact route:** info@verkooijen.be and [official contact page](https://verkooijen.be/en/contact/). This is a generic company mailbox; no message or meeting is confirmed.
+
+**Sources:** [AdamI — Verkooijen Veem order-processing case](https://www.adami.ai/cases/verkooijen-veem-order-processing); [Verkooijen Veem — official contact](https://verkooijen.be/en/contact/).
+
+## Priority 4 — Group Induver (Belgium, insurance use-case discovery)
 
 **Public use case:** Group Induver describes an internal AI team processing workplace-accident files and reports a test across 1,058 files, with 91% fully automatic processing, over 95% accuracy and human handling of doubtful or complex cases. These are the organization's public case-study figures.
 
@@ -45,7 +57,7 @@ Therefore, the initial offer is **not** an independent audit of a customer's liv
 
 **Source:** [Group Induver — AI in the insurance sector](https://www.groupinduver.be/en/news/how-we-introduce-artificial-intelligence-the-insurance-sector).
 
-## Priority 4 — Sibelco (Belgium / global, enterprise prospect)
+## Priority 5 — Sibelco (Belgium / global, enterprise prospect)
 
 **Public use case:** CROPLAND describes an Order Intake Agent at Sibelco that classifies incoming order-related documents, creates Salesforce cases, analyses attachments and hands low-confidence items to employees. CROPLAND reports accuracy above 95% and approximately 30 minutes of manual work saved per order. The published case says actual SAP order processing is performed by a separate automation; a future phase may extend the agent toward direct ERP actions.
 
@@ -54,6 +66,16 @@ Therefore, the initial offer is **not** an independent audit of a customer's liv
 **Risk:** Sibelco has more than 5,000 employees and an established AI integrator. This is an enterprise sales cycle, not a likely quick first sale. CROPLAND is the implementer and a possible channel/competitor, not an assumed customer.
 
 **Sources:** [CROPLAND — Sibelco order intake case](https://www.cropland.be/Case/order-intake-sibelco/); [CROPLAND — public order-intake solution](https://www.cropland.be/solutions/order-intake-agent/).
+
+## Low-priority / negative-fit finding — Van Gils Sweet Creations
+
+**Public use case:** Sixth Generation describes an AI-powered order-processing application that receives order emails, extracts customer/product details, presents orders for human review and export, and maintains a complete processing history with traceability and audit capabilities. The provider reports an 80% reduction in processing time.
+
+**Disposition:** Do not prioritize as an initial OLA lead. The published solution already claims capabilities close to the evidence-history proposition being tested. Reconsider only if a buyer directly confirms a material gap that the current provider's audit/traceability functions do not cover.
+
+**Public contact route:** info@van-gils.be and [official contact page](https://van-gils.be/contact/). No outreach is planned.
+
+**Sources:** [Sixth Generation — Van Gils project](https://www.sixthgeneration.io/projects/van-gils); [Van Gils — official contact](https://van-gils.be/contact/).
 
 ## Channel / competitor research — not initial customer leads
 
@@ -66,7 +88,8 @@ Therefore, the initial offer is **not** an independent audit of a customer's liv
 
 1. Test the direct-SME hypothesis with **Transport C. Vermeulen** through its generic public company channel, but only with a short discovery message. Ask whether independent evidence of the email-to-TAS action chain is a real problem. Do not imply that OLA already integrates with Vectrix or TAS.
 2. Keep **Orakel** as the second direct buyer hypothesis. An approach through Ixor may be more credible, but no introduction is known to exist.
-3. Do not spend first-sale effort on enterprise prospects or vendors until the first buyer problem is confirmed.
+3. Keep **Verkooijen Veem** as a third, lower-confidence direct-SME hypothesis; first establish whether the current dashboard already answers reconstruction and audit questions.
+4. Do not spend first-sale effort on enterprise prospects or vendors until the first buyer problem is confirmed.
 4. Send no message until the supplier identity and lawful outbound process are complete and the message is explicitly approved.
 
 ## Outbound contact rule — Belgium
