@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - feature/signed-report-release-v1b-20261207
+      - fix/nina-dispatch-capability-enforcement-20261211
   schedule:
     - cron: "17 4 * * 3"
   workflow_dispatch:

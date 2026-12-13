@@ -3,6 +3,11 @@ from app.workflow_engine import WorkflowPlanError, validate_plan
 from app.nina_workflow import run_nina_workflow
 
 
+@pytest.fixture(autouse=True)
+def _select_legacy_dag_test_mode(monkeypatch):
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
+
+
 def test_end_to_end_workflow_service_records_every_step(monkeypatch):
     monkeypatch.delenv("OLA_REQUIRE_BUILD_INFO", raising=False)
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
@@ -254,6 +259,7 @@ def test_workflow_uses_embedded_build_source_not_runtime_environment_sentinel(mo
         "schema": "ola-build-info/v1", "source_commit": source_sha,
     }), encoding="utf-8")
     monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
     monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(build_info))
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "0" * 40)
 
@@ -288,6 +294,7 @@ def test_workflow_uses_embedded_build_source_not_runtime_environment_sentinel(mo
 
 def test_workflow_blocks_spoofed_environment_commit_when_build_metadata_is_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
     monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(tmp_path / "missing-build-info.json"))
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "d" * 40)
     planned = []
@@ -298,3 +305,29 @@ def test_workflow_blocks_spoofed_environment_commit_when_build_metadata_is_missi
             planner=lambda *args: planned.append(True),
         )
     assert planned == []
+
+
+
+@pytest.mark.parametrize("execution_mode", ["isolated_worker", "invalid_mode", None])
+def test_parallel_workflow_service_blocks_direct_calls_outside_legacy_mode(monkeypatch, execution_mode):
+    if execution_mode is None:
+        monkeypatch.delenv("OLA_AGENT_EXECUTION_MODE", raising=False)
+    else:
+        monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", execution_mode)
+    planned = []
+    executed = []
+    with pytest.raises(
+        WorkflowPlanError,
+        match="parallel NINA workflows require explicit in_process mode",
+    ):
+        run_nina_workflow(
+            tenant_id="tenant-worker",
+            requester_id="requester",
+            goal="calculate",
+            allowed_tools=["safe_expression"],
+            append=lambda *args: {"id": "never-written"},
+            planner=lambda *args: planned.append(True),
+            executor=lambda *args: executed.append(True),
+        )
+    assert planned == []
+    assert executed == []

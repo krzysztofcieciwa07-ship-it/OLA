@@ -310,6 +310,64 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         triggers = workflow[:trigger_end]
         self.assertNotIn("paths:", triggers)
 
+    def test_release_attestations_verify_slsa_and_spdx_as_separate_predicates(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        attestation = workflow.split(
+            "      - name: Independently verify release attestations", 1
+        )[1].split(
+            "      - name: Publish release attestation evidence", 1
+        )[0]
+        self.assertIn("--predicate-type https://slsa.dev/provenance/v1", attestation)
+        self.assertIn("Install pinned GitHub CLI for strict attestation identity", workflow)
+        self.assertIn('version="2.107.0"', workflow)
+        self.assertIn("3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270", workflow)
+        self.assertIn('echo "$RUNNER_TEMP/gh-pinned-bin" >> "$GITHUB_PATH"', workflow)
+        self.assertIn('"$RUNNER_TEMP/gh-pinned-bin/gh" version', workflow)
+        self.assertIn("--predicate-type https://spdx.dev/Document/v2.3", attestation)
+        self.assertEqual(attestation.count("--signer-workflow \"$GITHUB_REPOSITORY/.github/workflows/final-production-gate.yml\""), 3)
+        self.assertIn("image-sbom-attestation-verification.json", attestation)
+        self.assertIn('spdx = "https://spdx.dev/Document/v2.3"', attestation)
+        self.assertIn("image_sbom = statements(\"image-sbom-attestation-verification.json\")", attestation)
+        self.assertIn("require(image_sbom, spdx, \"RELEASE_IMAGE_SPDX_SBOM\")", attestation)
+        self.assertIn("def require_subject(items, expected_name, expected_sha256, label):", attestation)
+        self.assertIn("require_subject(image_sbom, \"ola-release-image.tar\", image_sha256,", attestation)
+        self.assertIn('sbom.get("spdxVersion") != "SPDX-2.3"', attestation)
+        self.assertIn('statement.get("predicate") == sbom', attestation)
+        self.assertIn("RELEASE_IMAGE_SPDX_SBOM_CONTENT_MISMATCH", attestation)
+        self.assertNotIn("\\${TARGET_SOURCE_SHA}", attestation)
+
+
+    def test_agent_worker_isolation_is_required_on_main_push_and_release_gate(self):
+        workflow = (ROOT / ".github/workflows/agent-worker-isolation.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("permissions:", 1)[0].splitlines()
+        push_index = triggers.index("  push:")
+        self.assertIn("    branches:", triggers[push_index + 1:push_index + 4])
+        self.assertIn("      - security/ola-release-worker-stack-20261213", triggers[push_index + 1:push_index + 4])
+        self.assertIn("  workflow_call:", triggers)
+        self.assertIn("workflow_call:", workflow)
+        final_gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("needs:", final_gate)
+        self.assertIn("uses: ./.github/workflows/agent-worker-isolation.yml", final_gate)
+        self.assertIn("needs:", final_gate)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+        self.assertIn("timeout-minutes: 45", workflow)
+
+        self.assertIn("needs:\\n      - worker-contract-and-container-staging", final_gate)
+
+    def test_all_real_docker_staging_workflows_require_userns_remap(self):
+        for workflow_name in (
+            "agent-worker-isolation.yml",
+            "staging-rehearsal.yml",
+        ):
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow_name):
+                self.assertIn("Configure userns-remap on the ephemeral Docker daemon", workflow)
+                self.assertIn("/etc/subuid", workflow)
+                self.assertIn("/etc/subgid", workflow)
+                self.assertIn("systemctl restart docker", workflow)
+                self.assertIn('name=userns', workflow)
+
+
 
 if __name__ == "__main__":
     unittest.main()
