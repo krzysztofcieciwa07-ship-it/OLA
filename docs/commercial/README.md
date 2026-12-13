@@ -17,6 +17,7 @@ Sell the assessment and its findings — not a production SaaS subscription, a l
 - Sales playbook — qualification and discovery process.
 - Outreach email — a draft for a warm introduction or a properly qualified business contact.
 - Pricing hypothesis — provisional price and validation logic.
+- Prospect research shortlist — evidence-based candidate accounts in Belgium/EU; no verified leads or outreach.
 - First-sale readiness gate — conditions before accepting money or customer data.
 
 ## Non-negotiable boundaries
