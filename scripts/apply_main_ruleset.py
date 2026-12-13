@@ -240,6 +240,71 @@ def validate_candidate_stack(pull_requests, comparisons, expected_main_sha):
     }
 
 
+def validate_candidate_reviews(pull_requests, reviews_by_pr, codeowners_content):
+    """Require a current-head approval by a CODEOWNER other than the PR author."""
+    if not isinstance(codeowners_content, str) or not codeowners_content.strip():
+        raise RuntimeError("main CODEOWNERS content is missing or malformed")
+
+    codeowners = set()
+    for raw_line in codeowners_content.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = line.split()
+        for owner in fields[1:]:
+            if owner.startswith("@"):
+                codeowners.add(owner[1:])
+
+    blocked = []
+    for number in REQUIRED_MERGED_PULL_REQUESTS:
+        key = str(number)
+        pull_request = pull_requests.get(key) if isinstance(pull_requests, dict) else None
+        reviews = reviews_by_pr.get(key) if isinstance(reviews_by_pr, dict) else None
+        if not isinstance(pull_request, dict):
+            blocked.append({"pr": number, "reason": "pull request metadata missing"})
+            continue
+        if not isinstance(reviews, list):
+            blocked.append({"pr": number, "reason": "review history missing"})
+            continue
+
+        head_sha = (pull_request.get("head") or {}).get("sha")
+        author = (pull_request.get("user") or {}).get("login")
+        if not isinstance(head_sha, str) or len(head_sha) != 40 or not author:
+            blocked.append({"pr": number, "reason": "pull request head or author is missing"})
+            continue
+
+        current_approvals = []
+        for review in reviews:
+            if not isinstance(review, dict) or review.get("state") != "APPROVED":
+                continue
+            reviewer = (review.get("user") or {}).get("login")
+            if (
+                reviewer
+                and reviewer != author
+                and reviewer in codeowners
+                and review.get("commit_id") == head_sha
+            ):
+                current_approvals.append(reviewer)
+        if not current_approvals:
+            blocked.append({
+                "pr": number,
+                "reason": "no current-head approval from an independent CODEOWNER",
+                "head_sha": head_sha,
+                "author": author,
+            })
+
+    if blocked:
+        raise RuntimeError(
+            "candidate stack lacks independent current-head CODEOWNER approvals: "
+            + json.dumps(blocked, sort_keys=True)
+        )
+    return {
+        "status": "VERIFIED",
+        "approved_pull_requests": list(REQUIRED_MERGED_PULL_REQUESTS),
+        "codeowners": sorted(codeowners),
+    }
+
+
 def gh(method, path, data=None):
     command = ["gh", "api", "--method", method, path]
     if data is not None:
@@ -402,6 +467,14 @@ def apply():
     codeowner_proof = validate_independent_codeowner(
         codeowners_content, collaborator.get("permission"),
     )
+    candidate_reviews = {}
+    for number in REQUIRED_MERGED_PULL_REQUESTS:
+        candidate_reviews[str(number)] = gh(
+            "GET", f"repos/{REPO}/pulls/{number}/reviews?per_page=100",
+        )
+    review_proof = validate_candidate_reviews(
+        candidate_prs, candidate_reviews, codeowners_content,
+    )
 
     checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
     check_proof = validate_check_runs(checks, target_sha)
@@ -417,6 +490,7 @@ def apply():
     result = create_and_verify_ruleset(created, target_sha)
     result["main_signature"] = signature_proof
     result["candidate_stack"] = candidate_proof
+    result["independent_reviews"] = review_proof
     result["independent_codeowner"] = codeowner_proof
     result["check_preflight"] = check_proof
     print(json.dumps(result, sort_keys=True))
