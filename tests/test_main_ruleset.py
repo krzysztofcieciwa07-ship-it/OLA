@@ -433,7 +433,16 @@ def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_ru
             assert data == module.policy(enforcement="active")
             return {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
         if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
-            return module.policy()["rules"]
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
         raise AssertionError((method, request_path, data))
 
     monkeypatch.setattr(module, "gh", fake_gh)
@@ -454,7 +463,7 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
     path = f"repos/{module.REPO}/rulesets/123"
     disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
     active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
-    next(rule for rule in active_bad["rules"] if rule["type"] == "required_signatures")["parameters"] = {"invalid": True}
+    active_bad["rules"] = [rule for rule in active_bad["rules"] if rule["type"] != "required_signatures"]
     calls = []
 
     def fake_gh(method, request_path, data=None):
@@ -462,10 +471,20 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
         if method == "GET" and request_path == path:
             detail_reads = sum(1 for m, p, _ in calls if m == "GET" and p == path)
             return disabled if detail_reads == 1 else active_bad
-        if method == "PATCH" and request_path == path:
-            return {"enforcement": "active"}
+        if method == "PUT" and request_path == path:
+            assert data == module.policy(enforcement="active")
+            return {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
         if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
-            return module.policy()["rules"]
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
         if method == "DELETE" and request_path == path:
             return None
         raise AssertionError((method, request_path, data))
