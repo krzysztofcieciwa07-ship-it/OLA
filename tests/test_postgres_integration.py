@@ -2376,11 +2376,13 @@ def test_signed_approval_ingress_binds_live_oidc_session_and_queues_once(postgre
             HumanGateApprovalNonce.tenant_id == ctx["tenant_id"]
         )).all()
         event_payload = json.loads(approvals[0].payload_json)
+        # Keep the API-key absence assertion inside the session context: a
+        # post-close Session.get() can reopen a transaction and leak a schema lock.
+        assert db.get(ApiKey, ctx["approver_id"]) is None
 
     assert control.status == "APPROVED_FOR_EXECUTION"
     assert control.approver_id is None
     assert control.signed_approval_principal_id == ctx["approver_id"]
-    assert db.get(ApiKey, ctx["approver_id"]) is None
     assert json.loads(control.signed_approval_envelope_json) == envelope
     assert job is not None and job.status == "QUEUED" and job.attempt_count == 0
     assert job.approval_record_hash == approvals[0].record_hash
