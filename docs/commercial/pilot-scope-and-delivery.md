@@ -28,19 +28,30 @@ Accept a pilot only when:
 
 Reject or pause requests for live execution, broad platform deployment, certification, unsanitized production logs, credentials, personal data or production access.
 
-## 2. Scope freeze
+## 2. Fixed scope and change control
 
-The written scope must name:
-- one workflow and its start/end boundary;
+The initial pilot is limited to:
+- one workflow with an agreed start and end boundary;
+- one discovery meeting up to 45 minutes;
+- up to five non-sensitive documents or synthetic examples;
+- one process map;
+- one evidence-source inventory;
+- one claim-to-evidence matrix with up to 15 material claims;
+- one prioritized gap register with up to three recommendations;
+- one written findings report;
+- one 30-minute readout;
+- one factual correction pass for demonstrable errors.
+
+The written scope must also name:
 - the business objective and important failure/exception cases;
 - the systems and evidence sources described by the customer;
 - which materials are provided and their classification;
 - the deliverables and explicit exclusions;
 - the customer contact and acceptance contact;
-- price, taxes, payment terms and delivery date;
+- price, taxes, payment terms, and agreed delivery date;
 - data handling, retention and deletion terms.
 
-Any extra workflow, data source, integration, or requested test requires written scope change before work continues.
+Any extra workflow, document set, integration, technical test, workshop or requested analysis requires a written scope change and price before work continues. Do not absorb unpriced scope creep.
 
 ## 3. Intake
 
@@ -65,25 +76,34 @@ Any extra workflow, data source, integration, or requested test requires written
 ## 5. Report labels
 
 - OBSERVED: directly present in the supplied material and accurately described.
-- CUSTOMER_ASSERTED: stated by the customer but not independently checked.
+- CUSTOMER_ASSERTED: statement from the customer, not independently checked.
 - RECONCILED: two or more supplied sources were compared and matched within a defined boundary.
 - NOT_VERIFIED: the required source, format, identity, test or independent confirmation is unavailable.
 - BLOCKED: a safety, authorization, integrity or scope condition prevented the check.
 
-Reserve VERIFIED for a narrow technical check actually executed by a defined verifier. Do not use it as an overall report grade or as a claim about a customer's system.
+Reserve VERIFIED for a narrow technical check actually executed by a defined verifier, naming the exact source SHA, input, environment and check. Do not use it as an overall report grade or as a claim about a customer's system.
 
-## 6. Deliverables
+## 6. Effort budget and delivery planning
 
+Internal planning assumption for this fixed scope: approximately 5–6 hours total.
+- preparation and scope confirmation: 30 minutes;
+- discovery meeting: up to 45 minutes;
+- supplied-material inventory: 45–60 minutes;
+- workflow map and claim/evidence matrix: 90–120 minutes;
+- gap analysis and report: 90 minutes;
+- quality review and 30-minute readout: 45–60 minutes.
+
+These are planning estimates, not guaranteed times or an SLA. If the evidence is incomplete or the work exceeds the agreed cap, stop and request a written change of scope. The delivery date is agreed only after the supplier's capacity and complete inputs are confirmed.
+
+## 7. Deliverables and acceptance
+
+Deliverables:
 - one-workflow process map;
 - evidence-source inventory;
 - claim-to-evidence matrix;
-- prioritized gap register;
-- up to three recommendations and a remediation sequence;
-- one 30-minute findings readout.
-
-No production credentials, raw personal data or customer secrets are included in the report.
-
-## 7. Acceptance
+- prioritized gap register with up to three recommendations;
+- written findings report;
+- one 30-minute readout.
 
 A pilot is complete when the named deliverables have been provided in the agreed format and the customer has had the readout. The report may contain CUSTOMER_ASSERTED, NOT_VERIFIED or BLOCKED findings; a clean result is not a condition of acceptance.
 
