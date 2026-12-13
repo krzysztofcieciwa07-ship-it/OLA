@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/signed-report-release-v1b-20261207
   workflow_dispatch:
 
 permissions: {}
@@ -94,6 +95,7 @@ jobs:
               "OLA paid-order PostgreSQL contract",
               "Python package CI",
               "Human Gate Policy Unit Tests",
+              "OLA Agent Worker Isolation",
               "OLA Local Staging Rehearsal",
               "Nina TDD",
               "NINA Parallel DAG Gate",
