@@ -10,6 +10,7 @@ on:
       - main
       - fix/nina-dispatch-capability-enforcement-20261211
       - feature/signed-report-release-v1b-20261207
+      - integrate/signed-human-gate-v1-20261205
 
 permissions:
   contents: read
