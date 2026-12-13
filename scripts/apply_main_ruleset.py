@@ -5,6 +5,7 @@ Default is read-only. Requires gh CLI logged in as repository administrator.
 Never handles a private signing key, signs a commit, or approves a PR.
 """
 import argparse
+import base64
 import json
 import subprocess
 import sys
@@ -13,6 +14,8 @@ from datetime import datetime
 REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
+INDEPENDENT_CODEOWNER = "krzys167-crypto"
+REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
 
 # This is the single aggregate check produced by the current
 # .github/workflows/final-production-gate.yml. Its finalizer fails unless
@@ -81,6 +84,45 @@ def validate_main_commit_signature(payload, expected_sha):
         raise RuntimeError("main HEAD commit does not have a GitHub-verified valid signature")
     return {"sha": expected_sha, "signature": "GITHUB_VERIFIED"}
 
+
+
+def validate_independent_codeowner(content, permission):
+    """Require a distinct write-level CODEOWNER for all governed source paths."""
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("main CODEOWNERS content is missing or malformed")
+
+    assignments = {}
+    for raw_line in content.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = line.split()
+        if len(fields) < 2:
+            continue
+        pattern = fields[0]
+        if pattern in REQUIRED_CODEOWNERS_PATTERNS:
+            assignments[pattern] = set(fields[1:])
+
+    expected_owner = "@" + INDEPENDENT_CODEOWNER
+    missing = [
+        pattern for pattern in REQUIRED_CODEOWNERS_PATTERNS
+        if expected_owner not in assignments.get(pattern, set())
+    ]
+    if missing:
+        raise RuntimeError(
+            "main CODEOWNERS does not assign the independent reviewer to all governed paths: "
+            + ", ".join(missing)
+        )
+    if permission not in {"write", "maintain", "admin"}:
+        raise RuntimeError(
+            "independent CODEOWNER must retain write-level repository permission"
+        )
+    return {
+        "status": "VERIFIED",
+        "independent_codeowner": INDEPENDENT_CODEOWNER,
+        "permission": permission,
+        "patterns": list(REQUIRED_CODEOWNERS_PATTERNS),
+    }
 
 
 def validate_check_runs(payload, expected_sha):
@@ -237,6 +279,24 @@ def apply():
     target_sha = (branch.get("commit") or {}).get("sha")
     commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
     signature_proof = validate_main_commit_signature(commit, target_sha)
+
+    codeowners_file = gh("GET", f"repos/{REPO}/contents/.github/CODEOWNERS?ref=main")
+    if codeowners_file.get("encoding") != "base64" or not codeowners_file.get("content"):
+        raise RuntimeError("main CODEOWNERS file is unavailable or not base64 encoded")
+    try:
+        codeowners_content = base64.b64decode(
+            codeowners_file["content"], validate=False,
+        ).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise RuntimeError("main CODEOWNERS file is not valid UTF-8/base64") from None
+    collaborator = gh(
+        "GET",
+        f"repos/{REPO}/collaborators/{INDEPENDENT_CODEOWNER}/permission",
+    )
+    codeowner_proof = validate_independent_codeowner(
+        codeowners_content, collaborator.get("permission"),
+    )
+
     checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
     check_proof = validate_check_runs(checks, target_sha)
 
@@ -256,6 +316,7 @@ def apply():
     effective = gh("GET", f"repos/{REPO}/rules/branches/main")
     result = verify_ruleset(detail, effective, target_sha)
     result["main_signature"] = signature_proof
+    result["independent_codeowner"] = codeowner_proof
     result["check_preflight"] = check_proof
     print(json.dumps(result, sort_keys=True))
 
