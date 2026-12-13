@@ -25,6 +25,16 @@ REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
 # ruleset is activated. PR merge status alone is insufficient: each merge
 # commit is also checked as an ancestor of the exact main SHA.
 REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 391, 394)
+EXISTING_BASELINE_RULESET_ID = 25853037
+EXISTING_BASELINE_RULESET_NAME = "SECURITY.md"
+EXISTING_BASELINE_RULE_TYPES = {"deletion", "non_fast_forward"}
+REQUIRED_EFFECTIVE_RULE_TYPES = {
+    "deletion",
+    "non_fast_forward",
+    "required_signatures",
+    "pull_request",
+    "required_status_checks",
+}
 
 # This is the single aggregate check produced by the current
 # .github/workflows/final-production-gate.yml. On pull_request, it represents
@@ -335,10 +345,91 @@ def _rule_map(rules):
     return {item.get("type"): item for item in rules if isinstance(item, dict)}
 
 
+def validate_existing_rulesets(summaries, details):
+    """Require the only pre-existing active branch ruleset to be the reviewed safe baseline."""
+    if not isinstance(summaries, list) or not isinstance(details, dict):
+        raise RuntimeError("existing repository rulesets response is malformed")
+
+    active_branch = [
+        item for item in summaries
+        if isinstance(item, dict)
+        and item.get("target") == "branch"
+        and item.get("enforcement") == "active"
+    ]
+    ids = []
+    for item in active_branch:
+        ruleset_id = item.get("id")
+        if isinstance(ruleset_id, bool) or not isinstance(ruleset_id, int) or ruleset_id <= 0:
+            raise RuntimeError("an active branch ruleset has an invalid id")
+        ids.append(ruleset_id)
+    if ids != [EXISTING_BASELINE_RULESET_ID]:
+        raise RuntimeError(
+            "active branch ruleset inventory differs from the reviewed baseline: "
+            + json.dumps(sorted(ids))
+        )
+
+    detail = details.get(str(EXISTING_BASELINE_RULESET_ID))
+    if not isinstance(detail, dict):
+        raise RuntimeError("the existing SECURITY.md ruleset detail is missing")
+    refs = detail.get("conditions", {}).get("ref_name", {})
+    if (
+        detail.get("id") != EXISTING_BASELINE_RULESET_ID
+        or detail.get("name") != EXISTING_BASELINE_RULESET_NAME
+        or detail.get("target") != "branch"
+        or detail.get("source_type") != "Repository"
+        or detail.get("source") != REPO
+        or detail.get("enforcement") != "active"
+        or detail.get("bypass_actors") != []
+        or refs.get("include") != []
+        or refs.get("exclude") != []
+    ):
+        raise RuntimeError("existing SECURITY.md ruleset identity, scope or bypass policy changed")
+
+    rule_types = [
+        item.get("type")
+        for item in detail.get("rules", [])
+        if isinstance(item, dict)
+    ]
+    if len(rule_types) != len(EXISTING_BASELINE_RULE_TYPES) or set(rule_types) != EXISTING_BASELINE_RULE_TYPES:
+        raise RuntimeError("existing SECURITY.md ruleset contains unexpected or duplicate rules")
+    return {
+        "status": "VERIFIED",
+        "ruleset_ids": ids,
+        "baseline_rules": sorted(EXISTING_BASELINE_RULE_TYPES),
+        "bypass_actors": [],
+    }
+
+
+def validate_effective_ruleset_baseline(effective_rules):
+    """Require current effective main rules to match the verified pre-existing baseline."""
+    if not isinstance(effective_rules, list):
+        raise RuntimeError("effective main rules response is malformed")
+    types = [item.get("type") for item in effective_rules if isinstance(item, dict)]
+    if len(types) != len(EXISTING_BASELINE_RULE_TYPES) or set(types) != EXISTING_BASELINE_RULE_TYPES:
+        raise RuntimeError("effective main rules differ from the verified pre-existing baseline")
+
+    for item in effective_rules:
+        if (
+            item.get("ruleset_id") != EXISTING_BASELINE_RULESET_ID
+            or item.get("ruleset_source_type") != "Repository"
+            or item.get("ruleset_source") != REPO
+        ):
+            raise RuntimeError("effective baseline rule does not originate from the verified SECURITY.md ruleset")
+    return {
+        "status": "VERIFIED",
+        "ruleset_id": EXISTING_BASELINE_RULESET_ID,
+        "effective_rules": sorted(EXISTING_BASELINE_RULE_TYPES),
+    }
+
+
 def verify_stored_ruleset(detail, expected_sha, expected_enforcement):
     """Validate the stored policy without assuming it is effective on main."""
     if not isinstance(detail, dict):
         raise RuntimeError("ruleset detail response is malformed")
+    if detail.get("id") is None or detail.get("name") != NAME:
+        raise RuntimeError("ruleset identity does not match the reviewed candidate")
+    if detail.get("target") != "branch" or detail.get("source_type") != "Repository" or detail.get("source") != REPO:
+        raise RuntimeError("ruleset target or source does not match the reviewed repository")
     if detail.get("enforcement") != expected_enforcement:
         raise RuntimeError(f"ruleset enforcement is not {expected_enforcement}")
     if detail.get("bypass_actors") != []:
@@ -418,8 +509,24 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         "pull_request",
         "required_status_checks",
     }
-    if not required_types.issubset(effective):
-        raise RuntimeError("one or more required rule types are not effective on main")
+    if set(effective) != REQUIRED_EFFECTIVE_RULE_TYPES or len(effective_rules) != len(REQUIRED_EFFECTIVE_RULE_TYPES):
+        raise RuntimeError("effective main rules differ from the exact reviewed policy plus safe baseline")
+
+    expected_sources = {
+        "deletion": EXISTING_BASELINE_RULESET_ID,
+        "non_fast_forward": EXISTING_BASELINE_RULESET_ID,
+        "required_signatures": detail.get("id"),
+        "pull_request": detail.get("id"),
+        "required_status_checks": detail.get("id"),
+    }
+    for item in effective_rules:
+        rule_type = item.get("type")
+        if (
+            item.get("ruleset_id") != expected_sources.get(rule_type)
+            or item.get("ruleset_source_type") != "Repository"
+            or item.get("ruleset_source") != REPO
+        ):
+            raise RuntimeError("effective rule has an unexpected ruleset source or id")
 
     effective_checks = effective["required_status_checks"].get("parameters", {})
     expected_entries = {
@@ -473,8 +580,10 @@ def create_and_verify_ruleset(created, expected_sha):
             raise RuntimeError("staged ruleset read-back id does not match the created candidate")
         staging_proof = verify_disabled_ruleset(staged, expected_sha)
 
-        # Activate only after the disabled copy passed every stored-rule check.
-        gh("PATCH", ruleset_path, {"enforcement": "active"})
+        # GitHub's repository-ruleset update endpoint is PUT and replaces the
+        # complete policy body. Re-send the full reviewed policy, changing only
+        # enforcement from disabled to active.
+        gh("PUT", ruleset_path, policy(enforcement="active"))
         detail = gh("GET", ruleset_path)
         if detail.get("id") != ruleset_id:
             raise RuntimeError("active ruleset read-back id does not match the staged candidate")
@@ -546,12 +655,43 @@ def apply():
     checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
     check_proof = validate_check_runs(checks, target_sha)
 
-    existing = gh("GET", f"repos/{REPO}/rulesets")
+    existing = []
+    page = 1
+    while page <= 10:
+        batch = gh(
+            "GET",
+            f"repos/{REPO}/rulesets?per_page=100&includes_parents=true&targets=branch&page={page}",
+        )
+        if not isinstance(batch, list):
+            raise RuntimeError("existing repository rulesets response is malformed")
+        existing.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    else:
+        raise RuntimeError("existing ruleset inventory exceeds the bounded 1000-item preflight")
+
     duplicates = [r for r in existing if r.get("name") == NAME]
     if duplicates:
         raise RuntimeError(
             "Ruleset already exists: inspect and verify it; never create a duplicate"
         )
+
+    existing_details = {}
+    for item in existing:
+        if (
+            isinstance(item, dict)
+            and item.get("target") == "branch"
+            and item.get("enforcement") == "active"
+            and isinstance(item.get("id"), int)
+            and not isinstance(item.get("id"), bool)
+        ):
+            existing_details[str(item["id"])] = gh(
+                "GET", f"repos/{REPO}/rulesets/{item['id']}",
+            )
+    existing_proof = validate_existing_rulesets(existing, existing_details)
+    baseline_effective = gh("GET", f"repos/{REPO}/rules/branches/main")
+    baseline_proof = validate_effective_ruleset_baseline(baseline_effective)
 
     created = gh("POST", f"repos/{REPO}/rulesets", policy(enforcement="disabled"))
     result = create_and_verify_ruleset(created, target_sha)
@@ -560,6 +700,8 @@ def apply():
     result["independent_reviews"] = review_proof
     result["independent_codeowner"] = codeowner_proof
     result["check_preflight"] = check_proof
+    result["existing_rulesets"] = existing_proof
+    result["effective_baseline"] = baseline_proof
     print(json.dumps(result, sort_keys=True))
 
 
