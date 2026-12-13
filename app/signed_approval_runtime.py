@@ -607,11 +607,11 @@ def verify_customer_report_signed_approval(
     )
     _current_membership(
         db, reviewer, expected_tenant=order.tenant_id,
-        expected_role="report reviewer", label="report reviewer",
+        expected_role="report_reviewer", label="report reviewer",
     )
     _current_membership(
         db, prior, expected_tenant=order.tenant_id,
-        expected_role="execution approver", label="prior execution approver",
+        expected_role="execution_approver", label="prior execution approver",
     )
     if len({author["principal_id"], reviewer["principal_id"], prior["principal_id"]}) != 3:
         raise SignedApprovalRuntimeRejected("report author, reviewer and prior approver must be three distinct principals")
