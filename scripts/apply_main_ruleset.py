@@ -24,7 +24,7 @@ REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
 # These stacked release candidates must be on main before the signed-commit
 # ruleset is activated. PR merge status alone is insufficient: each merge
 # commit is also checked as an ancestor of the exact main SHA.
-REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 391, 394)
+REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 390, 391, 394)
 EXISTING_BASELINE_RULESET_ID = 25853037
 EXISTING_BASELINE_RULESET_NAME = "SECURITY.md"
 EXISTING_BASELINE_RULE_TYPES = {"deletion", "non_fast_forward"}
@@ -37,15 +37,13 @@ CANDIDATE_RULE_TYPES = {
 }
 REQUIRED_EFFECTIVE_RULE_TYPES = EXISTING_BASELINE_RULE_TYPES | CANDIDATE_RULE_TYPES
 
-# This is the single aggregate check produced by the current
-# .github/workflows/final-production-gate.yml. On pull_request, it represents
-# exact-source pre-merge CI/build/Trivy/SBOM acceptance; the release-attestation
-# job is intentionally skipped. On a push to main, the same context succeeds
-# only when source, image and SPDX attestations are independently verified and
-# the final manifest is valid. The apply preflight below checks the exact main
-# SHA, not a PR result, before activating this policy.
+# Main protection requires both independent release evidence and the isolated
+# NINA worker contract. The first is the aggregate source/image/SPDX release
+# gate; the second runs on pull_request and, after PR #390 is merged, on every
+# push to main. Both contexts must be successful on the exact protected SHA.
 CHECKS = (
     "finalize-production-evidence",
+    "worker-contract-and-container-staging",
 )
 
 
