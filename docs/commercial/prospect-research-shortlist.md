@@ -43,7 +43,7 @@ Therefore, the initial offer is **not** an independent audit of a customer's liv
 
 **Risk:** Insurance and accident files can contain highly sensitive personal data. Do not request real case files, production logs or claims. Only a synthetic evidence format can be considered in an initial OLA exercise. The company has an internal AI team and may already have adequate controls.
 
-**Source:** [Group Induver — AI in the insurance sector](https://www.groupind uver.be/en/news/how-we-introduce-artificial-intelligence-the-insurance-sector).
+**Source:** [Group Induver — AI in the insurance sector](https://www.groupinduver.be/en/news/how-we-introduce-artificial-intelligence-the-insurance-sector).
 
 ## Priority 4 — Sibelco (Belgium / global, enterprise prospect)
 
