@@ -3941,6 +3941,7 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
     )
     assert revoked_reviewer_response.status_code == 403, revoked_reviewer_response.text
     with database.SessionLocal() as db:
+        database.set_human_gate_tenant_scope(db, tenant_id)
         assert db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == order_id,
         )) is None
@@ -3999,6 +4000,7 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
     )
     assert stale_response.status_code == 409, stale_response.text
     with database.SessionLocal() as db:
+        database.set_human_gate_tenant_scope(db, tenant_id)
         stale_nonce = db.scalar(select(HumanGateApprovalNonce).where(
             HumanGateApprovalNonce.tenant_id == tenant_id,
             HumanGateApprovalNonce.approval_id == stale_report_payload["approval_id"],
@@ -4051,6 +4053,7 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
         lambda: datetime.now(timezone.utc),
     )
     with database.SessionLocal() as db:
+        database.set_human_gate_tenant_scope(db, tenant_id)
         assert db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == order_id,
         )) is None
@@ -4078,6 +4081,7 @@ def test_signed_customer_report_approval_releases_only_exact_oidc_reviewed_packa
     assert approval_result["deployment_authorized"] is False
 
     with database.SessionLocal() as db:
+        database.set_human_gate_tenant_scope(db, tenant_id)
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == order_id
         ))
