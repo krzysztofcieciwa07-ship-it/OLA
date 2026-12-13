@@ -316,6 +316,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertNotIn("paths:", triggers)
 
 
+    def test_agent_worker_isolation_is_required_on_main_push_and_release_gate(self):
+        workflow = (ROOT / ".github/workflows/agent-worker-isolation.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("permissions:", 1)[0].splitlines()
+        push_index = triggers.index("  push:")
+        self.assertIn("    branches:", triggers[push_index + 1:push_index + 4])
+        self.assertIn("      - main", triggers[push_index + 1:push_index + 4])
+        self.assertIn("  pull_request:", triggers)
+        self.assertIn("      - main", triggers[triggers.index("  pull_request:") + 1:])
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+        self.assertIn("timeout-minutes: 45", workflow)
+
+        final_gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn('\"OLA Agent Worker Isolation\",', final_gate)
+
     def test_all_real_docker_staging_workflows_require_userns_remap(self):
         for workflow_name in (
             "agent-worker-isolation.yml",
