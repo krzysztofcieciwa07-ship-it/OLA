@@ -105,6 +105,11 @@ def test_strict_readyz_blocks_mutable_build_info_and_ignores_env_spoof(monkeypat
 
 def test_strict_readyz_accepts_read_only_embedded_build_info(monkeypatch, tmp_path):
     import json
+    from app import agent_worker_client
+    monkeypatch.setattr(
+        agent_worker_client, "check_worker_health",
+        lambda: "00000000-0000-0000-0000-000000000001",
+    )
     path = tmp_path / "ola-build-info.json"
     source = "c" * 40
     path.write_text(json.dumps({"schema": "ola-build-info/v1", "source_commit": source}))
@@ -123,6 +128,52 @@ def test_strict_readyz_accepts_read_only_embedded_build_info(monkeypatch, tmp_pa
     finally:
         tmp_path.chmod(0o755)
 
+
+
+
+
+def test_strict_readyz_rejects_in_process_override_even_when_other_core_checks_pass(monkeypatch, tmp_path):
+    import json
+    path = tmp_path / "ola-build-info.json"
+    path.write_text(json.dumps({"schema": "ola-build-info/v1", "source_commit": "e" * 40}))
+    path.chmod(0o444)
+    tmp_path.chmod(0o555)
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(path))
+    monkeypatch.setenv("OLA_AGENT_EXECUTION_MODE", "in_process")
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "runtime-check-fixture-0123456789abcdef")
+    try:
+        response = client().get("/readyz")
+        assert response.status_code == 503
+        assert "agent_execution_boundary" in response.json()["failed_checks"]
+        assert "agent_worker" not in response.json()["failed_checks"]
+    finally:
+        tmp_path.chmod(0o755)
+
+
+def test_strict_readyz_blocks_when_isolated_worker_is_unavailable(monkeypatch, tmp_path):
+    import json
+    from app import agent_worker_client
+    path = tmp_path / "ola-build-info.json"
+    path.write_text(json.dumps({"schema": "ola-build-info/v1", "source_commit": "f" * 40}))
+    path.chmod(0o444)
+    tmp_path.chmod(0o555)
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(path))
+    monkeypatch.delenv("OLA_AGENT_EXECUTION_MODE", raising=False)
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "runtime-check-fixture-0123456789abcdef")
+    monkeypatch.setattr(
+        agent_worker_client, "check_worker_health",
+        lambda: (_ for _ in ()).throw(RuntimeError("worker unavailable")),
+    )
+    try:
+        response = client().get("/readyz")
+        assert response.status_code == 503
+        body = response.json()
+        assert "agent_worker" in body["failed_checks"]
+        assert body["system_acceptance"] == "NOT_VERIFIED"
+    finally:
+        tmp_path.chmod(0o755)
 
 
 def test_readyz_blocks_if_v5_downgrade_guard_is_removed(monkeypatch):

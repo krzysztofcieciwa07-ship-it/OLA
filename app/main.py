@@ -288,6 +288,22 @@ def core_readiness():
         except OSError:
             failed.append("build_info_missing")
 
+    # Strict immutable container builds are only ready when every agent
+    # execution is routed through the isolated worker. A local compatibility
+    # override to in_process must never make a production image appear ready.
+    if os.getenv("OLA_REQUIRE_BUILD_INFO", "0") == "1":
+        execution_mode = os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower()
+        if execution_mode not in {"", "isolated_worker"}:
+            failed.append("agent_execution_boundary")
+        else:
+            try:
+                from .agent_worker_client import check_worker_health
+                check_worker_health()
+            except Exception:
+                # The worker may be unavailable or its channel may be invalid.
+                # Do not expose details; a failed check keeps the API unready.
+                failed.append("agent_worker")
+
     pepper = os.getenv("OLA_API_KEY_PEPPER", "")
     if len(pepper.encode("utf-8")) < 32:
         failed.append("api_key_pepper")
