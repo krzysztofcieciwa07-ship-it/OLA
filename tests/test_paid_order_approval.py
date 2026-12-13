@@ -11,7 +11,10 @@ from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal, append_evidence_atomic
 from app.igor_evidence_verifier import trusted_record
 from app.main import app
-from app.models import ApiKey, CheckoutOrder, CheckoutOrderControl, Tenant, EvidenceRecord, CheckoutExecutionJob
+from app.models import (
+    ApiKey, CheckoutOrder, CheckoutOrderControl, Tenant, EvidenceRecord,
+    CheckoutExecutionJob, HumanGateMembership,
+)
 
 
 def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scope"):
@@ -577,6 +580,19 @@ def test_checkout_webhook_success_redirect_does_not_accept_api_key_as_human_appr
                    key_hash=api_key_fingerprint(requester_key)),
             ApiKey(id=approver_id, tenant_id=tenant_id,
                    key_hash=api_key_fingerprint(approver_key), role="execution_approver"),
+            HumanGateMembership(
+                id=requester_id,
+                tenant_id=tenant_id,
+                issuer="https://issuer.example.test/tenant",
+                subject_fingerprint=hashlib.sha256(
+                    f"checkout-requester:{tenant_id}:{requester_id}".encode("utf-8")
+                ).hexdigest(),
+                fingerprint_key_id="checkout-flow-test-k1",
+                role="requester",
+                membership_version=1,
+                active=True,
+                revoked_at=None,
+            ),
         ])
         db.commit()
 

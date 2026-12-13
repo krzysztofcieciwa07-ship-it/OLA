@@ -19,8 +19,15 @@ from .afe_event_ingest import (
     append_afe_event_atomic,
     validate_afe_event,
 )
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards
-from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
+from .database import (
+    Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema,
+    set_human_gate_tenant_scope, verify_postgres_schema,
+    verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards,
+)
+from .models import (
+    Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl,
+    CheckoutExecutionJob, HumanGateMembership,
+)
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain
@@ -45,7 +52,7 @@ from .report_review import (
 
 
 _SIGNED_APPROVAL_MAX_REQUEST_BYTES = 66_128
-_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-approval(?:/challenge)?$")
+_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-(?:report-)?approval(?:/challenge)?$")
 
 
 class SignedApprovalRequestBodyLimitMiddleware:
@@ -134,6 +141,10 @@ app.add_middleware(
 app.add_middleware(AFEEventRequestBodyMiddleware, max_body_bytes=300 * 1024)
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
+# This endpoint exposes only the deterministic safe_expression capability.
+# Risk is server-owned; adding a capability requires an explicit policy review.
+AGENT_RUN_RISK = "LOW"
+AGENT_RUN_ALLOWED_TOOLS = ("safe_expression",)
 prepare_runtime_schema()
 
 
@@ -431,6 +442,29 @@ def create_checkout_session(
     reused_order = None
     existing_payment_state = None
     with SessionLocal() as db:
+        # A paid checkout must not be created before the authenticated requester
+        # has an active, tenant-scoped Human Gate requester membership. This
+        # prevents collecting payment for an order that cannot enter the
+        # signed approval flow.
+        try:
+            set_human_gate_tenant_scope(db, tenant_id)
+            requester_membership = db.scalar(select(HumanGateMembership).where(
+                HumanGateMembership.id == requester_id,
+                HumanGateMembership.tenant_id == tenant_id,
+                HumanGateMembership.role == "requester",
+                HumanGateMembership.active.is_(True),
+                HumanGateMembership.revoked_at.is_(None),
+            ))
+        except (ValueError, RuntimeError, SQLAlchemyError):
+            raise HTTPException(
+                status_code=503,
+                detail="requester Human Gate membership could not be verified; checkout is blocked",
+            ) from None
+        if requester_membership is None:
+            raise HTTPException(
+                status_code=403,
+                detail="an active tenant-scoped requester Human Gate membership is required before checkout",
+            )
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.tenant_id == tenant_id,
             CheckoutOrder.idempotency_key_hash == key_hash,
@@ -856,48 +890,121 @@ def create_audit(body: dict, x_api_key: str | None = Header(default=None)):
 def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
     task = body.get("task")
-    if not task:
-        raise HTTPException(status_code=400, detail="task is required")
+    if not isinstance(task, str) or not task.strip():
+        raise HTTPException(status_code=400, detail="task must be a non-empty string")
+    if len(task) > 4096:
+        raise HTTPException(status_code=400, detail="task exceeds server-side execution limit")
+    if "risk" in body or "human_approved" in body:
+        raise HTTPException(
+            status_code=400,
+            detail="risk and human approval are server-controlled",
+        )
 
-    # Preserve the original task-only API with a registered default identity.
+    # The caller selects only a registered identity. The action risk and capability
+    # allowlist are fixed by server policy and cannot be lowered by request fields.
     agent_id = body.get("agent_id", "agent-001")
-    risk = body.get("risk", "LOW")
+    task_sha256 = hashlib.sha256(canonical_json(task).encode()).hexdigest()
+    effect_state = {"allow_recorded": False, "started": False}
     allowed = False
-    try:
-        if not isinstance(agent_id, str) or agent_id not in REGISTERED_AGENT_IDS:
-            reason = "unregistered_agent"
-        elif not isinstance(risk, str) or risk.upper() not in {"LOW", "HIGH"}:
-            reason = "unknown_risk"
-        else:
-            risk = risk.upper()
-            # The HTTP caller cannot certify its own human approval. The gate
-            # checks a no-op first; runtime is unreachable without ALLOW.
-            decision = AGENT_RUN_GATE.execute(
-                agent_id=agent_id, action="run_agent_task", effect=lambda: None,
-                risk=risk, human_approved=False,
-            )
-            allowed = (risk == "LOW" and isinstance(decision, ExecutionDecision)
-                       and decision.status == "ALLOW")
-            reason = ("allowlisted_action" if allowed else
-                      "human_owner_approval_required" if risk == "HIGH" else
-                      "gate_denied_or_missing_decision")
-    except Exception:
-        reason = "gate_exception"
-        allowed = False
+    reason = "unregistered_agent"
+    decision = None
+
+    def execute_authorized_effect():
+        # Persist the ALLOW decision before any runtime work. If this write fails,
+        # the runtime is not invoked.
+        append_record(tenant_id, "execution.safety_gate", {
+            "decision": "ALLOW",
+            "agent_id": agent_id,
+            "risk": AGENT_RUN_RISK,
+            "reason": "allowlisted_action",
+            "action": "run_agent_task",
+            "task_sha256": task_sha256,
+        })
+        effect_state["allow_recorded"] = True
+        effect_state["started"] = True
+        return run_agent_task(
+            tenant_id, task, allowed_tools=AGENT_RUN_ALLOWED_TOOLS,
+        )
 
     try:
-        append_record(tenant_id, "execution.safety_gate", {
-            "decision": "ALLOW" if allowed else "DENY",
-            "agent_id": agent_id, "risk": risk, "reason": reason,
-            "action": "run_agent_task",
-            "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
-        })
-    except Exception as exc:
-        raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
+        if isinstance(agent_id, str) and agent_id in REGISTERED_AGENT_IDS:
+            decision = AGENT_RUN_GATE.execute(
+                agent_id=agent_id,
+                action="run_agent_task",
+                effect=execute_authorized_effect,
+                risk=AGENT_RUN_RISK,
+            )
+            if (isinstance(decision, ExecutionDecision)
+                    and decision.status == "ALLOW"
+                    and effect_state["allow_recorded"]
+                    and effect_state["started"]):
+                allowed = True
+                reason = "allowlisted_action"
+            elif (isinstance(decision, ExecutionDecision)
+                    and decision.status == "ALLOW"):
+                reason = "gate_allow_without_effect"
+            else:
+                reason = (
+                    "human_owner_approval_required"
+                    if isinstance(decision, ExecutionDecision)
+                    and decision.required_approval
+                    else "gate_denied_or_missing_decision"
+                )
+    except Exception:
+        if effect_state["allow_recorded"]:
+            # The gate authorized and started the effect, but it did not complete
+            # cleanly. Record an explicit failure; never relabel it as DENY.
+            try:
+                append_record(tenant_id, "execution.run.failure", {
+                    "agent_id": agent_id,
+                    "risk": AGENT_RUN_RISK,
+                    "action": "run_agent_task",
+                    "task_sha256": task_sha256,
+                    "reason": "authorized_effect_failed",
+                })
+            except Exception:
+                raise HTTPException(
+                    status_code=503,
+                    detail="agent execution outcome could not be recorded",
+                ) from None
+            raise HTTPException(status_code=503, detail="agent execution failed") from None
+        reason = "gate_exception"
+
+    if effect_state["allow_recorded"] and not allowed:
+        # A gate that executes the effect but does not return ALLOW violates the
+        # execution contract. Do not claim that no execution occurred.
+        try:
+            append_record(tenant_id, "execution.run.failure", {
+                "agent_id": agent_id,
+                "risk": AGENT_RUN_RISK,
+                "action": "run_agent_task",
+                "task_sha256": task_sha256,
+                "reason": "gate_decision_mismatch_after_effect",
+            })
+        except Exception:
+            raise HTTPException(
+                status_code=503,
+                detail="agent execution outcome could not be recorded",
+            ) from None
+        raise HTTPException(status_code=503, detail="agent execution result could not be trusted")
+
+    if not effect_state["allow_recorded"]:
+        try:
+            append_record(tenant_id, "execution.safety_gate", {
+                "decision": "DENY",
+                "agent_id": agent_id,
+                "risk": AGENT_RUN_RISK,
+                "reason": reason,
+                "action": "run_agent_task",
+                "task_sha256": task_sha256,
+            })
+        except Exception:
+            raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
+
     if not allowed:
         # Keep the detailed denial reason in audit evidence, not in the HTTP response.
         raise HTTPException(status_code=403, detail="agent run denied by safety gate")
-    return run_agent_task(tenant_id, task, allowed_tools=("safe_expression",))
+    return decision.result
 
 
 
@@ -1138,6 +1245,131 @@ def submit_signed_checkout_order_approval(
             status_code=503,
             detail="signed approval storage is unavailable; execution remains blocked",
         ) from None
+
+
+@app.get("/checkout-orders/{order_id}/signed-report-approval/preview")
+def preview_signed_customer_report_route(
+    order_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Return a read-only report preview to a step-up authenticated OIDC reviewer."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            preview_signed_customer_report,
+        )
+        with SessionLocal() as db:
+            return preview_signed_customer_report(
+                db,
+                order_id=order_id,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report preview conflicts with current state") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report preview storage is unavailable") from None
+
+
+@app.post("/checkout-orders/{order_id}/signed-report-approval/challenge")
+def prepare_signed_customer_report_approval_challenge_route(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Prepare a separate OIDC/Ed25519 challenge for one exact customer report."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"reason"}:
+        raise HTTPException(status_code=400, detail="request must contain only an approval reason")
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 1000:
+        raise HTTPException(status_code=400, detail="approval reason must contain 1 to 1000 characters")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            prepare_signed_customer_report_approval_challenge,
+        )
+        with SessionLocal() as db:
+            return prepare_signed_customer_report_approval_challenge(
+                db,
+                order_id=order_id,
+                reason=reason,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report approval challenge conflicts with current state") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report approval challenge storage is unavailable") from None
+
+
+@app.post("/checkout-orders/{order_id}/signed-report-approval")
+def submit_signed_customer_report_approval_route(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Accept an external Ed25519 signature from the live OIDC report reviewer."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"envelope"}:
+        raise HTTPException(status_code=400, detail="request must contain only a signed approval envelope")
+    try:
+        envelope_size = len(json.dumps(
+            body["envelope"], ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
+        raise HTTPException(status_code=400, detail="signed report approval envelope is invalid") from None
+    if envelope_size > 66_000:
+        raise HTTPException(status_code=413, detail="signed report approval envelope exceeds size limit")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            accept_signed_customer_report_approval,
+        )
+        with SessionLocal() as db:
+            return accept_signed_customer_report_approval(
+                db,
+                order_id=order_id,
+                envelope=body["envelope"],
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report approval conflicts with an existing nonce or operation") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report approval storage is unavailable; report release remains blocked") from None
 
 
 @app.post("/checkout-orders/{order_id}/review-report")

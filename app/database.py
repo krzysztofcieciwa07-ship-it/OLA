@@ -811,7 +811,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "checkout_report_reviews": {
             "id", "order_id", "tenant_id", "reviewer_id", "status", "report_sha256",
             "reviewed_tip_hash", "reason", "approval_evidence_id", "reviewed_at",
-            "delivery_evidence_id", "delivered_at",
+            "delivery_evidence_id", "delivered_at", "signed_reviewer_principal_id",
+            "signed_approval_envelope_json", "signed_approval_envelope_sha256",
+            "signed_approval_id", "signed_operation_id", "nonce_ledger_id",
         },
         "human_gate_memberships": {
             "id", "tenant_id", "issuer", "subject_fingerprint", "fingerprint_key_id",
@@ -852,6 +854,30 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError(
             "PostgreSQL signed OIDC approver principal must not be coupled to an API-key foreign key"
         )
+ 
+    report_review_column_contract = {
+        "reviewer_id": ("VARCHAR(36)", True),
+        "signed_reviewer_principal_id": ("VARCHAR(36)", True),
+        "signed_approval_envelope_json": ("TEXT", True),
+        "signed_approval_envelope_sha256": ("VARCHAR(64)", True),
+        "signed_approval_id": ("VARCHAR(36)", True),
+        "signed_operation_id": ("VARCHAR(36)", True),
+        "nonce_ledger_id": ("VARCHAR(36)", True),
+    }
+    report_review_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("checkout_report_reviews")
+    }
+    for column_name, (expected_type, expected_nullable) in report_review_column_contract.items():
+        column = report_review_columns.get(column_name)
+        if (
+            column is None
+            or str(column["type"]).upper() != expected_type
+            or column["nullable"] is not expected_nullable
+        ):
+            raise RuntimeError(
+                f"PostgreSQL checkout_report_reviews.{column_name} has an invalid type or nullability contract"
+            )
 
     evidence_column_contract = {
         "id": "VARCHAR(36)",
@@ -1110,6 +1136,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
         "checkout_order_controls": {("order_id",)},
         "checkout_execution_jobs": {("order_id",)},
+        "checkout_report_reviews": {("order_id",)},
         "human_gate_memberships": {
             ("tenant_id", "issuer", "fingerprint_key_id", "subject_fingerprint"),
         },
@@ -1145,6 +1172,42 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         elif not expected.issubset(actual):
             raise RuntimeError(f"PostgreSQL table {table_name} is missing required unique constraints/indexes")
 
+    expected_report_review_indexes = {
+        "uq_checkout_report_reviews_signed_approval_id": (
+            "signed_approval_id", "signed_approval_idisnotnull",
+        ),
+        "uq_checkout_report_reviews_signed_operation_id": (
+            "signed_operation_id", "signed_operation_idisnotnull",
+        ),
+        "uq_checkout_report_reviews_nonce_ledger_id": (
+            "nonce_ledger_id", "nonce_ledger_idisnotnull",
+        ),
+    }
+    actual_report_review_indexes = {}
+    for index in inspector.get_indexes("checkout_report_reviews"):
+        name = index.get("name")
+        if name not in expected_report_review_indexes:
+            continue
+        columns = tuple(index.get("column_names") or ())
+        options = index.get("dialect_options") or {}
+        predicate = re.sub(
+            r"\s+", "", str(options.get("postgresql_where") or "").lower()
+        ).replace('"', "")
+        while predicate.startswith("(") and predicate.endswith(")"):
+            predicate = predicate[1:-1]
+        actual_report_review_indexes[name] = (
+            bool(index.get("unique")),
+            columns,
+            predicate,
+            options.get("postgresql_invalid") is True,
+        )
+    for name, (column_name, expected_predicate) in expected_report_review_indexes.items():
+        actual = actual_report_review_indexes.get(name)
+        if actual != (True, (column_name,), expected_predicate, False):
+            raise RuntimeError(
+                f"PostgreSQL signed report approval unique index is invalid: {name}"
+            )
+
     with bind.connect() as conn:
         applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
@@ -1152,6 +1215,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         v5_guard_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
+        signed_report_approval_applied = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_signed_customer_report_approval_v1"}).first()
         schema_name = conn.execute(text("SELECT current_schema()")).scalar_one()
         if not schema_name:
             raise RuntimeError("current PostgreSQL schema is unavailable for V5 trigger verification")
@@ -1208,6 +1274,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             evidence_privileges = (False,) * 12
     if applied is None or v5_guard_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
+    if signed_report_approval_applied is None:
+        raise RuntimeError("PostgreSQL signed customer-report approval migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:7]):
@@ -1576,6 +1644,9 @@ def _migrate_sqlite_private_order_tasks(bind):
     order_columns = {column["name"] for column in inspector.get_columns("checkout_orders")}
     api_key_columns = {column["name"] for column in inspector.get_columns("api_keys")}
     control_columns = {column["name"] for column in inspector.get_columns("checkout_order_controls")}
+    report_review_columns = {
+        column["name"] for column in inspector.get_columns("checkout_report_reviews")
+    }
     with bind.begin() as conn:
         if "task" not in order_columns:
             conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN task TEXT")
@@ -1585,6 +1656,37 @@ def _migrate_sqlite_private_order_tasks(bind):
             conn.exec_driver_sql(
                 "ALTER TABLE checkout_order_controls ADD COLUMN signed_approval_principal_id VARCHAR(36)"
             )
+        # Older local SQLite databases may predate the signed-report package.
+        # New signed report approvals are PostgreSQL-only, but the ORM must be
+        # able to read legacy reports without failing on missing columns.
+        report_review_additions = {
+            "signed_reviewer_principal_id": "VARCHAR(36)",
+            "signed_approval_envelope_json": "TEXT",
+            "signed_approval_envelope_sha256": "VARCHAR(64)",
+            "signed_approval_id": "VARCHAR(36)",
+            "signed_operation_id": "VARCHAR(36)",
+            "nonce_ledger_id": "VARCHAR(36)",
+        }
+        for column_name, column_type in report_review_additions.items():
+            if column_name not in report_review_columns:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE checkout_report_reviews ADD COLUMN {column_name} {column_type}"
+                )
+        conn.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_approval_id
+            ON checkout_report_reviews(signed_approval_id)
+            WHERE signed_approval_id IS NOT NULL
+        """)
+        conn.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_operation_id
+            ON checkout_report_reviews(signed_operation_id)
+            WHERE signed_operation_id IS NOT NULL
+        """)
+        conn.exec_driver_sql("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_nonce_ledger_id
+            ON checkout_report_reviews(nonce_ledger_id)
+            WHERE nonce_ledger_id IS NOT NULL
+        """)
         conn.exec_driver_sql("""
             UPDATE checkout_orders
             SET task = (
@@ -1919,6 +2021,42 @@ def migrate_postgres_schema(target_engine):
             )
         """))
         Base.metadata.create_all(bind=conn)
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ALTER COLUMN reviewer_id DROP NOT NULL"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_reviewer_principal_id VARCHAR(36)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_approval_envelope_json TEXT"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_approval_envelope_sha256 VARCHAR(64)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_approval_id VARCHAR(36)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS signed_operation_id VARCHAR(36)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE checkout_report_reviews ADD COLUMN IF NOT EXISTS nonce_ledger_id VARCHAR(36)"
+        ))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_approval_id
+            ON checkout_report_reviews(signed_approval_id)
+            WHERE signed_approval_id IS NOT NULL
+        """))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_signed_operation_id
+            ON checkout_report_reviews(signed_operation_id)
+            WHERE signed_operation_id IS NOT NULL
+        """))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_checkout_report_reviews_nonce_ledger_id
+            ON checkout_report_reviews(nonce_ledger_id)
+            WHERE nonce_ledger_id IS NOT NULL
+        """))
         conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS task TEXT"))
         conn.execute(text("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'tenant'"))
         conn.execute(text(
@@ -2015,6 +2153,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_evidence_v5_monotonic_writer_v1",
             "description": "Install database-enforced per-tenant monotonic V5 evidence writer mode",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_signed_customer_report_approval_v1",
+            "description": "Persist signed report-review OIDC principal, envelope, digest and one-time nonce binding",
         })
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
