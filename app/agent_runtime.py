@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from .database import SessionLocal, append_evidence_atomic
+from .agent_worker_attestation import verify_worker_attestation
 from .hashchain import canonical_json
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .models import EvidenceRecord
@@ -384,6 +385,55 @@ def _execute_agent(agent, tenant_id, task, previous_output, execution, allowed_t
     return result
 
 
+def _agent_execution_mode():
+    configured = os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower()
+    if not configured:
+        # Built images are strict by default. Local test/development environments
+        # can retain the legacy mode until the dedicated worker is configured.
+        configured = ("isolated_worker" if os.getenv("OLA_REQUIRE_BUILD_INFO") == "1"
+                      else "in_process")
+    return configured
+
+
+def _execute_agent_isolated(agent, tenant_id, task, previous_output, execution,
+                            allowed_tools, worker_instance_id):
+    if allowed_tools is None:
+        raise RuntimeError("isolated worker requires an explicit NINA capability allowlist")
+    context = {
+        "task": task,
+        "previous_output": previous_output,
+        "upstream_agents": [item["agent"] for item in execution],
+    }
+    # Execute the bounded registered capability before any potentially
+    # billable provider request. A worker failure must not incur LLM cost for
+    # this role. Provider calls and credentials remain in the OLA supervisor.
+    from .agent_worker_client import execute_agent_role
+    worker_result, worker_meta = execute_agent_role(
+        role=agent,
+        task=task,
+        previous_output=previous_output,
+        prior_execution=execution,
+        allowed_capabilities=list(allowed_tools),
+        worker_instance_id=worker_instance_id,
+    )
+    model = (
+        _invoke_llm(agent, task, context)
+        if "llm_agent" in frozenset(allowed_tools)
+        else None
+    ) or _invoke_local_deterministic_model(agent, task, context)
+    worker_result.update({
+        "provider": model["provider"],
+        "model": model["model"],
+        "invocation_type": model["invocation_type"],
+        "prompt_digest": model["prompt_digest"],
+        "response_id": model.get("response_id"),
+        "model_output_digest": _digest(model.get("output", "")),
+        "model_output_role": "advisory_only",
+        "action_result_source": "registered_capability",
+    })
+    return worker_result, worker_meta
+
+
 def _runtime_source_commit():
     # The embedded build metadata is authoritative. In strict container mode,
     # OLA_RUNTIME_COMMIT is deliberately ignored to prevent caller spoofing.
@@ -399,7 +449,8 @@ def _runtime_source_commit():
     return commit
 
 
-def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution, allowed_tools=None):
+def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, execution,
+                           allowed_tools=None, worker_instance_id=None):
     agent_instance_id = str(uuid.uuid4())
     authorized_capabilities = None if allowed_tools is None else sorted(allowed_tools)
     authorization_mode = "LEGACY_UNSCOPED" if allowed_tools is None else "NINA_ALLOWLIST"
@@ -413,17 +464,32 @@ def _append_agent_evidence(tenant_id, run_id, agent, task, previous_output, exec
         "authorization_mode": authorization_mode,
         "authorized_capabilities": authorized_capabilities,
     }
+    execution_mode = _agent_execution_mode()
+    if execution_mode == "isolated_worker":
+        agent_result, worker_meta = _execute_agent_isolated(
+            agent, tenant_id, task, previous_output, execution, allowed_tools,
+            worker_instance_id,
+        )
+    elif execution_mode == "in_process":
+        agent_result = _execute_agent(
+            agent, tenant_id, task, previous_output, execution, allowed_tools
+        )
+        worker_meta = {"execution_boundary": "in_process"}
+    else:
+        raise RuntimeError("unsupported agent execution mode")
     output = {
         "agent": agent,
         "agent_instance_id": agent_instance_id,
-        "execution_boundary": "in_process",
+        "execution_boundary": worker_meta["execution_boundary"],
         "commit": _runtime_source_commit() or "UNKNOWN",
         "context_digest": _digest(canonical_json(context)),
         "task_digest": _digest(task),
         "input_digest": _digest(canonical_json(previous_output)),
         "authorization_mode": authorization_mode,
         "authorized_capabilities": authorized_capabilities,
-        **_execute_agent(agent, tenant_id, task, previous_output, execution, allowed_tools),
+        **agent_result,
+        **{key: value for key, value in worker_meta.items()
+           if key != "execution_boundary"},
         "status": "RECORDED",
         "llm_required": os.getenv("OLA_LLM_MODE", "deterministic") == "required",
     }
@@ -513,6 +579,15 @@ def finalize_agent_run(tenant_id, run_id):
 
 
 def run_agent_task(tenant_id, task, *, allowed_tools=None):
+    execution_mode = _agent_execution_mode()
+    if execution_mode not in {"in_process", "isolated_worker"}:
+        return {"run_id": None, "task": None, "final_result": None, "status": "BLOCK",
+                "reason": "unsupported agent execution mode",
+                "agents": AGENT_ROLES, "evidence_count": 0, "evidence_ids": [], "execution": []}
+    if execution_mode == "isolated_worker" and allowed_tools is None:
+        return {"run_id": None, "task": None, "final_result": None, "status": "BLOCK",
+                "reason": "isolated worker requires explicit NINA capabilities",
+                "agents": AGENT_ROLES, "evidence_count": 0, "evidence_ids": [], "execution": []}
     if not isinstance(task, str) or not task.strip() or len(task) > MAX_AGENT_TASK_CHARS:
         return {"run_id": None, "task": None, "final_result": None, "status": "BLOCK",
                 "reason": "task must be a non-empty string no longer than 4096 characters",
@@ -550,11 +625,18 @@ def run_agent_task(tenant_id, task, *, allowed_tools=None):
         "run_id": run_id, "task_digest": _digest(task), "source_commit": source_commit,
         "authorization_mode": "LEGACY_UNSCOPED" if allowed_tools is None else "NINA_ALLOWLIST",
         "authorized_capabilities": None if allowed_tools is None else sorted(allowed_tools),
+        "execution_boundary": ("isolated_worker_container_v1"
+                               if execution_mode == "isolated_worker" else "in_process"),
     })
+    worker_instance_id = None
     try:
+        if execution_mode == "isolated_worker":
+            from .agent_worker_client import check_worker_health
+            worker_instance_id = check_worker_health()
         for agent in AGENT_ROLES:
             evidence_id, output = _append_agent_evidence(
-                tenant_id, run_id, agent, task, previous_output, execution, allowed_tools
+                tenant_id, run_id, agent, task, previous_output, execution,
+                allowed_tools, worker_instance_id=worker_instance_id
             )
             evidence_ids.append(evidence_id)
             execution.append(output)
@@ -735,7 +817,9 @@ def verify_agent_run(tenant_id, run_id):
                 "evidence_count": len(run_rows)}
 
     instance_ids = set()
+    worker_instance_ids = set()
     context_digests = set()
+    prior_execution_for_verification = []
     for row in run_rows:
         payload = json.loads(row.payload_json)
         required = {
@@ -821,13 +905,54 @@ def verify_agent_run(tenant_id, run_id):
         if payload.get("agent") == "self_reflection" and payload.get("tool_output") != "PASS":
             return {"status": "BLOCK", "reason": "self-reflection did not pass",
                     "evidence_count": len(run_rows)}
-        if payload["execution_boundary"] != "in_process":
-            return {"status": "BLOCK", "reason": "unexpected agent execution boundary",
+        execution_boundary = start_payload.get("execution_boundary", "in_process")
+        if execution_boundary not in {"in_process", "isolated_worker_container_v1"}:
+            return {"status": "BLOCK", "reason": "unknown agent execution boundary",
                     "evidence_count": len(run_rows)}
+        if payload["execution_boundary"] != execution_boundary:
+            return {"status": "BLOCK", "reason": "agent execution boundary does not match run start",
+                    "evidence_count": len(run_rows)}
+        if execution_boundary == "isolated_worker_container_v1":
+            try:
+                uuid.UUID(payload.get("worker_request_id", ""))
+            except (ValueError, TypeError, AttributeError):
+                return {"status": "BLOCK", "reason": "isolated worker request identity is invalid",
+                        "evidence_count": len(run_rows)}
+            response_digest = payload.get("worker_response_digest")
+            if (payload.get("worker_protocol") != "ola.agent-worker.v1"
+                    or payload.get("worker_profile") != "ola-agent-worker-unprivileged-v1"
+                    or not isinstance(response_digest, str) or len(response_digest) != 64
+                    or any(char not in "0123456789abcdef" for char in response_digest)):
+                return {"status": "BLOCK", "reason": "isolated worker provenance is incomplete",
+                        "evidence_count": len(run_rows)}
+            expected_prior_execution = [
+                {
+                    "agent": prior.get("agent"),
+                    "capability": prior.get("capability"),
+                    "tool_output": prior.get("tool_output"),
+                }
+                for prior in prior_execution_for_verification
+            ]
+            expected_prior_execution_digest = hashlib.sha256(
+                canonical_json(expected_prior_execution).encode("utf-8")
+            ).hexdigest()
+            attestation_ok, attestation_reason = verify_worker_attestation(
+                payload, agent_name,
+                expected_prior_execution_digest=expected_prior_execution_digest,
+            )
+            if not attestation_ok:
+                return {"status": "BLOCK", "reason": attestation_reason,
+                        "evidence_count": len(run_rows)}
+            worker_instance_ids.add(payload.get("worker_instance_id"))
+        prior_execution_for_verification.append(payload)
         instance_ids.add(payload["agent_instance_id"])
         context_digests.add(payload["context_digest"])
     if len(instance_ids) != len(AGENT_ROLES) or len(context_digests) != len(AGENT_ROLES):
         return {"status": "BLOCK", "reason": "agent instances or contexts are not unique",
+                "evidence_count": len(run_rows)}
+    if (start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+            and len(worker_instance_ids) != 1):
+        return {"status": "BLOCK", "reason": "agent run spans multiple worker process instances",
                 "evidence_count": len(run_rows)}
 
     chain = [{
@@ -847,19 +972,42 @@ def verify_agent_run(tenant_id, run_id):
         return {"status": "BLOCK", "reason": reason, "evidence_count": len(run_rows)}
     return {
         "status": "VERIFIED",
-        "reason": "closed lifecycle, source/task binding, NINA capability authorization and dispatch labels, invocation provenance, unique agent identity, trusted signatures and tenant hash-chain integrity passed; process isolation was not established",
+        "reason": (
+            "closed lifecycle, source/task binding, NINA capability authorization, "
+            "invocation provenance, independently verified worker response HMAC and upstream-context digest, "
+            "unique agent identity, trusted Evidence signatures and tenant hash-chain integrity passed"
+            if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+            else "closed lifecycle, source/task binding, NINA capability authorization, "
+                 "invocation provenance, unique agent identity, trusted Evidence signatures "
+                 "and tenant hash-chain integrity passed; agent process isolation was not established"
+        ),
         "commit": expected_commit,
         "evidence_count": len(run_rows),
-        "execution_boundary": "in_process",
+        "execution_boundary": start_payload.get("execution_boundary", "in_process"),
+        "worker_instance_id": (
+            next(iter(worker_instance_ids)) if worker_instance_ids else None
+        ),
+        "worker_instance_count": len(worker_instance_ids),
         "verification_scope": [
             "closed_run_lifecycle",
             "runtime_source_commit_binding",
             "agent_role_order_and_record_structure",
             "unique_agent_instance_and_context_labels",
             "tenant_evidence_hash_chain_integrity",
+            ("single_worker_process_instance_across_all_roles"
+             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+             else "legacy_run_has_no_worker_instance_binding"),
+            ("worker_response_hmac_body_and_capability_binding"
+             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+             else "no_worker_response_hmac_binding_for_legacy_run"),
+            ("prior_execution_context_reconstructed_from_previous_evidence"
+             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+             else "no_worker_prior_execution_context_binding_for_legacy_run"),
         ],
         "not_established": [
-            "isolated_or_independent_agent_processes",
+            ("worker_compromise_resistance_between_roles"
+             if start_payload.get("execution_boundary") == "isolated_worker_container_v1"
+             else "isolated_or_independent_agent_processes"),
             "semantic_correctness_of_registered_capabilities",
             "model_generated_action_results",
         ],
