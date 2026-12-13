@@ -211,6 +211,53 @@ def test_evidence_write_failure_blocks_runtime(monkeypatch):
     assert response.status_code == 403
     assert response.json()["detail"] == "gate evidence unavailable"
 
+def test_effect_exception_is_recorded_after_allow_without_false_deny(monkeypatch):
+    tenant_id, headers = _tenant()
+
+    def broken_runtime(*_args, **_kwargs):
+        raise RuntimeError("runtime failure")
+
+    monkeypatch.setattr(main_module, "run_agent_task", broken_runtime)
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "task": "Calculate 17 * 23"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "agent execution failed"
+    rows = _evidence(tenant_id)
+    assert [row[0] for row in rows] == [
+        "execution.safety_gate",
+        "execution.run.failure",
+    ]
+    assert rows[0][1]["decision"] == "ALLOW"
+    assert rows[1][1]["reason"] == "authorized_effect_failed"
+
+
+def test_gate_cannot_execute_effect_then_return_non_allow_decision(monkeypatch):
+    tenant_id, headers = _tenant()
+
+    def execute_then_block(**kwargs):
+        result = kwargs["effect"]()
+        return ExecutionDecision(status="BLOCK", result=result)
+
+    monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", execute_then_block)
+    response = TestClient(main_module.app).post(
+        "/agent-run", headers=headers,
+        json={"agent_id": "agent-001", "task": "Calculate 17 * 23"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "agent execution result could not be trusted"
+    rows = _evidence(tenant_id)
+    assert [row[0] for row in rows] == [
+        "execution.safety_gate",
+        "execution.run.failure",
+    ]
+    assert rows[0][1]["decision"] == "ALLOW"
+    assert rows[1][1]["reason"] == "gate_decision_mismatch_after_effect"
+
+
 def test_public_agent_run_does_not_invoke_real_llm_without_llm_allowlist(monkeypatch):
     monkeypatch.setenv("OLA_LLM_PROVIDER", "ollama")
     monkeypatch.setenv("OLA_LLM_MODE", "required")
