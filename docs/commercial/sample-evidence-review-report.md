@@ -14,7 +14,6 @@
 
 The OLA E2E workflow ran a six-role, deterministic business workflow on a synthetic invoice. A separate verifier independently checked the supplied invoice arithmetic, controlled test policy, agent role/capability evidence, final result and tenant evidence hash chain.
 
-<|>
 
 **Verifier result: `VERIFIED` within the narrow checks listed below.**
 
