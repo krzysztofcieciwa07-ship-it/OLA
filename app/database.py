@@ -811,7 +811,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "checkout_report_reviews": {
             "id", "order_id", "tenant_id", "reviewer_id", "status", "report_sha256",
             "reviewed_tip_hash", "reason", "approval_evidence_id", "reviewed_at",
-            "delivery_evidence_id", "delivered_at",
+            "delivery_evidence_id", "delivered_at", "signed_reviewer_principal_id",
+            "signed_approval_envelope_json", "signed_approval_envelope_sha256",
+            "signed_approval_id", "signed_operation_id", "nonce_ledger_id",
         },
         "human_gate_memberships": {
             "id", "tenant_id", "issuer", "subject_fingerprint", "fingerprint_key_id",
@@ -852,6 +854,29 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         raise RuntimeError(
             "PostgreSQL signed OIDC approver principal must not be coupled to an API-key foreign key"
         )
+ 
+    report_review_column_contract = {
+        "signed_reviewer_principal_id": ("VARCHAR(36)", True),
+        "signed_approval_envelope_json": ("TEXT", True),
+        "signed_approval_envelope_sha256": ("VARCHAR(64)", True),
+        "signed_approval_id": ("VARCHAR(36)", True),
+        "signed_operation_id": ("VARCHAR(36)", True),
+        "nonce_ledger_id": ("VARCHAR(36)", True),
+    }
+    report_review_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("checkout_report_reviews")
+    }
+    for column_name, (expected_type, expected_nullable) in report_review_column_contract.items():
+        column = report_review_columns.get(column_name)
+        if (
+            column is None
+            or str(column["type"]).upper() != expected_type
+            or column["nullable"] is not expected_nullable
+        ):
+            raise RuntimeError(
+                f"PostgreSQL checkout_report_reviews.{column_name} has an invalid type or nullability contract"
+            )
 
     evidence_column_contract = {
         "id": "VARCHAR(36)",
@@ -1145,6 +1170,40 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         elif not expected.issubset(actual):
             raise RuntimeError(f"PostgreSQL table {table_name} is missing required unique constraints/indexes")
 
+    expected_report_review_indexes = {
+        "uq_checkout_report_reviews_signed_approval_id": (
+            "signed_approval_id", "signed_approval_idisnotnull",
+        ),
+        "uq_checkout_report_reviews_signed_operation_id": (
+            "signed_operation_id", "signed_operation_idisnotnull",
+        ),
+        "uq_checkout_report_reviews_nonce_ledger_id": (
+            "nonce_ledger_id", "nonce_ledger_idisnotnull",
+        ),
+    }
+    actual_report_review_indexes = {}
+    for index in inspector.get_indexes("checkout_report_reviews"):
+        name = index.get("name")
+        if name not in expected_report_review_indexes:
+            continue
+        columns = tuple(index.get("column_names") or ())
+        options = index.get("dialect_options") or {}
+        predicate = re.sub(
+            r"\s+", "", str(options.get("postgresql_where") or "").lower()
+        ).replace('"', "")
+        actual_report_review_indexes[name] = (
+            bool(index.get("unique")),
+            columns,
+            predicate,
+            options.get("postgresql_invalid") is True,
+        )
+    for name, (column_name, expected_predicate) in expected_report_review_indexes.items():
+        actual = actual_report_review_indexes.get(name)
+        if actual != (True, (column_name,), expected_predicate, False):
+            raise RuntimeError(
+                f"PostgreSQL signed report approval unique index is invalid: {name}"
+            )
+
     with bind.connect() as conn:
         applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
@@ -1152,6 +1211,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         v5_guard_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
+        signed_report_approval_applied = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_signed_customer_report_approval_v1"}).first()
         schema_name = conn.execute(text("SELECT current_schema()")).scalar_one()
         if not schema_name:
             raise RuntimeError("current PostgreSQL schema is unavailable for V5 trigger verification")
@@ -1208,6 +1270,8 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             evidence_privileges = (False,) * 12
     if applied is None or v5_guard_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
+    if signed_report_approval_applied is None:
+        raise RuntimeError("PostgreSQL signed customer-report approval migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
     if enforce_runtime_privileges and any(evidence_privileges[3:7]):
