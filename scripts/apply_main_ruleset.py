@@ -101,7 +101,7 @@ def verify_exact_main_ref(expected_sha):
         raise RuntimeError("main must resolve to a full 40-character commit SHA")
     branch = gh("GET", f"repos/{REPO}/branches/main")
     actual_sha = (branch.get("commit") or {}).get("sha") if isinstance(branch, dict) else None
-    if branch.get("name") != "main" or actual_sha != expected_sha:
+    if not isinstance(branch, dict) or branch.get("name") != "main" or actual_sha != expected_sha:
         raise RuntimeError(
             "main HEAD changed during governance preflight; restart against the new exact SHA"
         )
