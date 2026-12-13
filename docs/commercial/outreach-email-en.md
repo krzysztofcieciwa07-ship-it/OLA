@@ -1,19 +1,23 @@
 # First-contact email — draft only
 
-**Do not send until the recipient, lawful contact basis, supplier identity and offer readiness have been checked.**
+**Do not send until the supplier identity, legal outbound basis and commercial readiness have been verified.**
 
-**Subject:** A focused evidence review for one AI-agent workflow
+**Subject:** A short question about evidence readiness in one AI-supported workflow
 
 Hello,
 
-I’m reaching out because teams using AI agents for business workflows increasingly need to answer a practical question: when an agent says it completed a task, what evidence actually supports that claim?
+I came across your public description of an AI-supported business workflow and wanted to ask a focused question. When an order or case passes through AI-assisted steps, can your team easily reconstruct what initiated it, what systems were involved, which records were created, and where a person reviewed an exception?
 
-We are preparing a small, human-led OLA pilot that reviews one AI-agent workflow using synthetic or genuinely anonymized evidence. The output is a workflow/evidence map, a bounded integrity and consistency review, and a short report showing what is verified, partial, missing or blocked.
+I am researching a small, human-led OLA AI Workflow Evidence Readiness Review. It maps one workflow, inventories the evidence sources and controls described by the team, and identifies gaps that make the process difficult to reconstruct.
 
-This is not a production deployment, compliance certification or autonomous execution service. The initial pilot is deliberately limited to a non-production example.
+To be clear, the current OLA version does not connect to your systems, import arbitrary vendor logs, or independently certify what happened in a live workflow. An initial review would use a discussion, non-sensitive documentation and synthetic examples only. It is not a compliance certification, production audit or integration proposal.
 
-Would a short conversation about one workflow your team would like to make more auditable be relevant?
+Would a short exploratory conversation about whether this kind of readiness map would be useful be relevant to your team?
 
 Regards,
 
-[Supplier name and contact details to be completed after legal setup]
+[Name of supplier]
+[Registered business name and registration details]
+[Business contact details]
+
+**Send gate:** use only after the supplier's legal and invoice identity is confirmed. Do not send with placeholders or a misleading sender identity.
