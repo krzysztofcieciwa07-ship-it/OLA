@@ -526,6 +526,10 @@ def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_ru
             return existing + candidate
         raise AssertionError((method, request_path, data))
 
+    monkeypatch.setattr(
+        module, "fetch_and_validate_required_workflows",
+        lambda: {"status": "VERIFIED", "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS)},
+    )
     monkeypatch.setattr(module, "gh", fake_gh)
     result = module.create_and_verify_ruleset({"id": 123}, sha)
     assert result["status"] == "VERIFIED"
@@ -574,6 +578,10 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
             return None
         raise AssertionError((method, request_path, data))
 
+    monkeypatch.setattr(
+        module, "fetch_and_validate_required_workflows",
+        lambda: {"status": "VERIFIED", "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS)},
+    )
     monkeypatch.setattr(module, "gh", fake_gh)
     monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
     with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
@@ -595,6 +603,10 @@ def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
             return None
         raise AssertionError((method, path))
 
+    monkeypatch.setattr(
+        module, "fetch_and_validate_required_workflows",
+        lambda: {"status": "VERIFIED", "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS)},
+    )
     monkeypatch.setattr(module, "gh", fake_gh)
     monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
     with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
@@ -680,6 +692,10 @@ def test_ruleset_readback_reports_uncertain_state_when_delete_and_disable_fallba
             raise RuntimeError("permission denied")
         raise AssertionError((method, request_path, data))
 
+    monkeypatch.setattr(
+        module, "fetch_and_validate_required_workflows",
+        lambda: {"status": "VERIFIED", "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS)},
+    )
     monkeypatch.setattr(module, "gh", fake_gh)
     monkeypatch.setattr(module, "gh_optional_404", lambda _path: active_bad)
     with pytest.raises(RuntimeError, match="may remain active"):
@@ -726,6 +742,10 @@ def test_ruleset_readback_forces_disabled_when_delete_rollback_fails(monkeypatch
             raise RuntimeError("transient delete failure")
         raise AssertionError((method, request_path, data))
 
+    monkeypatch.setattr(
+        module, "fetch_and_validate_required_workflows",
+        lambda: {"status": "VERIFIED", "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS)},
+    )
     monkeypatch.setattr(module, "gh", fake_gh)
     monkeypatch.setattr(module, "gh_optional_404", lambda _path: active_bad)
     with pytest.raises(RuntimeError, match="VERIFIED_DISABLED"):
@@ -772,6 +792,10 @@ def test_ruleset_activation_rolls_back_if_main_moves_during_activation(monkeypat
             return None
         raise AssertionError((method, request_path, data))
 
+    monkeypatch.setattr(
+        module, "fetch_and_validate_required_workflows",
+        lambda: {"status": "VERIFIED", "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS)},
+    )
     monkeypatch.setattr(module, "gh", fake_gh)
     monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
     with pytest.raises(RuntimeError, match="rollback result=VERIFIED_ABSENT"):
@@ -1025,3 +1049,91 @@ def test_fetch_all_pull_request_reviews_fails_closed_after_1000_entries(monkeypa
     with pytest.raises(RuntimeError, match="exceeds the bounded 1000-entry"):
         module.fetch_all_pull_request_reviews(368)
 
+
+
+def _active_workflow_payload(filename):
+    return {
+        "id": 1000 + module.REQUIRED_ACTIVE_WORKFLOWS.index(filename),
+        "path": ".github/workflows/" + filename,
+        "state": "active",
+    }
+
+
+def test_required_workflow_preflight_accepts_all_active_workflows():
+    observed = {
+        filename: _active_workflow_payload(filename)
+        for filename in module.REQUIRED_ACTIVE_WORKFLOWS
+    }
+    result = module.validate_required_workflows(observed)
+    assert result == {
+        "status": "VERIFIED",
+        "active_workflows": list(module.REQUIRED_ACTIVE_WORKFLOWS),
+    }
+
+
+def test_required_workflow_preflight_blocks_manually_disabled_human_gate():
+    observed = {
+        filename: _active_workflow_payload(filename)
+        for filename in module.REQUIRED_ACTIVE_WORKFLOWS
+    }
+    observed["human-gate-approval.yml"]["state"] = "disabled_manually"
+    with pytest.raises(RuntimeError, match="human-gate-approval.yml"):
+        module.validate_required_workflows(observed)
+
+
+def test_required_workflow_preflight_blocks_missing_or_mismatched_workflow():
+    observed = {
+        filename: _active_workflow_payload(filename)
+        for filename in module.REQUIRED_ACTIVE_WORKFLOWS
+    }
+    observed.pop("agent-worker-isolation.yml")
+    with pytest.raises(RuntimeError, match="agent-worker-isolation.yml"):
+        module.validate_required_workflows(observed)
+    observed = {
+        filename: _active_workflow_payload(filename)
+        for filename in module.REQUIRED_ACTIVE_WORKFLOWS
+    }
+    observed["human-gate-approval.yml"]["path"] = ".github/workflows/unrelated.yml"
+    with pytest.raises(RuntimeError, match="human-gate-approval.yml"):
+        module.validate_required_workflows(observed)
+
+
+def test_ruleset_activation_rolls_back_when_human_gate_workflow_is_disabled(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {
+        **module.policy(enforcement="disabled"),
+        "id": 123,
+        "source_type": "Repository",
+        "source": module.REPO,
+    }
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == f"repos/{module.REPO}/branches/main":
+            return {"name": "main", "commit": {"sha": sha}}
+        if method == "GET" and request_path == path:
+            return disabled
+        raise AssertionError((method, request_path, data))
+
+    def disabled_workflows():
+        observed = {
+            filename: _active_workflow_payload(filename)
+            for filename in module.REQUIRED_ACTIVE_WORKFLOWS
+        }
+        observed["human-gate-approval.yml"]["state"] = "disabled_manually"
+        return module.validate_required_workflows(observed)
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "fetch_and_validate_required_workflows", disabled_workflows)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
+    with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+
+    assert not any(
+        method == "PUT" and data == module.policy(enforcement="active")
+        for method, _path, data in calls
+    )
+    assert any(method == "DELETE" and request_path == path
+               for method, request_path, _data in calls)

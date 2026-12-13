@@ -47,6 +47,20 @@ CHECKS = (
     "finalize-production-evidence",
     "worker-contract-and-container-staging",
 )
+# These workflows must be enabled in GitHub Actions for the main-guard
+# preflight to be meaningful. A source file that is manually disabled does
+# not enforce approvals or produce the required release evidence.
+REQUIRED_ACTIVE_WORKFLOWS = (
+    "human-gate-approval.yml",
+    "human-gate-policy-unit.yml",
+    "final-production-gate.yml",
+    "agent-worker-isolation.yml",
+    "paid-order-postgres.yml",
+    "state-continuity.yml",
+    "staging-rehearsal.yml",
+    "codeql.yml",
+    "supply-chain-evidence.yml",
+)
 
 
 def required_check_entries():
@@ -93,6 +107,52 @@ def policy(enforcement="active"):
             },
         ],
     }
+
+
+def validate_required_workflows(workflows):
+    """Require every release/governance workflow to be enabled in GitHub Actions."""
+    if not isinstance(workflows, dict):
+        raise RuntimeError("required workflow inventory is malformed")
+    blocked = []
+    for filename in REQUIRED_ACTIVE_WORKFLOWS:
+        workflow = workflows.get(filename)
+        if not isinstance(workflow, dict):
+            blocked.append({"workflow": filename, "reason": "metadata_missing"})
+            continue
+        expected_path = ".github/workflows/" + filename
+        workflow_id = workflow.get("id")
+        if (
+            workflow.get("path") != expected_path
+            or isinstance(workflow_id, bool)
+            or not isinstance(workflow_id, int)
+            or workflow_id <= 0
+            or workflow.get("state") != "active"
+        ):
+            blocked.append({
+                "workflow": filename,
+                "path": workflow.get("path"),
+                "state": workflow.get("state"),
+                "reason": "workflow_not_active_or_identity_mismatch",
+            })
+    if blocked:
+        raise RuntimeError(
+            "required GitHub Actions workflows are disabled or unverifiable: "
+            + json.dumps(blocked, sort_keys=True)
+        )
+    return {
+        "status": "VERIFIED",
+        "active_workflows": list(REQUIRED_ACTIVE_WORKFLOWS),
+    }
+
+
+def fetch_and_validate_required_workflows():
+    """Read back every mandatory workflow from GitHub; API errors fail closed."""
+    observed = {}
+    for filename in REQUIRED_ACTIVE_WORKFLOWS:
+        observed[filename] = gh(
+            "GET", f"repos/{REPO}/actions/workflows/{filename}",
+        )
+    return validate_required_workflows(observed)
 
 
 def verify_exact_main_ref(expected_sha):
@@ -719,6 +779,11 @@ def create_and_verify_ruleset(created, expected_sha):
         # race between the potentially long review/check preflight and activation.
         main_pre_activation = verify_exact_main_ref(expected_sha)
 
+        # Workflow activation can change independently of the source tree.
+        # Re-check immediately before enabling branch protection so a manually
+        # disabled Human Gate or release workflow cannot be silently ignored.
+        workflow_pre_activation = fetch_and_validate_required_workflows()
+
         # GitHub's repository-ruleset update endpoint is PUT and replaces the
         # complete policy body. Re-send the full reviewed policy, changing only
         # enforcement from disabled to active.
@@ -735,6 +800,7 @@ def create_and_verify_ruleset(created, expected_sha):
         result["main_ref_pre_activation"] = main_pre_activation
         result["main_ref_post_activation"] = main_post_activation
         result["staging_preflight"] = staging_proof
+        result["active_workflows_pre_activation"] = workflow_pre_activation
         return result
     except Exception as verification_error:
         rollback = rollback_ruleset(ruleset_path, expected_sha)
@@ -748,6 +814,7 @@ def apply():
     branch = gh("GET", f"repos/{REPO}/branches/main")
     if branch.get("name") != "main":
         raise RuntimeError("Target main branch not verified")
+    workflow_proof = fetch_and_validate_required_workflows()
     target_sha = (branch.get("commit") or {}).get("sha")
     commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
     signature_proof = validate_main_commit_signature(commit, target_sha)
@@ -838,6 +905,7 @@ def apply():
     created = gh("POST", f"repos/{REPO}/rulesets", policy(enforcement="disabled"))
     result = create_and_verify_ruleset(created, target_sha)
     result["main_signature"] = signature_proof
+    result["active_workflows_preflight"] = workflow_proof
     result["candidate_stack"] = candidate_proof
     result["independent_reviews"] = review_proof
     result["independent_codeowner"] = codeowner_proof
