@@ -32,6 +32,7 @@ from .approval_membership import (
 )
 from .database import begin_write_transaction, lock_tenant_human_gate_memberships
 from .evidence_writer import append_evidence_v4_locked
+from .igor_evidence_verifier import trusted_record
 from .models import (
     ApiKey,
     CheckoutExecutionJob,
@@ -41,6 +42,7 @@ from .models import (
 )
 from .order_approval import _validate_paid_order
 from .runtime_provenance import runtime_source_commit
+from .vantage_adapter import VantageAdapterError, ensure_vantage_order_assessment
 from .signed_approval_runtime import (
     SignedApprovalRuntimeRejected,
     _trusted_public_keys,
@@ -219,11 +221,12 @@ def prepare_signed_paid_order_approval_challenge(
     verified_subject: VerifiedSubject,
     now: datetime | None = None,
 ) -> dict:
-    """Prepare read-only Signed Approval v1 bytes for an external KMS/HSM signer.
+    """Prepare Signed Approval v1 bytes after recording the optional Vantage advisory.
 
-    This function never persists an approval, creates an execution job, consumes
-    a nonce, or signs bytes. The caller receives the exact domain-separated
-    canonical input to pass to an independently authorized signing service.
+    The challenge does not persist an approval or execution job, consume a nonce,
+    or sign bytes. When Vantage advisory mode is enabled, this step records one
+    task-bound AFE assessment in OLA Evidence before selecting the signed tip.
+    The OLA Human Gate remains the sole execution-approval authority.
     """
     if db.get_bind().dialect.name != "postgresql":
         raise SignedApprovalSubmissionRejected(
@@ -349,6 +352,90 @@ def prepare_signed_paid_order_approval_challenge(
     except ValueError as exc:
         raise SignedApprovalSubmissionRejected(getattr(exc, "code", 409), str(exc)) from None
 
+    if len(private_task.encode("utf-8")) > 32 * 1024:
+        raise SignedApprovalSubmissionRejected(413, "task preview exceeds the 32 KiB Human Gate limit")
+
+    try:
+        afe_assessment = ensure_vantage_order_assessment(
+            db,
+            tenant_id=verified_subject.tenant_id,
+            order_id=order_id,
+            request_hash=order.request_hash,
+            task_text=private_task,
+            task_type="risk",
+        )
+    except VantageAdapterError as exc:
+        raise SignedApprovalSubmissionRejected(
+            503, f"Vantage advisory assessment is unavailable: {exc}",
+        ) from None
+
+    if afe_assessment is not None:
+        if afe_assessment.get("decision") == "BLOCK":
+            raise SignedApprovalSubmissionRejected(
+                403,
+                "Vantage advisory returned BLOCK; OLA will not issue an execution-approval challenge",
+            )
+
+        # The adapter commits the AFE receipt. That closes PostgreSQL's
+        # transaction-local Human Gate RLS setting, so re-resolve both current
+        # memberships in the new transaction before refreshing ORM objects.
+        try:
+            resolved_reviewer = resolve_human_gate_membership(
+                db,
+                verified_subject,
+                resource_tenant_id=verified_subject.tenant_id,
+                fingerprint_key=fingerprint_key,
+                fingerprint_key_id=fingerprint_key_id,
+                required_role="execution_approver",
+            )
+        except HumanGateMembershipError as exc:
+            raise SignedApprovalSubmissionRejected(403, str(exc)) from None
+
+        author_membership = db.get(HumanGateMembership, requester_id)
+        if (
+            author_membership is None
+            or author_membership.id != requester_id
+            or author_membership.tenant_id != verified_subject.tenant_id
+            or author_membership.role != "requester"
+            or author_membership.active is not True
+            or author_membership.revoked_at is not None
+            or not isinstance(author_membership.membership_version, int)
+            or isinstance(author_membership.membership_version, bool)
+            or author_membership.membership_version < 1
+        ):
+            raise SignedApprovalSubmissionRejected(
+                403, "original requester does not have a current requester membership"
+            )
+        if author_membership.id == resolved_reviewer.principal_id:
+            raise SignedApprovalSubmissionRejected(403, "request author cannot approve their own order")
+        requester_key = db.get(ApiKey, requester_id)
+        if requester_key is None or requester_key.tenant_id != verified_subject.tenant_id:
+            raise SignedApprovalSubmissionRejected(
+                403, "original requester is not linked to the paid-order technical identity"
+            )
+
+        # The AFE event append changes the tenant tip. Revalidate the checkout,
+        # payment, and complete evidence chain against the new exact tip.
+        tip_hash = db.scalar(
+            select(EvidenceRecord.record_hash)
+            .where(EvidenceRecord.tenant_id == verified_subject.tenant_id)
+            .order_by(EvidenceRecord.seq.desc())
+            .limit(1)
+        )
+        if not isinstance(tip_hash, str) or re.fullmatch(r"[0-9a-f]{64}", tip_hash) is None:
+            raise SignedApprovalSubmissionRejected(409, "Vantage assessment did not leave a valid Evidence tip")
+        try:
+            order, control, _payment, checkout_proof, payment_proof, private_task, _rows, records = _validate_paid_order(
+                db,
+                tenant_id=verified_subject.tenant_id,
+                order_id=order_id,
+                approver_id=resolved_reviewer.principal_id,
+                tip_hash=tip_hash,
+                verified_approver_membership=resolved_reviewer,
+            )
+        except ValueError as exc:
+            raise SignedApprovalSubmissionRejected(getattr(exc, "code", 409), str(exc)) from None
+
     if (
         control.signed_approval_envelope_json
         or control.approval_record_hash
@@ -395,13 +482,28 @@ def prepare_signed_paid_order_approval_challenge(
         "record_hash": payment_proof["record_hash"],
     }
     evidence_references = [checkout_record, payment_record]
+    if afe_assessment is not None:
+        afe_rows = [row for row in records if row["id"] == afe_assessment.get("record_id")]
+        if (
+            len(afe_rows) != 1
+            or afe_rows[0]["record_type"] != "afe.vantage_decision"
+            or afe_rows[0]["record_hash"] != afe_assessment.get("record_hash")
+            or not trusted_record(afe_rows[0])
+        ):
+            raise SignedApprovalSubmissionRejected(409, "Vantage advisory Evidence is missing or untrusted")
+        evidence_references.append({
+            "id": afe_rows[0]["id"],
+            "sequence": afe_rows[0]["seq"],
+            "record_type": afe_rows[0]["record_type"],
+            "record_hash": afe_rows[0]["record_hash"],
+        })
     tip_record = next(
         (record for record in records if record["record_hash"] == tip_hash),
         None,
     )
     if tip_record is None:
         raise SignedApprovalSubmissionRejected(409, "current evidence tip is missing from the verified chain")
-    if tip_record["id"] not in {checkout_record["id"], payment_record["id"]}:
+    if tip_record["id"] not in {reference["id"] for reference in evidence_references}:
         if tip_record["seq"] <= payment_proof["seq"]:
             raise SignedApprovalSubmissionRejected(409, "current evidence tip does not follow payment confirmation")
         evidence_references.append({
@@ -496,6 +598,13 @@ def prepare_signed_paid_order_approval_challenge(
     return {
         "status": "CHALLENGE_READY",
         "order_id": order.id,
+        "order_preview": {
+            "order_id": order.id,
+            "tenant_id": order.tenant_id,
+            "task_text": private_task,
+            "task_sha256": order.request_hash,
+            "task_byte_length": len(private_task.encode("utf-8")),
+        },
         "payload": payload,
         "signing": {
             "algorithm": "Ed25519",
@@ -508,6 +617,23 @@ def prepare_signed_paid_order_approval_challenge(
         "expires_at": payload["expires_at"],
         "requires_external_signature": True,
         "private_key_available_in_ola": False,
+        "afe_assessment": (
+            {
+                "status": afe_assessment["status"],
+                "decision": afe_assessment["decision"],
+                "task_sha256": afe_assessment["task_sha256"],
+                "source_commit": afe_assessment["runtime_commit"],
+                "record_id": afe_assessment["record_id"],
+                "record_hash": afe_assessment["record_hash"],
+                "decision_semantically_verified": False,
+                "sandbox_isolation_verified": False,
+                "vantage_response_signature_verified": False,
+                "vantage_runtime_attestation_verified": False,
+                "effect_authorization": "NONE",
+            }
+            if afe_assessment is not None
+            else {"status": "NOT_CONFIGURED", "decision": None, "effect_authorization": "NONE"}
+        ),
     }
 
 

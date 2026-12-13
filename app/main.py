@@ -11,6 +11,14 @@ from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .runtime_provenance import runtime_source_commit
+from .afe_event_ingest import (
+    AFEEventRequestBodyMiddleware,
+    AFEEventConflict,
+    AFEEventValidationError,
+    afe_event_ingress_enabled,
+    append_afe_event_atomic,
+    validate_afe_event,
+)
 from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards, verify_sqlite_human_gate_membership_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
@@ -120,12 +128,16 @@ app.add_middleware(
     SignedApprovalRequestBodyLimitMiddleware,
     max_body_bytes=_SIGNED_APPROVAL_MAX_REQUEST_BYTES,
 )
+app.add_middleware(AFEEventRequestBodyMiddleware, max_body_bytes=300 * 1024)
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
 
 
-def identity_from_key(raw_key):
+_DEFAULT_API_KEY_ROLES = frozenset({"tenant", "execution_approver", "report_reviewer"})
+
+
+def identity_from_key(raw_key, *, allowed_roles=_DEFAULT_API_KEY_ROLES):
     if not raw_key:
         raise HTTPException(status_code=401, detail="missing API key")
     try:
@@ -138,6 +150,8 @@ def identity_from_key(raw_key):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
+        if key.role not in allowed_roles:
+            raise HTTPException(status_code=403, detail="API key role is not permitted for this endpoint")
         return key.tenant_id, key.id
 
 
@@ -778,6 +792,50 @@ def create_evidence(body: dict, x_api_key: str | None = Header(default=None)):
     return append_evidence_atomic(tenant_id, record_type, payload, producer_id="tenant_api")
 
 
+@app.post("/afe/events")
+def create_afe_event(
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    if not afe_event_ingress_enabled():
+        raise HTTPException(status_code=404, detail="not found")
+    tenant_id, _ = identity_from_key(x_api_key, allowed_roles={"afe_producer"})
+    if not isinstance(body, dict) or set(body) != {"event"}:
+        raise HTTPException(status_code=400, detail="request body must contain only an event object")
+    try:
+        event = validate_afe_event(body["event"], authenticated_tenant_id=tenant_id)
+        result = append_afe_event_atomic(tenant_id, event, idempotency_key)
+    except AFEEventValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+    except AFEEventConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)}) from exc
+    except Exception as exc:
+        # Keep internal evidence-chain/keyring/database details out of the API response.
+        raise HTTPException(status_code=503, detail="AFE evidence ingress is temporarily unavailable") from exc
+    response_body = {
+        "status": "duplicate" if result["duplicate"] else "stored",
+        "event_id": event["event_id"],
+        "tenant_id": tenant_id,
+        "record_type": "afe.event.received",
+        "record_id": result["id"],
+        "seq": result["seq"],
+        "record_hash": result["record_hash"],
+        "duplicate": result["duplicate"],
+        "producer": "ola_runtime",
+        "source_authentication": "TENANT_API_KEY_ONLY",
+        "original_producer_verified": False,
+        "decision_verified": False,
+        "approval_verified": False,
+        "sandbox_isolation_verified": False,
+    }
+    return JSONResponse(
+        status_code=200 if result["duplicate"] else 201,
+        content=response_body,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @app.post("/audit")
 def create_audit(body: dict, x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
@@ -981,7 +1039,7 @@ def prepare_signed_checkout_order_approval_challenge(
     body: dict,
     authorization: str | None = Header(default=None),
 ):
-    """Return a read-only canonical signing challenge for an external KMS/HSM."""
+    """Return a canonical signing challenge; may first append a Vantage advisory Evidence event."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="missing OIDC bearer token")
     token = authorization[7:].strip()
