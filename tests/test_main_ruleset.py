@@ -78,8 +78,20 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
         entry["integration_id"] == module.GITHUB_ACTIONS_INTEGRATION_ID
         for entry in entries
     )
-    assert module.CHECKS == ("finalize-production-evidence",)
-    assert {entry["context"] for entry in entries} == {"finalize-production-evidence"}
+    assert module.CHECKS == (
+        "finalize-production-evidence",
+        "worker-contract-and-container-staging",
+    )
+    assert {entry["context"] for entry in entries} == {
+        "finalize-production-evidence",
+        "worker-contract-and-container-staging",
+    }
+
+
+
+def test_main_activation_requires_isolated_worker_pr_and_check():
+    assert 390 in module.REQUIRED_MERGED_PULL_REQUESTS
+    assert "worker-contract-and-container-staging" in module.CHECKS
 
 
 def _check(context, sha, conclusion="success", app_id=None):
