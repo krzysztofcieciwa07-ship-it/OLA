@@ -374,6 +374,12 @@ def test_exact_main_ref_preflight_rejects_a_moved_or_wrong_branch(monkeypatch):
         module.verify_exact_main_ref(sha)
 
 
+def test_exact_main_ref_preflight_rejects_a_malformed_api_response(monkeypatch):
+    monkeypatch.setattr(module, "gh", lambda method, path: None)
+    with pytest.raises(RuntimeError, match="main HEAD changed during governance preflight"):
+        module.verify_exact_main_ref("a" * 40)
+
+
 def test_main_ruleset_preflight_requires_github_verified_head_signature():
     sha = "a" * 40
     payload = {
