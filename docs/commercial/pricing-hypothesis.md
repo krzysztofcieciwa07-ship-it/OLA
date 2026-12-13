@@ -4,15 +4,27 @@
 
 ## Recommended test
 
-Use **€490 one-time** as an initial willingness-to-pay hypothesis for the bounded, human-led OLA AI Workflow Evidence Readiness Review described in `paid-pilot-offer.md`.
+Use **€490 one-time** as an initial willingness-to-pay hypothesis for the bounded, human-led OLA AI Workflow Evidence Readiness Review.
+
+The package is limited to one workflow, one discovery meeting up to 45 minutes, up to five non-sensitive documents or synthetic examples, one process map, one evidence-source inventory, one claim-to-evidence matrix of up to 15 material claims, up to three prioritized recommendations, one report, a 30-minute readout and one factual correction pass.
 
 This is a hypothesis, not a valuation, recurring-revenue forecast, or evidence of product-market fit. It must not be used in a checkout or binding quotation until the seller's legal identity, tax treatment, invoicing, exact scope and delivery cost are known.
 
-## Why this offer
+## Delivery-cost assumption
 
-The current OLA repository does not provide generic third-party connectors, arbitrary customer log import or independent source-system attestation. Its verifier supports narrow OLA-format records and fixed runtime schemas. The first sellable experiment is therefore a human-led readiness assessment, not an automated verification of a buyer's platform.
+Internal planning effort is approximately 5–6 hours for:
+- preparation and scope confirmation;
+- discovery;
+- source/document inventory;
+- process mapping and claim/evidence matrix;
+- gap analysis and report;
+- quality review and readout.
 
-The price is for the analyst's defined deliverables: one workflow map, evidence-source inventory, claim-to-evidence matrix, gap register, up to three prioritized recommendations and a readout. It does not purchase a production security audit, compliance certification, live integration or proof of agent correctness.
+At €490 before tax, the implied gross service revenue per estimated delivery hour is:
+- €98/hour at 5 hours;
+- approximately €81.67/hour at 6 hours.
+
+This is not a contribution margin. It excludes VAT/tax, payment fees, hosting/software costs, insurance, legal/accounting, customer acquisition and unpaid rework. Founder labour must not be treated as free in an economic model.
 
 ## Historical price signals
 
@@ -23,11 +35,12 @@ Treat €99 as a historical placeholder and €490 as the test hypothesis for th
 
 ## Cost and margin validation
 
-Before issuing a final quote, record:
-- hours for preparation, interview, analysis, report and readout;
+Before issuing a final quote, record actual:
+- preparation, interview, analysis, report and readout hours;
 - direct hosting / compute / model costs;
 - any external reviewer or adviser costs;
 - payment processing and invoicing costs;
+- customer acquisition effort;
 - taxes and expected rework.
 
 Then calculate contribution before tax:
