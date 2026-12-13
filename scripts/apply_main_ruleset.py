@@ -45,11 +45,13 @@ def required_check_entries():
     ]
 
 
-def policy():
+def policy(enforcement="active"):
+    if enforcement not in {"active", "disabled"}:
+        raise ValueError("ruleset enforcement must be active or disabled")
     return {
         "name": NAME,
         "target": "branch",
-        "enforcement": "active",
+        "enforcement": enforcement,
         "bypass_actors": [],
         "conditions": {
             "ref_name": {
@@ -333,10 +335,12 @@ def _rule_map(rules):
     return {item.get("type"): item for item in rules if isinstance(item, dict)}
 
 
-def verify_ruleset(detail, effective_rules, expected_sha):
-    """Verify stored and effective rules; do not trust a successful POST alone."""
-    if detail.get("enforcement") != "active":
-        raise RuntimeError("ruleset enforcement is not active")
+def verify_stored_ruleset(detail, expected_sha, expected_enforcement):
+    """Validate the stored policy without assuming it is effective on main."""
+    if not isinstance(detail, dict):
+        raise RuntimeError("ruleset detail response is malformed")
+    if detail.get("enforcement") != expected_enforcement:
+        raise RuntimeError(f"ruleset enforcement is not {expected_enforcement}")
     if detail.get("bypass_actors") != []:
         raise RuntimeError("ruleset unexpectedly has bypass actors")
     refs = detail.get("conditions", {}).get("ref_name", {})
@@ -344,7 +348,6 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         raise RuntimeError("ruleset scope is not exclusively refs/heads/main")
 
     stored = _rule_map(detail.get("rules", []))
-    effective = _rule_map(effective_rules)
     required_types = {
         "deletion",
         "non_fast_forward",
@@ -352,11 +355,10 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         "pull_request",
         "required_status_checks",
     }
-    if not required_types.issubset(stored) or not required_types.issubset(effective):
-        raise RuntimeError("one or more required rule types are not effective on main")
+    if not required_types.issubset(stored):
+        raise RuntimeError("one or more required stored rule types are missing")
 
     stored_checks = stored["required_status_checks"].get("parameters", {})
-    effective_checks = effective["required_status_checks"].get("parameters", {})
     expected_entries = {
         (name, GITHUB_ACTIONS_INTEGRATION_ID) for name in CHECKS
     }
@@ -369,35 +371,87 @@ def verify_ruleset(detail, effective_rules, expected_sha):
 
     if entries(stored_checks) != expected_entries:
         raise RuntimeError("stored required status-check contexts differ from the reviewed policy")
-    if entries(effective_checks) != expected_entries:
-        raise RuntimeError("effective main required status-check contexts differ from the reviewed policy")
-    for label, parameters in (("stored", stored_checks), ("effective", effective_checks)):
-        if parameters.get("strict_required_status_checks_policy") is not True:
-            raise RuntimeError(f"{label} strict required status checks are not enabled")
-        if parameters.get("do_not_enforce_on_create") is not False:
-            raise RuntimeError(f"{label} required checks must apply to newly created refs")
+    if stored_checks.get("strict_required_status_checks_policy") is not True:
+        raise RuntimeError("stored strict required status checks are not enabled")
+    if stored_checks.get("do_not_enforce_on_create") is not False:
+        raise RuntimeError("stored required checks must apply to newly created refs")
 
     review = stored["pull_request"].get("parameters", {})
-    effective_review = effective["pull_request"].get("parameters", {})
-    for label, parameters in (("stored", review), ("effective", effective_review)):
-        if (
-            parameters.get("required_approving_review_count") != 1
-            or not parameters.get("dismiss_stale_reviews_on_push")
-            or not parameters.get("require_last_push_approval")
-            or not parameters.get("require_code_owner_review")
-            or not parameters.get("required_review_thread_resolution")
-            or parameters.get("allowed_merge_methods") != ["merge"]
-        ):
-            raise RuntimeError(
-                f"{label} independent-review or merge-method policy differs from the reviewed policy"
-            )
+    if (
+        review.get("required_approving_review_count") != 1
+        or not review.get("dismiss_stale_reviews_on_push")
+        or not review.get("require_last_push_approval")
+        or not review.get("require_code_owner_review")
+        or not review.get("required_review_thread_resolution")
+        or review.get("allowed_merge_methods") != ["merge"]
+    ):
+        raise RuntimeError("stored independent-review or merge-method policy differs from the reviewed policy")
 
     if detail.get("target") != "branch":
         raise RuntimeError("ruleset target is not branch")
+    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
     return {
         "status": "VERIFIED",
         "ruleset_id": detail.get("id"),
         "main_sha": expected_sha,
+        "enforcement": expected_enforcement,
+        "required_contexts": len(CHECKS),
+        "integration_id": GITHUB_ACTIONS_INTEGRATION_ID,
+    }
+
+
+def verify_disabled_ruleset(detail, expected_sha):
+    """Verify all stored rules while the candidate is still non-effective."""
+    proof = verify_stored_ruleset(detail, expected_sha, "disabled")
+    return {**proof, "status": "VERIFIED_DISABLED"}
+
+
+def verify_ruleset(detail, effective_rules, expected_sha):
+    """Verify the active stored policy and the rules actually effective on main."""
+    stored_proof = verify_stored_ruleset(detail, expected_sha, "active")
+    effective = _rule_map(effective_rules)
+    required_types = {
+        "deletion",
+        "non_fast_forward",
+        "required_signatures",
+        "pull_request",
+        "required_status_checks",
+    }
+    if not required_types.issubset(effective):
+        raise RuntimeError("one or more required rule types are not effective on main")
+
+    effective_checks = effective["required_status_checks"].get("parameters", {})
+    expected_entries = {
+        (name, GITHUB_ACTIONS_INTEGRATION_ID) for name in CHECKS
+    }
+
+    def entries(parameters):
+        return {
+            (item.get("context"), item.get("integration_id"))
+            for item in parameters.get("required_status_checks", [])
+        }
+
+    if entries(effective_checks) != expected_entries:
+        raise RuntimeError("effective main required status-check contexts differ from the reviewed policy")
+    if effective_checks.get("strict_required_status_checks_policy") is not True:
+        raise RuntimeError("effective strict required status checks are not enabled")
+    if effective_checks.get("do_not_enforce_on_create") is not False:
+        raise RuntimeError("effective required checks must apply to newly created refs")
+
+    effective_review = effective["pull_request"].get("parameters", {})
+    if (
+        effective_review.get("required_approving_review_count") != 1
+        or not effective_review.get("dismiss_stale_reviews_on_push")
+        or not effective_review.get("require_last_push_approval")
+        or not effective_review.get("require_code_owner_review")
+        or not effective_review.get("required_review_thread_resolution")
+        or effective_review.get("allowed_merge_methods") != ["merge"]
+    ):
+        raise RuntimeError("effective independent-review or merge-method policy differs from the reviewed policy")
+    return {
+        **stored_proof,
+        "status": "VERIFIED",
         "enforcement": "active",
         "required_contexts": len(CHECKS),
         "integration_id": GITHUB_ACTIONS_INTEGRATION_ID,
@@ -405,27 +459,40 @@ def verify_ruleset(detail, effective_rules, expected_sha):
 
 
 def create_and_verify_ruleset(created, expected_sha):
-    """Create the ruleset, then remove it if stored/effective read-back fails."""
+    """Stage disabled, validate stored policy, then activate and verify effective rules."""
     ruleset_id = created.get("id") if isinstance(created, dict) else None
     if not ruleset_id:
         raise RuntimeError("Created response lacked ruleset id; no verified activation is claimed")
 
     ruleset_path = f"repos/{REPO}/rulesets/{ruleset_id}"
     try:
+        # The POST request creates the candidate in disabled state. It cannot
+        # affect main until the exact stored configuration has passed review.
+        staged = gh("GET", ruleset_path)
+        if staged.get("id") != ruleset_id:
+            raise RuntimeError("staged ruleset read-back id does not match the created candidate")
+        staging_proof = verify_disabled_ruleset(staged, expected_sha)
+
+        # Activate only after the disabled copy passed every stored-rule check.
+        gh("PATCH", ruleset_path, {"enforcement": "active"})
         detail = gh("GET", ruleset_path)
+        if detail.get("id") != ruleset_id:
+            raise RuntimeError("active ruleset read-back id does not match the staged candidate")
         effective = gh("GET", f"repos/{REPO}/rules/branches/main")
-        return verify_ruleset(detail, effective, expected_sha)
+        result = verify_ruleset(detail, effective, expected_sha)
+        result["staging_preflight"] = staging_proof
+        return result
     except Exception as verification_error:
         try:
             gh("DELETE", ruleset_path)
         except Exception as rollback_error:
             raise RuntimeError(
-                "ruleset read-back verification failed and rollback also failed; "
-                f"ruleset {ruleset_id} may remain active. Verification error: "
+                "ruleset verification failed and rollback also failed; "
+                f"ruleset {ruleset_id} may remain disabled or active. Verification error: "
                 f"{verification_error}; rollback error: {rollback_error}"
             ) from rollback_error
         raise RuntimeError(
-            f"ruleset read-back verification failed; newly created ruleset {ruleset_id} was deleted"
+            f"ruleset verification failed; newly created ruleset {ruleset_id} was deleted"
         ) from verification_error
 
 
@@ -486,7 +553,7 @@ def apply():
             "Ruleset already exists: inspect and verify it; never create a duplicate"
         )
 
-    created = gh("POST", f"repos/{REPO}/rulesets", policy())
+    created = gh("POST", f"repos/{REPO}/rulesets", policy(enforcement="disabled"))
     result = create_and_verify_ruleset(created, target_sha)
     result["main_signature"] = signature_proof
     result["candidate_stack"] = candidate_proof
