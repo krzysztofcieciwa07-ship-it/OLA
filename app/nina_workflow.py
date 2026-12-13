@@ -4,6 +4,7 @@ No implicit deterministic fallback: planning requires a real configured LLM.
 All executable capabilities are already allowlisted by NINA.
 """
 import json
+import os
 
 from .runtime_provenance import runtime_source_commit
 from .workflow_engine import WorkflowEngine, WorkflowPlanError, validate_plan
@@ -96,6 +97,13 @@ def execute_registered_node(node, deps):
 def run_nina_workflow(*, tenant_id, requester_id, goal, allowed_tools, append,
                       planner=model_plan, executor=execute_registered_node,
                       fetch_records=None, require_overlap=False, expected_provider=None):
+    # This DAG executor invokes providers and registered operations directly.
+    # Until a worker-backed DAG adapter exists, allow it only when the exact
+    # legacy mode is explicitly configured, even for internal service calls.
+    if os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower() != "in_process":
+        raise WorkflowPlanError(
+            "parallel NINA workflows require explicit in_process mode"
+        )
     # The route checks NINA policy before calling this service. Defence in depth.
     supported = {"safe_expression", "local_mcp_tool_registry.sha256", "llm_agent"}
     if (not isinstance(allowed_tools, (list, tuple))
