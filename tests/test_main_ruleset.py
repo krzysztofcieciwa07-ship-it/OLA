@@ -124,6 +124,46 @@ def test_check_preflight_rejects_missing_or_invalid_check_run_id():
         module.validate_check_runs({"check_runs": [invalid]}, sha)
 
 
+def test_independent_codeowner_preflight_accepts_second_write_owner_for_all_paths():
+    content = """
+# Default ownership
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    result = module.validate_independent_codeowner(content, "write")
+    assert result == {
+        "status": "VERIFIED",
+        "independent_codeowner": "krzys167-crypto",
+        "permission": "write",
+        "patterns": ["*", "/.github/", "/scripts/", "/app/"],
+    }
+
+
+def test_independent_codeowner_preflight_rejects_missing_path_coverage():
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it
+"""
+    with pytest.raises(RuntimeError, match="does not assign the independent reviewer"):
+        module.validate_independent_codeowner(content, "write")
+
+
+@pytest.mark.parametrize("permission", ["read", "triage", None])
+def test_independent_codeowner_preflight_rejects_non_write_permission(permission):
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    with pytest.raises(RuntimeError, match="write-level repository permission"):
+        module.validate_independent_codeowner(content, permission)
+
+
 def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["apply_main_ruleset.py"])
     monkeypatch.setattr(
