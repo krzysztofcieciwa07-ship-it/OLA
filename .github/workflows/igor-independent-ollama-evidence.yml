@@ -15,6 +15,7 @@ permissions: {}
 jobs:
   igor-ollama:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -130,8 +131,29 @@ jobs:
           assert verified["unique_context_count"] == 6, verified
           assert verified["execution_boundary"] == "in_process", verified
           assert verified["verifier_boundary"] == "separate_process", verified
-          assert "isolated_or_independent_agent_processes" in verified["not_established"], verified
+          required_not_established = {
+              "isolated_or_independent_agent_processes",
+              "semantic_correctness_of_registered_capabilities",
+              "model_generated_action_results",
+          }
+          observed_not_established = set(verified["not_established"])
+          assert required_not_established <= observed_not_established, verified
+          scope = {
+              "execution_boundary": verified["execution_boundary"],
+              "verifier_boundary": verified["verifier_boundary"],
+              "not_established": sorted(required_not_established),
+              "agent_process_isolation": "NOT_ESTABLISHED",
+              "capability_semantics": "NOT_ESTABLISHED",
+              "model_generated_action_results": "NOT_ESTABLISHED",
+          }
+          pathlib.Path("igor-verifier-scope.json").write_text(
+              json.dumps(scope, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
           print("IGOR_OLLAMA_EVIDENCE=VERIFIED")
+          print("IGOR_AGENT_PROCESS_ISOLATION=NOT_ESTABLISHED")
+          print("IGOR_CAPABILITY_SEMANTICS=NOT_ESTABLISHED")
+          print("IGOR_MODEL_GENERATED_ACTION_RESULTS=NOT_ESTABLISHED")
           print("IGOR_SOURCE_SHA=VERIFIED")
           print("IGOR_PROVIDER_MODEL=VERIFIED")
           print("IGOR_HASH_CHAIN=VERIFIED")
@@ -187,11 +209,14 @@ jobs:
           cp nina-evidence/evidence-files.sha256 evidence-bundle/integrity/
           cp nina-artifact-api-digest.txt evidence-bundle/integrity/
           cp tamper-verifier.log evidence-bundle/tamper/
+          cp igor-verifier-scope.json evidence-bundle/verification/
           python - <<'PY'
           import json, os, pathlib, subprocess
           root=pathlib.Path("evidence-bundle")
           context=json.loads((root/"runtime"/"nina-ollama-proof-context.json").read_text())
+          scope=json.loads((root/"verification"/"igor-verifier-scope.json").read_text())
           result={
+            **scope,
             "status":"VERIFIED",
             "verifier":"IGOR",
             "source_commit":os.environ["SOURCE_COMMIT"],
@@ -219,7 +244,8 @@ jobs:
             "igor":"VERIFIED",
             "tamper":"BLOCK",
             "attestation":"DEFERRED_TO_TRUSTED_MAIN_AUTOFLOW",
-            "human_gate":"PENDING"
+            "human_gate":"PENDING",
+            **scope
           }
           (root/"MANIFEST.json").write_text(json.dumps(manifest,sort_keys=True,indent=2)+"\n")
           PY
