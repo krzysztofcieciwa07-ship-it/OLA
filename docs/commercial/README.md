@@ -18,7 +18,7 @@ Sell the assessment and its findings — not a production SaaS subscription, a l
 - Outreach email — a draft for a warm introduction or a properly qualified business contact.
 - Pricing hypothesis — provisional price and validation logic.
 - Prospect research shortlist — evidence-based candidate accounts in Belgium/EU; no verified leads or outreach.
-- Sample evidence review report — a synthetic CI example with explicit verification boundaries.
+- [Sample evidence review report](sample-evidence-review-report.md) — a synthetic CI example with explicit verification boundaries.
 - First-sale readiness gate — conditions before accepting money or customer data.
 
 ## Non-negotiable boundaries
