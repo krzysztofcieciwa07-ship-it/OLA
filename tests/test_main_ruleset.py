@@ -31,6 +31,7 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     assert review["required_approving_review_count"] == 1
     assert review["dismiss_stale_reviews_on_push"]
     assert review["require_last_push_approval"]
+    assert review["require_code_owner_review"]
     assert review["required_review_thread_resolution"]
     assert review["allowed_merge_methods"] == ["merge"]
 
@@ -113,6 +114,28 @@ def test_policy_uses_the_release_manifest_aggregator_not_transient_job_names():
         PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
     ).read_text(encoding="utf-8")
 
+
+def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="stored independent-review"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="effective independent-review"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
 
 def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
     sha = "a" * 40
