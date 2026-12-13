@@ -651,39 +651,53 @@ def verify_ruleset(detail, effective_rules, expected_sha):
 
 
 def rollback_ruleset(ruleset_path, expected_sha):
-    """Delete the failed candidate, or force and verify it disabled if deletion fails."""
+    """Delete the failed candidate and always read back its state before claiming containment."""
+    delete_error = None
     try:
         gh("DELETE", ruleset_path)
-        return {"status": "VERIFIED_ABSENT", "method": "DELETE"}
-    except Exception as delete_error:
-        try:
-            observed = gh_optional_404(ruleset_path)
-            if observed is None:
-                return {
-                    "status": "VERIFIED_ABSENT",
-                    "method": "GET_AFTER_DELETE_ERROR",
-                    "delete_error": str(delete_error),
-                }
-            ruleset_id = observed.get("id")
-            if isinstance(ruleset_id, bool) or not isinstance(ruleset_id, int) or ruleset_id <= 0:
-                raise RuntimeError("ruleset read-back after delete failure has no valid id")
-            gh("PUT", ruleset_path, policy(enforcement="disabled"))
-            disabled = gh("GET", ruleset_path)
-            if disabled.get("id") != ruleset_id:
-                raise RuntimeError("disabled fallback read-back id does not match candidate")
-            proof = verify_disabled_ruleset(disabled, expected_sha)
-            return {
-                "status": "VERIFIED_DISABLED",
-                "method": "PUT_DISABLED",
-                "proof": proof,
-                "delete_error": str(delete_error),
+    except Exception as exc:
+        delete_error = exc
+
+    try:
+        # A successful DELETE response is not proof that the ruleset is absent.
+        # Read back the resource; only a genuine 404 proves deletion completed.
+        observed = gh_optional_404(ruleset_path)
+        if observed is None:
+            result = {
+                "status": "VERIFIED_ABSENT",
+                "method": "DELETE_READBACK" if delete_error is None else "GET_AFTER_DELETE_ERROR",
             }
-        except Exception as containment_error:
-            raise RuntimeError(
-                "ruleset DELETE failed and disabled fallback could not be verified; "
-                f"candidate {ruleset_path} may remain active. "
-                f"DELETE error: {delete_error}; containment error: {containment_error}"
-            ) from containment_error
+            if delete_error is not None:
+                result["delete_error"] = str(delete_error)
+            return result
+
+        ruleset_id = observed.get("id")
+        if isinstance(ruleset_id, bool) or not isinstance(ruleset_id, int) or ruleset_id <= 0:
+            raise RuntimeError("ruleset read-back after delete has no valid id")
+
+        # DELETE may return success while the object still exists (for example,
+        # transient API behavior). Force it disabled, then verify the exact stored
+        # policy. Never report success based solely on a successful PUT response.
+        gh("PUT", ruleset_path, policy(enforcement="disabled"))
+        disabled = gh("GET", ruleset_path)
+        if disabled.get("id") != ruleset_id:
+            raise RuntimeError("disabled fallback read-back id does not match candidate")
+        proof = verify_disabled_ruleset(disabled, expected_sha)
+        result = {
+            "status": "VERIFIED_DISABLED",
+            "method": "PUT_DISABLED_AFTER_READBACK",
+            "proof": proof,
+        }
+        if delete_error is not None:
+            result["delete_error"] = str(delete_error)
+        return result
+    except Exception as containment_error:
+        delete_text = str(delete_error) if delete_error is not None else "DELETE returned success"
+        raise RuntimeError(
+            "ruleset rollback could not prove absence or disabled enforcement; "
+            f"candidate {ruleset_path} may remain active. "
+            f"DELETE outcome: {delete_text}; containment error: {containment_error}"
+        ) from containment_error
 
 
 def create_and_verify_ruleset(created, expected_sha):
