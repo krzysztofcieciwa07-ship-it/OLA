@@ -45,13 +45,35 @@ def test_registered_low_risk_agent_is_allowed_and_decision_is_chained(monkeypatc
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "8" * 40)
     tenant_id, headers = _tenant()
 
+    original_execute = main_module.AGENT_RUN_GATE.execute
+    gate_observations = {}
+
+    def observing_execute(**kwargs):
+        gate_observations["risk"] = kwargs["risk"]
+        gate_observations["action"] = kwargs["action"]
+        effect = kwargs["effect"]
+
+        def tracked_effect():
+            gate_observations["effect_invoked_from_gate"] = True
+            return effect()
+
+        kwargs["effect"] = tracked_effect
+        decision = original_execute(**kwargs)
+        gate_observations["decision_result"] = decision.result
+        return decision
+
+    monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", observing_execute)
     response = TestClient(main_module.app).post(
         "/agent-run", headers=headers,
-        json={"agent_id": "agent-001", "risk": "LOW", "task": "Calculate 17 * 23"},
+        json={"agent_id": "agent-001", "task": "Calculate 17 * 23"},
     )
 
     assert response.status_code == 200
     assert response.json()["status"] == "VERIFIED"
+    assert gate_observations["risk"] == main_module.AGENT_RUN_RISK == "LOW"
+    assert gate_observations["action"] == "run_agent_task"
+    assert gate_observations["effect_invoked_from_gate"] is True
+    assert gate_observations["decision_result"] == response.json()
     assert all(item["invocation_type"] == "local_deterministic_model"
                for item in response.json()["execution"])
     rows = _evidence(tenant_id)
@@ -88,25 +110,35 @@ def test_unknown_agent_is_denied_without_execution(monkeypatch):
     assert _evidence(tenant_id)[0][1]["reason"] == "unregistered_agent"
 
 
-@pytest.mark.parametrize("claimed_approval", [None, True])
-def test_high_risk_requires_verified_human_approval(monkeypatch, claimed_approval):
+@pytest.mark.parametrize(
+    "untrusted_fields",
+    [
+        {"risk": "LOW"},
+        {"risk": "HIGH"},
+        {"human_approved": True},
+        {"risk": "LOW", "human_approved": True},
+    ],
+)
+def test_client_cannot_supply_risk_or_human_approval(monkeypatch, untrusted_fields):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
+    calls = []
 
-    body = {"agent_id": "agent-001", "risk": "HIGH", "task": "do not execute"}
-    if claimed_approval is not None:
-        body["human_approved"] = claimed_approval
+    def forbidden_gate_call(**kwargs):
+        calls.append(kwargs)
+        return ExecutionDecision(status="ALLOW")
+
+    monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute", forbidden_gate_call)
+    monkeypatch.setattr(main_module, "run_agent_task", lambda *_args, **_kwargs: 1 / 0)
+    body = {"agent_id": "agent-001", "task": "do not execute", **untrusted_fields}
+
     response = TestClient(main_module.app).post(
-        "/agent-run", headers=headers,
-        json=body,
+        "/agent-run", headers=headers, json=body,
     )
 
-    assert response.status_code == 403
-    assert response.json()["detail"] == "agent run denied by safety gate"
-    assert _evidence(tenant_id)[0][1]["decision"] == "DENY"
-    assert _evidence(tenant_id)[0][1]["risk"] == "HIGH"
-    assert _evidence(tenant_id)[0][1]["reason"] == "human_owner_approval_required"
-    assert len(_evidence(tenant_id)) == 1
+    assert response.status_code == 400
+    assert response.json()["detail"] == "risk and human approval are server-controlled"
+    assert calls == []
+    assert _evidence(tenant_id) == []
 
 
 def test_gate_exception_is_denied_without_execution(monkeypatch):
@@ -128,21 +160,24 @@ def test_gate_exception_is_denied_without_execution(monkeypatch):
     assert len(_evidence(tenant_id)) == 1
 
 
-def test_high_risk_stays_denied_even_if_gate_returns_allow(monkeypatch):
+def test_gate_allow_without_executing_effect_is_rejected(monkeypatch):
     tenant_id, headers = _tenant()
-    monkeypatch.setattr(main_module, "run_agent_task", lambda *_: 1 / 0)
-    monkeypatch.setattr(main_module.AGENT_RUN_GATE, "execute",
-                        lambda **_: ExecutionDecision(status="ALLOW"))
+    monkeypatch.setattr(main_module, "run_agent_task", lambda *_args, **_kwargs: 1 / 0)
+    monkeypatch.setattr(
+        main_module.AGENT_RUN_GATE,
+        "execute",
+        lambda **_: ExecutionDecision(status="ALLOW"),
+    )
 
     response = TestClient(main_module.app).post(
         "/agent-run", headers=headers,
-        json={"agent_id": "agent-001", "risk": "HIGH",
-              "human_approved": True, "task": "do not execute"},
+        json={"agent_id": "agent-001", "task": "do not execute"},
     )
 
     assert response.status_code == 403
     assert response.json()["detail"] == "agent run denied by safety gate"
     assert _evidence(tenant_id)[0][1]["decision"] == "DENY"
+    assert _evidence(tenant_id)[0][1]["reason"] == "gate_allow_without_effect"
 
 
 def test_missing_gate_decision_is_denied_without_execution(monkeypatch):
@@ -190,7 +225,7 @@ def test_public_agent_run_does_not_invoke_real_llm_without_llm_allowlist(monkeyp
     monkeypatch.setattr("app.agent_runtime._invoke_llm", forbidden_provider)
     response = TestClient(main_module.app).post(
         "/agent-run", headers=headers,
-        json={"agent_id": "agent-001", "risk": "LOW", "task": "Calculate 17 * 23"},
+        json={"agent_id": "agent-001", "task": "Calculate 17 * 23"},
     )
 
     assert response.status_code == 200, response.text

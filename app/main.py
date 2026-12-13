@@ -34,6 +34,10 @@ from .report_review import approve_paid_order_report, deliver_paid_order_report,
 app = FastAPI(title="OLA Execution Gate")
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
+# This endpoint exposes only the deterministic safe_expression capability.
+# Risk is server-owned; adding a capability requires an explicit policy review.
+AGENT_RUN_RISK = "LOW"
+AGENT_RUN_ALLOWED_TOOLS = ("safe_expression",)
 prepare_runtime_schema()
 
 
@@ -650,48 +654,121 @@ def create_audit(body: dict, x_api_key: str | None = Header(default=None)):
 def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
     task = body.get("task")
-    if not task:
-        raise HTTPException(status_code=400, detail="task is required")
+    if not isinstance(task, str) or not task.strip():
+        raise HTTPException(status_code=400, detail="task must be a non-empty string")
+    if len(task) > 4096:
+        raise HTTPException(status_code=400, detail="task exceeds server-side execution limit")
+    if "risk" in body or "human_approved" in body:
+        raise HTTPException(
+            status_code=400,
+            detail="risk and human approval are server-controlled",
+        )
 
-    # Preserve the original task-only API with a registered default identity.
+    # The caller selects only a registered identity. The action risk and capability
+    # allowlist are fixed by server policy and cannot be lowered by request fields.
     agent_id = body.get("agent_id", "agent-001")
-    risk = body.get("risk", "LOW")
+    task_sha256 = hashlib.sha256(canonical_json(task).encode()).hexdigest()
+    effect_state = {"allow_recorded": False, "started": False}
     allowed = False
-    try:
-        if not isinstance(agent_id, str) or agent_id not in REGISTERED_AGENT_IDS:
-            reason = "unregistered_agent"
-        elif not isinstance(risk, str) or risk.upper() not in {"LOW", "HIGH"}:
-            reason = "unknown_risk"
-        else:
-            risk = risk.upper()
-            # The HTTP caller cannot certify its own human approval. The gate
-            # checks a no-op first; runtime is unreachable without ALLOW.
-            decision = AGENT_RUN_GATE.execute(
-                agent_id=agent_id, action="run_agent_task", effect=lambda: None,
-                risk=risk, human_approved=False,
-            )
-            allowed = (risk == "LOW" and isinstance(decision, ExecutionDecision)
-                       and decision.status == "ALLOW")
-            reason = ("allowlisted_action" if allowed else
-                      "human_owner_approval_required" if risk == "HIGH" else
-                      "gate_denied_or_missing_decision")
-    except Exception:
-        reason = "gate_exception"
-        allowed = False
+    reason = "unregistered_agent"
+    decision = None
+
+    def execute_authorized_effect():
+        # Persist the ALLOW decision before any runtime work. If this write fails,
+        # the runtime is not invoked.
+        append_record(tenant_id, "execution.safety_gate", {
+            "decision": "ALLOW",
+            "agent_id": agent_id,
+            "risk": AGENT_RUN_RISK,
+            "reason": "allowlisted_action",
+            "action": "run_agent_task",
+            "task_sha256": task_sha256,
+        })
+        effect_state["allow_recorded"] = True
+        effect_state["started"] = True
+        return run_agent_task(
+            tenant_id, task, allowed_tools=AGENT_RUN_ALLOWED_TOOLS,
+        )
 
     try:
-        append_record(tenant_id, "execution.safety_gate", {
-            "decision": "ALLOW" if allowed else "DENY",
-            "agent_id": agent_id, "risk": risk, "reason": reason,
-            "action": "run_agent_task",
-            "task_sha256": hashlib.sha256(canonical_json(task).encode()).hexdigest(),
-        })
-    except Exception as exc:
-        raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
+        if isinstance(agent_id, str) and agent_id in REGISTERED_AGENT_IDS:
+            decision = AGENT_RUN_GATE.execute(
+                agent_id=agent_id,
+                action="run_agent_task",
+                effect=execute_authorized_effect,
+                risk=AGENT_RUN_RISK,
+            )
+            if (isinstance(decision, ExecutionDecision)
+                    and decision.status == "ALLOW"
+                    and effect_state["allow_recorded"]
+                    and effect_state["started"]):
+                allowed = True
+                reason = "allowlisted_action"
+            elif (isinstance(decision, ExecutionDecision)
+                    and decision.status == "ALLOW"):
+                reason = "gate_allow_without_effect"
+            else:
+                reason = (
+                    "human_owner_approval_required"
+                    if isinstance(decision, ExecutionDecision)
+                    and decision.required_approval
+                    else "gate_denied_or_missing_decision"
+                )
+    except Exception:
+        if effect_state["allow_recorded"]:
+            # The gate authorized and started the effect, but it did not complete
+            # cleanly. Record an explicit failure; never relabel it as DENY.
+            try:
+                append_record(tenant_id, "execution.run.failure", {
+                    "agent_id": agent_id,
+                    "risk": AGENT_RUN_RISK,
+                    "action": "run_agent_task",
+                    "task_sha256": task_sha256,
+                    "reason": "authorized_effect_failed",
+                })
+            except Exception:
+                raise HTTPException(
+                    status_code=503,
+                    detail="agent execution outcome could not be recorded",
+                ) from None
+            raise HTTPException(status_code=503, detail="agent execution failed") from None
+        reason = "gate_exception"
+
+    if effect_state["allow_recorded"] and not allowed:
+        # A gate that executes the effect but does not return ALLOW violates the
+        # execution contract. Do not claim that no execution occurred.
+        try:
+            append_record(tenant_id, "execution.run.failure", {
+                "agent_id": agent_id,
+                "risk": AGENT_RUN_RISK,
+                "action": "run_agent_task",
+                "task_sha256": task_sha256,
+                "reason": "gate_decision_mismatch_after_effect",
+            })
+        except Exception:
+            raise HTTPException(
+                status_code=503,
+                detail="agent execution outcome could not be recorded",
+            ) from None
+        raise HTTPException(status_code=503, detail="agent execution result could not be trusted")
+
+    if not effect_state["allow_recorded"]:
+        try:
+            append_record(tenant_id, "execution.safety_gate", {
+                "decision": "DENY",
+                "agent_id": agent_id,
+                "risk": AGENT_RUN_RISK,
+                "reason": reason,
+                "action": "run_agent_task",
+                "task_sha256": task_sha256,
+            })
+        except Exception:
+            raise HTTPException(status_code=403, detail="gate evidence unavailable") from None
+
     if not allowed:
         # Keep the detailed denial reason in audit evidence, not in the HTTP response.
         raise HTTPException(status_code=403, detail="agent run denied by safety gate")
-    return run_agent_task(tenant_id, task, allowed_tools=("safe_expression",))
+    return decision.result
 
 
 
