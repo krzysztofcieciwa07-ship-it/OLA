@@ -194,3 +194,14 @@ test("Human Gate policy unit tests run on every PR to main and every main push",
   assert.equal(lines[pushIndex + 1].trim(), "branches: [main]");
   assert.equal(lines.some(line => line.trim() === "paths:"), false);
 });
+
+test("trusted CODEOWNERS assigns a second write-enabled owner to every protected source path", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(path.join(__dirname, "../.github/CODEOWNERS"), "utf8");
+  const rules = policy.parseCodeowners(source);
+  for (const filename of [".github/workflows/release.yml", "scripts/release.py", "app/main.py"]) {
+    const owners = [...policy.ownersForPath(filename, rules)].sort();
+    assert.deepEqual(owners, ["krzysztofcieciwa07-ship-it", "krzys167-crypto"]);
+  }
+});
