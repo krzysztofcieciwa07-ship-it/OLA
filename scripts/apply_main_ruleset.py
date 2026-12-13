@@ -1,801 +1,863 @@
-#!/usr/bin/env python3
-"""Owner-only activation of OLA's protected-main policy.
+"""Regression contract for the GitHub main protection handoff."""
+import importlib.util
+from pathlib import Path
 
-Default is read-only. Apply only after the open candidate stack is integrated,
-the independent write-level CODEOWNER is present on main, and the exact-main
-release-attestation check has passed. Current unsigned candidate branches must
-not be merged after signed-commit enforcement is activated.
+import pytest
 
-Requires gh CLI logged in as repository administrator. Never handles a private
-signing key, signs a commit, or approves a PR.
-"""
-import argparse
-import base64
-import json
-import subprocess
-import sys
-from datetime import datetime
-
-REPO = "krzysztofcieciwa07-ship-it/OLA"
-NAME = "ola-production-main-guard-v1"
-GITHUB_ACTIONS_INTEGRATION_ID = 15368
-INDEPENDENT_CODEOWNER = "krzys167-crypto"
-REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
-# These stacked release candidates must be on main before the signed-commit
-# ruleset is activated. PR merge status alone is insufficient: each merge
-# commit is also checked as an ancestor of the exact main SHA.
-REQUIRED_MERGED_PULL_REQUESTS = (368, 369, 373, 374, 391, 394)
-EXISTING_BASELINE_RULESET_ID = 25853037
-EXISTING_BASELINE_RULESET_NAME = "SECURITY.md"
-EXISTING_BASELINE_RULE_TYPES = {"deletion", "non_fast_forward"}
-# These three rules are added by the new candidate; deletion and force-push
-# remain solely in the existing SECURITY.md ruleset to avoid duplicate rules.
-CANDIDATE_RULE_TYPES = {
-    "required_signatures",
-    "pull_request",
-    "required_status_checks",
-}
-REQUIRED_EFFECTIVE_RULE_TYPES = EXISTING_BASELINE_RULE_TYPES | CANDIDATE_RULE_TYPES
-
-# This is the single aggregate check produced by the current
-# .github/workflows/final-production-gate.yml. On pull_request, it represents
-# exact-source pre-merge CI/build/Trivy/SBOM acceptance; the release-attestation
-# job is intentionally skipped. On a push to main, the same context succeeds
-# only when source, image and SPDX attestations are independently verified and
-# the final manifest is valid. The apply preflight below checks the exact main
-# SHA, not a PR result, before activating this policy.
-CHECKS = (
-    "finalize-production-evidence",
-)
+PATH = Path(__file__).resolve().parents[1] / "scripts" / "apply_main_ruleset.py"
+spec = importlib.util.spec_from_file_location("main_ruleset", PATH)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
 
 
-def required_check_entries():
-    return [
-        {"context": name, "integration_id": GITHUB_ACTIONS_INTEGRATION_ID}
-        for name in CHECKS
-    ]
 
 
-def policy(enforcement="active"):
-    if enforcement not in {"active", "disabled"}:
-        raise ValueError("ruleset enforcement must be active or disabled")
-    return {
-        "name": NAME,
-        "target": "branch",
-        "enforcement": enforcement,
-        "bypass_actors": [],
-        "conditions": {
-            "ref_name": {
-                "include": ["refs/heads/main"],
-                "exclude": [],
-            }
+
+def _effective_rules(ruleset_id, candidate_rules):
+    """Model GitHub's effective branch-rule response including origin metadata."""
+    existing = [
+        {
+            "type": "deletion",
+            "ruleset_id": module.EXISTING_BASELINE_RULESET_ID,
+            "ruleset_source_type": "Repository",
+            "ruleset_source": module.REPO,
         },
-        "rules": [
-            {"type": "required_signatures"},
-            {
-                "type": "pull_request",
-                "parameters": {
-                    "allowed_merge_methods": ["merge"],
-                    "dismiss_stale_reviews_on_push": True,
-                    "require_code_owner_review": True,
-                    "require_last_push_approval": True,
-                    "required_approving_review_count": 1,
-                    "required_review_thread_resolution": True,
-                },
-            },
-            {
-                "type": "required_status_checks",
-                "parameters": {
-                    "strict_required_status_checks_policy": True,
-                    "do_not_enforce_on_create": False,
-                    "required_status_checks": required_check_entries(),
-                },
-            },
-        ],
-    }
-
-
-def validate_main_commit_signature(payload, expected_sha):
-    """Require GitHub to verify the exact main HEAD signature before policy activation."""
-    if not isinstance(payload, dict) or payload.get("sha") != expected_sha:
-        raise RuntimeError("main commit response does not match the exact target SHA")
-    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
-        raise RuntimeError("main must resolve to a full 40-character commit SHA")
-    verification = (payload.get("commit") or {}).get("verification") or {}
-    if verification.get("verified") is not True or verification.get("reason") != "valid":
-        raise RuntimeError("main HEAD commit does not have a GitHub-verified valid signature")
-    return {"sha": expected_sha, "signature": "GITHUB_VERIFIED"}
-
-
-
-def validate_independent_codeowner(content, permission):
-    """Require a distinct write-level CODEOWNER for all governed source paths."""
-    if not isinstance(content, str) or not content.strip():
-        raise RuntimeError("main CODEOWNERS content is missing or malformed")
-
-    assignments = {}
-    for raw_line in content.splitlines():
-        line = raw_line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        fields = line.split()
-        if len(fields) < 2:
-            continue
-        pattern = fields[0]
-        # Retain every active pattern, not only the four required anchors:
-        # CODEOWNERS uses more-specific later rules to override broader owners.
-        assignments[pattern] = set(fields[1:])
-
-    expected_owner = "@" + INDEPENDENT_CODEOWNER
-    missing = [
-        pattern for pattern in REQUIRED_CODEOWNERS_PATTERNS
-        if expected_owner not in assignments.get(pattern, set())
+        {
+            "type": "non_fast_forward",
+            "ruleset_id": module.EXISTING_BASELINE_RULESET_ID,
+            "ruleset_source_type": "Repository",
+            "ruleset_source": module.REPO,
+        },
     ]
-    overriding = [
-        pattern for pattern, owners in assignments.items()
-        if expected_owner not in owners
-    ]
-    if missing or overriding:
-        details = []
-        if missing:
-            details.append("required patterns missing reviewer: " + ", ".join(missing))
-        if overriding:
-            details.append("overriding patterns missing reviewer: " + ", ".join(overriding))
-        raise RuntimeError(
-            "main CODEOWNERS does not assign the independent reviewer to all governed paths: "
-            + "; ".join(details)
-        )
-    if permission not in {"write", "maintain", "admin"}:
-        raise RuntimeError(
-            "independent CODEOWNER must retain write-level repository permission"
-        )
-    return {
-        "status": "VERIFIED",
-        "independent_codeowner": INDEPENDENT_CODEOWNER,
-        "permission": permission,
-        "patterns": list(REQUIRED_CODEOWNERS_PATTERNS),
-    }
-
-
-def validate_check_runs(payload, expected_sha):
-    """Fail closed unless every required context passed on the exact main SHA
-    and originated from the GitHub Actions integration.
-    """
-    if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
-        raise RuntimeError("GitHub check-runs response is malformed")
-    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
-        raise RuntimeError("main must resolve to a full 40-character commit SHA")
-
-    observed = payload["check_runs"]
-    missing = []
-    blocked = []
-    for context in CHECKS:
-        matching = [
-            item for item in observed
-            if item.get("name") == context
-            and (item.get("head_sha") == expected_sha)
-            and (item.get("app") or {}).get("id") == GITHUB_ACTIONS_INTEGRATION_ID
-        ]
-        if not matching:
-            missing.append(context)
-            continue
-
-        # GitHub can return more than one run with the same context.
-        # Check-run IDs are assigned on creation; ordering by completed_at
-        # is unsafe because a newer queued/in-progress run has no completion
-        # timestamp and could be hidden by an older successful run.
-        def creation_order(item):
-            run_id = item.get("id")
-            if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
-                raise RuntimeError("GitHub check-runs response includes an invalid numeric run id")
-            return run_id
-
-        newest = max(matching, key=creation_order)
-        if newest.get("status") != "completed" or newest.get("conclusion") != "success":
-            blocked.append({
-                "context": context,
-                "status": newest.get("status"),
-                "conclusion": newest.get("conclusion"),
-                "run_id": newest.get("id"),
-            })
-
-    if missing or blocked:
-        raise RuntimeError(
-            "main exact-SHA checks are not ready: "
-            + json.dumps({"missing": missing, "blocked": blocked}, sort_keys=True)
-        )
-    return {"sha": expected_sha, "passed_contexts": len(CHECKS)}
-
-
-def validate_candidate_stack(pull_requests, comparisons, expected_main_sha):
-    """Require each reviewed candidate PR to be merged into this exact main history."""
-    if not isinstance(expected_main_sha, str) or len(expected_main_sha) != 40:
-        raise RuntimeError("main must resolve to a full 40-character commit SHA")
-
-    blocked = []
-    for number in REQUIRED_MERGED_PULL_REQUESTS:
-        key = str(number)
-        pull_request = pull_requests.get(key) if isinstance(pull_requests, dict) else None
-        comparison = comparisons.get(key) if isinstance(comparisons, dict) else None
-        if not isinstance(pull_request, dict):
-            blocked.append({"pr": number, "reason": "pull request metadata missing"})
-            continue
-        if (
-            pull_request.get("state") != "closed"
-            or pull_request.get("merged") is not True
-            or not pull_request.get("merged_at")
-        ):
-            blocked.append({"pr": number, "reason": "not merged"})
-            continue
-
-        merge_sha = pull_request.get("merge_commit_sha")
-        if not isinstance(merge_sha, str) or len(merge_sha) != 40:
-            blocked.append({"pr": number, "reason": "merge commit SHA missing"})
-            continue
-        if not isinstance(comparison, dict) or comparison.get("status") not in {"ahead", "identical"}:
-            blocked.append({
-                "pr": number,
-                "reason": "merge commit is not an ancestor of exact main",
-                "comparison_status": (comparison or {}).get("status") if isinstance(comparison, dict) else None,
-            })
-
-    if blocked:
-        raise RuntimeError(
-            "candidate stack is not fully integrated into exact main: "
-            + json.dumps(blocked, sort_keys=True)
-        )
-    return {
-        "status": "VERIFIED",
-        "main_sha": expected_main_sha,
-        "merged_pull_requests": list(REQUIRED_MERGED_PULL_REQUESTS),
-    }
-
-
-def fetch_all_pull_request_reviews(pull_request_number):
-    """Retrieve the complete review history; never validate an unverified partial page."""
-    if isinstance(pull_request_number, bool) or not isinstance(pull_request_number, int) or pull_request_number <= 0:
-        raise ValueError("pull request number must be a positive integer")
-    result = []
-    # Ten data pages cover the 1000-entry bound. An eleventh empty page is
-    # required to prove that exactly 1000 is complete rather than truncated.
-    for page in range(1, 12):
-        batch = gh(
-            "GET",
-            f"repos/{REPO}/pulls/{pull_request_number}/reviews?per_page=100&page={page}",
-        )
-        if not isinstance(batch, list):
-            raise RuntimeError(f"review history for PR #{pull_request_number} is malformed")
-        if page == 11:
-            if batch:
-                raise RuntimeError(
-                    f"review history for PR #{pull_request_number} exceeds the bounded 1000-entry preflight"
-                )
-            return result
-        result.extend(batch)
-        if len(batch) < 100:
-            return result
-    raise RuntimeError(f"review history for PR #{pull_request_number} could not be proven complete")
-
-
-def validate_candidate_reviews(pull_requests, reviews_by_pr, codeowners_content):
-    """Require a current-head approval by a CODEOWNER other than the PR author."""
-    if not isinstance(codeowners_content, str) or not codeowners_content.strip():
-        raise RuntimeError("main CODEOWNERS content is missing or malformed")
-
-    codeowners = set()
-    for raw_line in codeowners_content.splitlines():
-        line = raw_line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        fields = line.split()
-        for owner in fields[1:]:
-            if owner.startswith("@"):
-                codeowners.add(owner[1:])
-
-    blocked = []
-    for number in REQUIRED_MERGED_PULL_REQUESTS:
-        key = str(number)
-        pull_request = pull_requests.get(key) if isinstance(pull_requests, dict) else None
-        reviews = reviews_by_pr.get(key) if isinstance(reviews_by_pr, dict) else None
-        if not isinstance(pull_request, dict):
-            blocked.append({"pr": number, "reason": "pull request metadata missing"})
-            continue
-        if not isinstance(reviews, list):
-            blocked.append({"pr": number, "reason": "review history missing"})
-            continue
-
-        head_sha = (pull_request.get("head") or {}).get("sha")
-        author = (pull_request.get("user") or {}).get("login")
-        if not isinstance(head_sha, str) or len(head_sha) != 40 or not author:
-            blocked.append({"pr": number, "reason": "pull request head or author is missing"})
-            continue
-
-        latest_by_reviewer = {}
-        for review in reviews:
-            if not isinstance(review, dict):
-                continue
-            reviewer = (review.get("user") or {}).get("login")
-            submitted_at = review.get("submitted_at")
-            review_id = review.get("id")
-            if (
-                not reviewer
-                or not isinstance(submitted_at, str)
-                or not submitted_at
-                or isinstance(review_id, bool)
-                or not isinstance(review_id, int)
-                or review_id <= 0
-            ):
-                continue
-            sort_key = (submitted_at, review_id)
-            prior = latest_by_reviewer.get(reviewer)
-            if prior is None or sort_key > prior[0]:
-                latest_by_reviewer[reviewer] = (sort_key, review)
-
-        current_approvals = [
-            reviewer
-            for reviewer, (_sort_key, review) in latest_by_reviewer.items()
-            if (
-                review.get("state") == "APPROVED"
-                and reviewer != author
-                and reviewer in codeowners
-                and review.get("commit_id") == head_sha
-            )
-        ]
-        if not current_approvals:
-            blocked.append({
-                "pr": number,
-                "reason": "no current-head approval from an independent CODEOWNER",
-                "head_sha": head_sha,
-                "author": author,
-            })
-
-    if blocked:
-        raise RuntimeError(
-            "candidate stack lacks independent current-head CODEOWNER approvals: "
-            + json.dumps(blocked, sort_keys=True)
-        )
-    return {
-        "status": "VERIFIED",
-        "approved_pull_requests": list(REQUIRED_MERGED_PULL_REQUESTS),
-        "codeowners": sorted(codeowners),
-    }
-
-
-def gh(method, path, data=None):
-    command = ["gh", "api", "--method", method, path]
-    if data is not None:
-        command.extend(["--input", "-"])
-    done = subprocess.run(
-        command,
-        input=json.dumps(data) if data is not None else None,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if done.returncode:
-        raise RuntimeError(
-            f"GitHub API {method} {path} failed (exit {done.returncode}); "
-            "verify repository Administration:write and Checks:read permissions"
-        )
-    if not done.stdout.strip():
-        return None
-    try:
-        return json.loads(done.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"GitHub API returned invalid JSON for {method} {path}") from exc
-
-
-def gh_optional_404(path):
-    """GET an optional GitHub resource; only a genuine HTTP 404 is treated as absent."""
-    done = subprocess.run(
-        ["gh", "api", path],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if done.returncode:
-        diagnostic = (done.stderr or "") + "\\n" + (done.stdout or "")
-        if "HTTP 404" in diagnostic:
-            return None
-        raise RuntimeError(
-            f"GitHub API GET {path} failed (exit {done.returncode}); "
-            "an access denial or transport failure is not proof of absence"
-        )
-    if not done.stdout.strip():
-        raise RuntimeError(f"GitHub API returned an empty body for {path}")
-    try:
-        return json.loads(done.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"GitHub API returned invalid JSON for GET {path}") from exc
-
-
-def validate_classic_branch_protection(protection):
-    """Reject any unreviewed classic protection; absence must be a confirmed 404."""
-    if protection is not None:
-        raise RuntimeError(
-            "classic main branch protection exists; inspect and reconcile it before creating a ruleset"
-        )
-    return {"status": "VERIFIED_ABSENT", "endpoint": "branches/main/protection"}
-
-
-def _rule_map(rules):
-    return {item.get("type"): item for item in rules if isinstance(item, dict)}
-
-
-def validate_existing_rulesets(summaries, details):
-    """Require the only pre-existing active branch ruleset to be the reviewed safe baseline."""
-    if not isinstance(summaries, list) or not isinstance(details, dict):
-        raise RuntimeError("existing repository rulesets response is malformed")
-
-    active_branch = [
-        item for item in summaries
-        if isinstance(item, dict)
-        and item.get("target") == "branch"
-        and item.get("enforcement") == "active"
-    ]
-    ids = []
-    for item in active_branch:
-        ruleset_id = item.get("id")
-        if isinstance(ruleset_id, bool) or not isinstance(ruleset_id, int) or ruleset_id <= 0:
-            raise RuntimeError("an active branch ruleset has an invalid id")
-        ids.append(ruleset_id)
-    if ids != [EXISTING_BASELINE_RULESET_ID]:
-        raise RuntimeError(
-            "active branch ruleset inventory differs from the reviewed baseline: "
-            + json.dumps(sorted(ids))
-        )
-
-    detail = details.get(str(EXISTING_BASELINE_RULESET_ID))
-    if not isinstance(detail, dict):
-        raise RuntimeError("the existing SECURITY.md ruleset detail is missing")
-    refs = detail.get("conditions", {}).get("ref_name", {})
-    if (
-        detail.get("id") != EXISTING_BASELINE_RULESET_ID
-        or detail.get("name") != EXISTING_BASELINE_RULESET_NAME
-        or detail.get("target") != "branch"
-        or detail.get("source_type") != "Repository"
-        or detail.get("source") != REPO
-        or detail.get("enforcement") != "active"
-        or detail.get("bypass_actors") != []
-        or refs.get("include") != []
-        or refs.get("exclude") != []
-    ):
-        raise RuntimeError("existing SECURITY.md ruleset identity, scope or bypass policy changed")
-
-    rule_types = [
-        item.get("type")
-        for item in detail.get("rules", [])
-        if isinstance(item, dict)
-    ]
-    if len(rule_types) != len(EXISTING_BASELINE_RULE_TYPES) or set(rule_types) != EXISTING_BASELINE_RULE_TYPES:
-        raise RuntimeError("existing SECURITY.md ruleset contains unexpected or duplicate rules")
-    return {
-        "status": "VERIFIED",
-        "ruleset_ids": ids,
-        "baseline_rules": sorted(EXISTING_BASELINE_RULE_TYPES),
-        "bypass_actors": [],
-    }
-
-
-def validate_effective_ruleset_baseline(effective_rules):
-    """Require current effective main rules to match the verified pre-existing baseline."""
-    if not isinstance(effective_rules, list):
-        raise RuntimeError("effective main rules response is malformed")
-    types = [item.get("type") for item in effective_rules if isinstance(item, dict)]
-    if len(types) != len(EXISTING_BASELINE_RULE_TYPES) or set(types) != EXISTING_BASELINE_RULE_TYPES:
-        raise RuntimeError("effective main rules differ from the verified pre-existing baseline")
-
-    for item in effective_rules:
-        if (
-            item.get("ruleset_id") != EXISTING_BASELINE_RULESET_ID
-            or item.get("ruleset_source_type") != "Repository"
-            or item.get("ruleset_source") != REPO
-        ):
-            raise RuntimeError("effective baseline rule does not originate from the verified SECURITY.md ruleset")
-    return {
-        "status": "VERIFIED",
-        "ruleset_id": EXISTING_BASELINE_RULESET_ID,
-        "effective_rules": sorted(EXISTING_BASELINE_RULE_TYPES),
-    }
-
-
-def verify_stored_ruleset(detail, expected_sha, expected_enforcement):
-    """Validate the stored policy without assuming it is effective on main."""
-    if not isinstance(detail, dict):
-        raise RuntimeError("ruleset detail response is malformed")
-    ruleset_id = detail.get("id")
-    if isinstance(ruleset_id, bool) or not isinstance(ruleset_id, int) or ruleset_id <= 0 or detail.get("name") != NAME:
-        raise RuntimeError("ruleset identity does not match the reviewed candidate")
-    if detail.get("target") != "branch" or detail.get("source_type") != "Repository" or detail.get("source") != REPO:
-        raise RuntimeError("ruleset target or source does not match the reviewed repository")
-    if detail.get("enforcement") != expected_enforcement:
-        raise RuntimeError(f"ruleset enforcement is not {expected_enforcement}")
-    if detail.get("bypass_actors") != []:
-        raise RuntimeError("ruleset unexpectedly has bypass actors")
-    refs = detail.get("conditions", {}).get("ref_name", {})
-    if refs.get("include") != ["refs/heads/main"] or refs.get("exclude") != []:
-        raise RuntimeError("ruleset scope is not exclusively refs/heads/main")
-
-    stored = _rule_map(detail.get("rules", []))
-    stored_rule_types = [
-        item.get("type")
-        for item in detail.get("rules", [])
-        if isinstance(item, dict)
-    ]
-    if (
-        set(stored_rule_types) != CANDIDATE_RULE_TYPES
-        or len(stored_rule_types) != len(CANDIDATE_RULE_TYPES)
-    ):
-        raise RuntimeError("stored ruleset differs from the exact reviewed policy")
-
-    stored_checks = stored["required_status_checks"].get("parameters", {})
-    expected_entries = {
-        (name, GITHUB_ACTIONS_INTEGRATION_ID) for name in CHECKS
-    }
-
-    def entries(parameters):
-        return {
-            (item.get("context"), item.get("integration_id"))
-            for item in parameters.get("required_status_checks", [])
+    candidate = [
+        {
+            **rule,
+            "ruleset_id": ruleset_id,
+            "ruleset_source_type": "Repository",
+            "ruleset_source": module.REPO,
         }
+        for rule in candidate_rules
+        if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+    ]
+    return existing + candidate
 
-    if entries(stored_checks) != expected_entries:
-        raise RuntimeError("stored required status-check contexts differ from the reviewed policy")
-    if stored_checks.get("strict_required_status_checks_policy") is not True:
-        raise RuntimeError("stored strict required status checks are not enabled")
-    if stored_checks.get("do_not_enforce_on_create") is not False:
-        raise RuntimeError("stored required checks must apply to newly created refs")
 
-    review = stored["pull_request"].get("parameters", {})
-    if (
-        review.get("required_approving_review_count") != 1
-        or not review.get("dismiss_stale_reviews_on_push")
-        or not review.get("require_last_push_approval")
-        or not review.get("require_code_owner_review")
-        or not review.get("required_review_thread_resolution")
-        or review.get("allowed_merge_methods") != ["merge"]
-    ):
-        raise RuntimeError("stored independent-review or merge-method policy differs from the reviewed policy")
+def test_policy_is_active_nobypass_main_only():
+    p = module.policy()
+    assert p["target"] == "branch"
+    assert p["enforcement"] == "active"
+    staged = module.policy(enforcement="disabled")
+    assert staged["enforcement"] == "disabled"
+    with pytest.raises(ValueError, match="must be active or disabled"):
+        module.policy(enforcement="invalid")
+    assert p["bypass_actors"] == []
+    assert p["conditions"]["ref_name"] == {
+        "include": ["refs/heads/main"],
+        "exclude": [],
+    }
+    assert {rule["type"] for rule in p["rules"]} == module.CANDIDATE_RULE_TYPES
+    assert not (module.EXISTING_BASELINE_RULE_TYPES & module.CANDIDATE_RULE_TYPES)
 
-    if detail.get("target") != "branch":
-        raise RuntimeError("ruleset target is not branch")
-    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
-        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+
+def test_policy_requires_exact_verified_check_contexts_from_actions_app():
+    rules = {rule["type"]: rule for rule in module.policy()["rules"]}
+    review = rules["pull_request"]["parameters"]
+    assert review["required_approving_review_count"] == 1
+    assert review["dismiss_stale_reviews_on_push"]
+    assert review["require_last_push_approval"]
+    assert review["require_code_owner_review"]
+    assert review["required_review_thread_resolution"]
+    assert review["allowed_merge_methods"] == ["merge"]
+
+    checks = rules["required_status_checks"]["parameters"]
+    assert checks["strict_required_status_checks_policy"]
+    entries = checks["required_status_checks"]
+    assert len(entries) == len(module.CHECKS)
+    assert {entry["context"] for entry in entries} == set(module.CHECKS)
+    assert all(
+        entry["integration_id"] == module.GITHUB_ACTIONS_INTEGRATION_ID
+        for entry in entries
+    )
+    assert module.CHECKS == ("finalize-production-evidence",)
+    assert {entry["context"] for entry in entries} == {"finalize-production-evidence"}
+
+
+def _check(context, sha, conclusion="success", app_id=None):
     return {
+        "name": context,
+        "head_sha": sha,
+        "status": "completed",
+        "conclusion": conclusion,
+        "app": {"id": app_id if app_id is not None else module.GITHUB_ACTIONS_INTEGRATION_ID},
+        "completed_at": "2026-11-05T06:00:00Z",
+        "id": 1,
+    }
+
+
+def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "human-gate-approval.yml"
+    ).read_text(encoding="utf-8")
+    triggers = workflow.split("permissions:", 1)[0]
+    assert "  pull_request:" in triggers
+    assert "  push:" in triggers
+    assert "    branches: [main]" in triggers
+    assert 'context.eventName === "push"' in workflow
+    assert "HUMAN_GATE_GOVERNANCE_TOKEN=VERIFIED_FOR_COLLABORATOR_PERMISSION_READ" in workflow
+    assert "HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE" in workflow
+    job = workflow.split("jobs:", 1)[1]
+    assert "    name: human-gate-approval" in job
+
+
+def test_check_preflight_accepts_all_required_contexts_on_exact_sha():
+    sha = "a" * 40
+    payload = {"check_runs": [_check(name, sha) for name in module.CHECKS]}
+    result = module.validate_check_runs(payload, sha)
+    assert result == {"sha": sha, "passed_contexts": len(module.CHECKS)}
+
+
+def test_check_preflight_rejects_a_missing_context():
+    sha = "a" * 40
+    payload = {"check_runs": [_check(name, sha) for name in module.CHECKS[:-1]]}
+    with pytest.raises(RuntimeError, match="missing"):
+        module.validate_check_runs(payload, sha)
+
+
+def test_check_preflight_rejects_wrong_source_or_app():
+    sha = "a" * 40
+    payload = [_check(name, sha) for name in module.CHECKS]
+    payload[0]["head_sha"] = "b" * 40
+    with pytest.raises(RuntimeError, match="missing"):
+        module.validate_check_runs({"check_runs": payload}, sha)
+
+    payload[0] = _check(module.CHECKS[0], sha, app_id=99999)
+    with pytest.raises(RuntimeError, match="missing"):
+        module.validate_check_runs({"check_runs": payload}, sha)
+
+
+def test_check_preflight_rejects_latest_failed_duplicate():
+    sha = "a" * 40
+    payload = [_check(name, sha) for name in module.CHECKS]
+    payload.append({
+        **_check(module.CHECKS[0], sha, conclusion="failure"),
+        "completed_at": "2026-11-05T06:01:00Z",
+        "id": 2,
+    })
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": payload}, sha)
+
+
+@pytest.mark.parametrize("new_status", ["queued", "in_progress"])
+def test_check_preflight_rejects_newer_pending_duplicate_even_when_older_run_succeeded(new_status):
+    sha = "a" * 40
+    older_success = _check(module.CHECKS[0], sha)
+    newer_pending = {
+        **_check(module.CHECKS[0], sha),
+        "id": 2,
+        "status": new_status,
+        "conclusion": None,
+        "started_at": "2026-11-05T06:02:00Z" if new_status == "in_progress" else None,
+        "completed_at": None,
+    }
+    # The newer check has no completed_at, which used to make max() choose
+    # the older completed success. The newest run must always control.
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": [older_success, newer_pending]}, sha)
+
+
+def test_check_preflight_rejects_missing_or_invalid_check_run_id():
+    sha = "a" * 40
+    invalid = _check(module.CHECKS[0], sha)
+    invalid["id"] = None
+    with pytest.raises(RuntimeError, match="invalid numeric run id"):
+        module.validate_check_runs({"check_runs": [invalid]}, sha)
+
+
+def test_independent_codeowner_preflight_accepts_second_write_owner_for_all_paths():
+    content = """
+# Default ownership
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    result = module.validate_independent_codeowner(content, "write")
+    assert result == {
         "status": "VERIFIED",
-        "ruleset_id": detail.get("id"),
-        "main_sha": expected_sha,
-        "enforcement": expected_enforcement,
-        "required_contexts": len(CHECKS),
-        "integration_id": GITHUB_ACTIONS_INTEGRATION_ID,
+        "independent_codeowner": "krzys167-crypto",
+        "permission": "write",
+        "patterns": ["*", "/.github/", "/scripts/", "/app/"],
     }
 
 
-def verify_disabled_ruleset(detail, expected_sha):
-    """Verify all stored rules while the candidate is still non-effective."""
-    proof = verify_stored_ruleset(detail, expected_sha, "disabled")
-    return {**proof, "status": "VERIFIED_DISABLED"}
+def test_independent_codeowner_preflight_rejects_specific_override_without_second_owner():
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/payments/ @krzysztofcieciwa07-ship-it
+"""
+    with pytest.raises(RuntimeError, match="overriding patterns missing reviewer"):
+        module.validate_independent_codeowner(content, "write")
 
 
-def verify_ruleset(detail, effective_rules, expected_sha):
-    """Verify the active stored policy and the rules actually effective on main."""
-    stored_proof = verify_stored_ruleset(detail, expected_sha, "active")
-    effective = _rule_map(effective_rules)
-    if set(effective) != REQUIRED_EFFECTIVE_RULE_TYPES or len(effective_rules) != len(REQUIRED_EFFECTIVE_RULE_TYPES):
-        raise RuntimeError("effective main rules differ from the exact reviewed policy plus safe baseline")
+def test_independent_codeowner_preflight_rejects_missing_path_coverage():
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it
+"""
+    with pytest.raises(RuntimeError, match="does not assign the independent reviewer"):
+        module.validate_independent_codeowner(content, "write")
 
-    expected_sources = {
-        "deletion": EXISTING_BASELINE_RULESET_ID,
-        "non_fast_forward": EXISTING_BASELINE_RULESET_ID,
-        "required_signatures": detail.get("id"),
-        "pull_request": detail.get("id"),
-        "required_status_checks": detail.get("id"),
-    }
-    for item in effective_rules:
-        rule_type = item.get("type")
-        if (
-            item.get("ruleset_id") != expected_sources.get(rule_type)
-            or item.get("ruleset_source_type") != "Repository"
-            or item.get("ruleset_source") != REPO
-        ):
-            raise RuntimeError("effective rule has an unexpected ruleset source or id")
 
-    effective_checks = effective["required_status_checks"].get("parameters", {})
-    expected_entries = {
-        (name, GITHUB_ACTIONS_INTEGRATION_ID) for name in CHECKS
-    }
+@pytest.mark.parametrize("permission", ["read", "triage", None])
+def test_independent_codeowner_preflight_rejects_non_write_permission(permission):
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    with pytest.raises(RuntimeError, match="write-level repository permission"):
+        module.validate_independent_codeowner(content, permission)
 
-    def entries(parameters):
-        return {
-            (item.get("context"), item.get("integration_id"))
-            for item in parameters.get("required_status_checks", [])
-        }
 
-    if entries(effective_checks) != expected_entries:
-        raise RuntimeError("effective main required status-check contexts differ from the reviewed policy")
-    if effective_checks.get("strict_required_status_checks_policy") is not True:
-        raise RuntimeError("effective strict required status checks are not enabled")
-    if effective_checks.get("do_not_enforce_on_create") is not False:
-        raise RuntimeError("effective required checks must apply to newly created refs")
+def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["apply_main_ruleset.py"])
+    monkeypatch.setattr(
+        module,
+        "apply",
+        lambda: (_ for _ in ()).throw(AssertionError("MUTATION")),
+    )
+    assert module.main() == 0
+    assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
 
-    effective_review = effective["pull_request"].get("parameters", {})
-    if (
-        effective_review.get("required_approving_review_count") != 1
-        or not effective_review.get("dismiss_stale_reviews_on_push")
-        or not effective_review.get("require_last_push_approval")
-        or not effective_review.get("require_code_owner_review")
-        or not effective_review.get("required_review_thread_resolution")
-        or effective_review.get("allowed_merge_methods") != ["merge"]
-    ):
-        raise RuntimeError("effective independent-review or merge-method policy differs from the reviewed policy")
-    return {
-        **stored_proof,
-        "status": "VERIFIED",
+def test_policy_uses_the_release_manifest_aggregator_not_transient_job_names():
+    assert module.CHECKS == ("finalize-production-evidence",)
+    assert "final-production-gate.yml" in (
+        PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
+    ).read_text(encoding="utf-8")
+
+
+def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "name": module.NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
         "enforcement": "active",
-        "required_contexts": len(CHECKS),
-        "integration_id": GITHUB_ACTIONS_INTEGRATION_ID,
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="stored independent-review"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, _effective_rules(123, good["rules"]), sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="effective independent-review"):
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
+
+def test_ruleset_verification_requires_strict_status_checks_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "name": module.NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
+    with pytest.raises(RuntimeError, match="stored strict required status checks"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, _effective_rules(123, good["rules"]), sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
+    with pytest.raises(RuntimeError, match="effective strict required status checks"):
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
+
+
+def test_ruleset_verification_requires_checks_to_apply_to_new_refs_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "name": module.NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
+    with pytest.raises(RuntimeError, match="stored required checks must apply"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, _effective_rules(123, good["rules"]), sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
+    with pytest.raises(RuntimeError, match="effective required checks must apply"):
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
+
+
+def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "name": module.NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+    assert module.verify_ruleset(detail, _effective_rules(123, good["rules"]), sha)["status"] == "VERIFIED"
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
+    bad_detail = {**detail, "rules": bad_stored["rules"]}
+    with pytest.raises(RuntimeError, match="stored independent-review"):
+        module.verify_ruleset(bad_detail, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
+    with pytest.raises(RuntimeError, match="effective independent-review"):
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
+
+
+def test_main_ruleset_preflight_requires_github_verified_head_signature():
+    sha = "a" * 40
+    payload = {
+        "sha": sha,
+        "commit": {"verification": {"verified": True, "reason": "valid"}},
+    }
+    assert module.validate_main_commit_signature(payload, sha) == {
+        "sha": sha,
+        "signature": "GITHUB_VERIFIED",
+    }
+
+    unsigned = {
+        "sha": sha,
+        "commit": {"verification": {"verified": False, "reason": "unsigned"}},
+    }
+    with pytest.raises(RuntimeError, match="GitHub-verified"):
+        module.validate_main_commit_signature(unsigned, sha)
+
+    mismatched = {
+        "sha": "b" * 40,
+        "commit": {"verification": {"verified": True, "reason": "valid"}},
+    }
+    with pytest.raises(RuntimeError, match="does not match"):
+        module.validate_main_commit_signature(mismatched, sha)
+
+
+
+
+def test_candidate_stack_requires_all_reviewed_prs_merged_into_exact_main():
+    sha = "a" * 40
+    pull_requests = {
+        str(number): {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-13T00:00:00Z",
+            "merge_commit_sha": str(number % 10) * 40,
+        }
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    comparisons = {
+        str(number): {"status": "ahead"}
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    result = module.validate_candidate_stack(pull_requests, comparisons, sha)
+    assert result == {
+        "status": "VERIFIED",
+        "main_sha": sha,
+        "merged_pull_requests": list(module.REQUIRED_MERGED_PULL_REQUESTS),
     }
 
 
-def create_and_verify_ruleset(created, expected_sha):
-    """Stage disabled, validate stored policy, then activate and verify effective rules."""
-    ruleset_id = created.get("id") if isinstance(created, dict) else None
-    if not ruleset_id:
-        raise RuntimeError("Created response lacked ruleset id; no verified activation is claimed")
-
-    ruleset_path = f"repos/{REPO}/rulesets/{ruleset_id}"
-    try:
-        # The POST request creates the candidate in disabled state. It cannot
-        # affect main until the exact stored configuration has passed review.
-        staged = gh("GET", ruleset_path)
-        if staged.get("id") != ruleset_id:
-            raise RuntimeError("staged ruleset read-back id does not match the created candidate")
-        staging_proof = verify_disabled_ruleset(staged, expected_sha)
-
-        # GitHub's repository-ruleset update endpoint is PUT and replaces the
-        # complete policy body. Re-send the full reviewed policy, changing only
-        # enforcement from disabled to active.
-        gh("PUT", ruleset_path, policy(enforcement="active"))
-        detail = gh("GET", ruleset_path)
-        if detail.get("id") != ruleset_id:
-            raise RuntimeError("active ruleset read-back id does not match the staged candidate")
-        effective = gh("GET", f"repos/{REPO}/rules/branches/main")
-        result = verify_ruleset(detail, effective, expected_sha)
-        result["staging_preflight"] = staging_proof
-        return result
-    except Exception as verification_error:
-        try:
-            gh("DELETE", ruleset_path)
-        except Exception as rollback_error:
-            raise RuntimeError(
-                "ruleset verification failed and rollback also failed; "
-                f"ruleset {ruleset_id} may remain disabled or active. Verification error: "
-                f"{verification_error}; rollback error: {rollback_error}"
-            ) from rollback_error
-        raise RuntimeError(
-            f"ruleset verification failed; newly created ruleset {ruleset_id} was deleted"
-        ) from verification_error
+def test_candidate_stack_rejects_open_pr_even_when_its_base_branch_is_updated():
+    sha = "a" * 40
+    pull_requests = {
+        str(number): {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-13T00:00:00Z",
+            "merge_commit_sha": str(number % 10) * 40,
+        }
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    pull_requests[str(module.REQUIRED_MERGED_PULL_REQUESTS[1])] = {
+        "state": "open",
+        "merged": False,
+        "merged_at": None,
+        "merge_commit_sha": None,
+    }
+    comparisons = {
+        str(number): {"status": "ahead"}
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    with pytest.raises(RuntimeError, match="not merged"):
+        module.validate_candidate_stack(pull_requests, comparisons, sha)
 
 
-def apply():
-    branch = gh("GET", f"repos/{REPO}/branches/main")
-    if branch.get("name") != "main":
-        raise RuntimeError("Target main branch not verified")
-    target_sha = (branch.get("commit") or {}).get("sha")
-    commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
-    signature_proof = validate_main_commit_signature(commit, target_sha)
+def test_candidate_stack_rejects_merge_commit_not_present_on_main():
+    sha = "a" * 40
+    pull_requests = {
+        str(number): {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-13T00:00:00Z",
+            "merge_commit_sha": str(number % 10) * 40,
+        }
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    comparisons = {
+        str(number): {"status": "ahead"}
+        for number in module.REQUIRED_MERGED_PULL_REQUESTS
+    }
+    comparisons[str(module.REQUIRED_MERGED_PULL_REQUESTS[-1])] = {"status": "diverged"}
+    with pytest.raises(RuntimeError, match="not an ancestor"):
+        module.validate_candidate_stack(pull_requests, comparisons, sha)
 
-    candidate_prs = {}
-    candidate_comparisons = {}
-    for number in REQUIRED_MERGED_PULL_REQUESTS:
-        pull_request = gh("GET", f"repos/{REPO}/pulls/{number}")
-        candidate_prs[str(number)] = pull_request
-        merge_sha = (pull_request or {}).get("merge_commit_sha")
-        if isinstance(merge_sha, str) and len(merge_sha) == 40:
-            candidate_comparisons[str(number)] = gh(
-                "GET", f"repos/{REPO}/compare/{merge_sha}...{target_sha}",
-            )
-    candidate_proof = validate_candidate_stack(
-        candidate_prs, candidate_comparisons, target_sha,
+
+
+
+def test_ruleset_stages_disabled_validates_then_activates_and_reads_effective_rules(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == path:
+            return disabled if sum(1 for m, p, _ in calls if m == "GET" and p == path) == 1 else active
+        if method == "PUT" and request_path == path:
+            assert data == module.policy(enforcement="active")
+            return {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.create_and_verify_ruleset({"id": 123}, sha)
+    assert result["status"] == "VERIFIED"
+    assert result["staging_preflight"]["status"] == "VERIFIED_DISABLED"
+    assert result["enforcement"] == "active"
+    assert [(method, request_path) for method, request_path, _ in calls] == [
+        ("GET", path),
+        ("PUT", path),
+        ("GET", path),
+        ("GET", f"repos/{module.REPO}/rules/branches/main"),
+    ]
+
+
+def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad["rules"] = [rule for rule in active_bad["rules"] if rule["type"] != "required_signatures"]
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == path:
+            detail_reads = sum(1 for m, p, _ in calls if m == "GET" and p == path)
+            return disabled if detail_reads == 1 else active_bad
+        if method == "PUT" and request_path == path:
+            assert data == module.policy(enforcement="active")
+            return {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
+        if method == "DELETE" and request_path == path:
+            return None
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert ("PUT", path, module.policy(enforcement="active")) in calls
+    assert any(method == "DELETE" and request_path == path for method, request_path, _ in calls)
+
+def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
+    sha = "a" * 40
+    calls = []
+
+    def fake_gh(method, path, data=None):
+        calls.append((method, path))
+        if method == "GET" and path.endswith("/rulesets/123"):
+            return {"id": 123, "enforcement": "disabled"}
+        if method == "GET" and path.endswith("/rules/branches/main"):
+            return []
+        if method == "DELETE":
+            return None
+        raise AssertionError((method, path))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert ("DELETE", f"repos/{module.REPO}/rulesets/123") in calls
+
+
+def test_ruleset_readback_reports_uncertain_state_when_delete_and_disable_fallback_fail(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad["rules"] = [rule for rule in active_bad["rules"] if rule["type"] != "required_signatures"]
+    detail_reads = {"count": 0}
+
+    def fake_gh(method, request_path, data=None):
+        if method == "GET" and request_path == path:
+            detail_reads["count"] += 1
+            return disabled if detail_reads["count"] == 1 else active_bad
+        if method == "PUT":
+            raise RuntimeError("permission denied")
+        if method == "GET" and request_path.endswith("/rules/branches/main"):
+            return []
+        if method == "DELETE":
+            raise RuntimeError("permission denied")
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: active_bad)
+    with pytest.raises(RuntimeError, match="may remain active"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+
+
+def test_ruleset_readback_forces_disabled_when_delete_rollback_fails(monkeypatch):
+    sha = "a" * 40
+    path = f"repos/{module.REPO}/rulesets/123"
+    disabled = {**module.policy(enforcement="disabled"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad = {**module.policy(enforcement="active"), "id": 123, "source_type": "Repository", "source": module.REPO}
+    active_bad["rules"] = [rule for rule in active_bad["rules"] if rule["type"] != "required_signatures"]
+    detail_reads = {"count": 0}
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "GET" and request_path == path:
+            detail_reads["count"] += 1
+            if detail_reads["count"] == 1:
+                return disabled
+            if detail_reads["count"] == 2:
+                return active_bad
+            return disabled
+        if method == "PUT" and request_path == path:
+            if data["enforcement"] == "active":
+                return active_bad
+            assert data == module.policy(enforcement="disabled")
+            return disabled
+        if method == "GET" and request_path == f"repos/{module.REPO}/rules/branches/main":
+            existing = [
+                {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+                {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+            ]
+            candidate = [
+                {**rule, "ruleset_id": 123, "ruleset_source_type": "Repository", "ruleset_source": module.REPO}
+                for rule in module.policy()["rules"]
+                if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+            ]
+            return existing + candidate
+        if method == "DELETE":
+            raise RuntimeError("transient delete failure")
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: active_bad)
+    with pytest.raises(RuntimeError, match="VERIFIED_DISABLED"):
+        module.create_and_verify_ruleset({"id": 123}, sha)
+    assert ("PUT", path, module.policy(enforcement="disabled")) in calls
+
+
+
+def test_candidate_reviews_require_current_head_approval_from_independent_codeowner():
+    owners = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    pull_requests = {}
+    reviews = {}
+    for number in module.REQUIRED_MERGED_PULL_REQUESTS:
+        head = str(number % 10) * 40
+        author = "krzys167-crypto" if number in {368, 373, 374} else "krzysztofcieciwa07-ship-it"
+        reviewer = "krzysztofcieciwa07-ship-it" if author == "krzys167-crypto" else "krzys167-crypto"
+        pull_requests[str(number)] = {
+            "head": {"sha": head},
+            "user": {"login": author},
+        }
+        reviews[str(number)] = [{
+            "id": 1000 + number,
+            "state": "APPROVED",
+            "submitted_at": "2026-12-13T06:00:00Z",
+            "commit_id": head,
+            "user": {"login": reviewer},
+        }]
+    result = module.validate_candidate_reviews(pull_requests, reviews, owners)
+    assert result["status"] == "VERIFIED"
+    assert result["approved_pull_requests"] == list(module.REQUIRED_MERGED_PULL_REQUESTS)
+
+
+def test_candidate_reviews_reject_stale_or_self_approval():
+    owners = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    pull_requests = {}
+    reviews = {}
+    for number in module.REQUIRED_MERGED_PULL_REQUESTS:
+        head = str(number % 10) * 40
+        author = "krzys167-crypto" if number in {368, 373, 374} else "krzysztofcieciwa07-ship-it"
+        pull_requests[str(number)] = {
+            "head": {"sha": head},
+            "user": {"login": author},
+        }
+        reviews[str(number)] = [{
+            "id": 2000 + number,
+            "state": "APPROVED",
+            "submitted_at": "2026-12-13T06:00:00Z",
+            "commit_id": head[:-1] + "f",
+            "user": {"login": author},
+        }]
+    with pytest.raises(RuntimeError, match="current-head CODEOWNER approvals"):
+        module.validate_candidate_reviews(pull_requests, reviews, owners)
+
+
+def test_existing_ruleset_inventory_accepts_only_security_baseline():
+    summary = [{
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "enforcement": "active",
+    }]
+    detail = {
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": {"ref_name": {"include": [], "exclude": []}},
+        "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+    }
+    result = module.validate_existing_rulesets(summary, {str(module.EXISTING_BASELINE_RULESET_ID): detail})
+    assert result["status"] == "VERIFIED"
+    assert result["bypass_actors"] == []
+
+
+def test_existing_ruleset_inventory_rejects_unknown_active_rule_set():
+    summary = [
+        {"id": module.EXISTING_BASELINE_RULESET_ID, "name": module.EXISTING_BASELINE_RULESET_NAME, "target": "branch", "enforcement": "active"},
+        {"id": 999, "name": "unexpected", "target": "branch", "enforcement": "active"},
+    ]
+    detail = {
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": {"ref_name": {"include": [], "exclude": []}},
+        "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+    }
+    with pytest.raises(RuntimeError, match="inventory differs"):
+        module.validate_existing_rulesets(summary, {str(module.EXISTING_BASELINE_RULESET_ID): detail})
+
+
+def test_existing_ruleset_inventory_rejects_bypass_or_extra_rule():
+    summary = [{"id": module.EXISTING_BASELINE_RULESET_ID, "name": module.EXISTING_BASELINE_RULESET_NAME, "target": "branch", "enforcement": "active"}]
+    detail = {
+        "id": module.EXISTING_BASELINE_RULESET_ID,
+        "name": module.EXISTING_BASELINE_RULESET_NAME,
+        "target": "branch",
+        "source_type": "Repository",
+        "source": module.REPO,
+        "enforcement": "active",
+        "bypass_actors": [{"actor_type": "RepositoryRole", "bypass_mode": "always"}],
+        "conditions": {"ref_name": {"include": [], "exclude": []}},
+        "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "pull_request"}],
+    }
+    with pytest.raises(RuntimeError, match="identity, scope or bypass"):
+        module.validate_existing_rulesets(summary, {str(module.EXISTING_BASELINE_RULESET_ID): detail})
+
+
+def test_effective_rules_baseline_requires_exact_known_source_rules():
+    good = [
+        {"type": "deletion", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+        {"type": "non_fast_forward", "ruleset_id": module.EXISTING_BASELINE_RULESET_ID, "ruleset_source_type": "Repository", "ruleset_source": module.REPO},
+    ]
+    assert module.validate_effective_ruleset_baseline(good)["status"] == "VERIFIED"
+    with pytest.raises(RuntimeError, match="differ from"):
+        module.validate_effective_ruleset_baseline(good + [{"type": "update", "ruleset_id": 88, "ruleset_source_type": "Organization", "ruleset_source": "example"}])
+
+
+def test_gh_optional_404_only_treats_http_404_as_absence(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="gh: HTTP 404: Not Found",
+        ),
     )
+    assert module.gh_optional_404(f"repos/{module.REPO}/branches/main/protection") is None
 
-    codeowners_file = gh("GET", f"repos/{REPO}/contents/.github/CODEOWNERS?ref=main")
-    if codeowners_file.get("encoding") != "base64" or not codeowners_file.get("content"):
-        raise RuntimeError("main CODEOWNERS file is unavailable or not base64 encoded")
-    try:
-        codeowners_content = base64.b64decode(
-            codeowners_file["content"], validate=False,
-        ).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        raise RuntimeError("main CODEOWNERS file is not valid UTF-8/base64") from None
-    collaborator = gh(
-        "GET",
-        f"repos/{REPO}/collaborators/{INDEPENDENT_CODEOWNER}/permission",
+
+def test_gh_optional_404_does_not_confuse_permission_denial_with_absence(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="gh: HTTP 403: Resource not accessible by integration",
+        ),
     )
-    codeowner_proof = validate_independent_codeowner(
-        codeowners_content, collaborator.get("permission"),
-    )
-    candidate_reviews = {}
-    for number in REQUIRED_MERGED_PULL_REQUESTS:
-        candidate_reviews[str(number)] = fetch_all_pull_request_reviews(number)
-    review_proof = validate_candidate_reviews(
-        candidate_prs, candidate_reviews, codeowners_content,
-    )
-
-    checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
-    check_proof = validate_check_runs(checks, target_sha)
-
-    existing = []
-    page = 1
-    while page <= 10:
-        batch = gh(
-            "GET",
-            f"repos/{REPO}/rulesets?per_page=100&includes_parents=true&targets=branch&page={page}",
-        )
-        if not isinstance(batch, list):
-            raise RuntimeError("existing repository rulesets response is malformed")
-        existing.extend(batch)
-        if len(batch) < 100:
-            break
-        page += 1
-    else:
-        raise RuntimeError("existing ruleset inventory exceeds the bounded 1000-item preflight")
-
-    duplicates = [r for r in existing if r.get("name") == NAME]
-    if duplicates:
-        raise RuntimeError(
-            "Ruleset already exists: inspect and verify it; never create a duplicate"
-        )
-
-    existing_details = {}
-    for item in existing:
-        if (
-            isinstance(item, dict)
-            and item.get("target") == "branch"
-            and item.get("enforcement") == "active"
-            and isinstance(item.get("id"), int)
-            and not isinstance(item.get("id"), bool)
-        ):
-            existing_details[str(item["id"])] = gh(
-                "GET", f"repos/{REPO}/rulesets/{item['id']}",
-            )
-    existing_proof = validate_existing_rulesets(existing, existing_details)
-    baseline_effective = gh("GET", f"repos/{REPO}/rules/branches/main")
-    baseline_proof = validate_effective_ruleset_baseline(baseline_effective)
-    classic_protection = gh_optional_404(f"repos/{REPO}/branches/main/protection")
-    classic_protection_proof = validate_classic_branch_protection(classic_protection)
-
-    created = gh("POST", f"repos/{REPO}/rulesets", policy(enforcement="disabled"))
-    result = create_and_verify_ruleset(created, target_sha)
-    result["main_signature"] = signature_proof
-    result["candidate_stack"] = candidate_proof
-    result["independent_reviews"] = review_proof
-    result["independent_codeowner"] = codeowner_proof
-    result["check_preflight"] = check_proof
-    result["existing_rulesets"] = existing_proof
-    result["effective_baseline"] = baseline_proof
-    result["classic_branch_protection"] = classic_protection_proof
-    print(json.dumps(result, sort_keys=True))
+    with pytest.raises(RuntimeError, match="not proof of absence"):
+        module.gh_optional_404(f"repos/{module.REPO}/branches/main/protection")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--apply", action="store_true", help="Requires owner/admin authorization")
-    options = parser.parse_args()
-    if not options.apply:
-        print(json.dumps({
-            "status": "DRY_RUN_ONLY",
-            "repository": REPO,
-            "policy": policy(),
-        }, indent=2))
-        return 0
-    try:
-        apply()
-    except (RuntimeError, OSError, ValueError) as exc:
-        print(json.dumps({"status": "BLOCKED", "error": str(exc)}), file=sys.stderr)
-        return 2
-    return 0
+def test_classic_branch_protection_preflight_requires_confirmed_absence():
+    assert module.validate_classic_branch_protection(None)["status"] == "VERIFIED_ABSENT"
+    with pytest.raises(RuntimeError, match="classic main branch protection exists"):
+        module.validate_classic_branch_protection({"required_status_checks": {}, "enforce_admins": True})
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+
+def test_new_candidate_does_not_duplicate_existing_deletion_or_force_push_rules():
+    candidate = {rule["type"] for rule in module.policy()["rules"]}
+    baseline = module.EXISTING_BASELINE_RULE_TYPES
+    assert candidate == module.CANDIDATE_RULE_TYPES
+    assert not candidate & baseline
+    assert module.REQUIRED_EFFECTIVE_RULE_TYPES == candidate | baseline
+
+
+
+def test_candidate_reviews_reject_approval_superseded_by_newer_changes_requested():
+    owners = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    pull_requests = {}
+    reviews = {}
+    for number in module.REQUIRED_MERGED_PULL_REQUESTS:
+        head = str(number % 10) * 40
+        author = "krzys167-crypto" if number in {368, 373, 374} else "krzysztofcieciwa07-ship-it"
+        reviewer = "krzysztofcieciwa07-ship-it" if author == "krzys167-crypto" else "krzys167-crypto"
+        pull_requests[str(number)] = {"head": {"sha": head}, "user": {"login": author}}
+        reviews[str(number)] = [
+            {
+                "id": 3000 + number,
+                "state": "APPROVED",
+                "submitted_at": "2026-12-13T06:00:00Z",
+                "commit_id": head,
+                "user": {"login": reviewer},
+            },
+            {
+                "id": 4000 + number,
+                "state": "CHANGES_REQUESTED",
+                "submitted_at": "2026-12-13T06:01:00Z",
+                "commit_id": head,
+                "user": {"login": reviewer},
+            },
+        ]
+    with pytest.raises(RuntimeError, match="current-head CODEOWNER approvals"):
+        module.validate_candidate_reviews(pull_requests, reviews, owners)
+
+
+def test_fetch_all_pull_request_reviews_paginates_until_short_page(monkeypatch):
+    calls = []
+
+    def fake_gh(method, path):
+        calls.append((method, path))
+        if path.endswith("page=1"):
+            return [{"id": number, "state": "COMMENTED"} for number in range(1, 101)]
+        if path.endswith("page=2"):
+            return [{"id": 101, "state": "APPROVED"}]
+        raise AssertionError(path)
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.fetch_all_pull_request_reviews(368)
+    assert len(result) == 101
+    assert [path.rsplit("page=", 1)[1] for _, path in calls] == ["1", "2"]
+
+
+def test_fetch_all_pull_request_reviews_accepts_exactly_1000_after_empty_sentinel_page(monkeypatch):
+    calls = []
+
+    def fake_gh(method, path):
+        calls.append(path)
+        page = int(path.rsplit("page=", 1)[1])
+        return [{"id": (page - 1) * 100 + index, "state": "COMMENTED"} for index in range(100)] if page <= 10 else []
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.fetch_all_pull_request_reviews(368)
+    assert len(result) == 1000
+    assert len(calls) == 11
+    assert calls[-1].endswith("page=11")
+
+
+def test_fetch_all_pull_request_reviews_fails_closed_after_1000_entries(monkeypatch):
+    def fake_gh(method, path):
+        page = int(path.rsplit("page=", 1)[1])
+        return [{"id": (page - 1) * 100 + index, "state": "COMMENTED"} for index in range(100)]
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    with pytest.raises(RuntimeError, match="exceeds the bounded 1000-entry"):
+        module.fetch_all_pull_request_reviews(368)
+
