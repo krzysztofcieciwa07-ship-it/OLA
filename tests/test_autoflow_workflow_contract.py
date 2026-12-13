@@ -149,3 +149,15 @@ def test_independent_igor_reusable_job_has_bounded_runtime():
         "    steps:", 1
     )[0]
     assert "timeout-minutes: 15" in job
+
+
+def test_12h_aggregate_claim_is_narrow_and_carries_agent_limitations():
+    source = workflow("ola-12h-autoflow.yml")
+    assert '"schema": "ola-auto-evidence-v4"' in source
+    assert 'status="RUNTIME_EVIDENCE_CHAIN_VERIFIED"' in source
+    assert '"verified_evidence_chain":' in source
+    assert '"production_acceptance": "NOT_ESTABLISHED"' in source
+    assert '"agent_process_isolation": "NOT_ESTABLISHED"' in source
+    assert '"capability_semantics": "NOT_ESTABLISHED"' in source
+    assert '"model_generated_action_results": "NOT_ESTABLISHED"' in source
+    assert 'result["production_acceptance"] == "NOT_ESTABLISHED"' in source
