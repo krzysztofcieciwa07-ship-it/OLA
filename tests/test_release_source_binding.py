@@ -146,10 +146,15 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             with self.subTest(workflow=filename):
                 content = (ROOT / filename).read_text(encoding="utf-8")
                 self.assertIn(checkout_ref, content)
-                self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
+                if filename == ".github/workflows/state-continuity.yml":
+                    self.assertIn("deploy/staging/compose.yaml", content)
+                    self.assertIn("up -d --build", content)
+                    compose = (ROOT / "deploy/staging/compose.yaml").read_text(encoding="utf-8")
+                    self.assertIn("OLA_SOURCE_COMMIT: ${OLA_RUNTIME_COMMIT:?required}", compose)
+                else:
+                    self.assertIn("--build-arg OLA_SOURCE_COMMIT=", content)
                 self.assertIn("org.opencontainers.image.revision", content)
                 self.assertIn("OLA_RUNTIME_COMMIT", content)
-
     def test_independent_igor_uses_the_same_legacy_pepper_source_as_nina(self):
         nina = (ROOT / ".github/workflows/nina-real-runtime-provenance.yml").read_text(encoding="utf-8")
         igor = (ROOT / ".github/workflows/igor-independent-evidence.yml").read_text(encoding="utf-8")
