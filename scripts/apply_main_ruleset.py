@@ -107,8 +107,9 @@ def validate_independent_codeowner(content, permission):
         if len(fields) < 2:
             continue
         pattern = fields[0]
-        if pattern in REQUIRED_CODEOWNERS_PATTERNS:
-            assignments[pattern] = set(fields[1:])
+        # Retain every active pattern, not only the four required anchors:
+        # CODEOWNERS uses more-specific later rules to override broader owners.
+        assignments[pattern] = set(fields[1:])
 
     expected_owner = "@" + INDEPENDENT_CODEOWNER
     missing = [
