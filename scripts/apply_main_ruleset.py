@@ -426,7 +426,8 @@ def verify_stored_ruleset(detail, expected_sha, expected_enforcement):
     """Validate the stored policy without assuming it is effective on main."""
     if not isinstance(detail, dict):
         raise RuntimeError("ruleset detail response is malformed")
-    if detail.get("id") is None or detail.get("name") != NAME:
+    ruleset_id = detail.get("id")
+    if isinstance(ruleset_id, bool) or not isinstance(ruleset_id, int) or ruleset_id <= 0 or detail.get("name") != NAME:
         raise RuntimeError("ruleset identity does not match the reviewed candidate")
     if detail.get("target") != "branch" or detail.get("source_type") != "Repository" or detail.get("source") != REPO:
         raise RuntimeError("ruleset target or source does not match the reviewed repository")
@@ -439,15 +440,16 @@ def verify_stored_ruleset(detail, expected_sha, expected_enforcement):
         raise RuntimeError("ruleset scope is not exclusively refs/heads/main")
 
     stored = _rule_map(detail.get("rules", []))
-    required_types = {
-        "deletion",
-        "non_fast_forward",
-        "required_signatures",
-        "pull_request",
-        "required_status_checks",
-    }
-    if not required_types.issubset(stored):
-        raise RuntimeError("one or more required stored rule types are missing")
+    stored_rule_types = [
+        item.get("type")
+        for item in detail.get("rules", [])
+        if isinstance(item, dict)
+    ]
+    if (
+        set(stored_rule_types) != REQUIRED_EFFECTIVE_RULE_TYPES
+        or len(stored_rule_types) != len(REQUIRED_EFFECTIVE_RULE_TYPES)
+    ):
+        raise RuntimeError("stored ruleset differs from the exact reviewed policy")
 
     stored_checks = stored["required_status_checks"].get("parameters", {})
     expected_entries = {
@@ -502,13 +504,6 @@ def verify_ruleset(detail, effective_rules, expected_sha):
     """Verify the active stored policy and the rules actually effective on main."""
     stored_proof = verify_stored_ruleset(detail, expected_sha, "active")
     effective = _rule_map(effective_rules)
-    required_types = {
-        "deletion",
-        "non_fast_forward",
-        "required_signatures",
-        "pull_request",
-        "required_status_checks",
-    }
     if set(effective) != REQUIRED_EFFECTIVE_RULE_TYPES or len(effective_rules) != len(REQUIRED_EFFECTIVE_RULE_TYPES):
         raise RuntimeError("effective main rules differ from the exact reviewed policy plus safe baseline")
 
