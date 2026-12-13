@@ -10,6 +10,38 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
+
+
+
+def _effective_rules(ruleset_id, candidate_rules):
+    """Model GitHub's effective branch-rule response including origin metadata."""
+    existing = [
+        {
+            "type": "deletion",
+            "ruleset_id": module.EXISTING_BASELINE_RULESET_ID,
+            "ruleset_source_type": "Repository",
+            "ruleset_source": module.REPO,
+        },
+        {
+            "type": "non_fast_forward",
+            "ruleset_id": module.EXISTING_BASELINE_RULESET_ID,
+            "ruleset_source_type": "Repository",
+            "ruleset_source": module.REPO,
+        },
+    ]
+    candidate = [
+        {
+            **rule,
+            "ruleset_id": ruleset_id,
+            "ruleset_source_type": "Repository",
+            "ruleset_source": module.REPO,
+        }
+        for rule in candidate_rules
+        if rule["type"] not in module.EXISTING_BASELINE_RULE_TYPES
+    ]
+    return existing + candidate
+
+
 def test_policy_is_active_nobypass_main_only():
     p = module.policy()
     assert p["target"] == "branch"
@@ -233,12 +265,12 @@ def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_
     bad_stored = module.policy()
     next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
     with pytest.raises(RuntimeError, match="stored independent-review"):
-        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, _effective_rules(123, good["rules"]), sha)
 
     bad_effective = module.policy()
     next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
     with pytest.raises(RuntimeError, match="effective independent-review"):
-        module.verify_ruleset(detail, bad_effective["rules"], sha)
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
 
 def test_ruleset_verification_requires_strict_status_checks_in_stored_and_effective_policy():
     sha = "a" * 40
@@ -258,12 +290,12 @@ def test_ruleset_verification_requires_strict_status_checks_in_stored_and_effect
     bad_stored = module.policy()
     next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
     with pytest.raises(RuntimeError, match="stored strict required status checks"):
-        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, _effective_rules(123, good["rules"]), sha)
 
     bad_effective = module.policy()
     next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
     with pytest.raises(RuntimeError, match="effective strict required status checks"):
-        module.verify_ruleset(detail, bad_effective["rules"], sha)
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
 
 
 def test_ruleset_verification_requires_checks_to_apply_to_new_refs_in_stored_and_effective_policy():
@@ -284,12 +316,12 @@ def test_ruleset_verification_requires_checks_to_apply_to_new_refs_in_stored_and
     bad_stored = module.policy()
     next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
     with pytest.raises(RuntimeError, match="stored required checks must apply"):
-        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, _effective_rules(123, good["rules"]), sha)
 
     bad_effective = module.policy()
     next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
     with pytest.raises(RuntimeError, match="effective required checks must apply"):
-        module.verify_ruleset(detail, bad_effective["rules"], sha)
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
 
 
 def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
@@ -306,7 +338,7 @@ def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
         "conditions": good["conditions"],
         "rules": good["rules"],
     }
-    assert module.verify_ruleset(detail, good["rules"], sha)["status"] == "VERIFIED"
+    assert module.verify_ruleset(detail, _effective_rules(123, good["rules"]), sha)["status"] == "VERIFIED"
 
     bad_stored = module.policy()
     next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
@@ -317,7 +349,7 @@ def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
     bad_effective = module.policy()
     next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
     with pytest.raises(RuntimeError, match="effective independent-review"):
-        module.verify_ruleset(detail, bad_effective["rules"], sha)
+        module.verify_ruleset(detail, _effective_rules(123, bad_effective["rules"]), sha)
 
 
 def test_main_ruleset_preflight_requires_github_verified_head_signature():
