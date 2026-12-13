@@ -66,9 +66,10 @@ jobs:
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
           # The 12h evidence flow includes real Ollama plus a separate independent-IGOR
-          # reusable workflow. Allow 60 min for producer completion and runner queue latency.
+          # reusable workflow. Allow 90 min for producer completion and runner queue latency,
+          # preserving 30 min for image/Trivy/SBOM work inside this 120 min job.
           # The required gate set remains fail-closed: this changes only its wait budget.
-          max_attempts=240
+          max_attempts=360
           sleep_seconds=15
 
           for attempt in $(seq 1 "$max_attempts"); do
