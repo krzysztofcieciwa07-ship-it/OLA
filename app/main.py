@@ -45,7 +45,7 @@ from .report_review import (
 
 
 _SIGNED_APPROVAL_MAX_REQUEST_BYTES = 66_128
-_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-approval(?:/challenge)?$")
+_SIGNED_APPROVAL_PATH = re.compile(r"^/checkout-orders/[^/]+/signed-(?:report-)?approval(?:/challenge)?$")
 
 
 class SignedApprovalRequestBodyLimitMiddleware:
@@ -1138,6 +1138,131 @@ def submit_signed_checkout_order_approval(
             status_code=503,
             detail="signed approval storage is unavailable; execution remains blocked",
         ) from None
+
+
+@app.get("/checkout-orders/{order_id}/signed-report-approval/preview")
+def preview_signed_customer_report_route(
+    order_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Return a read-only report preview to a step-up authenticated OIDC reviewer."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            preview_signed_customer_report,
+        )
+        with SessionLocal() as db:
+            return preview_signed_customer_report(
+                db,
+                order_id=order_id,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report preview conflicts with current state") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report preview storage is unavailable") from None
+
+
+@app.post("/checkout-orders/{order_id}/signed-report-approval/challenge")
+def prepare_signed_customer_report_approval_challenge_route(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Prepare a separate OIDC/Ed25519 challenge for one exact customer report."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"reason"}:
+        raise HTTPException(status_code=400, detail="request must contain only an approval reason")
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 1000:
+        raise HTTPException(status_code=400, detail="approval reason must contain 1 to 1000 characters")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            prepare_signed_customer_report_approval_challenge,
+        )
+        with SessionLocal() as db:
+            return prepare_signed_customer_report_approval_challenge(
+                db,
+                order_id=order_id,
+                reason=reason,
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report approval challenge conflicts with current state") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report approval challenge storage is unavailable") from None
+
+
+@app.post("/checkout-orders/{order_id}/signed-report-approval")
+def submit_signed_customer_report_approval_route(
+    order_id: str,
+    body: dict,
+    authorization: str | None = Header(default=None),
+):
+    """Accept an external Ed25519 signature from the live OIDC report reviewer."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="missing OIDC bearer token")
+    if not isinstance(body, dict) or set(body) != {"envelope"}:
+        raise HTTPException(status_code=400, detail="request must contain only a signed approval envelope")
+    try:
+        envelope_size = len(json.dumps(
+            body["envelope"], ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
+        raise HTTPException(status_code=400, detail="signed report approval envelope is invalid") from None
+    if envelope_size > 66_000:
+        raise HTTPException(status_code=413, detail="signed report approval envelope exceeds size limit")
+    try:
+        from .approval_identity import ApprovalIdentityError, verify_subject_token
+        verified_subject = verify_subject_token(token)
+    except ApprovalIdentityError:
+        raise HTTPException(status_code=401, detail="OIDC report-reviewer token could not be verified") from None
+    try:
+        from .signed_approval_submission import (
+            SignedApprovalSubmissionRejected,
+            accept_signed_customer_report_approval,
+        )
+        with SessionLocal() as db:
+            return accept_signed_customer_report_approval(
+                db,
+                order_id=order_id,
+                envelope=body["envelope"],
+                verified_subject=verified_subject,
+            )
+    except SignedApprovalSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="signed report approval conflicts with an existing nonce or operation") from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="signed report approval storage is unavailable; report release remains blocked") from None
 
 
 @app.post("/checkout-orders/{order_id}/review-report")

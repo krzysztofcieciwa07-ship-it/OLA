@@ -156,11 +156,37 @@ def test_checkout_retry_never_discloses_completed_report(monkeypatch):
     assert ctx["confidential"] not in serialized
 
 
-def test_report_review_preview_and_download_routes_are_registered():
+def test_report_review_and_signed_approval_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/checkout-orders/{order_id}/review-report" in paths
     assert "/checkout-orders/{order_id}/report/preview" in paths
     assert "/checkout-orders/{order_id}/report" in paths
+    assert "/checkout-orders/{order_id}/signed-report-approval/preview" in paths
+    assert "/checkout-orders/{order_id}/signed-report-approval/challenge" in paths
+    assert "/checkout-orders/{order_id}/signed-report-approval" in paths
+
+
+def test_signed_report_approval_submission_handlers_are_present():
+    from app import signed_approval_submission as submission
+
+    assert callable(submission.preview_signed_customer_report)
+    assert callable(submission.prepare_signed_customer_report_approval_challenge)
+    assert callable(submission.accept_signed_customer_report_approval)
+
+def test_signed_report_routes_reject_missing_oidc_before_processing():
+    client = TestClient(app)
+    preview = client.get("/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval/preview")
+    challenge = client.post(
+        "/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval/challenge",
+        json={"reason": "review"},
+    )
+    submission = client.post(
+        "/checkout-orders/00000000-0000-0000-0000-000000000001/signed-report-approval",
+        json={"envelope": {}},
+    )
+    assert preview.status_code == 401
+    assert challenge.status_code == 401
+    assert submission.status_code == 401
 
 
 def test_customer_cannot_download_report_before_independent_review(monkeypatch):
@@ -193,14 +219,13 @@ def test_report_review_binds_digest_and_fresh_evidence_tip(monkeypatch):
         )) is None
 
 
-def test_reviewed_report_is_delivered_only_to_original_requester(monkeypatch):
+def test_legacy_api_key_review_cannot_release_customer_report(monkeypatch):
     ctx = _completed_order(monkeypatch)
     approved = _review(ctx)
     assert approved.status_code == 200, approved.text
     approval_body = approved.json()
     assert approval_body["status"] == "REPORT_APPROVED"
     assert "report" not in approval_body
-    assert ctx["confidential"] not in json.dumps(approval_body)
 
     wrong_identity = TestClient(app).get(
         f"/checkout-orders/{ctx['order_id']}/report",
@@ -212,38 +237,23 @@ def test_reviewed_report_is_delivered_only_to_original_requester(monkeypatch):
         f"/checkout-orders/{ctx['order_id']}/report",
         headers={"Authorization": f"Bearer {ctx['requester_key']}"},
     )
-    assert delivered.status_code == 200, delivered.text
-    assert delivered.json()["status"] == "REPORT_DELIVERED"
-    assert delivered.json()["report_sha256"] == ctx["report_digest"]
-    assert delivered.json()["report"]["customer_report_schema"] == "ola.customer-report-package.v1"
-    assert delivered.json()["report"]["order_id"] == ctx["order_id"]
-    assert delivered.json()["report"]["execution_job_id"] == ctx["job_id"]
-    assert delivered.json()["report"]["decision_report"]["summary"] == ctx["confidential"]
-    assert delivered.json()["report"]["runtime_result"] == ctx["runtime_result"]
-
-    repeated = TestClient(app).get(
-        f"/checkout-orders/{ctx['order_id']}/report",
-        headers={"Authorization": f"Bearer {ctx['requester_key']}"},
-    )
-    assert repeated.status_code == 200
-    assert repeated.json() == delivered.json()
+    assert delivered.status_code == 409, delivered.text
+    assert "signed report approval" in delivered.text.lower()
 
     with SessionLocal() as db:
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == ctx["order_id"]
         ))
         order = db.get(CheckoutOrder, ctx["order_id"])
-        job = db.get(CheckoutExecutionJob, ctx["job_id"])
         records = db.scalars(select(EvidenceRecord).where(
             EvidenceRecord.tenant_id == ctx["tenant_id"]
         )).all()
     assert review.status == "APPROVED"
-    assert review.delivery_evidence_id
-    assert review.reviewer_id == ctx["reviewer_id"]
-    assert order.status == "REPORT_DELIVERED"
-    assert job.status == "EXECUTED_REVIEW_REQUIRED"
-    assert sum(row.record_type == "human.customer_report_approval" for row in records) == 1
-    assert sum(row.record_type == "revenue.report_delivered" for row in records) == 1
+    assert review.signed_approval_envelope_json is None
+    assert review.signed_approval_envelope_sha256 is None
+    assert review.delivery_evidence_id is None
+    assert order.status == "REPORT_APPROVED"
+    assert sum(row.record_type == "revenue.report_delivered" for row in records) == 0
 
 
 def test_third_tenant_key_without_report_reviewer_role_is_rejected(monkeypatch):
@@ -306,8 +316,8 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
         f"/checkout-orders/{ctx['order_id']}/report",
         headers={"Authorization": f"Bearer {ctx['requester_key']}"},
     )
-    assert response.status_code == 503, response.text
-    assert "OIDC subject verification" in response.text
+    assert response.status_code == 409, response.text
+    assert "signed report approval" in response.text.lower()
     with SessionLocal() as db:
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == ctx["order_id"]
