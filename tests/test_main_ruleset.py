@@ -556,6 +556,7 @@ def test_active_ruleset_readback_failure_rolls_back_after_activation(monkeypatch
         raise AssertionError((method, request_path, data))
 
     monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
     with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
         module.create_and_verify_ruleset({"id": 123}, sha)
     assert ("PUT", path, module.policy(enforcement="active")) in calls
@@ -576,9 +577,66 @@ def test_ruleset_readback_failure_triggers_delete_rollback(monkeypatch):
         raise AssertionError((method, path))
 
     monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
     with pytest.raises(RuntimeError, match="VERIFIED_ABSENT"):
         module.create_and_verify_ruleset({"id": 123}, sha)
     assert ("DELETE", f"repos/{module.REPO}/rulesets/123") in calls
+
+
+def test_rollback_ruleset_requires_absence_readback_after_delete(monkeypatch):
+    path = f"repos/{module.REPO}/rulesets/123"
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "DELETE":
+            return None
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda request_path: None)
+    result = module.rollback_ruleset(path, "a" * 40)
+
+    assert result == {"status": "VERIFIED_ABSENT", "method": "DELETE_READBACK"}
+    assert calls == [("DELETE", path, None)]
+
+
+def test_rollback_ruleset_disables_candidate_if_successful_delete_readback_still_exists(monkeypatch):
+    path = f"repos/{module.REPO}/rulesets/123"
+    sha = "a" * 40
+    active = {**module.policy(enforcement="active"), "id": 123}
+    disabled = {**module.policy(enforcement="disabled"), "id": 123}
+    calls = []
+
+    def fake_gh(method, request_path, data=None):
+        calls.append((method, request_path, data))
+        if method == "DELETE":
+            return None
+        if method == "PUT":
+            assert request_path == path
+            assert data == module.policy(enforcement="disabled")
+            return disabled
+        if method == "GET":
+            assert request_path == path
+            return disabled
+        raise AssertionError((method, request_path, data))
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda request_path: active)
+    monkeypatch.setattr(
+        module,
+        "verify_disabled_ruleset",
+        lambda detail, expected_sha: {"status": "VERIFIED_DISABLED", "sha": expected_sha},
+    )
+
+    result = module.rollback_ruleset(path, sha)
+
+    assert result == {
+        "status": "VERIFIED_DISABLED",
+        "method": "PUT_DISABLED_AFTER_READBACK",
+        "proof": {"status": "VERIFIED_DISABLED", "sha": sha},
+    }
+    assert [method for method, _, _ in calls] == ["DELETE", "PUT", "GET"]
 
 
 def test_ruleset_readback_reports_uncertain_state_when_delete_and_disable_fallback_fail(monkeypatch):
@@ -696,6 +754,7 @@ def test_ruleset_activation_rolls_back_if_main_moves_during_activation(monkeypat
         raise AssertionError((method, request_path, data))
 
     monkeypatch.setattr(module, "gh", fake_gh)
+    monkeypatch.setattr(module, "gh_optional_404", lambda _path: None)
     with pytest.raises(RuntimeError, match="rollback result=VERIFIED_ABSENT"):
         module.create_and_verify_ruleset({"id": 123}, sha)
     assert branch_reads["count"] == 2
