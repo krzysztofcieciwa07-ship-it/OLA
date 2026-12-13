@@ -1,80 +1,76 @@
 # Prospect research shortlist — Belgium / EU
 
 **Research date: 14 December 2026.**
-**Status: research candidates only. No lead, contact, meeting, budget or purchase intent is verified. No outreach has been sent.**
+**Status: desk research only. No lead, contact, meeting, budget or purchase intent is verified. No outreach has been sent.**
 
-The shortlist is based on public descriptions of deployed agentic workflows. The presence of an AI agent is evidence of a possible use-case fit, not evidence that the organization needs or will buy OLA. Vendor case studies and customer outcome figures below are self-reported unless explicitly noted.
+The shortlist is based on public descriptions of deployed agentic workflows. The presence of an AI agent is evidence of a possible use-case fit, not evidence that the organization needs or will buy OLA. Vendor case-study results are vendor-reported unless explicitly noted.
 
-## Priority 1 — Orakel (Belgium, direct SME prospect)
+## Product-fit caveat that governs every lead
 
-**Why it may fit:** Ixor's public case study describes Orakel's AI-assisted quotation workflow: inbound order emails are processed into draft quotations in SAP Business One, with customer lookup and VAT validation, product matching, artwork filing and a human review before sending. The case study reports 60% of quotation emails automatically processed and a 70% reduction in turnaround for those mails. Those are Ixor's published claims, not independently verified measurements.
+The current OLA repository does not provide generic connectors or turnkey importers for third-party agent telemetry, arbitrary log formats, or production systems. Its current evidence API accepts structured JSON records, while the verifier establishes only the specific structural, integrity and test assertions implemented for its supported format.
 
-**Possible conversation:** Can the team reconstruct the path from the incoming request and source documents through agent classification, SAP draft creation, exceptions and human approval? Would a bounded evidence map of a synthetic workflow example be useful?
+Therefore, the initial offer is **not** an independent audit of a customer's live vendor platform. A first engagement can only be quoted after a synthetic evidence package has passed the compatibility check. Manual normalization must be disclosed and cannot establish the truth or original source of a claimed event. The offer and pilot runbook define this restriction.
 
-**Why this is attractive:** A concrete, revenue-adjacent workflow and a mid-sized operational business, rather than a generic chatbot use-case.
+## Priority 1 — Transport C. Vermeulen (Belgium, direct SME discovery candidate)
 
-**Constraint:** Do not request real customer emails, SAP access, personal data or production credentials. The first exercise must use synthetic or genuinely anonymized fixtures and no live integration.
+**Public use case:** Vectrix describes an AI workflow that reads emailed transport orders and creates shipments in Transport C. Vermeulen's TAS transport management system. Its customer story reports approximately 6,850 emailed orders per year, order-entry effort reduced from 1.5 FTE to 0.5 FTE, no summer 2026 backlog, and five weeks from pilot to signed go-live. These are Vectrix's published case-study figures, not independently audited OLA evidence.
 
-**Public contact channel:** `orakel@orakel.com` and [Orakel contact page](https://orakel.com/en-eu/contact). Public contact information is not permission to send unsolicited marketing; verify the lawful contact basis before sending.
+**Why it is worth a discovery conversation:** The workflow crosses a meaningful action boundary: email intake → document interpretation → customer-agreement rules → shipment creation in TAS, with exceptions sent to staff. This creates a concrete question about what evidence exists for the source order, applied rules, created shipment, duplicate prevention and human handoff.
 
-Sources: [Ixor — Orakel quotation automation case](https://www.ixor.be/blog-article/orakel-group---start-ai-traject); [Orakel official contact page](https://orakel.com/en-eu/contact).
+**Commercial risk:** The deployed solution appears to be working and the customer already has a vendor. There is no public evidence that Transport C. Vermeulen wants an independent audit or has budget for one. The first question must be whether a separate evidence review is useful at all.
 
-## Priority 1 — Meridiem SRL (Belgium, potential channel partner)
+**Public contact route:** info@transportvermeulen.be and [official contact page](https://www.transportvermeulen.be/en/contact). Use only this generic corporate channel for any later one-to-one outreach; do not use personal employee addresses without the required consent.
 
-**Why it may fit:** Meridiem publicly presents itself as a Belgian AI agency building and operating AI agents for SMEs. Its website describes human approval before binding outputs are sent, EU hosting, and a production inbox workflow for Gaasch Packaging. The page reports approximately 10 hours recovered per week, 100% of incoming email sorted/routed and more than six months of continuous production; these are vendor-reported claims.
+**Sources:** [Vectrix — Transport Vermeulen customer story](https://vectrix.ai/customers/transport-vermeulen); [Transport C. Vermeulen — contact](https://www.transportvermeulen.be/en/contact).
 
-**Possible conversation:** Could a separate, human-led evidence review complement one deployment by mapping source intake, agent routing, draft generation, approval and delivery records? This would be an optional assurance review, not a replacement for their platform or controls.
+## Priority 2 — Orakel Group (Belgium, direct SME discovery candidate)
 
-**Commercial risk:** Meridiem already offers AI audits and has its own delivery stack; treat this as a possible partner relationship, not an assumed customer. The first discussion must test whether OLA adds a distinct outcome rather than duplicating their existing service.
+**Public use case:** Ixor says it built an AI agent for Orakel that reads quotation requests, looks up or creates customer records in SAP with VAT validation, matches products and variants, saves artwork, creates a draft quote and prepares a draft email. A human checks and sends the email. Ixor reports 60% of quotation emails automatically processed and a 70% reduction in turnaround for those mails. Those are Ixor's published claims, not independently verified measurements.
 
-**Public contact channel:** `contact@meridiem.be`; [Meridiem website](https://www.meridiem.be/en). No email has been sent.
+**Why it may fit:** It is a clear, revenue-adjacent workflow with documented handoffs. The useful discovery question is whether the operator can reconstruct the path from an incoming request through customer lookup, product selection, SAP draft creation, exceptions and human review.
 
-Source: [Meridiem — public services, human approval and Gaasch Packaging production case](https://www.meridiem.be/en).
+**Commercial risk:** The agent currently prepares drafts; a person remains responsible for sending. It may have a lower external-action risk than a workflow that writes directly to a TMS. The system was implemented by Ixor, so a warm introduction through the implementer may be more credible than a cold approach to the customer.
 
-## Priority 2 — Group Induver (Belgium, direct use-case fit)
+**Public contact routes:** orakel@orakel.com and [Orakel contact page](https://orakel.com/en-eu/contact); implementer Ixor lists info@ixor.be and [its contact page](https://www.ixor.be/contact). These are generic organization channels; no meeting or introduction is confirmed.
 
-**Why it may fit:** Group Induver's own public article describes an in-house AI team deploying agentic AI for workplace-accident file handling. It reports a practical test covering 1,058 files, 91% fully automatic processing, over 95% accuracy, and human handling of doubtful or complex cases. The organization says it introduced AI through phased, targeted pilots.
+**Sources:** [Ixor — Orakel quotation automation case](https://www.ixor.be/blog-article/orakel-group---start-ai-traject); [Orakel official contact page](https://orakel.com/en-eu/contact); [Ixor official contact page](https://www.ixor.be/contact).
 
-**Possible conversation:** How does the team reconstruct what the agent did, which evidence supports each transition, and why exceptions were escalated? Would an independent, non-production evidence review of a synthetic workflow example add value?
+## Priority 3 — Group Induver (Belgium, insurance use-case discovery)
 
-**Constraint:** Claims and accident files are sensitive. The initial OLA pilot must not receive claims, personal data or production logs. Only synthetic or genuinely anonymized fixtures are in scope.
+**Public use case:** Group Induver describes an internal AI team processing workplace-accident files and reports a test across 1,058 files, with 91% fully automatic processing, over 95% accuracy and human handling of doubtful or complex cases. These are the organization's public case-study figures.
 
-**Commercial risk:** The company has an internal AI team and may already have the required assurance capabilities. This is not a warm lead and no buyer/contact has been identified.
+**Potential discovery question:** How does the team reconstruct which evidence supported each transition and why exceptions were escalated?
 
-Source: [Group Induver — Artificial Intelligence in the Insurance Sector](https://www.groupinduver.be/en/news/how-we-introduce-artificial-intelligence-the-insurance-sector), published 14 July 2026.
+**Risk:** Insurance and accident files can contain highly sensitive personal data. Do not request real case files, production logs or claims. Only a synthetic evidence format can be considered in an initial OLA exercise. The company has an internal AI team and may already have adequate controls.
 
-## Priority 3 — SD Worx (Belgium / Europe, enterprise prospect)
+**Source:** [Group Induver — AI in the insurance sector](https://www.groupind uver.be/en/news/how-we-introduce-artificial-intelligence-the-insurance-sector).
 
-**Why it may fit:** SD Worx's 24 June 2026 announcement describes a multi-agent payroll model supporting customer interactions, knowledge retrieval and payroll activities, with human experts validating outcomes. The announcement states that rollout was underway in Belgian SME payroll teams, with approximately 500 consultants expected to be onboarded by the end of summer 2026.
+## Priority 4 — Sibelco (Belgium / global, enterprise prospect)
 
-**Possible conversation:** Evidence quality across multi-agent handoffs, human validation and the reconstruction of a specific workflow.
+**Public use case:** CROPLAND describes an Order Intake Agent at Sibelco that classifies incoming order-related documents, creates Salesforce cases, analyses attachments and hands low-confidence items to employees. CROPLAND reports accuracy above 95% and approximately 30 minutes of manual work saved per order. The published case says actual SAP order processing is performed by a separate automation; a future phase may extend the agent toward direct ERP actions.
 
-**Commercial risk:** Large enterprise buyer, long procurement and security review, and an established AI transformation partner (Yuma). Not a likely fast first sale.
+**Potential discovery question:** What evidence links an incoming order document, classification, exception handoff and any downstream ERP action?
 
-Source: [SD Worx — introduces agentic AI in payroll](https://www.sdworx.com/en-en/about-sd-worx/press/2026-06-24-sd-worx-introduces-agentic-ai-payroll-enhance-customer-engagement), published 24 June 2026.
+**Risk:** Sibelco has more than 5,000 employees and an established AI integrator. This is an enterprise sales cycle, not a likely quick first sale. CROPLAND is the implementer and a possible channel/competitor, not an assumed customer.
 
-## Priority 4 — Orange Belgium / Nexus (Belgium, enterprise / partner prospect)
+**Sources:** [CROPLAND — Sibelco order intake case](https://www.cropland.be/Case/order-intake-sibelco/); [CROPLAND — public order-intake solution](https://www.cropland.be/solutions/order-intake-agent/).
 
-**Why it may fit:** A case study published 7 December 2026 describes an agentic onboarding/sales workflow built on Nexus, deployed across WhatsApp and web, with unusual cases handed to human staff. It also describes an audit trail of steps and decisions.
+## Channel / competitor research — not initial customer leads
 
-**Possible conversation:** Independent evidence review as a complementary service for the platform or delivery partner, rather than a replacement for the existing system.
+- **Ixor** — implemented the Orakel case and publicly offers custom software and AI implementation. Potential route to a warm introduction or future assurance partnership; it may also view OLA as overlapping with its delivery work. [Ixor contact](https://www.ixor.be/contact).
+- **Vectrix** — agent platform for logistics workflows, including the Transport Vermeulen implementation. Potential partner or competitor, not an assumed buyer. [Vectrix](https://vectrix.ai/).
+- **CROPLAND** — AI integrator behind the Sibelco case; it provides ongoing implementation and monitoring. Potential channel or competitor. [CROPLAND](https://www.cropland.be/).
+- **Meridiem SRL** — sells AI agents and inbox automation, advertises a free audit and publishes a production case for Gaasch Packaging. Its overlap with OLA's proposed market is significant; treat it as competitor/partner discovery only, not a first-sale customer. [Meridiem inbox management](https://www.meridiem.be/en/solutions/inbox-management).
 
-**Commercial risk:** Enterprise scale, an established platform provider, and claims in the case study are largely vendor-reported. Treat this as a possible partner conversation, not a validated buyer.
+## Recommended first commercial motion
 
-Sources: [Orange Belgium agent case study](https://case-studies.ai/case-studies/customer-engagement/CE-205-whatsapp-onboarding-sales-agent-orange-belgium/), published 7 December 2026; [Nexus on Y Combinator](https://www.ycombinator.com/companies/gpt).
+1. Test the direct-SME hypothesis with **Transport C. Vermeulen** through its generic public company channel, but only with a short discovery message. Ask whether independent evidence of the email-to-TAS action chain is a real problem. Do not imply that OLA already integrates with Vectrix or TAS.
+2. Keep **Orakel** as the second direct buyer hypothesis. An approach through Ixor may be more credible, but no introduction is known to exist.
+3. Do not spend first-sale effort on enterprise prospects or vendors until the first buyer problem is confirmed.
+4. Send no message until the supplier identity and lawful outbound process are complete and the message is explicitly approved.
 
-## Other possible channel candidates
+## Outbound contact rule — Belgium
 
-- **CROPLAND** — says it built Sibelco's order-intake agent, classifying incoming order emails and handing exceptions to employees. Potential implementation partner; Sibelco itself is a large enterprise prospect. [CROPLAND case study](https://www.cropland.be/press/sibelco-ai-agent-order-classification/).
-- **Kaizar** — publicly markets agentic automation for Belgian SMEs and lists logistics follow-up and reporting workflows. Potential partner or competitor; value must be differentiated clearly. [Kaizar agentic AI](https://kaizar.be/en/diensten/agentic-ai).
-- **LTC Group** — advertises custom AI agents and automation for Belgian SMEs, with a stated entry price from €249/month excl. VAT. Potential channel or competitor, not presumed buyer. [LTC Group](https://www.ltcai.be/en).
-- **Fly AI** — markets both AI agents and AI audits for Belgian SMEs and public bodies. High overlap with OLA's audit proposition; treat as competitor/partner discovery only. [Fly AI](https://flyia.be/).
+The Belgian FPS Economy's public spam FAQ distinguishes generic addresses held by legal entities (such as info@ or contact@) from personal employee addresses (such as firstname.lastname@). Its stated exception for legal-entity addresses is not a blanket permission to contact employees at personal addresses. Use only a verified generic corporate channel for any unsolicited one-to-one marketing message, identify the sender clearly, and record and honour any objection. This is an operational rule, not legal advice; confirm the recipient's legal status and current requirements before sending.
 
-## Recommended first move
-
-Start with two carefully researched, one-to-one discovery conversations:
-1. Orakel — direct SME buyer hypothesis with a concrete quote-generation workflow.
-2. Meridiem — partner/channel hypothesis that might bring OLA into several future client deployments.
-
-The first conversation should validate the problem and ask whether a synthetic evidence package can be used. Only after a buyer confirms pain, ownership, budget and sample feasibility should a formal scope be prepared. Do not send a mass campaign or imply that any named organization has endorsed, evaluated or agreed to buy OLA.
-
+Source: [Belgian FPS Economy — FAQ on spam and legal-entity email addresses](https://economie.fgov.be/nl/themas/online/elektronische-handel/spam/veelgestelde-vragen-over-spam).
