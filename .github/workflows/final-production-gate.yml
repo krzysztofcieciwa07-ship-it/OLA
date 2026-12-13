@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/signed-report-release-v1b-20261207
       - integrate/signed-human-gate-v1-20261205
   workflow_dispatch:
 

@@ -378,6 +378,23 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn("RELEASE_IMAGE_SPDX_SBOM_CONTENT_MISMATCH", attestation)
         self.assertNotIn("\\${TARGET_SOURCE_SHA}", attestation)
 
+
+    def test_required_premerge_gates_are_triggered_on_signed_report_stack(self):
+        required_workflows = (
+            "final-production-gate.yml",
+            "codeql.yml",
+            "supply-chain-evidence.yml",
+            "state-continuity.yml",
+            "human-gate-policy-unit.yml",
+            "nina-parallel-dag.yml",
+            "ola-12h-autoflow.yml",
+        )
+        for workflow_name in required_workflows:
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8")
+            triggers = workflow.split("permissions:", 1)[0]
+            with self.subTest(workflow=workflow_name):
+                self.assertIn("feature/signed-report-release-v1b-20261207", triggers)
+
 if __name__ == "__main__":
     unittest.main()
 

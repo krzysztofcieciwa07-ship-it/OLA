@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/nina-dispatch-capability-enforcement-20261211
+      - feature/signed-report-release-v1b-20261207
   push:
     branches: [main]
   workflow_dispatch:
