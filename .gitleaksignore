@@ -25,3 +25,4 @@ b12abf9ea83611a0d991c2d702e9ed02facf693c:tests/test_human_identity_sod.py:generi
 95d001f8e382cdb1d1a5587c324a3ffef9f22d82:tests/test_staging_safety.py:generic-api-key:11
 95d001f8e382cdb1d1a5587c324a3ffef9f22d82:tests/test_staging_safety.py:generic-api-key:34
 60378da7d49c908a9fdb99ad544c559fdc5207e1:tests/test_api_key_v2.py:generic-api-key:43
+ccb1af023191ff676066d5ac005782267c4d8318:.ola/continuity/registry.json:generic-api-key:288
