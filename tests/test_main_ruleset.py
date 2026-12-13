@@ -1,5 +1,4 @@
 """Regression contract for the GitHub main protection handoff."""
-import copy
 import importlib.util
 from pathlib import Path
 
@@ -30,15 +29,11 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     rules = {rule["type"]: rule for rule in module.policy()["rules"]}
     review = rules["pull_request"]["parameters"]
     assert review["required_approving_review_count"] == 1
-    assert review["require_code_owner_review"] is True
-    assert "human-gate-approval" in module.CHECKS
-    assert "human-gate-policy-tests" in module.CHECKS
-    assert "final-production" in module.CHECKS
-    assert "release-attestation" in module.CHECKS
-    assert "finalize-production-evidence" in module.CHECKS
     assert review["dismiss_stale_reviews_on_push"]
     assert review["require_last_push_approval"]
+    assert review["require_code_owner_review"]
     assert review["required_review_thread_resolution"]
+    assert review["allowed_merge_methods"] == ["merge"]
 
     checks = rules["required_status_checks"]["parameters"]
     assert checks["strict_required_status_checks_policy"]
@@ -49,8 +44,8 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
         entry["integration_id"] == module.GITHUB_ACTIONS_INTEGRATION_ID
         for entry in entries
     )
-    assert "CodeQL" not in {entry["context"] for entry in entries}
-    assert "CodeQL / actions" in {entry["context"] for entry in entries}
+    assert module.CHECKS == ("finalize-production-evidence",)
+    assert {entry["context"] for entry in entries} == {"finalize-production-evidence"}
 
 
 def _check(context, sha, conclusion="success", app_id=None):
@@ -65,7 +60,6 @@ def _check(context, sha, conclusion="success", app_id=None):
     }
 
 
-
 def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
     workflow = (
         Path(__file__).resolve().parents[1]
@@ -77,12 +71,11 @@ def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
     assert "  pull_request:" in triggers
     assert "  push:" in triggers
     assert "    branches: [main]" in triggers
-    assert "context.eventName === \"push\"" in workflow
+    assert 'context.eventName === "push"' in workflow
     assert "HUMAN_GATE_GOVERNANCE_TOKEN=VERIFIED_FOR_COLLABORATOR_PERMISSION_READ" in workflow
     assert "HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE" in workflow
     job = workflow.split("jobs:", 1)[1]
     assert "    name: human-gate-approval" in job
-
 
 
 def test_check_preflight_accepts_all_required_contexts_on_exact_sha():
@@ -123,6 +116,84 @@ def test_check_preflight_rejects_latest_failed_duplicate():
         module.validate_check_runs({"check_runs": payload}, sha)
 
 
+@pytest.mark.parametrize("new_status", ["queued", "in_progress"])
+def test_check_preflight_rejects_newer_pending_duplicate_even_when_older_run_succeeded(new_status):
+    sha = "a" * 40
+    older_success = _check(module.CHECKS[0], sha)
+    newer_pending = {
+        **_check(module.CHECKS[0], sha),
+        "id": 2,
+        "status": new_status,
+        "conclusion": None,
+        "started_at": "2026-11-05T06:02:00Z" if new_status == "in_progress" else None,
+        "completed_at": None,
+    }
+    # The newer check has no completed_at, which used to make max() choose
+    # the older completed success. The newest run must always control.
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": [older_success, newer_pending]}, sha)
+
+
+def test_check_preflight_rejects_missing_or_invalid_check_run_id():
+    sha = "a" * 40
+    invalid = _check(module.CHECKS[0], sha)
+    invalid["id"] = None
+    with pytest.raises(RuntimeError, match="invalid numeric run id"):
+        module.validate_check_runs({"check_runs": [invalid]}, sha)
+
+
+def test_independent_codeowner_preflight_accepts_second_write_owner_for_all_paths():
+    content = """
+# Default ownership
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    result = module.validate_independent_codeowner(content, "write")
+    assert result == {
+        "status": "VERIFIED",
+        "independent_codeowner": "krzys167-crypto",
+        "permission": "write",
+        "patterns": ["*", "/.github/", "/scripts/", "/app/"],
+    }
+
+
+def test_independent_codeowner_preflight_rejects_specific_override_without_second_owner():
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/payments/ @krzysztofcieciwa07-ship-it
+"""
+    with pytest.raises(RuntimeError, match="overriding patterns missing reviewer"):
+        module.validate_independent_codeowner(content, "write")
+
+
+def test_independent_codeowner_preflight_rejects_missing_path_coverage():
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it
+"""
+    with pytest.raises(RuntimeError, match="does not assign the independent reviewer"):
+        module.validate_independent_codeowner(content, "write")
+
+
+@pytest.mark.parametrize("permission", ["read", "triage", None])
+def test_independent_codeowner_preflight_rejects_non_write_permission(permission):
+    content = """
+* @krzysztofcieciwa07-ship-it @krzys167-crypto
+/.github/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/scripts/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+/app/ @krzysztofcieciwa07-ship-it @krzys167-crypto
+"""
+    with pytest.raises(RuntimeError, match="write-level repository permission"):
+        module.validate_independent_codeowner(content, permission)
+
+
 def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["apply_main_ruleset.py"])
     monkeypatch.setattr(
@@ -133,58 +204,128 @@ def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     assert module.main() == 0
     assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
 
-def test_policy_uses_exact_current_main_matrix_job_context_names():
-    assert "real_ollama_flow / nina-igor-ollama-full-flow" in module.CHECKS
-    assert "real_ollama_flow / pr2-focused-tests" in module.CHECKS
-    assert "nina-igor-ollama-full-flow" not in module.CHECKS
-    assert "pr2-focused-tests" not in module.CHECKS
+def test_policy_uses_the_release_manifest_aggregator_not_transient_job_names():
+    assert module.CHECKS == ("finalize-production-evidence",)
+    assert "final-production-gate.yml" in (
+        PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
+    ).read_text(encoding="utf-8")
 
 
-def test_verify_ruleset_rejects_missing_stored_or_effective_codeowner_review():
-    policy = module.policy()
+def test_ruleset_verification_requires_codeowner_review_in_stored_and_effective_policy():
     sha = "a" * 40
+    good = module.policy()
     detail = {
         "id": 123,
         "target": "branch",
         "enforcement": "active",
         "bypass_actors": [],
-        "conditions": copy.deepcopy(policy["conditions"]),
-        "rules": copy.deepcopy(policy["rules"]),
+        "conditions": good["conditions"],
+        "rules": good["rules"],
     }
-    effective = copy.deepcopy(policy["rules"])
-    assert module.verify_ruleset(detail, effective, sha)["status"] == "VERIFIED"
 
-    stored_without_codeowner = copy.deepcopy(detail)
-    stored_review = next(
-        item for item in stored_without_codeowner["rules"]
-        if item["type"] == "pull_request"
-    )
-    stored_review["parameters"]["require_code_owner_review"] = False
-    with pytest.raises(RuntimeError, match="CODEOWNER"):
-        module.verify_ruleset(stored_without_codeowner, effective, sha)
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="stored independent-review"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
 
-    effective_without_codeowner = copy.deepcopy(effective)
-    effective_review = next(
-        item for item in effective_without_codeowner
-        if item["type"] == "pull_request"
-    )
-    effective_review["parameters"]["require_code_owner_review"] = False
-    with pytest.raises(RuntimeError, match="CODEOWNER"):
-        module.verify_ruleset(detail, effective_without_codeowner, sha)
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="effective independent-review"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
 
-
-def test_check_preflight_rejects_newer_in_progress_duplicate_even_if_old_success_exists():
+def test_ruleset_verification_requires_strict_status_checks_in_stored_and_effective_policy():
     sha = "a" * 40
-    payload = [_check(name, sha) for name in module.CHECKS]
-    newer = _check(module.CHECKS[0], sha)
-    newer.update({
-        "status": "in_progress",
-        "conclusion": None,
-        "completed_at": None,
-        "started_at": "2026-11-05T06:02:00Z",
-        "id": 999,
-    })
-    payload.append(newer)
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
 
-    with pytest.raises(RuntimeError, match="blocked"):
-        module.validate_check_runs({"check_runs": payload}, sha)
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
+    with pytest.raises(RuntimeError, match="stored strict required status checks"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["strict_required_status_checks_policy"] = False
+    with pytest.raises(RuntimeError, match="effective strict required status checks"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
+
+
+def test_ruleset_verification_requires_checks_to_apply_to_new_refs_in_stored_and_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
+    with pytest.raises(RuntimeError, match="stored required checks must apply"):
+        module.verify_ruleset({**detail, "rules": bad_stored["rules"]}, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"] = True
+    with pytest.raises(RuntimeError, match="effective required checks must apply"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
+
+
+def test_ruleset_verification_rejects_squash_in_stored_or_effective_policy():
+    sha = "a" * 40
+    good = module.policy()
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": good["conditions"],
+        "rules": good["rules"],
+    }
+    assert module.verify_ruleset(detail, good["rules"], sha)["status"] == "VERIFIED"
+
+    bad_stored = module.policy()
+    next(rule for rule in bad_stored["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
+    bad_detail = {**detail, "rules": bad_stored["rules"]}
+    with pytest.raises(RuntimeError, match="stored independent-review"):
+        module.verify_ruleset(bad_detail, good["rules"], sha)
+
+    bad_effective = module.policy()
+    next(rule for rule in bad_effective["rules"] if rule["type"] == "pull_request")["parameters"]["allowed_merge_methods"] = ["merge", "squash"]
+    with pytest.raises(RuntimeError, match="effective independent-review"):
+        module.verify_ruleset(detail, bad_effective["rules"], sha)
+
+
+def test_main_ruleset_preflight_requires_github_verified_head_signature():
+    sha = "a" * 40
+    payload = {
+        "sha": sha,
+        "commit": {"verification": {"verified": True, "reason": "valid"}},
+    }
+    assert module.validate_main_commit_signature(payload, sha) == {
+        "sha": sha,
+        "signature": "GITHUB_VERIFIED",
+    }
+
+    unsigned = {
+        "sha": sha,
+        "commit": {"verification": {"verified": False, "reason": "unsigned"}},
+    }
+    with pytest.raises(RuntimeError, match="GitHub-verified"):
+        module.validate_main_commit_signature(unsigned, sha)
+
+    mismatched = {
+        "sha": "b" * 40,
+        "commit": {"verification": {"verified": True, "reason": "valid"}},
+    }
+    with pytest.raises(RuntimeError, match="does not match"):
+        module.validate_main_commit_signature(mismatched, sha)
+

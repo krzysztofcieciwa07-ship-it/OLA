@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Owner-only activation of OLA's protected-main policy.
 
-Default is read-only. Requires gh CLI logged in as repository administrator.
-Never handles a private signing key, signs a commit, or approves a PR.
+Default is read-only. Apply only after the open candidate stack is integrated,
+the independent write-level CODEOWNER is present on main, and the exact-main
+release-attestation check has passed. Current unsigned candidate branches must
+not be merged after signed-commit enforcement is activated.
+
+Requires gh CLI logged in as repository administrator. Never handles a private
+signing key, signs a commit, or approves a PR.
 """
 import argparse
+import base64
 import json
 import subprocess
 import sys
@@ -13,40 +19,18 @@ from datetime import datetime
 REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
+INDEPENDENT_CODEOWNER = "krzys167-crypto"
+REQUIRED_CODEOWNERS_PATTERNS = ("*", "/.github/", "/scripts/", "/app/")
 
-# Exact required contexts are pinned to GitHub Actions' check-run names.
-# Keep the dedicated release-attestation and finalize-production-evidence jobs
-# required separately from final-production: a successful image build alone
-# is not a successful final production-evidence run.
+# This is the single aggregate check produced by the current
+# .github/workflows/final-production-gate.yml. On pull_request, it represents
+# exact-source pre-merge CI/build/Trivy/SBOM acceptance; the release-attestation
+# job is intentionally skipped. On a push to main, the same context succeeds
+# only when source, image and SPDX attestations are independently verified and
+# the final manifest is valid. The apply preflight below checks the exact main
+# SHA, not a PR result, before activating this policy.
 CHECKS = (
-    "CodeQL / actions",
-    "CodeQL / python",
-    "continuity",
-    "dag-tests",
-    "decision-evidence",
-    "e2e",
-    "evidence-graph",
-    "evidence-graph-ubuntu26-compat",
-    "final-production",
-    "release-attestation",
     "finalize-production-evidence",
-    "gitleaks",
-    "human-gate-approval",
-    "human-gate-policy-tests",
-    "real_ollama_flow / nina-igor-ollama-full-flow",
-    "ollama-real-runtime",
-    "real_ollama_flow / pr2-focused-tests",
-    "product-gate",
-    "provenance-gate-final",
-    "provenance-mutation",
-    "real-parallel-ollama",
-    "revenue-surface",
-    "runtime-proof",
-    "security-image",
-    "stress",
-    "test",
-    "verify",
-    "zizmor",
 )
 
 
@@ -76,7 +60,7 @@ def policy():
             {
                 "type": "pull_request",
                 "parameters": {
-                    "allowed_merge_methods": ["merge", "squash"],
+                    "allowed_merge_methods": ["merge"],
                     "dismiss_stale_reviews_on_push": True,
                     "require_code_owner_review": True,
                     "require_last_push_approval": True,
@@ -93,6 +77,67 @@ def policy():
                 },
             },
         ],
+    }
+
+
+def validate_main_commit_signature(payload, expected_sha):
+    """Require GitHub to verify the exact main HEAD signature before policy activation."""
+    if not isinstance(payload, dict) or payload.get("sha") != expected_sha:
+        raise RuntimeError("main commit response does not match the exact target SHA")
+    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+    verification = (payload.get("commit") or {}).get("verification") or {}
+    if verification.get("verified") is not True or verification.get("reason") != "valid":
+        raise RuntimeError("main HEAD commit does not have a GitHub-verified valid signature")
+    return {"sha": expected_sha, "signature": "GITHUB_VERIFIED"}
+
+
+
+def validate_independent_codeowner(content, permission):
+    """Require a distinct write-level CODEOWNER for all governed source paths."""
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("main CODEOWNERS content is missing or malformed")
+
+    assignments = {}
+    for raw_line in content.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = line.split()
+        if len(fields) < 2:
+            continue
+        pattern = fields[0]
+        if pattern in REQUIRED_CODEOWNERS_PATTERNS:
+            assignments[pattern] = set(fields[1:])
+
+    expected_owner = "@" + INDEPENDENT_CODEOWNER
+    missing = [
+        pattern for pattern in REQUIRED_CODEOWNERS_PATTERNS
+        if expected_owner not in assignments.get(pattern, set())
+    ]
+    overriding = [
+        pattern for pattern, owners in assignments.items()
+        if expected_owner not in owners
+    ]
+    if missing or overriding:
+        details = []
+        if missing:
+            details.append("required patterns missing reviewer: " + ", ".join(missing))
+        if overriding:
+            details.append("overriding patterns missing reviewer: " + ", ".join(overriding))
+        raise RuntimeError(
+            "main CODEOWNERS does not assign the independent reviewer to all governed paths: "
+            + "; ".join(details)
+        )
+    if permission not in {"write", "maintain", "admin"}:
+        raise RuntimeError(
+            "independent CODEOWNER must retain write-level repository permission"
+        )
+    return {
+        "status": "VERIFIED",
+        "independent_codeowner": INDEPENDENT_CODEOWNER,
+        "permission": permission,
+        "patterns": list(REQUIRED_CODEOWNERS_PATTERNS),
     }
 
 
@@ -119,17 +164,17 @@ def validate_check_runs(payload, expected_sha):
             missing.append(context)
             continue
 
-        # GitHub can return several runs with the same context. Select by
-        # start/create time first: an in-progress attempt has no completed_at,
-        # so sorting by completed_at could let an older success hide it.
-        newest = max(
-            matching,
-            key=lambda item: (
-                item.get("started_at") or item.get("created_at") or "",
-                item.get("run_attempt") or 0,
-                item.get("id") or 0,
-            ),
-        )
+        # GitHub can return more than one run with the same context.
+        # Check-run IDs are assigned on creation; ordering by completed_at
+        # is unsafe because a newer queued/in-progress run has no completion
+        # timestamp and could be hidden by an older successful run.
+        def creation_order(item):
+            run_id = item.get("id")
+            if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+                raise RuntimeError("GitHub check-runs response includes an invalid numeric run id")
+            return run_id
+
+        newest = max(matching, key=creation_order)
         if newest.get("status") != "completed" or newest.get("conclusion") != "success":
             blocked.append({
                 "context": context,
@@ -210,23 +255,25 @@ def verify_ruleset(detail, effective_rules, expected_sha):
         raise RuntimeError("stored required status-check contexts differ from the reviewed policy")
     if entries(effective_checks) != expected_entries:
         raise RuntimeError("effective main required status-check contexts differ from the reviewed policy")
-    if not stored_checks.get("strict_required_status_checks_policy"):
-        raise RuntimeError("strict required status checks are not enabled")
+    for label, parameters in (("stored", stored_checks), ("effective", effective_checks)):
+        if parameters.get("strict_required_status_checks_policy") is not True:
+            raise RuntimeError(f"{label} strict required status checks are not enabled")
+        if parameters.get("do_not_enforce_on_create") is not False:
+            raise RuntimeError(f"{label} required checks must apply to newly created refs")
 
-    expected_review = {
-        "required_approving_review_count": 1,
-        "dismiss_stale_reviews_on_push": True,
-        "require_code_owner_review": True,
-        "require_last_push_approval": True,
-        "required_review_thread_resolution": True,
-    }
-    for source_name, parameters in (
-        ("stored", stored["pull_request"].get("parameters", {})),
-        ("effective", effective["pull_request"].get("parameters", {})),
-    ):
-        if any(parameters.get(name) != expected for name, expected in expected_review.items()):
+    review = stored["pull_request"].get("parameters", {})
+    effective_review = effective["pull_request"].get("parameters", {})
+    for label, parameters in (("stored", review), ("effective", effective_review)):
+        if (
+            parameters.get("required_approving_review_count") != 1
+            or not parameters.get("dismiss_stale_reviews_on_push")
+            or not parameters.get("require_last_push_approval")
+            or not parameters.get("require_code_owner_review")
+            or not parameters.get("required_review_thread_resolution")
+            or parameters.get("allowed_merge_methods") != ["merge"]
+        ):
             raise RuntimeError(
-                f"{source_name} CODEOWNER and independent review requirements differ from the reviewed policy"
+                f"{label} independent-review or merge-method policy differs from the reviewed policy"
             )
 
     if detail.get("target") != "branch":
@@ -246,6 +293,26 @@ def apply():
     if branch.get("name") != "main":
         raise RuntimeError("Target main branch not verified")
     target_sha = (branch.get("commit") or {}).get("sha")
+    commit = gh("GET", f"repos/{REPO}/commits/{target_sha}")
+    signature_proof = validate_main_commit_signature(commit, target_sha)
+
+    codeowners_file = gh("GET", f"repos/{REPO}/contents/.github/CODEOWNERS?ref=main")
+    if codeowners_file.get("encoding") != "base64" or not codeowners_file.get("content"):
+        raise RuntimeError("main CODEOWNERS file is unavailable or not base64 encoded")
+    try:
+        codeowners_content = base64.b64decode(
+            codeowners_file["content"], validate=False,
+        ).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise RuntimeError("main CODEOWNERS file is not valid UTF-8/base64") from None
+    collaborator = gh(
+        "GET",
+        f"repos/{REPO}/collaborators/{INDEPENDENT_CODEOWNER}/permission",
+    )
+    codeowner_proof = validate_independent_codeowner(
+        codeowners_content, collaborator.get("permission"),
+    )
+
     checks = gh("GET", f"repos/{REPO}/commits/{target_sha}/check-runs?per_page=100")
     check_proof = validate_check_runs(checks, target_sha)
 
@@ -264,6 +331,8 @@ def apply():
     detail = gh("GET", f"repos/{REPO}/rulesets/{ruleset_id}")
     effective = gh("GET", f"repos/{REPO}/rules/branches/main")
     result = verify_ruleset(detail, effective, target_sha)
+    result["main_signature"] = signature_proof
+    result["independent_codeowner"] = codeowner_proof
     result["check_preflight"] = check_proof
     print(json.dumps(result, sort_keys=True))
 
