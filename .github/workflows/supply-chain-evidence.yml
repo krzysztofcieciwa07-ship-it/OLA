@@ -7,6 +7,8 @@ on:
     branches:
       - main
       - fix/nina-dispatch-capability-enforcement-20261211
+      - feature/signed-report-release-v1-20261207
+      - integrate/signed-human-gate-v1-20261205
   schedule:
     - cron: "37 3 * * 6"
   workflow_dispatch:
