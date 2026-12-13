@@ -250,8 +250,11 @@ def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     assert module.main() == 0
     assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
 
-def test_policy_uses_the_release_manifest_aggregator_not_transient_job_names():
-    assert module.CHECKS == ("finalize-production-evidence",)
+def test_policy_requires_release_manifest_and_worker_contract_checks():
+    assert module.CHECKS == (
+        "finalize-production-evidence",
+        "worker-contract-and-container-staging",
+    )
     assert "final-production-gate.yml" in (
         PATH.parent.parent / ".github" / "workflows" / "final-production-gate.yml"
     ).read_text(encoding="utf-8")

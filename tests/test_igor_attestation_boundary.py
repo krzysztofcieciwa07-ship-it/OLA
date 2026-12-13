@@ -49,9 +49,10 @@ def test_12h_oidc_attestation_is_separate_and_main_push_only():
     assert "uses: actions/attest-build-provenance@" in block
     assert "gh attestation verify" in block
     assert 'result["status"] == "RUNTIME_EVIDENCE_CHAIN_VERIFIED"' in block
-    assert '"production_acceptance": "NOT_ESTABLISHED"' in block
-    assert '"agent_process_isolation": "NOT_ESTABLISHED"' in block
-    assert '"capability_semantics": "NOT_ESTABLISHED"' in block
+    assert 'result["production_acceptance"] == "NOT_ESTABLISHED"' in block
+    assert 'result["agent_process_isolation"] == "NOT_ESTABLISHED"' in block
+    assert 'result["capability_semantics"] == "NOT_ESTABLISHED"' in block
+    assert 'result["model_generated_action_results"] == "NOT_ESTABLISHED"' in block
 
 
 def test_independent_igor_exports_exact_unestablished_scope():
