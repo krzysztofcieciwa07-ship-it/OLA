@@ -856,6 +856,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         )
  
     report_review_column_contract = {
+        "reviewer_id": ("VARCHAR(36)", True),
         "signed_reviewer_principal_id": ("VARCHAR(36)", True),
         "signed_approval_envelope_json": ("TEXT", True),
         "signed_approval_envelope_sha256": ("VARCHAR(64)", True),
@@ -1135,6 +1136,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
         "checkout_order_controls": {("order_id",)},
         "checkout_execution_jobs": {("order_id",)},
+        "checkout_report_reviews": {("order_id",)},
         "human_gate_memberships": {
             ("tenant_id", "issuer", "fingerprint_key_id", "subject_fingerprint"),
         },
