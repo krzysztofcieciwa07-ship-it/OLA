@@ -21,7 +21,14 @@ from .approval_contract_v1 import (
     verify_signed_approval_envelope,
 )
 from .database import set_human_gate_tenant_scope
+from .igor_evidence_verifier import trusted_record
 from .models import HumanGateMembership
+from .vantage_adapter import (
+    VantageAdapterError,
+    expected_vantage_commit,
+    expected_vantage_tenant_id,
+    vantage_advisory_enabled,
+)
 
 
 class SignedApprovalRuntimeRejected(ValueError):
@@ -298,6 +305,83 @@ def verify_paid_order_signed_approval(
             raise SignedApprovalRuntimeRejected("signed approval evidence reference is missing or changed")
     if not references or references[-1]["record_hash"] != payload["evidence"]["tip_hash"]:
         raise SignedApprovalRuntimeRejected("signed approval evidence tip does not match its final reference")
+    afe_references = [
+        reference for reference in references
+        if reference["record_type"] == "afe.vantage_decision"
+    ]
+    if vantage_advisory_enabled() and len(afe_references) != 1:
+        raise SignedApprovalRuntimeRejected(
+            "current policy requires exactly one order-bound Vantage advisory Evidence record"
+        )
+    if len(afe_references) > 1:
+        raise SignedApprovalRuntimeRejected("multiple Vantage advisory records are bound to one approval")
+    if afe_references:
+        afe_row = rows_by_id.get(afe_references[0]["id"])
+        if afe_row is None or not trusted_record(afe_row):
+            raise SignedApprovalRuntimeRejected("Vantage advisory Evidence is not a trusted OLA record")
+        try:
+            afe_payload = json.loads(afe_row["payload_json"])
+            afe_assessment = afe_payload.get("assessment") if isinstance(afe_payload, dict) else None
+            afe_event = afe_payload.get("event") if isinstance(afe_payload, dict) else None
+            afe_trust = afe_payload.get("trust") if isinstance(afe_payload, dict) else None
+            afe_subject = afe_event.get("subject") if isinstance(afe_event, dict) else None
+            afe_producer = afe_event.get("producer") if isinstance(afe_event, dict) else None
+            afe_decision = afe_event.get("decision") if isinstance(afe_event, dict) else None
+            afe_execution = afe_event.get("execution") if isinstance(afe_event, dict) else None
+            afe_verification = afe_event.get("verification") if isinstance(afe_event, dict) else None
+            afe_sandbox = afe_event.get("sandbox") if isinstance(afe_event, dict) else None
+        except (ValueError, TypeError):
+            raise SignedApprovalRuntimeRejected("Vantage advisory Evidence payload is invalid") from None
+        try:
+            # Once the signed envelope references an AFE record, the worker
+            # must verify its source pin even if its own advisory-enable flag
+            # differs from the API process configuration.
+            pinned_vantage_commit = expected_vantage_commit()
+            pinned_vantage_tenant = expected_vantage_tenant_id()
+        except VantageAdapterError as exc:
+            raise SignedApprovalRuntimeRejected(f"Vantage advisory source pin is unavailable: {exc}") from None
+        if (
+            not isinstance(afe_payload, dict)
+            or afe_payload.get("schema_version") != "ola.afe.vantage.receipt.v1"
+            or afe_payload.get("tenant_id") != tenant_id
+            or pinned_vantage_tenant != tenant_id
+            or afe_payload.get("order_id") != order.id
+            or afe_payload.get("request_hash") != order.request_hash
+            or afe_payload.get("task_sha256") != order.request_hash
+            or not isinstance(afe_event, dict)
+            or afe_event.get("schema_version") != "afe.event.v1"
+            or afe_event.get("event_type") != "decision.issued"
+            or afe_event.get("tenant_id") != tenant_id
+            or not isinstance(afe_subject, dict)
+            or afe_subject.get("task_digest_sha256") != order.request_hash
+            or not isinstance(afe_producer, dict)
+            or afe_producer.get("source_commit") != pinned_vantage_commit
+            or not isinstance(afe_decision, dict)
+            or afe_decision.get("outcome") != (afe_assessment or {}).get("decision")
+            or not isinstance(afe_execution, dict)
+            or afe_execution.get("state") != "NOT_AUTHORIZED"
+            or not isinstance(afe_verification, dict)
+            or afe_verification.get("status") != "NOT_ASSESSED"
+            or not isinstance(afe_sandbox, dict)
+            or afe_sandbox.get("assertion") != "SIMULATION_ONLY"
+            or not isinstance(afe_assessment, dict)
+            or afe_assessment.get("task_sha256") != order.request_hash
+            or afe_assessment.get("runtime_commit") != pinned_vantage_commit
+            or afe_assessment.get("decision") not in {"ALLOW", "HUMAN_APPROVAL"}
+            or afe_assessment.get("effect_authorization") != "NONE"
+            or not isinstance(afe_trust, dict)
+            or afe_trust.get("vantage_transport_authenticated") is not True
+            or afe_trust.get("afe_event_schema_validated") is not True
+            or afe_trust.get("vantage_reported_commit_matches_expected") is not True
+            or afe_trust.get("vantage_response_signature_verified") is not False
+            or afe_trust.get("vantage_runtime_attestation_verified") is not False
+            or afe_trust.get("decision_semantically_verified") is not False
+            or afe_trust.get("sandbox_isolation_verified") is not False
+            or afe_trust.get("effect_authorization") != "NONE"
+        ):
+            raise SignedApprovalRuntimeRejected(
+                "Vantage advisory Evidence does not match the approved order or current trust policy"
+            )
     checkout_refs = [row for row in references if row["record_type"] == "stripe.checkout_created"]
     payment_refs = [row for row in references if row["record_type"] == "stripe.payment_confirmed"]
     if len(checkout_refs) != 1 or len(payment_refs) != 1:
