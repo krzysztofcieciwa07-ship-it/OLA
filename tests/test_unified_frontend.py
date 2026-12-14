@@ -42,7 +42,7 @@ def test_unified_frontend_contains_all_primary_modules_and_no_live_checkout():
     assert "/business-invoice-run" in html
     assert "/nina-run" in html
     assert "/evidence/verify" in html
-    assert "CHECKOUT NOT AVAILABLE" in html
+    assert "SPRZEDAŻ I CHECKOUT ZABLOKOWANE" in html
     assert 'aria-disabled="true"' in html
     assert 'for="key"' in html
     assert 'for="input"' in html
