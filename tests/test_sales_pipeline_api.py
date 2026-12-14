@@ -2,6 +2,8 @@
 import json
 import uuid
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.api_key_hashing import api_key_fingerprint
@@ -167,3 +169,16 @@ def test_sales_pipeline_requires_authentication_and_rejects_corrupted_chain(monk
     blocked = CLIENT.get("/sales/opportunities", headers={"X-API-Key": key})
     assert blocked.status_code == 409
     assert blocked.json()["detail"] == "sales evidence chain integrity check failed"
+
+def test_v4_sealer_and_independent_verifier_reserve_sales_event_prefix():
+    from app.evidence_v4 import InvalidRecordError, load_keyring, seal_payload_v4
+    from app.igor_evidence_verifier import _is_privileged_type
+
+    with pytest.raises(InvalidRecordError):
+        seal_payload_v4(
+            "sales.opportunity.snapshot",
+            {"opportunity_id": str(uuid.uuid4())},
+            load_keyring(),
+            producer="tenant_api",
+        )
+    assert _is_privileged_type("sales.opportunity.snapshot") is True
