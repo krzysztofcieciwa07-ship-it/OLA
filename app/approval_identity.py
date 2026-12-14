@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -22,6 +24,12 @@ class VerifiedSubject:
     issuer: str
     subject: str
     tenant_id: str
+    acr: str | None = None
+    amr: tuple[str, ...] = ()
+    auth_time: int | None = None
+    subject_fingerprint: str | None = None
+    fingerprint_key_id: str | None = None
+    session_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -150,11 +158,17 @@ def _key_for_kid(jwks: dict, kid: str):
         return None
 
 
-def verify_subject_token(token: str, *, environ=None) -> VerifiedSubject:
-    """Verify RS256 OIDC JWT and return only the issuer/subject/tenant binding.
+def verify_subject_token(
+    token: str,
+    *,
+    environ=None,
+    require_step_up: bool = False,
+    now: int | None = None,
+) -> VerifiedSubject:
+    """Verify an OIDC subject and, optionally, fresh MFA/session context.
 
-    No approval decision is made here. Callers must authorize the subject for
-    the tenant and compare author/reviewer subjects before any approval action.
+    Even when step-up is required this function does not resolve OLA membership
+    or roles and does not authorize an approval. Those checks remain separate.
     """
     config = _config(environ)
     if not isinstance(token, str) or not token or not token.isascii() or len(token) > _MAX_TOKEN_BYTES:
@@ -212,4 +226,127 @@ def verify_subject_token(token: str, *, environ=None) -> VerifiedSubject:
         or any(ord(ch) < 32 for ch in tenant_id)
     ):
         raise ApprovalIdentityError("required approval identity claims are invalid")
-    return VerifiedSubject(config.issuer, subject, tenant_id)
+    audience_claim = claims.get("aud")
+    authorized_party = claims.get("azp")
+    if isinstance(audience_claim, list) and len(audience_claim) > 1:
+        if authorized_party != config.audience:
+            raise ApprovalIdentityError("approval identity authorized-party claim is missing or invalid")
+    elif authorized_party is not None and authorized_party != config.audience:
+        raise ApprovalIdentityError("approval identity authorized-party claim is invalid")
+
+    if require_step_up is not True:
+        return VerifiedSubject(config.issuer, subject, tenant_id)
+
+    env = os.environ if environ is None else environ
+    allowed_acr = {
+        item.strip()
+        for item in env.get("OLA_APPROVAL_ALLOWED_ACR", "").split(",")
+        if item.strip()
+    }
+    required_amr = {
+        item.strip()
+        for item in env.get("OLA_APPROVAL_REQUIRED_AMR", "").split(",")
+        if item.strip()
+    }
+    key_hex = env.get("OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_HEX", "").strip()
+    fingerprint_key_id = env.get("OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_ID", "").strip()
+    if not allowed_acr or not required_amr or not key_hex or not fingerprint_key_id:
+        raise ApprovalIdentityError("Human Gate step-up policy or fingerprint key is not configured")
+    if (
+        len(fingerprint_key_id) > 128
+        or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", fingerprint_key_id)
+    ):
+        raise ApprovalIdentityError("Human Gate fingerprint key id is invalid")
+    try:
+        fingerprint_key = bytes.fromhex(key_hex)
+    except ValueError:
+        raise ApprovalIdentityError("Human Gate fingerprint key configuration is invalid") from None
+    if len(fingerprint_key) < 32:
+        raise ApprovalIdentityError("Human Gate fingerprint key must contain at least 32 bytes")
+
+    try:
+        max_age = int(env.get("OLA_APPROVAL_MAX_AUTH_AGE_SECONDS", "300"))
+    except (TypeError, ValueError):
+        raise ApprovalIdentityError("Human Gate authentication age policy is invalid") from None
+    if not 1 <= max_age <= 300:
+        raise ApprovalIdentityError("Human Gate authentication age must be from 1 to 300 seconds")
+
+    acr = claims.get("acr")
+    amr = claims.get("amr")
+    auth_time = claims.get("auth_time")
+    sid = claims.get("sid")
+    current_time = int(time.time()) if now is None else now
+    if not isinstance(current_time, int) or isinstance(current_time, bool) or current_time <= 0:
+        raise ApprovalIdentityError("Human Gate validation clock is invalid")
+    if not isinstance(acr, str) or acr not in allowed_acr:
+        raise ApprovalIdentityError("approval identity does not meet the configured ACR policy")
+    if (
+        not isinstance(amr, list)
+        or not amr
+        or any(
+            not isinstance(item, str)
+            or not item
+            or len(item) > 64
+            or any(ord(char) < 32 for char in item)
+            for item in amr
+        )
+        or len(set(amr)) != len(amr)
+        or not required_amr.issubset(set(amr))
+    ):
+        raise ApprovalIdentityError("approval identity does not meet the configured AMR policy")
+    if (
+        not isinstance(auth_time, int)
+        or isinstance(auth_time, bool)
+        or auth_time <= 0
+        or auth_time > current_time
+        or current_time - auth_time > max_age
+    ):
+        raise ApprovalIdentityError("approval identity step-up authentication is stale or invalid")
+    if (
+        not isinstance(sid, str)
+        or not sid
+        or len(sid) > 256
+        or any(ord(char) < 32 or ord(char) == 127 for char in sid)
+    ):
+        raise ApprovalIdentityError("approval identity session binding is missing or invalid")
+
+    try:
+        from .approval_contract_v1 import ApprovalContractError, oidc_subject_fingerprint
+        subject_fp = oidc_subject_fingerprint(
+            fingerprint_key,
+            fingerprint_key_id,
+            tenant_id,
+            config.issuer,
+            subject,
+        )["value"]
+    except (ApprovalContractError, ValueError, TypeError):
+        raise ApprovalIdentityError("approval identity tenant or fingerprint binding is invalid") from None
+
+    def _frame(value: str) -> bytes:
+        encoded = value.encode("utf-8")
+        return len(encoded).to_bytes(4, "big") + encoded
+
+    session_material = (
+        b"OLA-APPROVAL-SESSION-FINGERPRINT\x00v1\x00"
+        + _frame(tenant_id)
+        + _frame(config.issuer)
+        + _frame(subject)
+        + _frame(sid)
+    )
+    session_fingerprint = hmac.new(
+        fingerprint_key,
+        session_material,
+        hashlib.sha256,
+    ).hexdigest()
+
+    return VerifiedSubject(
+        config.issuer,
+        subject,
+        tenant_id,
+        acr=acr,
+        amr=tuple(amr),
+        auth_time=auth_time,
+        subject_fingerprint=subject_fp,
+        fingerprint_key_id=fingerprint_key_id,
+        session_fingerprint=session_fingerprint,
+    )
