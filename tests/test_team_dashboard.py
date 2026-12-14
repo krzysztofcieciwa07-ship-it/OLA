@@ -14,6 +14,9 @@ class DashboardParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.ids = set()
+        self.attributes_by_id = {}
+        self.text_by_id = {}
+        self._active_text_id = None
         self.scripts = []
         self.script_sources = []
         self.in_script = False
@@ -22,16 +25,24 @@ class DashboardParser(HTMLParser):
         attrs = dict(attrs)
         if attrs.get("id"):
             self.ids.add(attrs["id"])
+            self.attributes_by_id[attrs["id"]] = attrs
+        if tag == "strong" and attrs.get("id"):
+            self._active_text_id = attrs["id"]
         if tag == "script":
             self.in_script = True
             if attrs.get("src"):
                 self.script_sources.append(attrs["src"])
 
     def handle_endtag(self, tag):
+        if tag == "strong":
+            self._active_text_id = None
         if tag == "script":
             self.in_script = False
 
     def handle_data(self, data):
+        if self._active_text_id is not None:
+            current = self.text_by_id.get(self._active_text_id, "")
+            self.text_by_id[self._active_text_id] = current + data
         if self.in_script:
             self.scripts.append(data)
 
@@ -51,13 +62,18 @@ def _dashboard():
 
 
 def test_dashboard_is_the_unified_ola_surface_and_starts_unverified():
-    html, _, _ = _dashboard()
+    html, parsed, _ = _dashboard()
     assert "OLA di-OS | Centrum dowodzenia" in html
     assert "PRODUKCJA NIEPOTWIERDZONA" in html
     assert "Niezależna weryfikacja" in html
-    assert 'id="runtime-status" class="status">NOT_RUN<' in html
-    assert 'id="igor-status" class="status">UNKNOWN<' in html
-    assert 'id="gate-status" class="status warn">NOT_APPROVED<' in html
+    for element_id, expected_text, expected_class in (
+        ("runtime-status", "NOT_RUN", "status"),
+        ("igor-status", "UNKNOWN", "status"),
+        ("gate-status", "NOT_APPROVED", "warn"),
+    ):
+        assert parsed.text_by_id[element_id].strip() == expected_text
+        classes = parsed.attributes_by_id[element_id].get("class", "").split()
+        assert expected_class in classes
 
 
 def test_dashboard_uses_authenticated_api_and_exposes_one_module_for_each_workflow():

@@ -272,6 +272,11 @@ def transition_sales_opportunity(tenant_id, opportunity_id, body):
                     detail="sales opportunity has already reached a terminal stage",
                 )
             new_stage = body.get("stage", current["stage"])
+            if isinstance(new_stage, str) and new_stage in SALES_BLOCKED_STAGES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales offers, won deals and paid stages are not enabled",
+                )
             if not isinstance(new_stage, str) or new_stage not in SALES_STAGES:
                 raise HTTPException(status_code=400, detail="invalid sales stage")
             if (
@@ -1187,6 +1192,8 @@ SALES_WORKFLOWS = {
     "customer_support", "finance_ops", "sales_ops", "internal_operations",
 }
 SALES_STAGES = {"IDENTIFIED", "QUALIFIED", "DISCOVERY_READY", "NOT_A_FIT"}
+# Recognized downstream commercial states remain disabled in this pseudonymous pipeline.
+SALES_BLOCKED_STAGES = frozenset({"PROPOSAL_READY", "WON", "PAID", "CLOSED_WON"})
 SALES_TRANSITIONS = {
     "IDENTIFIED": {"QUALIFIED", "NOT_A_FIT"},
     "QUALIFIED": {"DISCOVERY_READY", "NOT_A_FIT"},

@@ -43,7 +43,9 @@ def test_12h_concurrency_isolates_prs_from_main_evidence_runs():
 
     assert "github.event.pull_request.number" in group
     assert "github.ref" in group
-    assert "cancel-in-progress: false" in source
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in source
+    assert "OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in source
+    assert "ola-auto-evidence-${{ env.OLA_SOURCE_SHA }}" in source
 
 
 def test_final_gate_verifies_nested_nina_igor_and_aggregator_in_12h_run():

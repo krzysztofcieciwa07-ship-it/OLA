@@ -144,6 +144,12 @@ def test_sales_pipeline_blocks_offer_and_won_stages_and_invalid_transitions():
         )
         assert blocked.status_code == 409
 
+    unknown_stage = CLIENT.patch(
+        f"/sales/opportunities/{opportunity_id}",
+        headers=headers, json={"stage": "NOT_A_REAL_STAGE"},
+    )
+    assert unknown_stage.status_code == 400
+
     invalid_skip = CLIENT.patch(
         f"/sales/opportunities/{opportunity_id}",
         headers=headers, json={"stage": "DISCOVERY_READY"},

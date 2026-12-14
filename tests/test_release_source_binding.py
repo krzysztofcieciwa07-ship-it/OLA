@@ -53,10 +53,12 @@ class ReleaseSourceBindingTest(unittest.TestCase):
 
 
 
-    def test_12h_evidence_flow_pr_runs_are_scoped_to_the_exact_source_sha(self):
+    def test_12h_evidence_flow_uses_exact_sha_and_pr_scoped_cancellation(self):
         workflow = (ROOT / ".github/workflows/ola-12h-autoflow.yml").read_text(encoding="utf-8")
-        self.assertIn("group: ola-12h-autoflow-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || 'main' }}", workflow)
-        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("group: ola-12h-autoflow-${{ github.event.pull_request.number || github.ref }}", workflow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
+        self.assertIn("OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+        self.assertIn("ola-auto-evidence-${{ env.OLA_SOURCE_SHA }}", workflow)
 
     def test_final_gate_never_accepts_evidence_from_another_commit(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
