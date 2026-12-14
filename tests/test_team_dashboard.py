@@ -306,3 +306,17 @@ def test_sales_pipeline_distinguishes_unestimated_opportunities_from_zero_value(
     assert 'id="sales-estimate-count"' in TestClient(app).get("/").text
     assert 'data.pipeline_estimated_count||0' in script
     assert 'data.pipeline_unestimated_count||0' in script
+
+def test_idempotency_key_generation_requires_web_crypto_and_has_no_weak_fallback():
+    _, _, script = _dashboard()
+    start = script.index("function newIdempotencyKey")
+    end = script.index("function formatEur", start)
+    generator = script[start:end]
+    assert 'window.crypto.getRandomValues(bytes)' in generator
+    assert "Math.random" not in generator
+    assert 'return null' in generator
+    create_start = script.index("async function createSalesOpportunity")
+    create_end = script.index("async function updateOpportunityStage", create_start)
+    create = script[create_start:create_end]
+    assert 'if(!generatedKey)' in create
+    assert 'Zapis został wstrzymany' in create
