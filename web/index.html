@@ -147,7 +147,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
 (function(){
   const $ = function(s){return document.querySelector(s);};
   const $$ = function(s){return Array.from(document.querySelectorAll(s));};
-  const state = {messages:[],evidenceCursor:null,evidenceLoaded:0,evidenceExhausted:false,evidenceIds:[],boundApiKey:null};
+  const state = {messages:[],evidenceCursor:null,evidenceLoaded:0,evidenceExhausted:false,evidenceIds:[],boundApiKey:null,tenantEpoch:0,activeRequests:new Set()};
   const keyInput = $("#key");
 
   function setStatus(selector,value,tone){
@@ -186,6 +186,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     const timeoutValue=Number(opts.timeoutMs);
     const timeoutMs=Number.isFinite(timeoutValue)?Math.max(1000,Math.min(timeoutValue,60000)):15000;
     const controller=new AbortController();
+    const requestEpoch=state.tenantEpoch;
+    if(needsAuth) state.activeRequests.add(controller);
     const timeout=setTimeout(function(){controller.abort();},timeoutMs);
     let response,data={};
     try{
@@ -200,6 +202,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         catch(_){data={detail:raw.slice(0,2000)};}
       }
     }catch(error){
+      if(needsAuth&&requestEpoch!==state.tenantEpoch) throw new Error("Odpowiedź odrzucona po zmianie klucza API.");
       if(needsAuth) setStatus("#key-status","BŁĄD POŁĄCZENIA","bad");
       if(controller.signal.aborted){
         throw new Error("Przekroczono limit czasu ("+Math.round(timeoutMs/1000)+" s) dla "+path+".");
@@ -207,7 +210,9 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       throw error;
     }finally{
       clearTimeout(timeout);
+      if(needsAuth) state.activeRequests.delete(controller);
     }
+    if(needsAuth&&requestEpoch!==state.tenantEpoch) throw new Error("Odpowiedź odrzucona po zmianie klucza API.");
     if(needsAuth) setStatus("#key-status",response.status===401?"KLUCZ ODRZUCONY":response.ok?"KLUCZ PRZYJĘTY":"API: "+response.status,response.status===401?"bad":response.ok?"good":"warn");
     return {ok:response.ok,status:response.status,data:data};
   }
@@ -413,6 +418,9 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   $("#load-more-button").addEventListener("click",function(){loadEvidence(false);});
   $("#refresh-status").addEventListener("click",refreshSystemStatus);$("#refresh-overview").addEventListener("click",refreshSystemStatus);
   function resetTenantWorkspace(){
+    state.tenantEpoch+=1;
+    state.activeRequests.forEach(function(controller){controller.abort();});
+    state.activeRequests.clear();
     state.messages=[];
     state.evidenceCursor=null;
     state.evidenceLoaded=0;
