@@ -32,7 +32,7 @@ def test_unified_frontend_contains_all_primary_modules_and_no_live_checkout():
         'id="audit-button"',
         'id="invoice-button"',
         'id="verify-button"',
-        'id="load-evidence-button"',
+        'id="evidence-button"',
     ):
         assert marker in html
 
