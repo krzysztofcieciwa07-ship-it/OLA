@@ -532,3 +532,21 @@ def test_pipeline_without_any_estimates_is_not_reported_as_zero_value():
     assert body["pipeline_value_status"] == "NOT_ESTIMATED"
     assert body["pipeline_estimated_count"] == 0
     assert body["pipeline_unestimated_count"] == 1
+
+def test_partially_estimated_pipeline_sums_only_entered_estimates():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    first = _create_opportunity(
+        headers, _valid_opportunity(estimated_value_cents=49000)
+    )
+    second = _create_opportunity(
+        headers, _valid_opportunity(estimated_value_cents=None)
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+    summary = CLIENT.get("/sales/opportunities", headers=headers).json()
+    assert summary["open_count"] == 2
+    assert summary["pipeline_value_status"] == "ESTIMATED"
+    assert summary["pipeline_value_cents"] == 49000
+    assert summary["pipeline_estimated_count"] == 1
+    assert summary["pipeline_unestimated_count"] == 1
