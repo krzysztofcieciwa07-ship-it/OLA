@@ -10,7 +10,7 @@
 :root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#080c16;--card:#111a29;--line:#2c3950;--text:#edf2fa;--muted:#9baac0;--accent:#9996ff;--mint:#6fe0cf;--good:#8de6bd;--warn:#f0ca82;--bad:#ff9dad}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 10% 0%,#20274c 0,transparent 42%),var(--bg);color:var(--text)}
 button,input,textarea{font:inherit}button{border:1px solid #53617b;border-radius:10px;background:#202b40;color:var(--text);padding:11px 14px;font-weight:700;cursor:pointer}button:hover:not(:disabled){border-color:#9c9bff;background:#2c3651}button.primary{background:linear-gradient(115deg,#625fc2,#4a75a4);border-color:#8b8bdb}button:disabled{opacity:.48;cursor:not-allowed}
-input,textarea{width:100%;border:1px solid #43516c;border-radius:10px;background:#090f1d;color:var(--text);padding:12px 13px;outline:none}textarea{min-height:108px;resize:vertical;line-height:1.55}input:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #aaa8ff;outline-offset:3px}
+input,textarea,select{width:100%;border:1px solid #43516c;border-radius:10px;background:#090f1d;color:var(--text);padding:12px 13px;outline:none}textarea{min-height:108px;resize:vertical;line-height:1.55}input:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #aaa8ff;outline-offset:3px}
 a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:22px 0 42px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:32px}.brand{display:flex;align-items:center;gap:11px;color:var(--text);font-weight:850;font-size:18px;text-decoration:none}.orb{width:28px;height:28px;border-radius:10px;background:conic-gradient(var(--mint),#7775eb,#b19eff,var(--mint));box-shadow:0 0 23px #8a83f466}.top-status{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .eyebrow,.module-code{font-size:10px;font-weight:850;letter-spacing:.16em;text-transform:uppercase;color:var(--mint)}.hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(230px,.65fr);gap:22px;align-items:end;margin-bottom:24px}h1{font-size:clamp(35px,5.5vw,60px);line-height:1.03;letter-spacing:-.055em;margin:12px 0 15px}h1 em{font-style:normal;color:#aaa6ff}h2{font-size:20px;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:16px;margin:0 0 7px}p{color:var(--muted);line-height:1.6;margin:8px 0}.lead{font-size:15px;max-width:730px;margin:0}.hero-note{background:linear-gradient(150deg,#171f35,#101725);border:1px solid var(--line);border-radius:15px;padding:16px}.hero-note strong{display:block;font-size:13px;margin:5px 0}.hero-note p{font-size:12px;margin:4px 0}
 .badge,.status{display:inline-flex;align-items:center;justify-content:center;min-height:23px;padding:4px 8px;border-radius:999px;border:1px solid #4b5870;background:#222d41;color:#d9e2f1;font-size:9px;font-weight:850;letter-spacing:.04em;white-space:nowrap}.status.good{border-color:#376e5c;background:#173b33;color:var(--good)}.status.warn{border-color:#806943;background:#3e321f;color:var(--warn)}.status.bad{border-color:#824e5c;background:#452731;color:var(--bad)}
@@ -101,11 +101,42 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
 </section>
 
 <section id="panel-revenue" class="view-panel" data-panel="revenue" hidden>
-  <div class="offer-hero"><div class="eyebrow">OLA EXECUTION AUDIT · PODGLĄD PRODUKTU</div><h2>Twoje AI mówi, że zadanie się udało. Czy potrafisz to udowodnić?</h2><p>OLA porządkuje przebieg zadania, rejestruje kontrolowane dowody i pozwala sprawdzić integralność wyniku. To demonstracja techniczna, nie aktywny checkout ani certyfikacja klienta.</p>
-    <div class="actions"><span class="status warn" aria-disabled="true">CHECKOUT NOT AVAILABLE</span><button type="button" data-go="work" class="primary">Uruchom demonstrację</button></div>
+  <div class="offer-hero"><div class="eyebrow">OLA EXECUTION AUDIT · PRODUKT I SPRZEDAŻ</div><h2>Od kontrolowanego demo do płatnej usługi.</h2><p>OLA porządkuje przebieg zadania, rejestruje kontrolowane dowody i pozwala sprawdzić integralność wyniku. Ten panel wspiera kwalifikację szans sprzedaży — nie wysyła ofert, nie przyjmuje danych kontaktowych i nie uruchamia płatności.</p>
+    <div class="actions"><span class="status warn" aria-disabled="true">SPRZEDAŻ I CHECKOUT ZABLOKOWANE</span><button type="button" data-go="work" class="primary">Uruchom demonstrację</button></div>
   </div>
   <div class="offer-points"><div class="offer-point"><strong>Kontrolowany przebieg</strong><span>Ograniczone zadanie NINA z zachowaniem granicy narzędzi.</span></div><div class="offer-point"><strong>Rejestr Evidence</strong><span>Rekordy tenant-scoped, identyfikatory i łańcuch hashy.</span></div><div class="offer-point"><strong>Niezależna kontrola</strong><span>Sprawdzenie integralności zapisanych rekordów przez IGOR.</span></div><div class="offer-point"><strong>Jawne ograniczenia</strong><span>Brak potwierdzenia źródła zdarzeń, pełnej izolacji i produkcyjnego GO.</span></div></div>
-  <div class="card"><h3>Stan komercyjny</h3><div class="detail-list"><div class="detail"><span>Aktywny checkout</span><strong class="status bad">WYŁĄCZONY</strong></div><div class="detail"><span>Aktywna cena / płatność</span><strong class="status warn">NIEPOTWIERDZONE</strong></div><div class="detail"><span>Publiczne wdrożenie dla klienta</span><strong class="status warn">NIEPOTWIERDZONE</strong></div><div class="detail"><span>Certyfikacja / audyt niezależny</span><strong class="status bad">NIE JEST OFEROWANA</strong></div></div><p>Panel nie przyjmuje płatności i nie zbiera danych klienta. Przed sprzedażą wymagane są odrębne kontrole prawne, operacyjne, Human Gate i produkcyjne.</p></div>
+  <div class="card">
+    <div class="section-title"><div><h3>Lejek sprzedażowy OLA</h3><p>Wewnętrzne, pseudonimowe szanse. Bez danych osób, danych kontaktowych i treści klientów.</p></div><span class="status warn">INTERNAL ONLY</span></div>
+    <div class="status-grid">
+      <div class="status-tile"><span>Otwarte szanse</span><strong id="sales-count" class="status">—</strong></div>
+      <div class="status-tile"><span>Potencjalna wartość · bez wag</span><strong id="sales-value" class="status">—</strong></div>
+      <div class="status-tile"><span>Przychód potwierdzony płatnością</span><strong id="sales-revenue" class="status">—</strong></div>
+    </div>
+    <p class="warning" style="margin-top:13px">Nie wpisuj nazwy firmy ani osoby, e-maila, telefonu, danych finansowych, dokumentów, identyfikatorów klienta ani opisów swobodnym tekstem. Formularz przyjmuje wyłącznie kategorie i wewnętrzną kwotę szacunkową. Kwota nie jest ceną ani ofertą.</p>
+    <form id="sales-form" style="margin-top:15px">
+      <div class="grid two">
+        <div><label for="sales-segment">Segment rynku</label><select id="sales-segment" required><option value="saas">SaaS / software</option><option value="agency">Agencja</option><option value="fintech">Fintech</option><option value="operations">Operacje / back-office</option><option value="other">Inny</option></select></div>
+        <div><label for="sales-problem">Problem do rozwiązania</label><select id="sales-problem" required><option value="agent_evidence">Dowody działań AI</option><option value="approval_control">Kontrola zatwierdzeń</option><option value="audit_readiness">Gotowość audytowa</option><option value="manual_reconciliation">Ręczne uzgadnianie</option></select></div>
+        <div><label for="sales-workflow">Rodzaj procesu</label><select id="sales-workflow" required><option value="customer_support">Obsługa klienta</option><option value="finance_ops">Finanse / księgowość</option><option value="sales_ops">Sprzedaż</option><option value="internal_operations">Operacje wewnętrzne</option></select></div>
+        <div><label for="sales-estimate">Szacowana wartość szansy (€)</label><input id="sales-estimate" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="Opcjonalnie"></div>
+      </div>
+      <div class="actions"><button id="sales-create-button" class="primary" type="submit">Dodaj szansę</button><button id="sales-load-button" type="button">Odśwież lejek</button><span id="sales-status" class="status">NIE WCZYTANO</span></div>
+    </form>
+    <div id="sales-opportunity-list" class="record-list" aria-live="polite"><p class="hint">Wklej klucz API OLA i wybierz „Odśwież lejek”.</p></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Warunki kolejnego etapu</h3><div class="detail-list">
+    <div class="detail"><span>Eksport kontaktów / CRM z danymi osobowymi</span><strong class="status bad">WYŁĄCZONE</strong></div>
+    <div class="detail"><span>Wysyłka ofert i follow-upów</span><strong class="status bad">WYŁĄCZONE</strong></div>
+    <div class="detail"><span>Legalny sprzedawca i fakturowanie</span><strong class="status bad">NIEZWERYFIKOWANE</strong></div>
+    <div class="detail"><span>Checkout / płatności</span><strong class="status bad">WYŁĄCZONE</strong></div>
+    <div class="detail"><span>Automatyczne uznanie przychodu</span><strong class="status bad">WYŁĄCZONE</strong></div>
+  </div><p>Etap „Gotowość do discovery” oznacza wyłącznie wewnętrzne przygotowanie. Nie oznacza umówionego spotkania ani zgody na kontakt handlowy. Przychód nie jest księgowany przez lejek; wymaga potwierdzonego zdarzenia płatności i zgodnej ścieżki fakturowania.</p></div>
+  <div class="card" style="margin-top:14px"><h3>Aktualne granice komercyjne</h3><div class="detail-list">
+    <div class="detail"><span>Aktywny checkout</span><strong class="status bad">WYŁĄCZONY</strong></div>
+    <div class="detail"><span>Aktywna cena / płatność</span><strong class="status warn">NIEPOTWIERDZONE</strong></div>
+    <div class="detail"><span>Publiczne wdrożenie dla klienta</span><strong class="status warn">NIEPOTWIERDZONE</strong></div>
+    <div class="detail"><span>Certyfikacja / audyt niezależny</span><strong class="status bad">NIE JEST OFEROWANA</strong></div>
+  </div></div>
 </section>
 </main>
 <footer class="foot">OLA di-OS · Jeden interfejs dla pracy, kontroli i dowodów · Bez automatycznego zatwierdzania operacji zewnętrznych.</footer>
@@ -250,6 +281,97 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     }catch(error){showOutput("#invoice-output",error.message||"Przykład faktury nie został wykonany.");}
     finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
+  function formatEur(cents){
+    const value=(Number(cents)||0)/100;
+    try{return new Intl.NumberFormat("pl-BE",{style:"currency",currency:"EUR",maximumFractionDigits:2}).format(value);}
+    catch(_){return "€"+value.toFixed(2);}
+  }
+  function stageName(stage){
+    return ({
+      IDENTIFIED:"Zidentyfikowana",
+      QUALIFIED:"Zakwalifikowana",
+      DISCOVERY_READY:"Gotowość do discovery · zablokowana przed kontaktem",
+      NOT_A_FIT:"Poza zakresem"
+    })[stage]||"Nieznany etap";
+  }
+  function renderOpportunity(item){
+    const article=document.createElement("article");
+    const top=document.createElement("div"),title=document.createElement("strong"),status=document.createElement("span");
+    const meta=document.createElement("p"),next=document.createElement("p"),value=document.createElement("div"),actions=document.createElement("div");
+    article.className="record";top.className="record-top";title.textContent="Szansa "+String(item.opportunity_id||"").slice(0,8).toUpperCase();
+    status.className="status warn";status.textContent=stageName(item.stage);
+    meta.className="hint";meta.textContent=[item.segment,item.problem,item.workflow].join(" · ");
+    next.className="hint";next.textContent="Następny krok: "+String(item.next_action||"UNKNOWN").replaceAll("_"," ").toLowerCase();
+    value.className="record-hash";value.textContent="Wartość szacunkowa: "+(item.estimated_value_cents===null?"nie podano":formatEur(item.estimated_value_cents))+" · to nie jest przychód";
+    top.append(title,status);article.append(top,meta,next,value);actions.className="actions";
+    function addStageButton(label,stage){
+      const button=document.createElement("button");button.type="button";button.textContent=label;
+      button.addEventListener("click",function(){updateOpportunityStage(item.opportunity_id,stage);});
+      actions.appendChild(button);
+    }
+    if(item.stage==="IDENTIFIED"){addStageButton("Zakwalifikuj","QUALIFIED");addStageButton("Poza zakresem","NOT_A_FIT");}
+    if(item.stage==="QUALIFIED"){addStageButton("Przygotuj discovery","DISCOVERY_READY");addStageButton("Poza zakresem","NOT_A_FIT");}
+    if(item.stage==="DISCOVERY_READY"){
+      const gate=document.createElement("span");gate.className="warning";gate.textContent="Dalszy krok zablokowany: najpierw legalny sprzedawca i fakturowanie.";actions.appendChild(gate);
+    }
+    article.appendChild(actions);return article;
+  }
+  async function loadSalesPipeline(){
+    busy(["#sales-load-button","#sales-create-button"],true);
+    setStatus("#sales-status","WCZYTYWANIE","warn");
+    try{
+      const result=await api("/sales/opportunities",{timeoutMs:20000});
+      if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
+      const data=result.data||{},list=$("#sales-opportunity-list");
+      list.replaceChildren();
+      const items=Array.isArray(data.opportunities)?data.opportunities:[];
+      items.forEach(function(item){list.appendChild(renderOpportunity(item));});
+      if(!items.length){const empty=document.createElement("p");empty.className="hint";empty.textContent="Lejek jest pusty. Nie dodano jeszcze żadnych pseudonimowych szans.";list.appendChild(empty);}
+      $("#sales-count").textContent=String(data.open_count===undefined?"—":data.open_count);
+      $("#sales-value").textContent=formatEur(data.pipeline_value_cents);
+      $("#sales-revenue").textContent=formatEur(data.verified_revenue_cents);
+      setStatus("#sales-status","LEJEK WCZYTANY","good");
+    }catch(error){
+      setStatus("#sales-status","BŁĄD ODCZYTU","bad");
+      showOutput("#sales-opportunity-list",error.message||"Nie udało się wczytać lejka.");
+    }finally{busy(["#sales-load-button","#sales-create-button"],false);}
+  }
+  async function createSalesOpportunity(event){
+    event.preventDefault();
+    const raw=$("#sales-estimate").value.trim();
+    const estimated=raw===""?null:Math.round(Number(raw)*100);
+    if(raw!==""&&(!Number.isSafeInteger(estimated)||estimated<0||estimated>100000000)){
+      setStatus("#sales-status","NIEPRAWIDŁOWA KWOTA","bad");return;
+    }
+    busy(["#sales-load-button","#sales-create-button"],true);
+    setStatus("#sales-status","ZAPISYWANIE","warn");
+    try{
+      const result=await api("/sales/opportunities",{method:"POST",timeoutMs:20000,body:{
+        segment:$("#sales-segment").value,
+        problem:$("#sales-problem").value,
+        workflow:$("#sales-workflow").value,
+        estimated_value_cents:estimated
+      }});
+      if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
+      $("#sales-estimate").value="";
+      await loadSalesPipeline();
+      setStatus("#sales-status","SZANSA ZAPISANA","good");
+    }catch(error){setStatus("#sales-status","BŁĄD ZAPISU","bad");}
+    finally{busy(["#sales-load-button","#sales-create-button"],false);}
+  }
+  async function updateOpportunityStage(opportunityId,stage){
+    busy(["#sales-load-button","#sales-create-button"],true);
+    setStatus("#sales-status","AKTUALIZACJA ETAPU","warn");
+    try{
+      const result=await api("/sales/opportunities/"+encodeURIComponent(opportunityId),{
+        method:"PATCH",timeoutMs:20000,body:{stage:stage}
+      });
+      if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
+      await loadSalesPipeline();
+      setStatus("#sales-status","ETAP ZAKTUALIZOWANY","good");
+    }catch(error){setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");}
+    finally{busy(["#sales-load-button","#sales-create-button"],false);}
+  }
   async function verifyEvidence(){
     setStatus("#chain-status","SPRAWDZANIE","warn");setStatus("#overview-evidence","SPRAWDZANIE","warn");busy(["#verify-button"],true);
     try{
@@ -289,6 +411,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   $("#load-more-button").addEventListener("click",function(){loadEvidence(false);});
   $("#refresh-status").addEventListener("click",refreshSystemStatus);$("#refresh-overview").addEventListener("click",refreshSystemStatus);
   $("#clear-key").addEventListener("click",function(){keyInput.value="";setStatus("#key-status","KLUCZ WYCZYSZCZONY Z PANELU","warn");keyInput.focus();});
+  $("#sales-form").addEventListener("submit",createSalesOpportunity);$("#sales-load-button").addEventListener("click",loadSalesPipeline);
   $("#clear-chat").addEventListener("click",function(){state.messages=[];$("#chat-log").replaceChildren();addChat("OLA","Historia rozmowy została wyczyszczona w tej karcie.");});
   window.addEventListener("hashchange",function(){setView(location.hash.slice(1));});
   window.addEventListener("beforeunload",function(){keyInput.value="";});
