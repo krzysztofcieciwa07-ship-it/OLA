@@ -102,7 +102,7 @@
         <div><label for="sales-segment">Segment rynku</label><select id="sales-segment" required><option value="saas">SaaS / software</option><option value="agency">Agencja</option><option value="fintech">Fintech</option><option value="operations">Operacje / back-office</option><option value="other">Inny</option></select></div>
         <div><label for="sales-problem">Problem do rozwiązania</label><select id="sales-problem" required><option value="agent_evidence">Dowody działań AI</option><option value="approval_control">Kontrola zatwierdzeń</option><option value="audit_readiness">Gotowość audytowa</option><option value="manual_reconciliation">Ręczne uzgadnianie</option></select></div>
         <div><label for="sales-workflow">Rodzaj procesu</label><select id="sales-workflow" required><option value="customer_support">Obsługa klienta</option><option value="finance_ops">Finanse / księgowość</option><option value="sales_ops">Sprzedaż</option><option value="internal_operations">Operacje wewnętrzne</option></select></div>
-        <div><label for="sales-estimate">Szacowana wartość szansy (€)</label><input id="sales-estimate" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="Opcjonalnie"></div>
+        <div><label for="sales-estimate">Szacowana wartość szansy (€)</label><input id="sales-estimate" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" placeholder="Opcjonalnie"></div>
       </div>
       <div class="actions"><button id="sales-create-button" class="primary" type="submit">Dodaj szansę</button><button id="sales-load-button" type="button">Odśwież lejek</button><span id="sales-status" role="status" aria-live="polite" class="status">NIE WCZYTANO</span></div>
     </form>
