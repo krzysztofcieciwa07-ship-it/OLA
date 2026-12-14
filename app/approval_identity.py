@@ -234,7 +234,9 @@ def verify_subject_token(
     elif authorized_party is not None and authorized_party != config.audience:
         raise ApprovalIdentityError("approval identity authorized-party claim is invalid")
 
-    if require_step_up is not True:
+    if type(require_step_up) is not bool:
+        raise ApprovalIdentityError("Human Gate step-up requirement must be an explicit boolean")
+    if not require_step_up:
         return VerifiedSubject(config.issuer, subject, tenant_id)
 
     env = os.environ if environ is None else environ

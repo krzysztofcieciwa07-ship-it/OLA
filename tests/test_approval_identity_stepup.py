@@ -120,7 +120,7 @@ def test_session_fingerprint_is_stable_and_bound_to_sid(monkeypatch, env, keypai
 @pytest.mark.parametrize("override", [
     {"auth_time": None},
     {"auth_time": True},
-    {"auth_time": int(time.time()) + 1},
+    {"auth_time": "future"},
     {"auth_time": int(time.time()) - 301},
     {"acr": "urn:ola:loa:1"},
     {"amr": ["pwd"]},
@@ -132,9 +132,12 @@ def test_invalid_or_stale_step_up_claims_fail_closed(monkeypatch, env, keypair, 
     private_key, jwk = keypair
     mock_jwks(monkeypatch, jwk)
     now = int(time.time())
+    changes = dict(override)
+    if changes.get("auth_time") == "future":
+        changes["auth_time"] = now + 1
     with pytest.raises(ai.ApprovalIdentityError):
         ai.verify_subject_token(
-            make_token(private_key, now=now, **override),
+            make_token(private_key, now=now, **changes),
             environ=env,
             require_step_up=True,
             now=now,
@@ -229,3 +232,15 @@ def test_legacy_verification_does_not_infer_roles_from_claims(monkeypatch, env, 
     assert result.acr is None
     assert result.amr == ()
     assert not hasattr(result, "role")
+
+
+
+def test_step_up_flag_must_be_an_explicit_boolean(monkeypatch, env, keypair):
+    private_key, jwk = keypair
+    mock_jwks(monkeypatch, jwk)
+    with pytest.raises(ai.ApprovalIdentityError, match="explicit boolean"):
+        ai.verify_subject_token(
+            make_token(private_key),
+            environ=env,
+            require_step_up="yes",
+        )
