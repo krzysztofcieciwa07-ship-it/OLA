@@ -380,15 +380,17 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         idempotencyKey:state.pendingSalesIdempotencyKey
       });
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
-      state.pendingSalesIdempotencyKey=null;
-      state.pendingSalesFingerprint=null;
       $("#sales-estimate").value="";
       const refreshed=await loadSalesPipeline();
+      if(refreshed){
+        state.pendingSalesIdempotencyKey=null;
+        state.pendingSalesFingerprint=null;
+      }
       setStatus(
         "#sales-status",
         refreshed
           ? (result.data.deduplicated?"ZAPIS JUŻ ISTNIAŁ":"SZANSA ZAPISANA")
-          : "ZAPISANO · NIE UDAŁO SIĘ ODŚWIEŻYĆ",
+          : "ZAPISANO · PONÓW ODŚWIEŻENIE BEZ DUPLIKATU",
         refreshed?"good":"warn"
       );
     }catch(error){
