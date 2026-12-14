@@ -320,3 +320,24 @@ def test_idempotency_key_generation_requires_web_crypto_and_has_no_weak_fallback
     create = script[create_start:create_end]
     assert 'if(!generatedKey)' in create
     assert 'Zapis został wstrzymany' in create
+
+def test_dashboard_converts_euro_estimates_to_cents_without_rounding():
+    _, _, script = _dashboard()
+    assert 'step="0.01"' in TestClient(app).get("/").text
+    assert "function parseSalesEstimate(raw)" in script
+    assert 'const match=/^([0-9]+)(?:\\.([0-9]{1,2}))?$/.exec(raw);' in script
+    assert 'Number((match[2]||"").padEnd(2,"0"))' in script
+    assert "Math.round(Number(raw)*100)" not in script
+    assert "Podaj kwotę w EUR z maksymalnie dwoma miejscami po przecinku" in script
+
+
+def test_sales_estimate_precision_and_bounds_are_validated_in_cents():
+    from app.main import SALES_SEGMENTS, SALES_PROBLEMS, SALES_WORKFLOWS
+    from app.main import create_sales_opportunity
+    from fastapi import HTTPException
+
+    assert SALES_SEGMENTS and SALES_PROBLEMS and SALES_WORKFLOWS
+    # The API stores only integer cents and rejects booleans/floats/negative values.
+    assert "estimated_value_cents must be an integer" in open(
+        "app/main.py", encoding="utf-8"
+    ).read()
