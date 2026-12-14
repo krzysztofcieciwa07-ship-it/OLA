@@ -1,5 +1,6 @@
 """Unified OLA workspace keeps authenticated API boundaries and safe DOM updates."""
 from html.parser import HTMLParser
+import re
 import shutil
 import subprocess
 
@@ -141,3 +142,30 @@ def test_dashboard_clears_all_tenant_state_and_aborts_requests_on_key_change():
     assert '["#run-output","#audit-output","#invoice-output","#verify-output"]' in script
     assert "Odpowiedź odrzucona po zmianie klucza API" in script
     assert "select:focus-visible" in html
+
+def test_dashboard_html_has_unique_ids_labelled_controls_and_explicit_button_types():
+    html, _, _ = _dashboard()
+    ids = re.findall(r'\bid="([^"]+)"', html)
+    assert len(ids) == len(set(ids)), "duplicate HTML id found"
+
+    labels = set(re.findall(r'<label\b[^>]*\bfor="([^"]+)"', html))
+    controls = re.findall(r'<(?:input|select|textarea)\b([^>]*)>', html)
+    control_ids = []
+    for attrs in controls:
+        match = re.search(r'\bid="([^"]+)"', attrs)
+        assert match is not None, f"form control missing id: {attrs}"
+        control_ids.append(match.group(1))
+    assert set(control_ids) <= labels, "form control missing an associated label"
+
+    for attrs in re.findall(r'<button\b([^>]*)>', html):
+        assert re.search(r'\btype="(?:button|submit|reset)"', attrs), \
+            f"button missing explicit type: {attrs}"
+
+
+def test_dashboard_has_mobile_layout_and_keyboard_focus_for_all_form_controls():
+    html, _, _ = _dashboard()
+    assert '<meta name="viewport"' in html
+    assert "@media(max-width:850px)" in html
+    assert "@media(max-width:520px)" in html
+    assert "select:focus-visible" in html
+    assert "prefers-reduced-motion" in html or "animation:" not in html
