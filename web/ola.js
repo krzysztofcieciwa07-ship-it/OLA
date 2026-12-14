@@ -162,9 +162,9 @@
     finally{if(requestEpoch===state.tenantEpoch) busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
   function newIdempotencyKey(){
+    if(!window.crypto||typeof window.crypto.getRandomValues!=="function") return null;
     const bytes=new Uint8Array(16);
-    if(window.crypto&&typeof window.crypto.getRandomValues==="function") window.crypto.getRandomValues(bytes);
-    else for(let i=0;i<bytes.length;i++) bytes[i]=Math.floor(Math.random()*256);
+    window.crypto.getRandomValues(bytes);
     bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
     const hex=Array.from(bytes,function(value){return value.toString(16).padStart(2,"0");}).join("");
     return hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20);
@@ -274,8 +274,14 @@
     };
     const fingerprint=JSON.stringify(body);
     if(state.pendingSalesFingerprint!==fingerprint||!state.pendingSalesIdempotencyKey){
+      const generatedKey=newIdempotencyKey();
+      if(!generatedKey){
+        setStatus("#sales-status","BRAK BEZPIECZNEGO GENERATORA KLUCZA","bad");
+        showOutput("#sales-opportunity-list","Ta przeglądarka nie udostępnia bezpiecznego generatora identyfikatorów. Zapis został wstrzymany.");
+        return;
+      }
       state.pendingSalesFingerprint=fingerprint;
-      state.pendingSalesIdempotencyKey=newIdempotencyKey();
+      state.pendingSalesIdempotencyKey=generatedKey;
     }
     busy(["#sales-load-button","#sales-create-button"],true);
     setSalesActionsDisabled(true);
