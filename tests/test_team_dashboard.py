@@ -188,3 +188,27 @@ def test_dashboard_retains_the_same_idempotency_key_until_refresh_completes():
     assert create_fn.index("const refreshed=await loadSalesPipeline()") < create_fn.index("state.pendingSalesIdempotencyKey=null")
     assert create_fn.index("if(refreshed){") < create_fn.index("state.pendingSalesIdempotencyKey=null")
     assert "PONÓW ODŚWIEŻENIE BEZ DUPLIKATU" in create_fn
+
+def test_dashboard_guards_every_async_handler_with_the_current_tenant_epoch():
+    _, _, script = _dashboard()
+    names = [
+        "sendChat", "runNina", "runAudit", "runInvoice", "loadSalesPipeline",
+        "createSalesOpportunity", "updateOpportunityStage", "verifyEvidence",
+        "loadEvidence",
+    ]
+    for index, name in enumerate(names):
+        start = script.index(f"async function {name}(")
+        later = [
+            script.find(f"async function {other}(", start + 1)
+            for other in names
+            if other != name and script.find(f"async function {other}(", start + 1) >= 0
+        ]
+        end = min(later) if later else len(script)
+        block = script[start:end]
+        assert "const requestEpoch=state.tenantEpoch;" in block, name
+        assert "requestEpoch===state.tenantEpoch" in block, name
+        assert 'error.code==="STALE_TENANT"' in block, name
+    assert "state.messages=next.concat([{role:\"assistant\",content:answer}]).slice(-20);" in script
+    assert "while(log.children.length>100)" in script
+    assert 'window.addEventListener("pagehide"' in script
+    assert 'busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],true)' in script
