@@ -40,11 +40,17 @@ def test_unified_frontend_contains_all_primary_modules_and_no_live_checkout():
         assert marker in html
 
     javascript = CLIENT.get("/assets/ola.js")
+    stylesheet = CLIENT.get("/assets/ola.css")
     assert javascript.status_code == 200
     assert javascript.headers["content-type"].startswith("application/javascript")
     assert javascript.headers["cache-control"] == "no-store"
-    assert "<script>" not in html
+    assert stylesheet.status_code == 200
+    assert stylesheet.headers["content-type"].startswith("text/css")
+    assert stylesheet.headers["cache-control"] == "no-store"
+    assert "<script>" not in html and "<style>" not in html
+    assert ' style="' not in html
     assert '<script src="/assets/ola.js" defer></script>' in html
+    assert '<link rel="stylesheet" href="/assets/ola.css">' in html
     assert "/business-invoice-run" in javascript.text
     assert "/nina-run" in javascript.text
     assert "/evidence/verify" in javascript.text
@@ -77,7 +83,8 @@ def test_product_pages_receive_browser_security_headers_and_no_store():
         policy = response.headers["content-security-policy"]
         assert "default-src 'none'" in policy
         assert "script-src 'self'" in policy
-        assert "unsafe-inline" not in policy.split("script-src", 1)[1].split(";", 1)[0]
+        assert "style-src 'self'" in policy
+        assert "unsafe-inline" not in policy
         assert "connect-src 'self'" in policy
         assert "base-uri 'none'" in policy
         assert "frame-ancestors 'none'" in policy
