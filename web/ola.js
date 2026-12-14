@@ -186,9 +186,12 @@
     return [labels.segment[item.segment]||"Nieznany segment",labels.problem[item.problem]||"Nieznany problem",labels.workflow[item.workflow]||"Nieznany proces"];
   }
   function salesDate(value){
-    if(!Number.isSafeInteger(value)||value<0) return "data nieznana";
-    try{return new Intl.DateTimeFormat("pl-BE",{dateStyle:"medium",timeStyle:"short"}).format(new Date(value*1000));}
-    catch(_){return new Date(value*1000).toISOString();}
+    if(!Number.isSafeInteger(value)||value<0||value>253402300799) return "data nieznana";
+    try{
+      const date=new Date(value*1000);
+      if(!Number.isFinite(date.getTime())) return "data nieznana";
+      return new Intl.DateTimeFormat("pl-BE",{dateStyle:"medium",timeStyle:"short"}).format(date);
+    }catch(_){return "data nieznana";}
   }
   function renderOpportunity(item){
     const article=document.createElement("article");
