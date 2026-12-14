@@ -1,4 +1,5 @@
 """Tenant-scoped pseudonymous sales pipeline with append-only evidence."""
+import base64
 import json
 import uuid
 
@@ -208,3 +209,46 @@ def test_sales_pipeline_rejects_malformed_json_types_without_server_errors():
         json={"stage": {"value": "WON"}},
     )
     assert malformed_stage.status_code == 400
+
+def test_sales_pipeline_appends_to_existing_v5_chain_without_downgrade(monkeypatch):
+    tenant_id, key = _tenant_with_key()
+    key_bytes = b"v" * 32
+    encoded = base64.b64encode(key_bytes).decode("ascii")
+    monkeypatch.setenv(
+        "OLA_EVIDENCE_V5_KEYRING_JSON",
+        json.dumps({"sales-v5-test": encoded}),
+    )
+    monkeypatch.setenv("OLA_EVIDENCE_V5_ACTIVE_KEY_ID", "sales-v5-test")
+
+    from app.database import begin_write_transaction
+    from app.evidence_v5 import KeyringV5
+    from app.evidence_writer_v5 import append_evidence_v5_locked
+    from app.igor_evidence_verifier import evidence_version
+    from app.main import read_tenant_evidence
+
+    ring = KeyringV5({"sales-v5-test": key_bytes}, "sales-v5-test")
+    with SessionLocal() as db:
+        begin_write_transaction(db, tenant_id=tenant_id)
+        append_evidence_v5_locked(
+            db, tenant_id, "provenance.runtime",
+            {"source": "sales-pipeline-v5-test"},
+            keyring=ring,
+        )
+        db.commit()
+
+    created = CLIENT.post(
+        "/sales/opportunities",
+        headers={"X-API-Key": key},
+        json=_valid_opportunity(estimated_value_cents=25000),
+    )
+    assert created.status_code == 200, created.text
+
+    records = read_tenant_evidence(tenant_id)
+    assert len(records) == 2
+    assert evidence_version(records[0]) == 5
+    assert evidence_version(records[1]) == 5
+
+    listing = CLIENT.get("/sales/opportunities", headers={"X-API-Key": key})
+    assert listing.status_code == 200, listing.text
+    assert listing.json()["count"] == 1
+    assert listing.json()["pipeline_value_cents"] == 25000
