@@ -11,7 +11,7 @@ from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -69,6 +69,61 @@ def bearer_identity(authorization):
 
 def append_record(tenant_id, record_type, payload, *, deduplicate=False):
     return append_evidence_atomic(tenant_id, record_type, payload, deduplicate=deduplicate)
+
+
+def append_sales_snapshot(tenant_id, snapshot):
+    """Append one trusted sales snapshot without downgrading an existing V5 chain."""
+    from .evidence_writer import append_evidence_v4_locked
+    from .evidence_writer_v5 import append_evidence_v5_locked
+    from .evidence_v5 import load_keyring_v5
+    from .igor_evidence_verifier import evidence_version
+
+    try:
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            rows = db.scalars(
+                select(EvidenceRecord)
+                .where(EvidenceRecord.tenant_id == tenant_id)
+                .order_by(EvidenceRecord.seq.asc())
+            ).all()
+            existing = [{
+                "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+                "record_type": row.record_type, "payload_json": row.payload_json,
+                "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+            } for row in rows]
+            version = 4
+            if existing:
+                chain_ok, reason = verify_chain(existing)
+                if not chain_ok:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="sales evidence chain integrity check failed",
+                    )
+                version = evidence_version(existing[-1])
+
+            if version == 5:
+                result = append_evidence_v5_locked(
+                    db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
+                    keyring=load_keyring_v5(),
+                )
+            else:
+                result = append_evidence_v4_locked(
+                    db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
+                )
+            db.commit()
+            return {
+                "id": result["id"],
+                "tenant_id": tenant_id,
+                "seq": result["seq"],
+                "record_hash": result["record_hash"],
+            }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="sales evidence writer unavailable",
+        ) from None
 
 
 def read_tenant_evidence(tenant_id):
@@ -938,10 +993,14 @@ def _sales_snapshot_from_record(record):
         return None
     if not isinstance(payload, dict):
         return None
-    metadata = payload.get("__ola_evidence_v4__")
+    metadata = payload.get("__ola_evidence_v5__")
+    expected_version = 5
+    if metadata is None:
+        metadata = payload.get("__ola_evidence_v4__")
+        expected_version = 4
     if (
         not isinstance(metadata, dict)
-        or metadata.get("version") != 4
+        or metadata.get("version") != expected_version
         or metadata.get("producer") != "ola_runtime"
         or metadata.get("record_type") != SALES_OPPORTUNITY_RECORD
     ):
@@ -1039,7 +1098,7 @@ def create_sales_opportunity(body: dict, x_api_key: str | None = Header(default=
         "created_at": now,
         "updated_at": now,
     }
-    evidence = append_record(tenant_id, SALES_OPPORTUNITY_RECORD, snapshot)
+    evidence = append_sales_snapshot(tenant_id, snapshot)
     return {
         **snapshot,
         "next_action": _sales_next_action(snapshot["stage"]),
@@ -1088,7 +1147,7 @@ def update_sales_opportunity(
         "stage": new_stage,
         "updated_at": now,
     }
-    evidence = append_record(tenant_id, SALES_OPPORTUNITY_RECORD, snapshot)
+    evidence = append_sales_snapshot(tenant_id, snapshot)
     return {
         **snapshot,
         "next_action": _sales_next_action(new_stage),
