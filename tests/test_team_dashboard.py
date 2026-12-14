@@ -1,4 +1,4 @@
-"""Owner Command Center must call the current OLA API without fake status or unsafe DOM."""
+"""Unified OLA workspace keeps authenticated API boundaries and safe DOM updates."""
 from html.parser import HTMLParser
 import shutil
 import subprocess
@@ -32,10 +32,15 @@ class DashboardParser(HTMLParser):
             self.scripts.append(data)
 
 
-def test_dashboard_is_the_existing_ola_surface_and_starts_unverified():
-    response = TestClient(app).get("/")
-    assert response.status_code == 200
-    html = response.text
+def _dashboard():
+    html = TestClient(app).get("/").text
+    parsed = DashboardParser()
+    parsed.feed(html)
+    return html, parsed, "\n".join(parsed.scripts)
+
+
+def test_dashboard_is_the_unified_ola_surface_and_starts_unverified():
+    html, _, _ = _dashboard()
     assert "OLA di-OS | Centrum dowodzenia" in html
     assert "PRODUKCJA NIEPOTWIERDZONA" in html
     assert "Niezależna weryfikacja" in html
@@ -44,18 +49,21 @@ def test_dashboard_is_the_existing_ola_surface_and_starts_unverified():
     assert 'id="gate-status" class="status warn">NOT_APPROVED<' in html
 
 
-def test_dashboard_uses_current_authenticated_api_and_reads_evidence():
-    html = TestClient(app).get("/").text
-    parsed = DashboardParser()
-    parsed.feed(html)
-    script = "\n".join(parsed.scripts)
-    assert {"key", "input", "run-button", "chat-button", "evidence-button",
-            "runtime-status", "igor-status", "gate-status", "run-id"} <= parsed.ids
-    assert 'fetch("/chat"' in script
-    assert 'fetch("/nina-run"' in script
-    assert 'fetch(`/evidence/' in script
-    assert '"X-API-Key":data.key' in script
-    assert "decision_report?.evidence_ids" in script
+def test_dashboard_uses_authenticated_api_and_exposes_one_module_for_each_workflow():
+    html, parsed, script = _dashboard()
+    expected_ids = {
+        "key", "input", "run-button", "chat-button", "evidence-button",
+        "runtime-status", "igor-status", "gate-status", "run-id",
+        "audit-button", "invoice-button", "verify-button",
+    }
+    assert expected_ids <= parsed.ids
+    assert 'api("/chat"' in script
+    assert 'api("/nina-run"' in script
+    assert 'api("/audit"' in script
+    assert 'api("/business-invoice-run"' in script
+    assert 'api("/evidence?' in script
+    assert 'api("/evidence/verify"' in script
+    assert 'headers["X-API-Key"]' in script
     assert "textContent" in script
     assert "innerHTML" not in script
     assert "localStorage" not in script
@@ -63,23 +71,28 @@ def test_dashboard_uses_current_authenticated_api_and_reads_evidence():
     assert "/nina-workflow" not in script
     assert "/nina-autogpt" not in script
     assert "/approve" not in script
+    assert "fetch(" in script
+    assert "READY_NOT_SENT" in html
 
 
 def test_dashboard_keeps_human_gate_as_review_not_automatic_approval():
-    html = TestClient(app).get("/").text
+    html, _, _ = _dashboard()
     assert 'id="evidence-button"' in html
-    assert "wymaga tożsamości operatora i MFA" in html
+    assert "wymagają tożsamości operatora i MFA" in html
     assert "APPROVED_FOR_REVIEW_ONLY" not in html
+    assert "NOT_APPROVED" in html
 
 
 def test_inline_dashboard_javascript_parses_with_node():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is unavailable; browser syntax check is delegated to CI runtime")
-    html = TestClient(app).get("/").text
-    parsed = DashboardParser()
-    parsed.feed(html)
-    script = "\\n".join(parsed.scripts)
-    result = subprocess.run([node, "--check", "-"], input=script,
-                            text=True, capture_output=True, check=False)
+    _, _, script = _dashboard()
+    result = subprocess.run(
+        [node, "--check", "-"],
+        input=script,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
     assert result.returncode == 0, result.stderr
