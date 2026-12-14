@@ -347,9 +347,11 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       $("#sales-value").textContent=formatEur(data.pipeline_value_cents);
       $("#sales-revenue").textContent=formatEur(data.verified_revenue_cents);
       setStatus("#sales-status","LEJEK WCZYTANY","good");
+      return true;
     }catch(error){
       setStatus("#sales-status","BŁĄD ODCZYTU","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się wczytać lejka.");
+      return false;
     }finally{busy(["#sales-load-button","#sales-create-button"],false);}
   }
   async function createSalesOpportunity(event){
@@ -381,8 +383,14 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       state.pendingSalesIdempotencyKey=null;
       state.pendingSalesFingerprint=null;
       $("#sales-estimate").value="";
-      await loadSalesPipeline();
-      setStatus("#sales-status",result.data.deduplicated?"ZAPIS JUŻ ISTNIAŁ":"SZANSA ZAPISANA","good");
+      const refreshed=await loadSalesPipeline();
+      setStatus(
+        "#sales-status",
+        refreshed
+          ? (result.data.deduplicated?"ZAPIS JUŻ ISTNIAŁ":"SZANSA ZAPISANA")
+          : "ZAPISANO · NIE UDAŁO SIĘ ODŚWIEŻYĆ",
+        refreshed?"good":"warn"
+      );
     }catch(error){
       setStatus("#sales-status","BŁĄD ZAPISU — PONÓW BEZ ZMIANY DANYCH","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");
@@ -396,8 +404,12 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         method:"PATCH",timeoutMs:20000,body:{stage:stage}
       });
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
-      await loadSalesPipeline();
-      setStatus("#sales-status","ETAP ZAKTUALIZOWANY","good");
+      const refreshed=await loadSalesPipeline();
+      setStatus(
+        "#sales-status",
+        refreshed?"ETAP ZAKTUALIZOWANY":"ETAP ZAPISANY · NIE UDAŁO SIĘ ODŚWIEŻYĆ",
+        refreshed?"good":"warn"
+      );
     }catch(error){setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");showOutput("#sales-opportunity-list",error.message||"Zmiana etapu została zablokowana.");}
     finally{busy(["#sales-load-button","#sales-create-button"],false);}
   }
