@@ -133,6 +133,78 @@ def append_sales_snapshot(tenant_id, snapshot):
         ) from None
 
 
+def create_sales_opportunity_snapshot(tenant_id, snapshot):
+    """Create exactly one opportunity for a tenant-scoped Idempotency-Key."""
+    try:
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            records = _sales_chain_records(db, tenant_id)
+            opportunities = _sales_opportunities_from_records(records)
+            existing = next(
+                (
+                    item for item in opportunities
+                    if item["opportunity_id"] == snapshot["opportunity_id"]
+                ),
+                None,
+            )
+            if existing is not None:
+                history = [
+                    _sales_snapshot_from_record(record)
+                    for record in records
+                    if record.get("record_type") == SALES_OPPORTUNITY_RECORD
+                    and (
+                        json.loads(record["payload_json"]).get("opportunity_id")
+                        == snapshot["opportunity_id"]
+                    )
+                ]
+                first = history[0] if history else None
+                original_matches = (
+                    first is not None
+                    and first["stage"] == "IDENTIFIED"
+                    and all(
+                        first[field] == snapshot[field]
+                        for field in (
+                            "segment", "problem", "workflow", "estimated_value_cents"
+                        )
+                    )
+                )
+                if not original_matches:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency-Key was already used with a different opportunity payload",
+                    )
+                last_record = next(
+                    record for record in reversed(records)
+                    if record.get("record_type") == SALES_OPPORTUNITY_RECORD
+                    and json.loads(record["payload_json"]).get("opportunity_id")
+                    == snapshot["opportunity_id"]
+                )
+                db.rollback()
+                return {
+                    **existing,
+                    "evidence_id": last_record["id"],
+                    "deduplicated": True,
+                }
+
+            result = _append_sales_snapshot_locked(
+                db, tenant_id, snapshot, records
+            )
+            db.commit()
+            return {
+                **snapshot,
+                "next_action": _sales_next_action(snapshot["stage"]),
+                "evidence_id": result["id"],
+                "deduplicated": False,
+            }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="sales evidence writer unavailable",
+        ) from None
+
+
 def transition_sales_opportunity(tenant_id, opportunity_id, body):
     """Read, validate and append a stage transition under one tenant-chain lock."""
     try:
@@ -1163,8 +1235,7 @@ def _sales_snapshot_from_record(record):
     }
 
 
-def _read_sales_opportunities(tenant_id):
-    records = read_tenant_evidence(tenant_id)
+def _sales_opportunities_from_records(records):
     if not records:
         return []
     chain_ok, _ = verify_chain(records)
@@ -1232,6 +1303,12 @@ def _read_sales_opportunities(tenant_id):
     )
 
 
+def _read_sales_opportunities(tenant_id):
+    return _sales_opportunities_from_records(read_tenant_evidence(tenant_id))
+
+
+
+
 @app.get("/sales/opportunities")
 def list_sales_opportunities(x_api_key: str | None = Header(default=None)):
     tenant_id = tenant_from_key(x_api_key)
@@ -1259,8 +1336,28 @@ def list_sales_opportunities(x_api_key: str | None = Header(default=None)):
 
 
 @app.post("/sales/opportunities")
-def create_sales_opportunity(body: dict, x_api_key: str | None = Header(default=None)):
+def create_sales_opportunity(
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
     tenant_id = tenant_from_key(x_api_key)
+    try:
+        parsed_idempotency_key = uuid.UUID(idempotency_key)
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(
+            status_code=400,
+            detail="a canonical UUID Idempotency-Key header is required",
+        ) from None
+    if str(parsed_idempotency_key) != idempotency_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Idempotency-Key must be a canonical lowercase UUID",
+        )
+    opportunity_id = str(uuid.uuid5(
+        uuid.UUID("b263e6ea-9088-45d7-b315-dc74b1bcf4dc"),
+        tenant_id + ":" + str(parsed_idempotency_key),
+    ))
     allowed_fields = {"segment", "problem", "workflow", "estimated_value_cents"}
     if not isinstance(body, dict) or set(body) - allowed_fields:
         raise HTTPException(
@@ -1282,7 +1379,7 @@ def create_sales_opportunity(body: dict, x_api_key: str | None = Header(default=
         raise HTTPException(status_code=400, detail="estimated_value_cents must be an integer from 0 to 100000000")
     now = int(time.time())
     snapshot = {
-        "opportunity_id": str(uuid.uuid4()),
+        "opportunity_id": opportunity_id,
         "segment": body["segment"],
         "problem": body["problem"],
         "workflow": body["workflow"],
@@ -1291,13 +1388,16 @@ def create_sales_opportunity(body: dict, x_api_key: str | None = Header(default=
         "created_at": now,
         "updated_at": now,
     }
-    evidence = append_sales_snapshot(tenant_id, snapshot)
+    result = create_sales_opportunity_snapshot(tenant_id, snapshot)
     return {
-        **snapshot,
-        "next_action": _sales_next_action(snapshot["stage"]),
-        "evidence_id": evidence["id"],
+        **{key: result[key] for key in (
+            "opportunity_id", "segment", "problem", "workflow",
+            "estimated_value_cents", "stage", "created_at", "updated_at",
+            "next_action", "evidence_id",
+        )},
         "contact_data_stored": False,
         "offer_enabled": False,
+        "deduplicated": result["deduplicated"],
     }
 
 
