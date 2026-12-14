@@ -161,6 +161,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     if(["BLOCK","BLOCKED","FAILED","INVALID","DENY","NO-GO","FALSE"].includes(v)) return "bad";
     return "warn";
   }
+  function staleTenantError(){const error=new Error("Odpowiedź odrzucona po zmianie klucza API.");error.code="STALE_TENANT";return error;}
   function showOutput(selector,value){
     const node=$(selector); if(node) node.textContent=typeof value==="string"?value:JSON.stringify(value,null,2);
   }
@@ -205,7 +206,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         catch(_){data={detail:raw.slice(0,2000)};}
       }
     }catch(error){
-      if(needsAuth&&requestEpoch!==state.tenantEpoch) throw new Error("Odpowiedź odrzucona po zmianie klucza API.");
+      if(needsAuth&&requestEpoch!==state.tenantEpoch) throw staleTenantError();
       if(needsAuth) setStatus("#key-status","BŁĄD POŁĄCZENIA","bad");
       if(controller.signal.aborted){
         throw new Error("Przekroczono limit czasu ("+Math.round(timeoutMs/1000)+" s) dla "+path+".");
@@ -215,7 +216,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       clearTimeout(timeout);
       if(needsAuth) state.activeRequests.delete(controller);
     }
-    if(needsAuth&&requestEpoch!==state.tenantEpoch) throw new Error("Odpowiedź odrzucona po zmianie klucza API.");
+    if(needsAuth&&requestEpoch!==state.tenantEpoch) throw staleTenantError();
     if(needsAuth) setStatus("#key-status",response.status===401?"KLUCZ ODRZUCONY":response.ok?"KLUCZ PRZYJĘTY":"API: "+response.status,response.status===401?"bad":response.ok?"good":"warn");
     return {ok:response.ok,status:response.status,data:data};
   }
@@ -256,6 +257,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       addChat("NINA · odpowiedź",answer);
       if($("#input").value.trim()===task) $("#input").value="";
     }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;
       const log=$("#chat-log");if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
       addChat("OLA · BŁĄD",error.message||"Połączenie z NINĄ jest niedostępne.");
     }finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],false);}
@@ -271,7 +273,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       const gate=data.status_fields&&data.status_fields.HUMAN_GATE?data.status_fields.HUMAN_GATE:"REVIEW";
       setStatus("#runtime-status",rs,toneFor(rs));setStatus("#igor-status",igor,toneFor(igor));setStatus("#gate-status",gate,toneFor(gate));
       $("#run-id").textContent=data.run_id||"—";rememberEvidence(data.decision_report&&data.decision_report.evidence_ids);
-    }catch(error){setStatus("#runtime-status","UNKNOWN","warn");showOutput("#run-output",error.message||"Nie udało się potwierdzić wyniku.");}
+    }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;setStatus("#runtime-status","UNKNOWN","warn");showOutput("#run-output",error.message||"Nie udało się potwierdzić wyniku.");}
     finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],false);}
   }
   async function runAudit(){
@@ -279,7 +282,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     try{
       const result=await api("/audit",{method:"POST",body:{task:"Syntetyczny test kontrolowanego odzyskiwania OLA",scenario:"fault_then_recovery"},timeoutMs:25000});
       showOutput("#audit-output",result.data);if(result.ok) rememberEvidence(result.data.evidence_ids);
-    }catch(error){showOutput("#audit-output",error.message||"Test audytu nie został wykonany.");}
+    }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;showOutput("#audit-output",error.message||"Test audytu nie został wykonany.");}
     finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
   async function runInvoice(){
@@ -288,7 +292,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     try{
       const result=await api("/business-invoice-run",{method:"POST",body:{invoice:invoice},timeoutMs:45000});
       showOutput("#invoice-output",result.data);if(result.ok) rememberEvidence(result.data.evidence_ids);
-    }catch(error){showOutput("#invoice-output",error.message||"Przykład faktury nie został wykonany.");}
+    }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;showOutput("#invoice-output",error.message||"Przykład faktury nie został wykonany.");}
     finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
   function newIdempotencyKey(){
@@ -354,6 +359,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       setStatus("#sales-status","LEJEK WCZYTANY","good");
       return true;
     }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;
       setStatus("#sales-status","BŁĄD ODCZYTU","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się wczytać lejka.");
       return false;
@@ -400,6 +406,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         refreshed?"good":"warn"
       );
     }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;
       setStatus("#sales-status","BŁĄD ZAPISU — PONÓW BEZ ZMIANY DANYCH","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");
     }finally{busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}
@@ -419,7 +426,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         refreshed?"ETAP ZAKTUALIZOWANY":"ETAP ZAPISANY · NIE UDAŁO SIĘ ODŚWIEŻYĆ",
         refreshed?"good":"warn"
       );
-    }catch(error){setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");showOutput("#sales-opportunity-list",error.message||"Zmiana etapu została zablokowana.");}
+    }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");showOutput("#sales-opportunity-list",error.message||"Zmiana etapu została zablokowana.");}
     finally{busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}
   }
   async function verifyEvidence(){
@@ -428,7 +436,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       const result=await api("/evidence/verify",{timeoutMs:20000}),data=result.data,integrity=data.integrity||"UNKNOWN";
       setStatus("#chain-status",integrity,toneFor(integrity));setStatus("#overview-evidence",integrity,toneFor(integrity));
       $("#chain-count").textContent=String(data.record_count===undefined?"—":data.record_count);$("#chain-tip").textContent=data.tip_hash||"—";showOutput("#verify-output",data);
-    }catch(error){setStatus("#chain-status","UNKNOWN","warn");setStatus("#overview-evidence","UNKNOWN","warn");showOutput("#verify-output",error.message||"Weryfikacja nie powiodła się.");}
+    }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;setStatus("#chain-status","UNKNOWN","warn");setStatus("#overview-evidence","UNKNOWN","warn");showOutput("#verify-output",error.message||"Weryfikacja nie powiodła się.");}
     finally{busy(["#verify-button"],false);}
   }
   function renderRecord(record){
@@ -450,7 +459,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       if(records.length){state.evidenceCursor=records[records.length-1].seq;$("#evidence-cursor").textContent=String(state.evidenceCursor);}
       state.evidenceExhausted=records.length<20;$("#load-more-button").disabled=state.evidenceExhausted;
       if(state.evidenceLoaded===0){const empty=document.createElement("p");empty.className="hint";empty.textContent="Brak rekordów Evidence dla tego tenant-a.";$("#evidence-list").appendChild(empty);}
-    }catch(error){showOutput("#verify-output",error.message||"Nie udało się wczytać rejestru.");}
+    }catch(error){
+      if(error&&error.code==="STALE_TENANT") return;showOutput("#verify-output",error.message||"Nie udało się wczytać rejestru.");}
     finally{$("#evidence-button").disabled=false;$("#load-more-button").disabled=state.evidenceExhausted;}
   }
   $$("[data-view]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.view);});});
