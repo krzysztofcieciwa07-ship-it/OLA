@@ -190,3 +190,21 @@ def test_v4_sealer_and_independent_verifier_reserve_sales_event_prefix():
             producer="tenant_api",
         )
     assert is_privileged_type("sales.opportunity.snapshot") is True
+
+def test_sales_pipeline_rejects_malformed_json_types_without_server_errors():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    malformed_category = CLIENT.post(
+        "/sales/opportunities",
+        headers=headers,
+        json=_valid_opportunity(segment={"not": "a string"}),
+    )
+    assert malformed_category.status_code == 400
+    created = CLIENT.post("/sales/opportunities", headers=headers, json=_valid_opportunity())
+    assert created.status_code == 200
+    malformed_stage = CLIENT.patch(
+        f"/sales/opportunities/{created.json()['opportunity_id']}",
+        headers=headers,
+        json={"stage": {"value": "WON"}},
+    )
+    assert malformed_stage.status_code == 400
