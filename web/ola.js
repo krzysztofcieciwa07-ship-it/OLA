@@ -27,10 +27,15 @@
     while(log.children.length>100) log.removeChild(log.firstElementChild);
     log.scrollTop=log.scrollHeight;
   }
-  function setView(name){
+  function setView(name,focusContent){
     const valid=["overview","work","evidence","revenue"],view=valid.includes(name)?name:"overview";
-    $$("[data-panel]").forEach(function(panel){panel.hidden=panel.dataset.panel!==view;});
-    $$("[data-view]").forEach(function(button){button.setAttribute("aria-pressed",button.dataset.view===view?"true":"false");});
+    const target=$("[data-panel]").find(function(panel){return panel.dataset.panel===view;});
+    $("[data-panel]").forEach(function(panel){panel.hidden=panel.dataset.panel!==view;});
+    $("[data-view]").forEach(function(button){button.setAttribute("aria-pressed",button.dataset.view===view?"true":"false");});
+    if(focusContent&&target){
+      const heading=target.querySelector("h2,h3");
+      if(heading){heading.setAttribute("tabindex","-1");heading.focus();}
+    }
     if(location.hash!=="#"+view) history.replaceState(null,"","#"+view);
   }
   async function api(path,options){
@@ -357,7 +362,7 @@
     finally{if(requestEpoch===state.tenantEpoch){$("#evidence-button").disabled=false;$("#load-more-button").disabled=state.evidenceExhausted;}}
   }
   $$("[data-view]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.view);});});
-  $$("[data-go]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.go);});});
+  $$("[data-go]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.go,true);});});
   $("#input").addEventListener("keydown",function(event){if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChat();}});\n  $("#chat-button").addEventListener("click",sendChat);$("#run-button").addEventListener("click",runNina);
   $("#audit-button").addEventListener("click",runAudit);$("#invoice-button").addEventListener("click",runInvoice);
   $("#verify-button").addEventListener("click",verifyEvidence);$("#evidence-button").addEventListener("click",function(){loadEvidence(true);});
