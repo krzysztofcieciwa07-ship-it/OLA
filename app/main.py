@@ -46,7 +46,7 @@ async def apply_security_headers(request: Request, call_next):
     )
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
 
-    if request.url.path in {"/", "/revenue", "/assets/ola.js"}:
+    if request.url.path in {"/", "/revenue"}:
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; "
             "script-src 'self'; "
@@ -58,6 +58,7 @@ async def apply_security_headers(request: Request, call_next):
             "base-uri 'none'; "
             "frame-ancestors 'none'"
         )
+    if request.url.path in {"/", "/revenue", "/assets/ola.js"}:
         response.headers["Cache-Control"] = "no-store"
 
     authorization = request.headers.get("authorization", "")
