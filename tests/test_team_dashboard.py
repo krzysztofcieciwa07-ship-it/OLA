@@ -245,3 +245,14 @@ def test_legacy_revenue_route_opens_the_product_sales_view_by_default():
     _, _, script = _dashboard()
     assert 'location.pathname==="/revenue"?"revenue":"overview"' in script
     assert 'setView(location.hash.slice(1)||(location.pathname==="/revenue"?"revenue":"overview"))' in script
+
+def test_sales_pipeline_cards_use_polish_labels_and_show_created_and_updated_dates():
+    _, _, script = _dashboard()
+    assert "function salesCategoryLabels(item)" in script
+    assert 'agent_evidence:"Dowody działań AI"' in script
+    assert 'approval_control:"Kontrola zatwierdzeń"' in script
+    assert 'customer_support:"Obsługa klienta"' in script
+    assert "function salesDate(value)" in script
+    assert 'Dodano: "+salesDate(item.created_at)' in script
+    assert 'ostatnia zmiana: "+salesDate(item.updated_at)' in script
+    assert 'item.estimated_value_cents!==undefined' in script
