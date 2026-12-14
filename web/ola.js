@@ -266,10 +266,8 @@
     const euros=Number(match[1]);
     const fractional=Number((match[2]||"").padEnd(2,"0"));
     const cents=euros*100+fractional;
-    return {
-      valid:Number.isSafeInteger(cents)&&cents>=0&&cents<=100000000,
-      cents:cents
-    };
+    const valid=Number.isSafeInteger(cents)&&cents>=0&&cents<=100000000;
+    return {valid:valid,cents:valid?cents:null};
   }
   async function createSalesOpportunity(event){
     event.preventDefault();
