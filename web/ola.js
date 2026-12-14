@@ -258,14 +258,29 @@
       return false;
     }finally{if(requestEpoch===state.tenantEpoch) busy(["#sales-load-button","#sales-create-button"],false);}
   }
+  function parseSalesEstimate(raw){
+    if(raw==="") return {valid:true,cents:null};
+    const match=/^([0-9]+)(?:\\.([0-9]{1,2}))?$/.exec(raw);
+    if(!match) return {valid:false,cents:null};
+    const euros=Number(match[1]);
+    const fractional=Number((match[2]||"").padEnd(2,"0"));
+    const cents=euros*100+fractional;
+    return {
+      valid:Number.isSafeInteger(cents)&&cents>=0&&cents<=100000000,
+      cents:cents
+    };
+  }
   async function createSalesOpportunity(event){
     event.preventDefault();
     const requestEpoch=state.tenantEpoch;
     const raw=$("#sales-estimate").value.trim();
-    const estimated=raw===""?null:Math.round(Number(raw)*100);
-    if(raw!==""&&(!Number.isSafeInteger(estimated)||estimated<0||estimated>100000000)){
-      setStatus("#sales-status","NIEPRAWIDŁOWA KWOTA","bad");return;
+    const parsedEstimate=parseSalesEstimate(raw);
+    if(!parsedEstimate.valid){
+      setStatus("#sales-status","NIEPRAWIDŁOWA KWOTA","bad");
+      showOutput("#sales-opportunity-list","Podaj kwotę w EUR z maksymalnie dwoma miejscami po przecinku, od 0 do 1 000 000.");
+      return;
     }
+    const estimated=parsedEstimate.cents;
     const body={
       segment:$("#sales-segment").value,
       problem:$("#sales-problem").value,
