@@ -13,12 +13,13 @@
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install. 2026-12-14 reconciliation: PR #108 is already merged (merge commit f0a568b61b26836e66b138fb5b8ee61f5dd112b0; merged 2026-11-24). The former note describing it as awaiting merge is stale. Keep this task BLOCKED until ChatGPT Project instructions are manually installed and independently verified; GitHub merge alone does not change ChatGPT Project settings.",
+      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install. 2026-12-14 reconciliation: PR #108 is already merged (merge commit f0a568b61b26836e66b138fb5b8ee61f5dd112b0; merged 2026-11-24). The former note describing it as awaiting merge is stale. Keep this task BLOCKED until ChatGPT Project instructions are manually installed and independently verified; GitHub merge alone does not change ChatGPT Project settings. Follow-up 2026-12-14: corrected the stale ChatGPT Project handoff document in this same Draft PR. It no longer directs new chats to the historical feature branch used before PR #108; it now requires a fresh main SHA, registry from that exact main and evidence/PR inspection. The instructions still require manual paste/install in ChatGPT Project settings, which cannot be changed by a GitHub commit; therefore the task remains BLOCKED until that external manual setting is verified.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/39035789356",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/CHATGPT_PROJECT_INSTRUCTIONS.md",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/commit/f0a568b61b26836e66b138fb5b8ee61f5dd112b0"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/commit/f0a568b61b26836e66b138fb5b8ee61f5dd112b0",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
       ]
     },
     {
