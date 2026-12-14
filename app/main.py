@@ -266,6 +266,11 @@ def transition_sales_opportunity(tenant_id, opportunity_id, body):
             if current is None:
                 raise HTTPException(status_code=404, detail="opportunity not found")
 
+            if current["stage"] in {"DISCOVERY_READY", "NOT_A_FIT"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity has already reached a terminal stage",
+                )
             new_stage = body.get("stage", current["stage"])
             if not isinstance(new_stage, str) or new_stage not in SALES_STAGES:
                 raise HTTPException(status_code=400, detail="invalid sales stage")
@@ -1314,6 +1319,11 @@ def _sales_opportunities_from_records(records):
                     detail="sales pipeline lifecycle does not start at IDENTIFIED",
                 )
         else:
+            if previous["stage"] in {"DISCOVERY_READY", "NOT_A_FIT"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity has already reached a terminal stage",
+                )
             if any(snapshot[field] != previous[field] for field in immutable_fields):
                 raise HTTPException(
                     status_code=409,
