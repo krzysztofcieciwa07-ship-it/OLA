@@ -1077,33 +1077,78 @@ def _sales_next_action(stage):
 def _sales_snapshot_from_record(record):
     try:
         payload = json.loads(record["payload_json"])
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
-    metadata = payload.get("__ola_evidence_v5__")
-    expected_version = 5
-    if metadata is None:
-        metadata = payload.get("__ola_evidence_v4__")
-        expected_version = 4
+
+    metadata_key = (
+        "__ola_evidence_v5__"
+        if "__ola_evidence_v5__" in payload
+        else "__ola_evidence_v4__"
+    )
+    metadata = payload.get(metadata_key)
+    expected_version = 5 if metadata_key == "__ola_evidence_v5__" else 4
+    expected_payload_fields = {
+        "opportunity_id", "segment", "problem", "workflow",
+        "estimated_value_cents", "stage", "created_at", "updated_at",
+        metadata_key,
+    }
+    if set(payload) != expected_payload_fields:
+        return None
     if (
         not isinstance(metadata, dict)
+        or set(metadata) != {"version", "key_id", "record_type", "producer"}
+        or type(metadata.get("version")) is not int
         or metadata.get("version") != expected_version
+        or not isinstance(metadata.get("key_id"), str)
+        or not metadata.get("key_id")
         or metadata.get("producer") != "ola_runtime"
         or metadata.get("record_type") != SALES_OPPORTUNITY_RECORD
     ):
         return None
+
+    opportunity_id = payload.get("opportunity_id")
+    try:
+        parsed_id = uuid.UUID(opportunity_id)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if str(parsed_id) != opportunity_id:
+        return None
+
+    if payload.get("segment") not in SALES_SEGMENTS:
+        return None
+    if payload.get("problem") not in SALES_PROBLEMS:
+        return None
+    if payload.get("workflow") not in SALES_WORKFLOWS:
+        return None
+    stage = payload.get("stage")
+    if not isinstance(stage, str) or stage not in SALES_STAGES:
+        return None
+
+    estimate = payload.get("estimated_value_cents")
+    if estimate is not None and (
+        type(estimate) is not int or estimate < 0 or estimate > 100_000_000
+    ):
+        return None
+    created_at = payload.get("created_at")
+    updated_at = payload.get("updated_at")
+    if (
+        type(created_at) is not int or created_at < 0
+        or type(updated_at) is not int or updated_at < created_at
+    ):
+        return None
+
     return {
-        "opportunity_id": payload.get("opportunity_id"),
-        "segment": payload.get("segment"),
-        "problem": payload.get("problem"),
-        "workflow": payload.get("workflow"),
-        "estimated_value_cents": payload.get("estimated_value_cents"),
-        "stage": payload.get("stage"),
-        "created_at": payload.get("created_at"),
-        "updated_at": payload.get("updated_at"),
-        "next_action": _sales_next_action(payload.get("stage"))
-            if payload.get("stage") in SALES_STAGES else "UNKNOWN",
+        "opportunity_id": opportunity_id,
+        "segment": payload["segment"],
+        "problem": payload["problem"],
+        "workflow": payload["workflow"],
+        "estimated_value_cents": estimate,
+        "stage": stage,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "next_action": _sales_next_action(stage),
     }
 
 
@@ -1111,20 +1156,69 @@ def _read_sales_opportunities(tenant_id):
     records = read_tenant_evidence(tenant_id)
     if not records:
         return []
-    chain_ok, reason = verify_chain(records)
+    chain_ok, _ = verify_chain(records)
     if not chain_ok:
-        raise HTTPException(status_code=409, detail="sales evidence chain integrity check failed")
+        raise HTTPException(
+            status_code=409,
+            detail="sales evidence chain integrity check failed",
+        )
+
     latest = {}
+    immutable_fields = ("opportunity_id", "segment", "problem", "workflow", "created_at")
     for record in records:
         if record.get("record_type") != SALES_OPPORTUNITY_RECORD:
             continue
         snapshot = _sales_snapshot_from_record(record)
-        if snapshot is None or not isinstance(snapshot.get("opportunity_id"), str):
-            raise HTTPException(status_code=409, detail="sales pipeline record is invalid")
-        if snapshot["stage"] not in SALES_STAGES:
-            raise HTTPException(status_code=409, detail="sales pipeline stage is invalid")
+        if snapshot is None:
+            raise HTTPException(
+                status_code=409,
+                detail="sales pipeline record is invalid",
+            )
+
+        previous = latest.get(snapshot["opportunity_id"])
+        if previous is None:
+            if (
+                snapshot["stage"] != "IDENTIFIED"
+                or snapshot["updated_at"] != snapshot["created_at"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales pipeline lifecycle does not start at IDENTIFIED",
+                )
+        else:
+            if any(snapshot[field] != previous[field] for field in immutable_fields):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity identity fields changed",
+                )
+            if snapshot["updated_at"] < previous["updated_at"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity timestamp moved backwards",
+                )
+            if (
+                snapshot["stage"] != previous["stage"]
+                and snapshot["stage"] not in SALES_TRANSITIONS[previous["stage"]]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity lifecycle transition is invalid",
+                )
+            if (
+                snapshot["stage"] == previous["stage"]
+                and snapshot["estimated_value_cents"] == previous["estimated_value_cents"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity contains a no-op snapshot",
+                )
         latest[snapshot["opportunity_id"]] = snapshot
-    return sorted(latest.values(), key=lambda item: (item["created_at"] or 0, item["opportunity_id"]), reverse=True)
+
+    return sorted(
+        latest.values(),
+        key=lambda item: (item["created_at"], item["opportunity_id"]),
+        reverse=True,
+    )
 
 
 @app.get("/sales/opportunities")
