@@ -42,6 +42,9 @@ def test_unified_frontend_contains_all_primary_modules_and_no_live_checkout():
     javascript = CLIENT.get("/assets/ola.js")
     assert javascript.status_code == 200
     assert javascript.headers["content-type"].startswith("application/javascript")
+    assert javascript.headers["cache-control"] == "no-store"
+    assert "<script>" not in html
+    assert '<script src="/assets/ola.js" defer></script>' in html
     assert "/business-invoice-run" in javascript.text
     assert "/nina-run" in javascript.text
     assert "/evidence/verify" in javascript.text
@@ -73,6 +76,8 @@ def test_product_pages_receive_browser_security_headers_and_no_store():
         assert response.headers["cross-origin-opener-policy"] == "same-origin"
         policy = response.headers["content-security-policy"]
         assert "default-src 'none'" in policy
+        assert "script-src 'self'" in policy
+        assert "unsafe-inline" not in policy.split("script-src", 1)[1].split(";", 1)[0]
         assert "connect-src 'self'" in policy
         assert "base-uri 'none'" in policy
         assert "frame-ancestors 'none'" in policy
