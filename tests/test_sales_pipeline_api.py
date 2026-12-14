@@ -252,3 +252,32 @@ def test_sales_pipeline_appends_to_existing_v5_chain_without_downgrade(monkeypat
     assert listing.status_code == 200, listing.text
     assert listing.json()["count"] == 1
     assert listing.json()["pipeline_value_cents"] == 25000
+
+def test_concurrent_competing_sales_transitions_are_serialized():
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = CLIENT.post(
+        "/sales/opportunities", headers=headers, json=_valid_opportunity()
+    )
+    assert created.status_code == 200
+    opportunity_id = created.json()["opportunity_id"]
+    barrier = threading.Barrier(2)
+
+    def advance(stage):
+        barrier.wait(timeout=5)
+        return CLIENT.patch(
+            f"/sales/opportunities/{opportunity_id}",
+            headers=headers,
+            json={"stage": stage},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(advance, ("QUALIFIED", "NOT_A_FIT")))
+
+    assert sorted(response.status_code for response in results) == [200, 409]
+    listing = CLIENT.get("/sales/opportunities", headers=headers)
+    assert listing.status_code == 200
+    assert listing.json()["opportunities"][0]["stage"] in {"QUALIFIED", "NOT_A_FIT"}
