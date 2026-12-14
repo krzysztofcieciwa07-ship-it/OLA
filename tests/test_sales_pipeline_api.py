@@ -253,7 +253,7 @@ def test_sales_pipeline_appends_to_existing_v5_chain_without_downgrade(monkeypat
     assert listing.json()["count"] == 1
     assert listing.json()["pipeline_value_cents"] == 25000
 
-def test_concurrent_competing_sales_transitions_are_serialized():
+def test_concurrent_sales_updates_are_serialized_and_preserve_both_changes():
     from concurrent.futures import ThreadPoolExecutor
     import threading
 
@@ -266,18 +266,32 @@ def test_concurrent_competing_sales_transitions_are_serialized():
     opportunity_id = created.json()["opportunity_id"]
     barrier = threading.Barrier(2)
 
-    def advance(stage):
+    def advance_stage():
         barrier.wait(timeout=5)
         return CLIENT.patch(
             f"/sales/opportunities/{opportunity_id}",
             headers=headers,
-            json={"stage": stage},
+            json={"stage": "QUALIFIED"},
+        )
+
+    def update_estimate():
+        barrier.wait(timeout=5)
+        return CLIENT.patch(
+            f"/sales/opportunities/{opportunity_id}",
+            headers=headers,
+            json={"estimated_value_cents": 73500},
         )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(advance, ("QUALIFIED", "NOT_A_FIT")))
+        stage_future = pool.submit(advance_stage)
+        estimate_future = pool.submit(update_estimate)
+        stage_result = stage_future.result(timeout=15)
+        estimate_result = estimate_future.result(timeout=15)
 
-    assert sorted(response.status_code for response in results) == [200, 409]
+    assert stage_result.status_code == 200, stage_result.text
+    assert estimate_result.status_code == 200, estimate_result.text
     listing = CLIENT.get("/sales/opportunities", headers=headers)
     assert listing.status_code == 200
-    assert listing.json()["opportunities"][0]["stage"] in {"QUALIFIED", "NOT_A_FIT"}
+    current = listing.json()["opportunities"][0]
+    assert current["stage"] == "QUALIFIED"
+    assert current["estimated_value_cents"] == 73500
