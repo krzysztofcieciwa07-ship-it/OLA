@@ -336,6 +336,33 @@ def test_sales_snapshot_parser_rejects_wrong_types_extra_fields_and_invalid_time
     assert parse({**base, "customer_email": "private@example.com"}) is None
 
 
+def test_sales_pipeline_terminal_stages_cannot_be_edited():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = _create_opportunity(headers, _valid_opportunity())
+    assert created.status_code == 200
+    opportunity_id = created.json()["opportunity_id"]
+    ready = CLIENT.patch(
+        f"/sales/opportunities/{opportunity_id}",
+        headers=headers,
+        json={"stage": "QUALIFIED"},
+    )
+    assert ready.status_code == 200
+    ready = CLIENT.patch(
+        f"/sales/opportunities/{opportunity_id}",
+        headers=headers,
+        json={"stage": "DISCOVERY_READY"},
+    )
+    assert ready.status_code == 200
+    terminal_edit = CLIENT.patch(
+        f"/sales/opportunities/{opportunity_id}",
+        headers=headers,
+        json={"estimated_value_cents": 80000},
+    )
+    assert terminal_edit.status_code == 409
+    assert "terminal stage" in terminal_edit.json()["detail"]
+
+
 def test_sales_pipeline_rejects_no_op_update_without_appending_evidence():
     _, key = _tenant_with_key()
     headers = {"X-API-Key": key}
