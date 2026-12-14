@@ -299,3 +299,10 @@ def test_data_go_navigation_moves_focus_to_the_new_panel_heading():
     assert 'heading.setAttribute("tabindex","-1");heading.focus();' in script
     for target in ("overview", "work", "evidence", "revenue"):
         assert f'aria-controls="panel-{target}"' in html
+
+def test_sales_pipeline_distinguishes_unestimated_opportunities_from_zero_value():
+    _, _, script = _dashboard()
+    assert 'data.pipeline_value_status==="NOT_ESTIMATED"?"NIE OSZACOWANO":formatEur(data.pipeline_value_cents)' in script
+    assert 'id="sales-estimate-count"' in TestClient(app).get("/").text
+    assert 'data.pipeline_estimated_count||0' in script
+    assert 'data.pipeline_unestimated_count||0' in script
