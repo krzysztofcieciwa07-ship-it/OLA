@@ -1,4 +1,7 @@
 :root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#080c16;--card:#111a29;--line:#2c3950;--text:#edf2fa;--muted:#9baac0;--accent:#9996ff;--mint:#6fe0cf;--good:#8de6bd;--warn:#f0ca82;--bad:#ff9dad}
+
+.skip-link{position:absolute;left:-10000px;top:12px;z-index:1000;padding:10px 14px;border:1px solid #9c9bff;border-radius:9px;background:#202b40;color:#edf2fa;text-decoration:none;font-weight:800}
+.skip-link:focus{left:12px;outline:2px solid #aaa8ff;outline-offset:3px}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 10% 0%,#20274c 0,transparent 42%),var(--bg);color:var(--text)}
 button,input,textarea{font:inherit}button{border:1px solid #53617b;border-radius:10px;background:#202b40;color:var(--text);padding:11px 14px;font-weight:700;cursor:pointer}button:hover:not(:disabled){border-color:#9c9bff;background:#2c3651}button.primary{background:linear-gradient(115deg,#625fc2,#4a75a4);border-color:#8b8bdb}button:disabled{opacity:.48;cursor:not-allowed}
 input,textarea,select{width:100%;border:1px solid #43516c;border-radius:10px;background:#090f1d;color:var(--text);padding:12px 13px;outline:none}textarea{min-height:108px;resize:vertical;line-height:1.55}input:focus-visible,textarea:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #aaa8ff;outline-offset:3px}
