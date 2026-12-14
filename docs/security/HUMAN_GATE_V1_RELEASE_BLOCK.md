@@ -1,6 +1,6 @@
 # Human Gate v1 — production release block
 
-**Status (2026-12-04): BLOCKED — real human approval is not integrated.**
+**Status (2026-12-14): BLOCKED — real human approval is not integrated.**
 
 ## Enforced behavior
 
@@ -17,18 +17,42 @@ Dedicated regression tests restore the production guard and assert that:
 - an API-key `report_reviewer` cannot approve or release a report;
 - none of the blocked paths writes approval, execution, or delivery evidence.
 
+## Implemented foundations on the isolated security branch
+
+The branch `security/ola-human-gate-kms-signer-20261214` now contains:
+
+- the existing bounded OIDC RS256 issuer/audience/JWKS verifier;
+- optional step-up verification when a caller explicitly requests it, including
+  configured `acr`, required `amr`, fresh `auth_time`, multi-audience
+  `azp` checks, and tenant-scoped pseudonymous subject/session fingerprints;
+- an AWS KMS Ed25519 adapter that pins a configured key ARN, validates the
+  returned public key metadata, signs the canonical approval bytes and verifies
+  the returned signature locally.
+
+These are isolated primitives, not a connected Human Gate. No production
+OIDC policy, identity-fingerprint secret, AWS KMS key, workload IAM role,
+trusted-key rotation registry, tenant-membership record, nonce table, or
+approval route integration has been configured. Signer tests use a generated
+in-memory KMS test double; they do not prove access to a real AWS account or
+KMS key. The adapter rejects canonical messages larger than AWS KMS's 4,096-byte
+RAW-message limit.
+
 ## Required implementation before removing the block
 
-1. Verify an OIDC RS256 token against an exact issuer, audience and HTTPS JWKS
-   host allowlist; never infer roles from JWT claims.
+1. Provision and independently validate the OIDC provider and its exact issuer,
+   audience, HTTPS JWKS host allowlist, ACR/AMR policy and short authentication
+   age. The verifier foundation exists on the isolated branch, but no production
+   IdP configuration is present and approval routes do not call it yet.
 2. Resolve `(issuer, subject)` against OLA-owned, tenant-scoped membership
    records. Persist explicit principal IDs, role grants, membership versions,
    revocation state and audit provenance.
-3. Require recent step-up authentication with an explicit approved `acr`/`amr`
-   policy; reject stale `auth_time`, self-approval and reused principals.
-4. Sign the canonical, domain-separated Signed Approval Record v1 with an
-   Ed25519 key held by an approved KMS/HSM signer. The application must only
-   verify against a separately managed trusted public-key registry.
+3. Wire the optional step-up verifier into every approval and report-release
+   route. Require recent `auth_time`, the approved `acr`/`amr` policy and
+   the OLA-bound session fingerprint; reject self-approval and reused principals.
+4. Provision an approved AWS KMS/HSM Ed25519 key, restricted workload identity,
+   key policy, trusted public-key registry, rotation and revocation procedure.
+   The isolated KMS adapter exists on the security branch but is not configured
+   or called by the approval path.
 5. Persist approval IDs and one-use nonces. Atomically consume the nonce and
    create exactly one outbox job in the same PostgreSQL transaction.
 6. Re-check current membership, role, policy digest, source commit, target
@@ -41,13 +65,16 @@ Dedicated regression tests restore the production guard and assert that:
 
 ## Explicit non-claims
 
-- Offline OIDC and Ed25519 primitives are not a connected approval flow.
+- OIDC subject/step-up verification and an AWS KMS signer adapter now exist as
+  isolated foundations on a separate branch; they are not connected to a
+  membership registry, approval routes, workers or report delivery.
 - Test fixtures, a CI status, a GitHub comment, an API key, or an LLM response
   are not a human approval.
 - This change does not authorize deployment, production execution, Stripe LIVE,
   or customer delivery.
-- No OIDC provider, membership, signing key, database secret, or production
-  environment was configured by this change.
+- No production OIDC provider policy, identity-fingerprint key, membership,
+  AWS KMS key, workload IAM role, trusted-key registry, database secret or
+  production environment was configured by this change.
 
 There is deliberately no `OLA_HUMAN_GATE_ENABLED` override. The block may be
 removed only in the same reviewed change that wires the full stateful v1 flow.

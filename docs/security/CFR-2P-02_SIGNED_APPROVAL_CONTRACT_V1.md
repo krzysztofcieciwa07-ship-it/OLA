@@ -1,11 +1,11 @@
 # CFR-2P-02 — Signed Approval Record v1 and OIDC subject binding
 
-**Date:** 2026-11-21  
-**State:** design + offline contract primitives + CI test candidate. Not wired to app routes, ORM, migrations, workers, signer, Railway or production. No real approval was created.
+**Updated:** 2026-12-14  
+**State:** design + offline contract primitives + isolated OIDC step-up verifier + isolated AWS KMS Ed25519 signer adapter + CI tests. Still not wired to app routes, ORM, migrations, workers, membership registry, nonce storage, AWS KMS, Railway or production. No real approval was created.
 
 ## 1. Why CFR-2P-02 is separate from CFR-2P-01
 
-PR #276 adds a bounded OIDC RS256 verifier. It returns `(issuer, subject, tenant_id)`. A valid token proves possession of an issuer-signed identity assertion with expected claims; it does **not** establish that the subject is a member of the referenced OLA tenant, has an OLA role, or may approve a specific effect.
+PR #276 adds a bounded OIDC RS256 verifier. On the isolated security branch, `app/approval_identity.py` now also supports an explicit step-up mode that checks configured `acr` and `amr`, fresh `auth_time`, `sid`, and the OIDC `azp` rule for multi-audience tokens. It returns tenant-scoped pseudonymous subject and session fingerprints when step-up is explicitly requested. It still does **not** establish that the subject is a member of the referenced OLA tenant, has an OLA role, or may approve a specific effect. The approval routes do not call this verifier.
 
 Main currently stores checkout requester / approver / report reviewer as `ApiKey.id` references and checks the API-key role in `app/order_approval.py` and `app/report_review.py`. API keys remain technical credentials. They are not a durable human principal identity.
 
@@ -111,7 +111,9 @@ The pure implementation defines:
 
 Offline public-key verification is implemented in `app/approval_contract_v1.py` as `verify_signed_approval_envelope(envelope, trusted_public_keys)`. It requires an exact `key_id` lookup in a caller-supplied trusted-key mapping, accepts a pinned 32-byte raw Ed25519 public key (or an `Ed25519PublicKey` object), enforces the envelope/algorithm/signature encoding shape, and verifies the exact domain-separated canonical payload bytes. It performs no network discovery and does not load keys from request data.
 
-The private signing key, signer service, trust-store lifecycle, key rotation/revocation, and KMS/HSM integration are **not implemented**. Production callers must obtain the trusted-key mapping from separately managed configuration and must not accept a caller-supplied trust map. Never store a private signing key in the evidence database.
+The isolated feature branch now adds `app/approval_signer.py`, an AWS KMS Ed25519 adapter. It validates the pinned key ARN, key spec, key usage and algorithm; obtains the public key from KMS; signs the canonical domain-separated bytes using `ED25519_SHA_512` with `MessageType=RAW`; and locally verifies the signature against the pinned KMS public key. Messages above the KMS 4,096-byte RAW limit fail closed. The adapter configuration is `OLA_APPROVAL_KMS_KEY_ARN`, `OLA_APPROVAL_KMS_KEY_ID`, and `OLA_APPROVAL_KMS_REGION` (or the AWS region environment setting). It has not been configured or invoked against a real AWS account. Its tests use an in-memory Ed25519 test double.
+
+The production private signing key, KMS key policy, workload IAM role, separately managed trusted-key registry, key lifecycle/rotation/revocation, and caller integration are still **not implemented**. Production callers must not accept a caller-supplied trust map. Never store a private signing key in the evidence database.
 
 ## 5. Human-in-the-loop execution protocol
 
@@ -159,22 +161,36 @@ CI adds `requirements-contracts.txt` for JSON Schema validation only. Dockerfile
 
 ## 8. Not implemented / later gates
 
-- No SQLAlchemy identity/membership model or migration.
-- No route integration into checkout, NINA, paid-order or report-review APIs.
-- No OIDC provider configuration, JWKS request or secrets in Railway.
-- No private Ed25519 signer or KMS key.
-- No durable nonce table or atomic nonce consumption.
+- No SQLAlchemy identity/principal/membership model or migration.
+- No authoritative tenant membership/role resolver, membership version or revocation path.
+- No route integration into checkout, NINA, paid-order or report-review APIs; the step-up helper is opt-in and unused by these routes.
+- No production OIDC provider configuration, ACR/AMR policy, JWKS deployment or identity-fingerprint secret.
+- No provisioned AWS KMS key, workload IAM role, KMS key policy, production trusted-key registry or rotation/revocation workflow. The adapter is code plus a mocked KMS test suite only.
+- No durable approval/nonce table, atomic nonce consumption or same-transaction nonce/outbox creation.
 - No real Human Gate, approval, execution or customer delivery.
 - No permission, role or branch-protection changes.
-- No DB or Railway writes.
+- No DB, AWS KMS, IdP or Railway writes.
+- No real human approval, execution, customer report release, Stripe LIVE or production deployment.
 
-Required later sequence: independent design/security review → membership model and migration design → disposable PostgreSQL contract and negative tests → signer/key-custody review → API/broker integration → isolated staging DB binding evidence → real human acceptance test → separately authorized production rollout. No stage may be skipped because schema tests pass.
+Required later sequence: independent design/security review → membership model and migration design → disposable PostgreSQL contract and negative tests → provisioned signer/key-custody review → API/broker integration → atomic nonce/outbox and effect-boundary revalidation → isolated staging DB binding evidence → real human acceptance test → separately authorized production rollout. No stage may be skipped because schema tests pass.
 
 
-## 9. Exact-source CI evidence — 2026-11-21
+## 10. Historical exact-source CI evidence — 2026-11-21
 
 - PR #280 head: `47998a5d71f667907f4bd1c717206a68667cc9e4`; base remains PR #276 head `6bcc5fd66e21479c84ba62e17d02398f48d80d9c`.
 - Exact-head PR workflow matrix: 17/17 SUCCESS, zero failures, zero pending.
 - Python Package CI run: [#44913349323](https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/44913349323) SUCCESS.
 - Its dedicated `Run offline signed-approval contract tests` step executed `PYTHONPATH=. pytest -q contract_tests` and passed 30 tests.
 - These are branch CI results only. They do not constitute independent code review, main-branch merge, a production signer, a real Human Gate approval, a database migration, or production deployment.
+
+## 9. Isolated foundation branch — exact-source CI evidence (2026-12-14)
+
+- Branch: `security/ola-human-gate-kms-signer-20261214`
+- Latest commit: `4128222579290378fa949ce708016cf84580f77d`
+- AWS KMS signer implementation first landed in `7e546893e13beed9c87e658fc1a6658d73422a39`.
+- Exact-head Python Package CI run [#49231944665](https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49231944665) completed **SUCCESS**.
+- The run passed critical-error lint, the full `pytest -q tests` application suite, and `PYTHONPATH=. pytest -q contract_tests`.
+- The step-up freshness fixture initially failed because its future `auth_time` was calculated during test collection. The fixture was corrected to calculate against the same validation clock; the final exact-head run passed.
+- KMS tests use a fake in-memory KMS implementation. OIDC tests use generated RSA test keys and a mocked JWKS response. These are unit/contract tests, not real provider or KMS acceptance evidence.
+
+This branch does not alter `main` or PR #406, and no PR has been opened. It has not received independent security review and does not remove the production block.
