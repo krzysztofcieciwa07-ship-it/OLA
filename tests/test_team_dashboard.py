@@ -276,3 +276,10 @@ def test_sales_stage_badge_is_short_and_mobile_record_headers_can_wrap():
     css = TestClient(app).get("/assets/ola.css").text
     assert ".record-top{display:flex;flex-wrap:wrap;" in css
     assert "max-width:100%;overflow-wrap:anywhere" in css
+
+def test_dashboard_has_keyboard_skip_link_to_main_content():
+    html, _, _ = _dashboard()
+    assert '<a class="skip-link" href="#main-content">Przejdź do głównej treści</a>' in html
+    assert '<main id="main-content">' in html
+    css = TestClient(app).get("/assets/ola.css").text
+    assert ".skip-link:focus" in css
