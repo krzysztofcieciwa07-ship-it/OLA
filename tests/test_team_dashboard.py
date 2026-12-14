@@ -256,3 +256,13 @@ def test_sales_pipeline_cards_use_polish_labels_and_show_created_and_updated_dat
     assert 'Dodano: "+salesDate(item.created_at)' in script
     assert 'ostatnia zmiana: "+salesDate(item.updated_at)' in script
     assert 'item.estimated_value_cents!==undefined' in script
+
+def test_dashboard_renders_api_data_as_text_without_unsafe_html_sinks():
+    _, _, script = _dashboard()
+    assert "textContent" in script
+    for unsafe_sink in (
+        "innerHTML", "outerHTML", "insertAdjacentHTML",
+        "document.write", "eval(", "new Function(",
+    ):
+        assert unsafe_sink not in script
+    assert "JSON.stringify(record.payload||{},null,2)" in script
