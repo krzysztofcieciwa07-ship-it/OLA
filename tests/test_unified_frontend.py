@@ -65,6 +65,7 @@ def test_unified_frontend_exposes_the_pseudonymous_sales_pipeline():
     assert 'id="sales-form"' in html
     assert 'id="sales-count"' in html
     assert 'id="sales-value"' in html
+    assert 'id="sales-estimate-count"' in html
     assert 'id="sales-revenue"' in html
     assert 'id="sales-opportunity-list"' in html
     assert 'api("/sales/opportunities"' in CLIENT.get("/assets/ola.js").text
