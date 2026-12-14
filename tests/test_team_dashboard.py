@@ -73,6 +73,10 @@ def test_dashboard_uses_authenticated_api_and_exposes_one_module_for_each_workfl
     assert "/approve" not in script
     assert "fetch(" in script
     assert "READY_NOT_SENT" in html
+    assert "skonfigurowanego OpenAI API" in html
+    assert 'result.data.status!=="VERIFIED"' in script
+    assert 'addChat("NINA · "+responseStatus,answer)' in script
+    assert 'addChat("NINA · odpowiedź",answer)' in script
 
 
 def test_dashboard_keeps_human_gate_as_review_not_automatic_approval():

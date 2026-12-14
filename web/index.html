@@ -66,7 +66,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   <div class="section-title"><div><h2>NINA · stanowisko pracy</h2><p>Rozmowa i ograniczone wykonanie są osobnymi operacjami.</p></div><span class="status warn">BEZ SKUTKÓW ZEWNĘTRZNYCH</span></div>
   <div class="grid two">
     <article class="card"><div class="card-head"><div><h3>Rozmowa z NINĄ</h3><p>/chat — rozmowa nie uruchamia zadania ani nie tworzy dowodu wykonania.</p></div><span class="module-code">CHAT</span></div>
-      <label for="input">Treść zadania lub pytanie</label><textarea id="input" maxlength="2000" placeholder="Wpisz polecenie albo pytanie..."></textarea>
+      <label for="input">Treść zadania lub pytanie</label><p class="warning">Wiadomości z tego pola są wysyłane do skonfigurowanego OpenAI API. Nie wprowadzaj haseł, kluczy API, danych osobowych ani poufnych danych klientów.</p><textarea id="input" maxlength="2000" placeholder="Wpisz polecenie albo pytanie..."></textarea>
       <div class="actions"><button id="chat-button" type="button" class="primary">Wyślij do NINY</button><button id="clear-chat" type="button">Wyczyść rozmowę</button></div>
       <div id="chat-log" class="chat-log" aria-live="polite"><p class="hint">Rozmowa rozpocznie się po wysłaniu wiadomości.</p></div>
     </article>
@@ -126,7 +126,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   }
   function toneFor(value){
     const v=String(value||"").toUpperCase();
-    if(["OK","READY","VERIFIED","RECORDED","COMPLETED","COMPLETED_UNVERIFIED","PASS"].includes(v)) return "good";
+    if(["OK","READY","VERIFIED","RECORDED","COMPLETED","PASS"].includes(v)) return "good";
     if(["BLOCK","BLOCKED","FAILED","INVALID","DENY","NO-GO","FALSE"].includes(v)) return "bad";
     return "warn";
   }
@@ -161,7 +161,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       const responses=await Promise.all([api("/health",{auth:false}),api("/readyz",{auth:false})]);
       const health=responses[0],ready=responses[1],h=health.ok?"API: ONLINE":"API: BŁĄD",c=(ready.data.core_status||"UNKNOWN")+" · CORE ONLY";
       setStatus("#health-status",h,health.ok?"good":"bad");setStatus("#ready-status",c,ready.ok?"good":"warn");
-      setStatus("#overview-health",h,health.ok?"good":"bad");setStatus("#overview-core",c,ready.ok?"good":"warn");
+      setStatus("#overview-health",h,health.ok?"good":"bad");setStatus("#overview-core",c,ready.ok?"good":(ready.data.core_status==="BLOCKED"?"bad":"warn"));
     }catch(_){
       setStatus("#health-status","API: BRAK POŁĄCZENIA","bad");setStatus("#ready-status","CORE: UNKNOWN","warn");
       setStatus("#overview-health","BRAK POŁĄCZENIA","bad");setStatus("#overview-core","UNKNOWN","warn");
@@ -181,8 +181,15 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       const result=await api("/chat",{method:"POST",body:{messages:next}}),log=$("#chat-log");
       if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
       if(!result.ok){addChat("OLA · BLOKADA",result.data.detail||("HTTP "+result.status));return;}
-      const answer=typeof result.data.message==="string"?result.data.message:"API nie zwróciło tekstu odpowiedzi.";
-      state.messages=next.concat([{role:"assistant",content:answer}]);addChat("NINA",answer);
+      const responseStatus=typeof result.data.status==="string"?result.data.status:"UNKNOWN";
+      const answer=typeof result.data.message==="string"?result.data.message:
+        typeof result.data.reason==="string"?result.data.reason:"NINA nie zwróciła odpowiedzi.";
+      if(responseStatus!=="VERIFIED"){
+        addChat("NINA · "+responseStatus,answer);
+        return;
+      }
+      state.messages=next.concat([{role:"assistant",content:answer}]);
+      addChat("NINA · odpowiedź",answer);
     }catch(error){
       const log=$("#chat-log");if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
       addChat("OLA · BŁĄD",error.message||"Połączenie z NINĄ jest niedostępne.");
