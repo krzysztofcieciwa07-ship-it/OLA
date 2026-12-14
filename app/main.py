@@ -46,10 +46,10 @@ async def apply_security_headers(request: Request, call_next):
     )
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
 
-    if request.url.path in {"/", "/revenue"}:
+    if request.url.path in {"/", "/revenue", "/assets/ola.js"}:
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; "
-            "script-src 'unsafe-inline'; "
+            "script-src 'self'; "
             "style-src 'unsafe-inline'; "
             "connect-src 'self'; "
             "img-src 'self' data:; "
@@ -467,6 +467,11 @@ def core_readiness():
 def home():
     web_path = Path(__file__).resolve().parent.parent / "web" / "index.html"
     return FileResponse(web_path, media_type="text/html")
+
+@app.get("/assets/ola.js", include_in_schema=False)
+def frontend_javascript():
+    script_path = Path(__file__).resolve().parent.parent / "web" / "ola.js"
+    return FileResponse(script_path, media_type="application/javascript")
 
  
 @app.get("/revenue", include_in_schema=False)
