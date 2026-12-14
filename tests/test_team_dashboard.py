@@ -252,6 +252,9 @@ def test_sales_pipeline_cards_use_polish_labels_and_show_created_and_updated_dat
     assert 'agent_evidence:"Dowody działań AI"' in script
     assert 'approval_control:"Kontrola zatwierdzeń"' in script
     assert 'customer_support:"Obsługa klienta"' in script
+    assert "function salesNextActionLabel(action)" in script
+    assert 'REVIEW_SCOPE_FIT:"Sprawdź dopasowanie do zakresu OLA"' in script
+    assert 'BLOCKED_PENDING_SELLER_AND_INVOICE_CLEARANCE:"Zablokowane: potwierdź sprzedawcę i fakturowanie"' in script
     assert "function salesDate(value)" in script
     assert 'Dodano: "+salesDate(item.created_at)' in script
     assert 'ostatnia zmiana: "+salesDate(item.updated_at)' in script
