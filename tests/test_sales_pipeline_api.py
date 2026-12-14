@@ -329,7 +329,9 @@ def test_sales_snapshot_parser_rejects_wrong_types_extra_fields_and_invalid_time
     assert parse({**base, "workflow": 42}) is None
     assert parse({**base, "estimated_value_cents": True}) is None
     assert parse({**base, "created_at": True}) is None
+    assert parse({**base, "created_at": 253402300800}) is None
     assert parse({**base, "updated_at": 99}) is None
+    assert parse({**base, "updated_at": 253402300800}) is None
     assert parse({**base, "opportunity_id": "not-a-uuid"}) is None
     assert parse({**base, "customer_email": "private@example.com"}) is None
 
