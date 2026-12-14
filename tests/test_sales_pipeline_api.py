@@ -263,9 +263,7 @@ def test_concurrent_sales_updates_are_serialized_and_preserve_both_changes():
 
     _, key = _tenant_with_key()
     headers = {"X-API-Key": key}
-    created = CLIENT.post(
-        "/sales/opportunities", headers=headers, json=_valid_opportunity()
-    )
+    created = _create_opportunity(headers, _valid_opportunity())
     assert created.status_code == 200
     opportunity_id = created.json()["opportunity_id"]
     barrier = threading.Barrier(2)
@@ -336,9 +334,7 @@ def test_sales_snapshot_parser_rejects_wrong_types_extra_fields_and_invalid_time
 def test_sales_pipeline_rejects_no_op_update_without_appending_evidence():
     _, key = _tenant_with_key()
     headers = {"X-API-Key": key}
-    created = CLIENT.post(
-        "/sales/opportunities", headers=headers, json=_valid_opportunity()
-    )
+    created = _create_opportunity(headers, _valid_opportunity())
     assert created.status_code == 200
     opportunity_id = created.json()["opportunity_id"]
     before = CLIENT.get("/evidence/verify", headers=headers).json()["record_count"]
@@ -357,9 +353,7 @@ def test_sales_pipeline_rejects_no_op_update_without_appending_evidence():
 def test_sales_pipeline_rejects_illegal_history_even_when_each_record_is_signed():
     tenant_id, key = _tenant_with_key()
     headers = {"X-API-Key": key}
-    created = CLIENT.post(
-        "/sales/opportunities", headers=headers, json=_valid_opportunity()
-    )
+    created = _create_opportunity(headers, _valid_opportunity())
     assert created.status_code == 200
     item = created.json()
 
