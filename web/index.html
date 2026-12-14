@@ -147,7 +147,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
 (function(){
   const $ = function(s){return document.querySelector(s);};
   const $$ = function(s){return Array.from(document.querySelectorAll(s));};
-  const state = {messages:[],evidenceCursor:null,evidenceLoaded:0,evidenceExhausted:false,evidenceIds:[],boundApiKey:null,tenantEpoch:0,activeRequests:new Set()};
+  const state = {messages:[],evidenceCursor:null,evidenceLoaded:0,evidenceExhausted:false,evidenceIds:[],boundApiKey:null,tenantEpoch:0,activeRequests:new Set(),pendingSalesIdempotencyKey:null,pendingSalesFingerprint:null};
   const keyInput = $("#key");
 
   function setStatus(selector,value,tone){
@@ -183,6 +183,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       headers["X-API-Key"]=key;
     }
     if(opts.body!==undefined){headers["Content-Type"]="application/json";}
+    if(opts.idempotencyKey) headers["Idempotency-Key"]=opts.idempotencyKey;
     const timeoutValue=Number(opts.timeoutMs);
     const timeoutMs=Number.isFinite(timeoutValue)?Math.max(1000,Math.min(timeoutValue,60000)):15000;
     const controller=new AbortController();
@@ -288,6 +289,14 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     }catch(error){showOutput("#invoice-output",error.message||"Przykład faktury nie został wykonany.");}
     finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
+  function newIdempotencyKey(){
+    const bytes=new Uint8Array(16);
+    if(window.crypto&&typeof window.crypto.getRandomValues==="function") window.crypto.getRandomValues(bytes);
+    else for(let i=0;i<bytes.length;i++) bytes[i]=Math.floor(Math.random()*256);
+    bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+    const hex=Array.from(bytes,function(value){return value.toString(16).padStart(2,"0");}).join("");
+    return hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20);
+  }
   function formatEur(cents){
     const value=(Number(cents)||0)/100;
     try{return new Intl.NumberFormat("pl-BE",{style:"currency",currency:"EUR",maximumFractionDigits:2}).format(value);}
@@ -350,21 +359,34 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     if(raw!==""&&(!Number.isSafeInteger(estimated)||estimated<0||estimated>100000000)){
       setStatus("#sales-status","NIEPRAWIDŁOWA KWOTA","bad");return;
     }
+    const body={
+      segment:$("#sales-segment").value,
+      problem:$("#sales-problem").value,
+      workflow:$("#sales-workflow").value,
+      estimated_value_cents:estimated
+    };
+    const fingerprint=JSON.stringify(body);
+    if(state.pendingSalesFingerprint!==fingerprint||!state.pendingSalesIdempotencyKey){
+      state.pendingSalesFingerprint=fingerprint;
+      state.pendingSalesIdempotencyKey=newIdempotencyKey();
+    }
     busy(["#sales-load-button","#sales-create-button"],true);
     setStatus("#sales-status","ZAPISYWANIE","warn");
     try{
-      const result=await api("/sales/opportunities",{method:"POST",timeoutMs:20000,body:{
-        segment:$("#sales-segment").value,
-        problem:$("#sales-problem").value,
-        workflow:$("#sales-workflow").value,
-        estimated_value_cents:estimated
-      }});
+      const result=await api("/sales/opportunities",{
+        method:"POST",timeoutMs:20000,body:body,
+        idempotencyKey:state.pendingSalesIdempotencyKey
+      });
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
+      state.pendingSalesIdempotencyKey=null;
+      state.pendingSalesFingerprint=null;
       $("#sales-estimate").value="";
       await loadSalesPipeline();
-      setStatus("#sales-status","SZANSA ZAPISANA","good");
-    }catch(error){setStatus("#sales-status","BŁĄD ZAPISU","bad");showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");}
-    finally{busy(["#sales-load-button","#sales-create-button"],false);}
+      setStatus("#sales-status",result.data.deduplicated?"ZAPIS JUŻ ISTNIAŁ":"SZANSA ZAPISANA","good");
+    }catch(error){
+      setStatus("#sales-status","BŁĄD ZAPISU — PONÓW BEZ ZMIANY DANYCH","bad");
+      showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");
+    }finally{busy(["#sales-load-button","#sales-create-button"],false);}
   }
   async function updateOpportunityStage(opportunityId,stage){
     busy(["#sales-load-button","#sales-create-button"],true);
@@ -427,6 +449,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     state.evidenceExhausted=false;
     state.evidenceIds=[];
     state.boundApiKey=null;
+    state.pendingSalesIdempotencyKey=null;
+    state.pendingSalesFingerprint=null;
     ["#chat-log","#evidence-list"].forEach(function(selector){const node=$(selector);if(node) node.replaceChildren();});
     ["#run-output","#audit-output","#invoice-output","#verify-output"].forEach(function(selector){showOutput(selector,"");});
     [
