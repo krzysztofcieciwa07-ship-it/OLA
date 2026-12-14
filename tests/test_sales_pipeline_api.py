@@ -16,6 +16,16 @@ from app.models import ApiKey, Tenant
 CLIENT = TestClient(app)
 
 
+def _create_opportunity(headers, body, idempotency_key=None):
+    request_headers = dict(headers)
+    request_headers["Idempotency-Key"] = idempotency_key or str(uuid.uuid4())
+    return CLIENT.post(
+        "/sales/opportunities",
+        headers=request_headers,
+        json=body,
+    )
+
+
 def _tenant_with_key():
     tenant_id = str(uuid.uuid4())
     raw_key = "sales-pipeline-" + uuid.uuid4().hex
@@ -46,7 +56,7 @@ def test_create_and_progress_pseudonymous_opportunity_with_unweighted_pipeline_v
     _, key = _tenant_with_key()
     headers = {"X-API-Key": key}
 
-    created = CLIENT.post("/sales/opportunities", headers=headers, json=_valid_opportunity())
+    created = _create_opportunity(headers, _valid_opportunity())
     assert created.status_code == 200, created.text
     item = created.json()
     assert item["stage"] == "IDENTIFIED"
@@ -90,9 +100,7 @@ def test_create_and_progress_pseudonymous_opportunity_with_unweighted_pipeline_v
 def test_sales_pipeline_is_tenant_scoped():
     _, key_a = _tenant_with_key()
     _, key_b = _tenant_with_key()
-    created = CLIENT.post(
-        "/sales/opportunities", headers={"X-API-Key": key_a}, json=_valid_opportunity()
-    )
+    created = _create_opportunity({"X-API-Key": key_a}, _valid_opportunity())
     assert created.status_code == 200
     assert CLIENT.get("/sales/opportunities", headers={"X-API-Key": key_a}).json()["count"] == 1
     assert CLIENT.get("/sales/opportunities", headers={"X-API-Key": key_b}).json()["count"] == 0
@@ -112,7 +120,7 @@ def test_sales_pipeline_rejects_contact_data_free_text_and_unknown_fields():
         _valid_opportunity(notes="Customer's confidential situation"),
         _valid_opportunity(company_name="Example Ltd"),
     ):
-        response = CLIENT.post("/sales/opportunities", headers=headers, json=invalid)
+        response = _create_opportunity(headers, invalid)
         assert response.status_code == 400
     assert CLIENT.get("/sales/opportunities", headers=headers).json()["count"] == 0
 
@@ -120,7 +128,7 @@ def test_sales_pipeline_rejects_contact_data_free_text_and_unknown_fields():
 def test_sales_pipeline_blocks_offer_and_won_stages_and_invalid_transitions():
     _, key = _tenant_with_key()
     headers = {"X-API-Key": key}
-    created = CLIENT.post("/sales/opportunities", headers=headers, json=_valid_opportunity())
+    created = _create_opportunity(headers, _valid_opportunity())
     opportunity_id = created.json()["opportunity_id"]
 
     for blocked_stage in ("PROPOSAL_READY", "WON", "PAID", "CLOSED_WON"):
@@ -152,7 +160,7 @@ def test_sales_pipeline_requires_authentication_and_rejects_corrupted_chain(monk
     assert CLIENT.post("/sales/opportunities", json=_valid_opportunity()).status_code == 401
 
     _, key = _tenant_with_key()
-    created = CLIENT.post("/sales/opportunities", headers={"X-API-Key": key}, json=_valid_opportunity())
+    created = _create_opportunity({"X-API-Key": key}, _valid_opportunity())
     assert created.status_code == 200
     from app import main as main_module
     original = main_module.read_tenant_evidence
@@ -195,13 +203,11 @@ def test_v4_sealer_and_independent_verifier_reserve_sales_event_prefix():
 def test_sales_pipeline_rejects_malformed_json_types_without_server_errors():
     _, key = _tenant_with_key()
     headers = {"X-API-Key": key}
-    malformed_category = CLIENT.post(
-        "/sales/opportunities",
-        headers=headers,
-        json=_valid_opportunity(segment={"not": "a string"}),
+    malformed_category = _create_opportunity(
+        headers, _valid_opportunity(segment={"not": "a string"})
     )
     assert malformed_category.status_code == 400
-    created = CLIENT.post("/sales/opportunities", headers=headers, json=_valid_opportunity())
+    created = _create_opportunity(headers, _valid_opportunity())
     assert created.status_code == 200
     malformed_stage = CLIENT.patch(
         f"/sales/opportunities/{created.json()['opportunity_id']}",
@@ -236,10 +242,8 @@ def test_sales_pipeline_appends_to_existing_v5_chain_without_downgrade(monkeypat
         )
         db.commit()
 
-    created = CLIENT.post(
-        "/sales/opportunities",
-        headers={"X-API-Key": key},
-        json=_valid_opportunity(estimated_value_cents=25000),
+    created = _create_opportunity(
+        {"X-API-Key": key}, _valid_opportunity(estimated_value_cents=25000)
     )
     assert created.status_code == 200, created.text
 
@@ -375,3 +379,73 @@ def test_sales_pipeline_rejects_illegal_history_even_when_each_record_is_signed(
     blocked = CLIENT.get("/sales/opportunities", headers=headers)
     assert blocked.status_code == 409
     assert blocked.json()["detail"] == "sales opportunity lifecycle transition is invalid"
+
+def test_create_sales_opportunity_is_idempotent_for_retries_and_conflicts_on_reuse():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    idem = str(uuid.uuid4())
+    body = _valid_opportunity()
+
+    first = _create_opportunity(headers, body, idem)
+    second = _create_opportunity(headers, body, idem)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["opportunity_id"] == second.json()["opportunity_id"]
+    assert first.json()["evidence_id"] == second.json()["evidence_id"]
+    assert first.json()["deduplicated"] is False
+    assert second.json()["deduplicated"] is True
+    assert CLIENT.get("/evidence/verify", headers=headers).json()["record_count"] == 1
+
+    conflicting = _create_opportunity(
+        headers, _valid_opportunity(estimated_value_cents=75000), idem
+    )
+    assert conflicting.status_code == 409
+    assert "Idempotency-Key" in conflicting.json()["detail"]
+    assert CLIENT.get("/sales/opportunities", headers=headers).json()["count"] == 1
+
+
+def test_sales_create_requires_canonical_idempotency_key():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    missing = CLIENT.post(
+        "/sales/opportunities", headers=headers, json=_valid_opportunity()
+    )
+    assert missing.status_code == 400
+    malformed = CLIENT.post(
+        "/sales/opportunities",
+        headers={**headers, "Idempotency-Key": "not-a-uuid"},
+        json=_valid_opportunity(),
+    )
+    assert malformed.status_code == 400
+    uppercase = str(uuid.uuid4()).upper()
+    noncanonical = CLIENT.post(
+        "/sales/opportunities",
+        headers={**headers, "Idempotency-Key": uppercase},
+        json=_valid_opportunity(),
+    )
+    assert noncanonical.status_code == 400
+
+
+def test_concurrent_retries_with_same_idempotency_key_create_one_opportunity():
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    idem = str(uuid.uuid4())
+    body = _valid_opportunity()
+    barrier = threading.Barrier(2)
+
+    def send():
+        barrier.wait(timeout=5)
+        return _create_opportunity(headers, body, idem)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(send)
+        second_future = pool.submit(send)
+        responses = [first_future.result(timeout=15), second_future.result(timeout=15)]
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert len({response.json()["opportunity_id"] for response in responses}) == 1
+    assert CLIENT.get("/sales/opportunities", headers=headers).json()["count"] == 1
+    assert CLIENT.get("/evidence/verify", headers=headers).json()["record_count"] == 1
