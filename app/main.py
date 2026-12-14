@@ -50,7 +50,7 @@ async def apply_security_headers(request: Request, call_next):
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; "
             "script-src 'self'; "
-            "style-src 'unsafe-inline'; "
+            "style-src 'self'; "
             "connect-src 'self'; "
             "img-src 'self' data:; "
             "font-src 'self'; "
@@ -58,7 +58,7 @@ async def apply_security_headers(request: Request, call_next):
             "base-uri 'none'; "
             "frame-ancestors 'none'"
         )
-    if request.url.path in {"/", "/revenue", "/assets/ola.js"}:
+    if request.url.path in {"/", "/revenue", "/assets/ola.js", "/assets/ola.css"}:
         response.headers["Cache-Control"] = "no-store"
 
     authorization = request.headers.get("authorization", "")
@@ -473,6 +473,11 @@ def home():
 def frontend_javascript():
     script_path = Path(__file__).resolve().parent.parent / "web" / "ola.js"
     return FileResponse(script_path, media_type="application/javascript")
+
+@app.get("/assets/ola.css", include_in_schema=False)
+def frontend_stylesheet():
+    stylesheet_path = Path(__file__).resolve().parent.parent / "web" / "ola.css"
+    return FileResponse(stylesheet_path, media_type="text/css")
 
  
 @app.get("/revenue", include_in_schema=False)
