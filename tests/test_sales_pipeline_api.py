@@ -1,0 +1,169 @@
+"""Tenant-scoped pseudonymous sales pipeline with append-only evidence."""
+import json
+import uuid
+
+from fastapi.testclient import TestClient
+
+from app.api_key_hashing import api_key_fingerprint
+from app.database import SessionLocal
+from app.main import app
+from app.models import ApiKey, Tenant
+
+
+CLIENT = TestClient(app)
+
+
+def _tenant_with_key():
+    tenant_id = str(uuid.uuid4())
+    raw_key = "sales-pipeline-" + uuid.uuid4().hex
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name=f"sales-{tenant_id}"))
+        db.add(ApiKey(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            key_hash=api_key_fingerprint(raw_key),
+            role="tenant",
+        ))
+        db.commit()
+    return tenant_id, raw_key
+
+
+def _valid_opportunity(**overrides):
+    body = {
+        "segment": "saas",
+        "problem": "agent_evidence",
+        "workflow": "customer_support",
+        "estimated_value_cents": 49000,
+    }
+    body.update(overrides)
+    return body
+
+
+def test_create_and_progress_pseudonymous_opportunity_with_unweighted_pipeline_value():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+
+    created = CLIENT.post("/sales/opportunities", headers=headers, json=_valid_opportunity())
+    assert created.status_code == 200, created.text
+    item = created.json()
+    assert item["stage"] == "IDENTIFIED"
+    assert item["next_action"] == "REVIEW_SCOPE_FIT"
+    assert item["contact_data_stored"] is False
+    assert item["offer_enabled"] is False
+    assert item["estimated_value_cents"] == 49000
+    assert "email" not in item and "phone" not in item and "customer_name" not in item
+
+    qualified = CLIENT.patch(
+        f"/sales/opportunities/{item['opportunity_id']}",
+        headers=headers,
+        json={"stage": "QUALIFIED"},
+    )
+    assert qualified.status_code == 200, qualified.text
+    assert qualified.json()["next_action"] == "PREPARE_DISCOVERY_INTERNALLY"
+
+    discovery_ready = CLIENT.patch(
+        f"/sales/opportunities/{item['opportunity_id']}",
+        headers=headers,
+        json={"stage": "DISCOVERY_READY"},
+    )
+    assert discovery_ready.status_code == 200, discovery_ready.text
+    assert discovery_ready.json()["next_action"] == "BLOCKED_PENDING_SELLER_AND_INVOICE_CLEARANCE"
+
+    listing = CLIENT.get("/sales/opportunities", headers=headers)
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    assert body["count"] == 1
+    assert body["open_count"] == 1
+    assert body["pipeline_value_cents"] == 49000
+    assert body["pipeline_value_basis"] == "UNWEIGHTED_OPERATOR_ESTIMATE_NOT_REVENUE"
+    assert body["verified_revenue_cents"] == 0
+    assert body["seller_clearance"] == "NOT_VERIFIED"
+    assert body["offers_enabled"] is False
+    assert body["checkout_enabled"] is False
+    assert body["contact_data_storage"] is False
+    assert body["opportunities"][0]["stage"] == "DISCOVERY_READY"
+
+
+def test_sales_pipeline_is_tenant_scoped():
+    _, key_a = _tenant_with_key()
+    _, key_b = _tenant_with_key()
+    created = CLIENT.post(
+        "/sales/opportunities", headers={"X-API-Key": key_a}, json=_valid_opportunity()
+    )
+    assert created.status_code == 200
+    assert CLIENT.get("/sales/opportunities", headers={"X-API-Key": key_a}).json()["count"] == 1
+    assert CLIENT.get("/sales/opportunities", headers={"X-API-Key": key_b}).json()["count"] == 0
+    foreign_update = CLIENT.patch(
+        f"/sales/opportunities/{created.json()['opportunity_id']}",
+        headers={"X-API-Key": key_b}, json={"stage": "QUALIFIED"},
+    )
+    assert foreign_update.status_code == 404
+
+
+def test_sales_pipeline_rejects_contact_data_free_text_and_unknown_fields():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    for invalid in (
+        _valid_opportunity(email="person@example.com"),
+        _valid_opportunity(contact_name="A Customer"),
+        _valid_opportunity(notes="Customer's confidential situation"),
+        _valid_opportunity(company_name="Example Ltd"),
+    ):
+        response = CLIENT.post("/sales/opportunities", headers=headers, json=invalid)
+        assert response.status_code == 400
+    assert CLIENT.get("/sales/opportunities", headers=headers).json()["count"] == 0
+
+
+def test_sales_pipeline_blocks_offer_and_won_stages_and_invalid_transitions():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = CLIENT.post("/sales/opportunities", headers=headers, json=_valid_opportunity())
+    opportunity_id = created.json()["opportunity_id"]
+
+    for blocked_stage in ("PROPOSAL_READY", "WON", "PAID", "CLOSED_WON"):
+        blocked = CLIENT.patch(
+            f"/sales/opportunities/{opportunity_id}",
+            headers=headers, json={"stage": blocked_stage},
+        )
+        assert blocked.status_code == 409
+
+    invalid_skip = CLIENT.patch(
+        f"/sales/opportunities/{opportunity_id}",
+        headers=headers, json={"stage": "DISCOVERY_READY"},
+    )
+    assert invalid_skip.status_code == 409
+    assert CLIENT.get("/sales/opportunities", headers=headers).json()["opportunities"][0]["stage"] == "IDENTIFIED"
+
+
+def test_public_evidence_writer_cannot_impersonate_internal_sales_pipeline():
+    _, key = _tenant_with_key()
+    response = CLIENT.post(
+        "/evidence", headers={"X-API-Key": key},
+        json={"record_type": "sales.opportunity.snapshot", "payload": {"stage": "WON"}},
+    )
+    assert response.status_code == 403
+
+
+def test_sales_pipeline_requires_authentication_and_rejects_corrupted_chain(monkeypatch):
+    assert CLIENT.get("/sales/opportunities").status_code == 401
+    assert CLIENT.post("/sales/opportunities", json=_valid_opportunity()).status_code == 401
+
+    _, key = _tenant_with_key()
+    created = CLIENT.post("/sales/opportunities", headers={"X-API-Key": key}, json=_valid_opportunity())
+    assert created.status_code == 200
+    from app import main as main_module
+    original = main_module.read_tenant_evidence
+
+    def corrupt(tenant_id):
+        records = original(tenant_id)
+        for record in records:
+            if record["record_type"] == "sales.opportunity.snapshot":
+                payload = json.loads(record["payload_json"])
+                payload["stage"] = "WON"
+                record["payload_json"] = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return records
+
+    monkeypatch.setattr(main_module, "read_tenant_evidence", corrupt)
+    blocked = CLIENT.get("/sales/opportunities", headers={"X-API-Key": key})
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"] == "sales evidence chain integrity check failed"
