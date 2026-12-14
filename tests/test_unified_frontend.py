@@ -39,9 +39,12 @@ def test_unified_frontend_contains_all_primary_modules_and_no_live_checkout():
     ):
         assert marker in html
 
-    assert "/business-invoice-run" in html
-    assert "/nina-run" in html
-    assert "/evidence/verify" in html
+    javascript = CLIENT.get("/assets/ola.js")
+    assert javascript.status_code == 200
+    assert javascript.headers["content-type"].startswith("application/javascript")
+    assert "/business-invoice-run" in javascript.text
+    assert "/nina-run" in javascript.text
+    assert "/evidence/verify" in javascript.text
     assert "SPRZEDAŻ I CHECKOUT ZABLOKOWANE" in html
     assert 'aria-disabled="true"' in html
     assert 'for="key"' in html
@@ -55,7 +58,7 @@ def test_unified_frontend_exposes_the_pseudonymous_sales_pipeline():
     assert 'id="sales-value"' in html
     assert 'id="sales-revenue"' in html
     assert 'id="sales-opportunity-list"' in html
-    assert 'api("/sales/opportunities"' in html
+    assert 'api("/sales/opportunities"' in CLIENT.get("/assets/ola.js").text
     assert "SPRZEDAŻ I CHECKOUT ZABLOKOWANE" in html
     assert "nie przyjmuje danych kontaktowych" in html
 
