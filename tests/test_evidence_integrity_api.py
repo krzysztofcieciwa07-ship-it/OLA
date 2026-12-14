@@ -3,12 +3,10 @@ import json
 import uuid
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
-
 from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal
 from app.main import app
-from app.models import ApiKey, EvidenceRecord, Tenant
+from app.models import ApiKey, Tenant
 
 
 CLIENT = TestClient(app)
@@ -68,24 +66,28 @@ def test_verify_returns_integrity_summary_for_only_authenticated_tenant():
     assert other.json()["tip_hash"] != body["tip_hash"]
 
 
-def test_verify_fails_closed_after_payload_tampering():
+def test_verify_fails_closed_after_payload_tampering(monkeypatch):
     tenant_id, key = _tenant_with_key()
     _append(key, "untampered")
     _append(key, "second")
 
-    with SessionLocal() as db:
-        first = db.scalar(
-            select(EvidenceRecord)
-            .where(EvidenceRecord.tenant_id == tenant_id)
-            .order_by(EvidenceRecord.seq.asc())
-        )
-        payload = json.loads(first.payload_json)
+    # Simulate storage corruption at the read boundary. Do not mutate SQLite:
+    # its append-only trigger must continue to reject direct UPDATE statements.
+    from app import main as main_module
+
+    original_read = main_module.read_tenant_evidence
+
+    def corrupted_read(requested_tenant_id):
+        records = original_read(requested_tenant_id)
+        assert requested_tenant_id == tenant_id
+        payload = json.loads(records[0]["payload_json"])
         payload["value"] = "tampered"
-        first.payload_json = json.dumps(
+        records[0]["payload_json"] = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         )
-        db.commit()
+        return records
 
+    monkeypatch.setattr(main_module, "read_tenant_evidence", corrupted_read)
     response = CLIENT.get("/evidence/verify", headers={"X-API-Key": key})
     assert response.status_code == 409, response.text
     body = response.json()
