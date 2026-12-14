@@ -364,7 +364,8 @@
   }
   $$("[data-view]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.view);});});
   $$("[data-go]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.go,true);});});
-  $("#input").addEventListener("keydown",function(event){if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChat();}});\n  $("#chat-button").addEventListener("click",sendChat);$("#run-button").addEventListener("click",runNina);
+  $("#input").addEventListener("keydown",function(event){if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChat();}});
+  $("#chat-button").addEventListener("click",sendChat);$("#run-button").addEventListener("click",runNina);
   $("#audit-button").addEventListener("click",runAudit);$("#invoice-button").addEventListener("click",runInvoice);
   $("#verify-button").addEventListener("click",verifyEvidence);$("#evidence-button").addEventListener("click",function(){loadEvidence(true);});
   $("#load-more-button").addEventListener("click",function(){loadEvidence(false);});
