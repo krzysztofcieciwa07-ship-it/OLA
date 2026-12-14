@@ -211,6 +211,12 @@ def home():
     web_path = Path(__file__).resolve().parent.parent / "web" / "index.html"
     return FileResponse(web_path, media_type="text/html")
 
+ 
+@app.get("/revenue", include_in_schema=False)
+def revenue_frontend():
+    """Legacy revenue URL serves the single unified OLA workspace."""
+    return home()
+
 
 @app.post("/chat")
 def chat_endpoint(body: dict, x_api_key: str | None = Header(default=None)):

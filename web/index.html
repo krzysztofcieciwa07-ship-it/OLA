@@ -4,234 +4,264 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>OLA di-OS | Centrum dowodzenia</title>
+<meta name="description" content="OLA di-OS — jedno centrum pracy, kontroli i dowodów.">
+<title>OLA di-OS | Jedno centrum pracy</title>
 <style>
-:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#f1f3ff;background:#080c19}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 0%,#26224f,transparent 45%),#080c19}
-main{max-width:1050px;margin:auto;padding:28px 20px 60px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:16px}
-header{margin-bottom:56px}.brand{font-size:19px;font-weight:800}.orb{display:inline-block;width:28px;height:28px;border-radius:10px;vertical-align:middle;margin-right:10px;background:conic-gradient(#57e6d5,#7770ed,#ad99ef,#57e6d5);box-shadow:0 0 26px #8a7afc88}
-.eyebrow{font-weight:800;color:#8ce1d5;font-size:12px;letter-spacing:.15em}h1{font-size:clamp(36px,6vw,62px);line-height:1.08;letter-spacing:-.05em;max-width:760px;margin:15px 0}h1 em{font-style:normal;color:#aa9aff}
-.muted,p{color:#afb7cf;line-height:1.6}.lead{max-width:750px;margin-bottom:36px}h2{font-size:20px;margin:0 0 15px}h3{font-size:24px;margin:0 0 3px}
-.team{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:34px}.card,.workspace{background:#111727e8;border:1px solid #303650;border-radius:18px;padding:23px}
-.symbol{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;background:#31305d;color:#c9bfff;font-size:26px;margin-bottom:20px}.card:nth-child(2) .symbol{background:#174247;color:#71e6db}.card:nth-child(3) .symbol{background:#263f62;color:#a3c5ff}
-.role{font-size:13px;font-weight:750;color:#aba4ff;margin:0 0 12px}.card p:last-child{font-size:14px;margin:0}
-.workspace{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:25px}label{display:block;font-size:13px;font-weight:700;margin:18px 0 9px}
-input,textarea{font:inherit;width:100%;padding:12px 14px;border:1px solid #49516e;border-radius:11px;background:#090e1c;color:white}textarea{min-height:120px;resize:vertical}
-button{font:inherit;font-weight:700;cursor:pointer;color:white;background:#29314c;border:1px solid #656b92;border-radius:11px;padding:12px 15px}
-button.primary{background:linear-gradient(120deg,#6860da,#5e76dc)}button:disabled{opacity:.55;cursor:not-allowed}
-input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid #c0b5ff;outline-offset:2px}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}.hint{font-size:12px;margin:8px 0 16px}
-.status{font-size:11px;font-weight:800;color:#d5d0e4;padding:5px 9px;border:1px solid #646381;background:#28283a;border-radius:100px;white-space:nowrap}
-.status.good{color:#91ebc5;border-color:#36705b;background:#173b31}.status.bad{color:#ffb0bd;border-color:#92566a;background:#4a2833}.status.warn{color:#f3d397;border-color:#8d6d43;background:#43351c}
-.detail{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;font-size:13px;border-bottom:1px solid #333a51}.detail strong{overflow-wrap:anywhere;max-width:70%;text-align:right}
-.result{margin-top:20px;padding:15px;background:#090f1e;border:1px solid #333a53;border-radius:12px;min-height:80px}.result p{font-size:14px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}.entry{padding-bottom:9px;margin-bottom:9px;border-bottom:1px solid #303650}.entry:last-child{border:0;margin-bottom:0}.entry strong{font-size:13px;color:#ad9fff}
-footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px;width:100%}
-@media(max-width:790px){header{margin-bottom:32px}.team,.workspace{grid-template-columns:1fr}.card .symbol{margin-bottom:10px}.card{padding:18px}}
+:root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#080c16;--card:#111a29;--line:#2c3950;--text:#edf2fa;--muted:#9baac0;--accent:#9996ff;--mint:#6fe0cf;--good:#8de6bd;--warn:#f0ca82;--bad:#ff9dad}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 10% 0%,#20274c 0,transparent 42%),var(--bg);color:var(--text)}
+button,input,textarea{font:inherit}button{border:1px solid #53617b;border-radius:10px;background:#202b40;color:var(--text);padding:11px 14px;font-weight:700;cursor:pointer}button:hover:not(:disabled){border-color:#9c9bff;background:#2c3651}button.primary{background:linear-gradient(115deg,#625fc2,#4a75a4);border-color:#8b8bdb}button:disabled{opacity:.48;cursor:not-allowed}
+input,textarea{width:100%;border:1px solid #43516c;border-radius:10px;background:#090f1d;color:var(--text);padding:12px 13px;outline:none}textarea{min-height:108px;resize:vertical;line-height:1.55}input:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #aaa8ff;outline-offset:3px}
+a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:22px 0 42px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:32px}.brand{display:flex;align-items:center;gap:11px;color:var(--text);font-weight:850;font-size:18px;text-decoration:none}.orb{width:28px;height:28px;border-radius:10px;background:conic-gradient(var(--mint),#7775eb,#b19eff,var(--mint));box-shadow:0 0 23px #8a83f466}.top-status{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.eyebrow,.module-code{font-size:10px;font-weight:850;letter-spacing:.16em;text-transform:uppercase;color:var(--mint)}.hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(230px,.65fr);gap:22px;align-items:end;margin-bottom:24px}h1{font-size:clamp(35px,5.5vw,60px);line-height:1.03;letter-spacing:-.055em;margin:12px 0 15px}h1 em{font-style:normal;color:#aaa6ff}h2{font-size:20px;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:16px;margin:0 0 7px}p{color:var(--muted);line-height:1.6;margin:8px 0}.lead{font-size:15px;max-width:730px;margin:0}.hero-note{background:linear-gradient(150deg,#171f35,#101725);border:1px solid var(--line);border-radius:15px;padding:16px}.hero-note strong{display:block;font-size:13px;margin:5px 0}.hero-note p{font-size:12px;margin:4px 0}
+.badge,.status{display:inline-flex;align-items:center;justify-content:center;min-height:23px;padding:4px 8px;border-radius:999px;border:1px solid #4b5870;background:#222d41;color:#d9e2f1;font-size:9px;font-weight:850;letter-spacing:.04em;white-space:nowrap}.status.good{border-color:#376e5c;background:#173b33;color:var(--good)}.status.warn{border-color:#806943;background:#3e321f;color:var(--warn)}.status.bad{border-color:#824e5c;background:#452731;color:var(--bad)}
+.navigation{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:18px}.nav-link{background:transparent;border-color:transparent;color:var(--muted)}.nav-link[aria-pressed="true"]{background:#242746;border-color:#5c5b91;color:#fff}
+.access{display:grid;grid-template-columns:minmax(220px,1fr) auto;gap:14px;align-items:end;background:#101827;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:20px}label{display:block;font-weight:750;font-size:12px;margin:0 0 7px}.access small,.hint{font-size:11px;color:var(--muted)}.access-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.view-panel{display:block}.view-panel[hidden]{display:none}.grid{display:grid;gap:14px}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.card{background:linear-gradient(155deg,#131d2d,#101725);border:1px solid var(--line);border-radius:15px;padding:18px;min-width:0}.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px}.card-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#29294d;color:#c6c2ff;font-weight:900}.card:nth-child(2) .card-icon{background:#173a3e;color:#7be4d7}.card:nth-child(3) .card-icon{background:#233b58;color:#a6caff}
+.card p{font-size:12px}.card-actions,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.section-title{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:3px 0 13px}.section-title p{margin:0;font-size:12px}.module-code{color:#a7a3ff}.status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:14px}.status-tile{background:#0b1220;border:1px solid #29364b;border-radius:11px;padding:11px}.status-tile span:first-child{display:block;color:var(--muted);font-size:10px;margin-bottom:7px}.status-tile .status{font-size:9px}.detail-list{display:grid;gap:6px;margin-top:10px}.detail{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #28364b;padding:8px 0;font-size:11px}.detail strong{text-align:right;overflow-wrap:anywhere;font-size:11px}
+.output{margin-top:12px;background:#080e19;border:1px solid #29364b;border-radius:11px;padding:12px;min-height:48px;white-space:pre-wrap;overflow-wrap:anywhere;color:#d7e1f1;font-size:11px;line-height:1.5}.output:empty:before{content:"Wynik pojawi się tutaj.";color:#708098}.chat-log{display:grid;gap:8px;max-height:270px;overflow:auto;margin-top:12px}.chat-item{border:1px solid #2d3b52;border-radius:10px;padding:10px;background:#0b1220}.chat-item strong{display:block;color:#b8b5ff;font-size:10px;margin-bottom:4px}.chat-item p{margin:0;color:#d4deed;font-size:12px;white-space:pre-wrap}
+.warning{border-left:3px solid #b99356;padding:8px 10px;background:#211c15;border-radius:0 8px 8px 0;color:#ddc89e;font-size:11px;line-height:1.5}.record-list{display:grid;gap:9px;margin-top:13px}.record{background:#0b1220;border:1px solid #2b3950;border-radius:11px;padding:12px}.record-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.record-top strong{font-size:11px}.record-top small{color:var(--muted);font-size:10px}.record-hash{font-family:ui-monospace,Consolas,monospace;font-size:9px;color:#aab8cf;overflow-wrap:anywhere;margin-top:7px}.record details{margin-top:8px}.record summary{color:#b6c4ff;font-size:10px;cursor:pointer}.record pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c9d5e7;font-size:10px;background:#080d17;border-radius:8px;padding:9px;max-height:240px;overflow:auto}
+.offer-hero{padding:22px;background:radial-gradient(ellipse at 85% 20%,#2b2e5d,transparent 50%),#111827;border:1px solid #39425f;border-radius:16px}.offer-hero h2{font-size:26px;max-width:650px}.offer-points{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:15px 0}.offer-point{background:#0b1220;border:1px solid #2c3950;border-radius:11px;padding:12px}.offer-point strong{display:block;font-size:11px;margin-bottom:5px}.offer-point span{font-size:10px;color:var(--muted);line-height:1.5}.foot{margin-top:24px;border-top:1px solid var(--line);padding-top:14px;color:#74839a;font-size:10px}
+@media(max-width:850px){.hero{grid-template-columns:1fr}.three{grid-template-columns:1fr}.two{grid-template-columns:1fr}.access{grid-template-columns:1fr}.status-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.shell{width:calc(100% - 22px);padding-top:14px}.topbar{align-items:flex-start;flex-direction:column;margin-bottom:24px}.navigation{display:grid;grid-template-columns:1fr 1fr}.nav-link{padding:10px 6px}.status-grid,.offer-points{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
+<div class="shell">
+<header class="topbar">
+  <a class="brand" href="#overview" aria-label="OLA — strona główna"><span class="orb" aria-hidden="true"></span><span>OLA di-OS</span></a>
+  <div class="top-status"><span id="health-status" class="status warn">API: SPRAWDZANIE</span><span id="ready-status" class="status warn">CORE: NIEZNANY</span><span class="badge">PRODUKCJA NIEPOTWIERDZONA</span></div>
+</header>
+<section class="hero">
+  <div><div class="eyebrow">JEDEN PANEL · WSPÓLNY SYSTEM</div><h1>Praca, kontrola i dowody.<br><em>W jednym miejscu.</em></h1><p class="lead">OLA pilnuje granic wykonania, NINA prowadzi zadania, a IGOR sprawdza dowody. Każdy moduł pokazuje własny wynik i ograniczenia — bez automatycznego podnoszenia statusu do produkcyjnego GO.</p></div>
+  <aside class="hero-note"><span class="module-code">ZASADA KONTROLI</span><strong>Wynik to nie zgoda. Integralność to nie prawdziwość zdarzenia.</strong><p>Panel nie uruchamia płatności, zmian produkcyjnych ani działań zewnętrznych. Akcje testowe używają ograniczonych funkcji i syntetycznych danych.</p></aside>
+</section>
+<nav class="navigation" aria-label="Moduły OLA">
+  <button class="nav-link" type="button" data-view="overview" aria-pressed="true">Przegląd</button>
+  <button class="nav-link" type="button" data-view="work" aria-pressed="false">NINA · praca</button>
+  <button class="nav-link" type="button" data-view="evidence" aria-pressed="false">Evidence · IGOR</button>
+  <button class="nav-link" type="button" data-view="revenue" aria-pressed="false">Produkt · sprzedaż</button>
+</nav>
+<section class="access" aria-label="Dostęp do OLA">
+  <div><label for="api-key">Klucz API OLA</label><input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Wklej klucz API OLA"><small>Klucz pozostaje w pamięci tej karty. Nie zapisujemy go w localStorage ani cookies.</small></div>
+  <div class="access-actions"><button id="refresh-status" type="button">Odśwież stan systemu</button><span id="key-status" class="status">KLUCZ NIEZWERYFIKOWANY</span></div>
+</section>
 <main>
-<header><div class="brand"><span class="orb" aria-hidden="true"></span>OLA di-OS</div><span class="status warn">PRODUKCJA NIEPOTWIERDZONA</span></header>
-<section aria-labelledby="intro"><div class="eyebrow">PRYWATNE CENTRUM DOWODZENIA</div><h1 id="intro">Jeden cel. <em>Wspólny zespół.</em> Dowody zamiast obietnic.</h1><p class="lead">OLA kontroluje wykonanie, NINA koordynuje zadania, a IGOR niezależnie sprawdza dowody. Dostępność systemu wymaga osobnej weryfikacji.</p></section>
-<section aria-labelledby="team-title"><h2 id="team-title">Zespół OLA</h2><div class="team">
-  <article class="card"><div class="symbol" aria-hidden="true">◈</div><h3>OLA</h3><p class="role">Polityka i kontrola</p><p>Uprawnienia, Evidence Ledger i Human Gate.</p></article>
-  <article class="card"><div class="symbol" aria-hidden="true">✧</div><h3>NINA</h3><p class="role">Planowanie i komunikacja</p><p>Rozmowa, dozwolone narzędzia, równoległe zadania DAG.</p></article>
-  <article class="card"><div class="symbol" aria-hidden="true">◇</div><h3>IGOR</h3><p class="role">Niezależna weryfikacja</p><p>Łańcuch dowodów, pochodzenie wyników i integralność.</p></article>
-</div></section>
-<section class="workspace" aria-label="Praca z zespołem"><div>
-  <h2>Przekaż zadanie</h2><p class="hint">Rozmowa to nie wykonanie. Praca równoległa wymaga aktywnej bramy i rzeczywistego dostawcy LLM.</p>
-  <form id="task-form"><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" placeholder="X-API-Key" required>
-  <p class="hint">Klucz nie jest zapisywany w pamięci trwałej przeglądarki. Nie wklejaj sekretów do polecenia.</p>
-  <label for="input">Polecenie</label><textarea id="input" maxlength="2000" placeholder="Przeanalizuj, zweryfikuj źródła i przedstaw rezultat" required></textarea>
-  <div class="actions"><button type="submit" id="chat-button">Rozmawiaj z NINĄ</button><button type="button" id="run-button" class="primary">Uruchom przez NINĘ</button></div></form>
-  
-  <div class="result" id="result" role="status" aria-live="polite"><p>Brak wykonania. Wpisz polecenie, aby rozpocząć.</p></div>
-</div><aside><h2>Dowód wykonania</h2>
-  <div class="detail"><span>Wykonanie</span><span id="runtime-status" class="status">NOT_RUN</span></div>
-  <div class="detail"><span>IGOR</span><span id="igor-status" class="status">UNKNOWN</span></div>
-  <div class="detail"><span>Human Gate</span><span id="gate-status" class="status warn">NOT_APPROVED</span></div>
-  <div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div>
-  <div class="detail"><span>Dowody</span><strong id="evidence-count">0</strong></div>
-  <button type="button" id="evidence-button" disabled>Pobierz dowody wykonania</button>
-  <div class="detail"><span>Integralność rejestru</span><span id="evidence-integrity-status" class="status warn">UNKNOWN</span></div>
-  <button type="button" id="verify-evidence-button">Zweryfikuj cały rejestr Evidence</button>
-  <p class="hint">Sprawdzana jest spójność łańcucha hashy. To nie potwierdza prawdziwości zdarzeń, autentyczności ich źródeł ani zgody na działania produkcyjne.</p>
-  <p class="hint">COMPLETED_UNVERIFIED oznacza ukończenie zadania, ale nie potwierdza niezależnego wyniku ani zgody na wdrożenie.</p>
-</aside></section>
-<footer>OLA di-OS · Bez automatycznego zatwierdzania działań zewnętrznych · Wynik nie jest promowany do VERIFIED przez interfejs.</footer>
+<section id="panel-overview" class="view-panel" data-panel="overview">
+  <div class="section-title"><div><h2>Centrum dowodzenia</h2><p>Moduły, stan podstawowy i najkrótsza droga do działania.</p></div></div>
+  <div class="grid three">
+    <article class="card"><div class="card-head"><div class="card-icon">O</div><span class="module-code">CONTROL GATE</span></div><h3>OLA · kontrola</h3><p>Granice działań, uprawnienia, rejestr zdarzeń i bezpieczne blokowanie niezatwierdzonych operacji.</p><div class="card-actions"><button type="button" data-go="evidence">Otwórz rejestr</button></div></article>
+    <article class="card"><div class="card-head"><div class="card-icon">N</div><span class="module-code">TASK RUNTIME</span></div><h3>NINA · zadania</h3><p>Rozmowa, ograniczony przebieg narzędzia i kontrolowany test odzyskiwania. Różne akcje mają różne znaczenie.</p><div class="card-actions"><button type="button" data-go="work">Przejdź do pracy</button></div></article>
+    <article class="card"><div class="card-head"><div class="card-icon">I</div><span class="module-code">INDEPENDENT CHECK</span></div><h3>IGOR · weryfikacja</h3><p>Sprawdzenie integralności całego łańcucha Evidence i kontrola jego granicy zaufania.</p><div class="card-actions"><button type="button" data-go="evidence">Sprawdź Evidence</button></div></article>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="section-title"><div><h2>Stan systemu</h2><p>/health potwierdza liveness, /readyz dotyczy lokalnego CORE. Żaden z nich samodzielnie nie daje produkcyjnego GO.</p></div><button id="refresh-overview" type="button">Odśwież</button></div>
+    <div class="status-grid"><div class="status-tile"><span>API · liveness</span><strong id="overview-health" class="status warn">NIEZNANY</strong></div><div class="status-tile"><span>CORE · readiness</span><strong id="overview-core" class="status warn">NIEZNANY</strong></div><div class="status-tile"><span>Evidence · integralność</span><strong id="overview-evidence" class="status warn">NIEZBADANA</strong></div></div>
+  </div>
+  <div class="grid two" style="margin-top:14px">
+    <article class="card"><h3>Funkcje w panelu</h3><div class="detail-list"><div class="detail"><span>Rozmowa NINA</span><span class="status good">API</span></div><div class="detail"><span>Ograniczony przebieg NINA</span><span class="status good">SAFE EXPRESSION</span></div><div class="detail"><span>Test odzyskiwania</span><span class="status good">SYNTHETIC</span></div><div class="detail"><span>Test faktury sześciu ról</span><span class="status good">SYNTHETIC</span></div><div class="detail"><span>Lista i weryfikacja Evidence</span><span class="status good">READ ONLY</span></div></div></article>
+    <article class="card"><h3>Funkcje z dodatkowymi warunkami</h3><div class="detail-list"><div class="detail"><span>Równoległy DAG NINA</span><span class="status warn">FEATURE-GATED</span></div><div class="detail"><span>Human Gate OIDC / MFA</span><span class="status warn">NIEZATWIERDZONY</span></div><div class="detail"><span>Checkout / płatności</span><span class="status bad">WYŁĄCZONE</span></div><div class="detail"><span>Wdrożenie produkcyjne</span><span class="status bad">NO-GO</span></div></div><p class="hint">Nie udajemy aktywności funkcji zależnych od konfiguracji operatora, odrębnej tożsamości albo autoryzacji.</p></article>
+  </div>
+</section>
+
+<section id="panel-work" class="view-panel" data-panel="work" hidden>
+  <div class="section-title"><div><h2>NINA · stanowisko pracy</h2><p>Rozmowa i ograniczone wykonanie są osobnymi operacjami.</p></div><span class="status warn">BEZ SKUTKÓW ZEWNĘTRZNYCH</span></div>
+  <div class="grid two">
+    <article class="card"><div class="card-head"><div><h3>Rozmowa z NINĄ</h3><p>/chat — rozmowa nie uruchamia zadania ani nie tworzy dowodu wykonania.</p></div><span class="module-code">CHAT</span></div>
+      <label for="task-input">Treść zadania lub pytanie</label><textarea id="task-input" maxlength="2000" placeholder="Wpisz polecenie albo pytanie..."></textarea>
+      <div class="actions"><button id="chat-button" type="button" class="primary">Wyślij do NINY</button><button id="clear-chat" type="button">Wyczyść rozmowę</button></div>
+      <div id="chat-log" class="chat-log" aria-live="polite"><p class="hint">Rozmowa rozpocznie się po wysłaniu wiadomości.</p></div>
+    </article>
+    <article class="card"><div class="card-head"><div><h3>Ograniczony przebieg NINA</h3><p>/nina-run z narzędziem safe_expression. To nie jest dowolne wykonywanie kodu.</p></div><span class="module-code">BOUNDED RUN</span></div>
+      <div class="warning">Używaj prostego zadania obliczeniowego. Ten przycisk nie ma dostępu do powłoki, płatności ani zewnętrznych systemów.</div>
+      <div class="actions"><button id="run-button" class="primary" type="button">Uruchom ograniczony przebieg</button></div>
+      <div class="detail-list"><div class="detail"><span>Status wykonania</span><strong id="run-status" class="status">NOT_RUN</strong></div><div class="detail"><span>IGOR</span><strong id="run-igor" class="status warn">UNKNOWN</strong></div><div class="detail"><span>Human Gate</span><strong id="run-gate" class="status warn">NOT_APPROVED</strong></div><div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div><div class="detail"><span>Identyfikatory dowodów</span><strong id="run-evidence-count">0</strong></div></div>
+      <pre id="run-output" class="output" aria-live="polite"></pre>
+    </article>
+  </div>
+  <div class="grid two" style="margin-top:14px">
+    <article class="card"><div class="card-head"><div><h3>Kontrolowany test odzyskiwania</h3><p>/audit · scenariusz fault_then_recovery. Zapisuje syntetyczny przebieg w Evidence.</p></div><span class="module-code">RECOVERY TEST</span></div><div class="warning">To symulacja awarii i odzyskania, a nie test infrastruktury klienta.</div><div class="actions"><button id="audit-button" type="button">Uruchom test odzyskiwania</button></div><pre id="audit-output" class="output" aria-live="polite"></pre></article>
+    <article class="card"><div class="card-head"><div><h3>Przykładowa faktura · sześć ról</h3><p>/business-invoice-run · dane testowe i obliczenie VAT.</p></div><span class="module-code">INVOICE DEMO</span></div>
+      <div class="detail-list"><div class="detail"><span>Identyfikator</span><strong>OLA-SYNTHETIC-DEMO-001</strong></div><div class="detail"><span>Dostawca</span><strong>SYNTHETIC-DEMO-SUPPLIER</strong></div><div class="detail"><span>Netto</span><strong>1 000,00 EUR</strong></div><div class="detail"><span>VAT testowy</span><strong>21%</strong></div><div class="detail"><span>Brutto</span><strong>1 210,00 EUR</strong></div></div>
+      <p class="warning">Tylko dane syntetyczne. Nie wprowadzaj prawdziwych faktur ani danych klientów. Transfer pozostaje READY_NOT_SENT — nic nie zostanie wysłane.</p><div class="actions"><button id="invoice-button" class="primary" type="button">Uruchom syntetyczny przykład</button></div><pre id="invoice-output" class="output" aria-live="polite"></pre>
+    </article>
+  </div>
+</section>
+
+<section id="panel-evidence" class="view-panel" data-panel="evidence" hidden>
+  <div class="section-title"><div><h2>Evidence · kontrola i odczyt</h2><p>Odczyt i weryfikacja obejmują tenant powiązany z kluczem API.</p></div><span class="status">READ ONLY</span></div>
+  <div class="grid two">
+    <article class="card"><h3>Weryfikacja całego łańcucha</h3><p>Sprawdza kolejność, powiązanie hashy i integralność zapisanych rekordów. Nie dowodzi prawdziwości zdarzeń ani autentyczności ich źródeł.</p>
+      <div class="detail-list"><div class="detail"><span>Integralność</span><strong id="chain-status" class="status warn">NIEZBADANA</strong></div><div class="detail"><span>Liczba rekordów</span><strong id="chain-count">—</strong></div><div class="detail"><span>Hash końcowy</span><strong id="chain-tip">—</strong></div><div class="detail"><span>Autentyczność źródła</span><strong class="status warn">NOT_VERIFIED</strong></div><div class="detail"><span>Autoryzacja produkcyjna</span><strong class="status bad">FALSE</strong></div></div>
+      <div class="actions"><button id="verify-button" type="button" class="primary">Zweryfikuj cały rejestr</button></div><pre id="verify-output" class="output" aria-live="polite"></pre>
+    </article>
+    <article class="card"><h3>Rejestr zdarzeń</h3><p>Najnowsze rekordy z paginacją. Rozwiń wpis, aby zobaczyć jego payload.</p><div class="actions"><button id="load-evidence-button" type="button">Wczytaj rejestr</button><button id="load-more-button" type="button" disabled>Wczytaj starsze</button></div>
+      <div class="detail-list"><div class="detail"><span>Załadowane wpisy</span><strong id="loaded-count">0</strong></div><div class="detail"><span>Kursor paginacji</span><strong id="evidence-cursor">—</strong></div></div>
+    </article>
+  </div>
+  <div id="evidence-list" class="record-list" aria-live="polite"></div><p class="hint">Pobranie listy nie jest równoznaczne z pozytywną weryfikacją. Sprawdź integralność osobnym przyciskiem.</p>
+</section>
+
+<section id="panel-revenue" class="view-panel" data-panel="revenue" hidden>
+  <div class="offer-hero"><div class="eyebrow">OLA EXECUTION AUDIT · PODGLĄD PRODUKTU</div><h2>Twoje AI mówi, że zadanie się udało. Czy potrafisz to udowodnić?</h2><p>OLA porządkuje przebieg zadania, rejestruje kontrolowane dowody i pozwala sprawdzić integralność wyniku. To demonstracja techniczna, nie aktywny checkout ani certyfikacja klienta.</p>
+    <div class="actions"><span class="status warn" aria-disabled="true">CHECKOUT NOT AVAILABLE</span><button type="button" data-go="work" class="primary">Uruchom demonstrację</button></div>
+  </div>
+  <div class="offer-points"><div class="offer-point"><strong>Kontrolowany przebieg</strong><span>Ograniczone zadanie NINA z zachowaniem granicy narzędzi.</span></div><div class="offer-point"><strong>Rejestr Evidence</strong><span>Rekordy tenant-scoped, identyfikatory i łańcuch hashy.</span></div><div class="offer-point"><strong>Niezależna kontrola</strong><span>Sprawdzenie integralności zapisanych rekordów przez IGOR.</span></div><div class="offer-point"><strong>Jawne ograniczenia</strong><span>Brak potwierdzenia źródła zdarzeń, pełnej izolacji i produkcyjnego GO.</span></div></div>
+  <div class="card"><h3>Stan komercyjny</h3><div class="detail-list"><div class="detail"><span>Aktywny checkout</span><strong class="status bad">WYŁĄCZONY</strong></div><div class="detail"><span>Aktywna cena / płatność</span><strong class="status warn">NIEPOTWIERDZONE</strong></div><div class="detail"><span>Publiczne wdrożenie dla klienta</span><strong class="status warn">NIEPOTWIERDZONE</strong></div><div class="detail"><span>Certyfikacja / audyt niezależny</span><strong class="status bad">NIE JEST OFEROWANA</strong></div></div><p>Panel nie przyjmuje płatności i nie zbiera danych klienta. Przed sprzedażą wymagane są odrębne kontrole prawne, operacyjne, Human Gate i produkcyjne.</p></div>
+</section>
 </main>
+<footer class="foot">OLA di-OS · Jeden interfejs dla pracy, kontroli i dowodów · Bez automatycznego zatwierdzania operacji zewnętrznych.</footer>
+</div>
+
 <script>
 "use strict";
-const el = selector => document.querySelector(selector);
-const keyInput = el("#key"), taskInput = el("#input"), result = el("#result");
-const chatButton = el("#chat-button"), runButton = el("#run-button"), evidenceButton = el("#evidence-button");
-const verifyEvidenceButton = el("#verify-evidence-button");
-let messages = [], activeEvidenceIds = [];
+(function(){
+  const $ = function(s){return document.querySelector(s);};
+  const $$ = function(s){return Array.from(document.querySelectorAll(s));};
+  const state = {messages:[],evidenceCursor:null,evidenceLoaded:0,evidenceExhausted:false,evidenceIds:[]};
+  const keyInput = $("#api-key");
 
-function showStatus(selector, value) {
-  const target = el(selector);
-  const status = typeof value === "string" && value ? value : "UNKNOWN";
-  target.textContent = status;
-  target.className = "status" + (status === "VERIFIED" ? " good" :
-    ["BLOCK", "FAILED", "DENY", "INVALID"].includes(status) ? " bad" :
-    ["REVIEW", "PENDING", "UNKNOWN", "NOT_APPROVED", "EMPTY"].includes(status) ? " warn" : "");
-}
-function clearResult() { result.replaceChildren(); }
-function line(label, value) {
-  const entry = document.createElement("div");
-  const heading = document.createElement("strong");
-  const body = document.createElement("p");
-  entry.className = "entry";
-  heading.textContent = label;
-  body.textContent = String(value ?? "UNKNOWN");
-  entry.append(heading, body);
-  result.appendChild(entry);
-}
-function busy(value) {
-  chatButton.disabled = runButton.disabled = verifyEvidenceButton.disabled = value;
-  evidenceButton.disabled = value || !activeEvidenceIds.length;
-}
-function credentials() {
-  const key = keyInput.value.trim(), task = taskInput.value.trim();
-  if (!key || !task) {
-    if (!key) keyInput.reportValidity();
-    if (!task) taskInput.reportValidity();
-    return null;
+  function setStatus(selector,value,tone){
+    const node=$(selector); if(!node) return;
+    node.textContent=String(value||"UNKNOWN");
+    node.className="status"+(tone?" "+tone:"");
   }
-  return {key, task};
-}
-async function readJson(response) {
-  try { return await response.json(); } catch (_) { return {}; }
-}
-async function sendChat(event) {
-  event.preventDefault();
-  const data = credentials();
-  if (!data) return;
-  const next = [...messages, {role:"user", content:data.task}];
-  busy(true); clearResult(); line("NINA", "Oczekiwanie na odpowiedź…");
-  try {
-    const response = await fetch("/chat", {
-      method:"POST",
-      headers:{"Content-Type":"application/json", "X-API-Key":data.key},
-      body:JSON.stringify({messages:next})
-    });
-    const body = await readJson(response);
-    clearResult();
-    if (!response.ok) { line("BLOKADA", body.detail || `HTTP ${response.status}`); return; }
-    const answer = typeof body.message === "string" ? body.message : "Brak tekstu odpowiedzi";
-    messages = [...next, {role:"assistant", content:answer}];
-    line("NINA · rozmowa", answer);
-    line("Granica zaufania", "Rozmowa nie jest wykonaniem ani niezależnym dowodem.");
-    taskInput.value = "";
-  } catch (_) {
-    clearResult(); line("BŁĄD", "Połączenie z NINĄ jest niedostępne.");
-  } finally { busy(false); }
-}
-async function runNina() {
-  const data = credentials();
-  if (!data) return;
-  activeEvidenceIds = [];
-  evidenceButton.disabled = true;
-  busy(true); clearResult();
-  showStatus("#runtime-status", "UNKNOWN");
-  showStatus("#igor-status", "UNKNOWN");
-  showStatus("#gate-status", "NOT_APPROVED");
-  el("#run-id").textContent = "—";
-  el("#evidence-count").textContent = "0";
-  line("OLA", "Uruchamiam kontrolowany przebieg NINA…");
-  try {
-    const response = await fetch("/nina-run", {
-      method:"POST",
-      headers:{"Content-Type":"application/json", "X-API-Key":data.key},
-      body:JSON.stringify({task:data.task, requested_tools:["safe_expression"]})
-    });
-    const body = await readJson(response);
-    clearResult();
-    if (!response.ok) {
-      showStatus("#runtime-status", "BLOCK");
-      line("BLOKADA", body.detail || `HTTP ${response.status}`);
-      return;
+  function toneFor(value){
+    const v=String(value||"").toUpperCase();
+    if(["OK","READY","VERIFIED","RECORDED","COMPLETED","COMPLETED_UNVERIFIED","PASS"].includes(v)) return "good";
+    if(["BLOCK","BLOCKED","FAILED","INVALID","DENY","NO-GO","FALSE"].includes(v)) return "bad";
+    return "warn";
+  }
+  function showOutput(selector,value){
+    const node=$(selector); if(node) node.textContent=typeof value==="string"?value:JSON.stringify(value,null,2);
+  }
+  function addChat(role,message){
+    const log=$("#chat-log"),item=document.createElement("div"),title=document.createElement("strong"),body=document.createElement("p");
+    item.className="chat-item";title.textContent=role;body.textContent=String(message);item.append(title,body);log.appendChild(item);log.scrollTop=log.scrollHeight;
+  }
+  function setView(name){
+    const valid=["overview","work","evidence","revenue"],view=valid.includes(name)?name:"overview";
+    $$("[data-panel]").forEach(function(panel){panel.hidden=panel.dataset.panel!==view;});
+    $$("[data-view]").forEach(function(button){button.setAttribute("aria-pressed",button.dataset.view===view?"true":"false");});
+    if(location.hash!=="#"+view) history.replaceState(null,"","#"+view);
+  }
+  async function api(path,options){
+    const opts=options||{},method=opts.method||"GET",needsAuth=opts.auth!==false,headers={};
+    if(needsAuth){
+      const key=keyInput.value.trim();if(!key) throw new Error("Wklej klucz API OLA przed użyciem modułu.");
+      headers["X-API-Key"]=key;
     }
-    const runtimeStatus = body.status || "UNKNOWN";
-    const igorStatus = body.igor?.status || "UNKNOWN";
-    const gateStatus = body.status_fields?.HUMAN_GATE || "REVIEW";
-    showStatus("#runtime-status", runtimeStatus);
-    showStatus("#igor-status", igorStatus);
-    showStatus("#gate-status", gateStatus);
-    el("#run-id").textContent = body.run_id || "—";
-    activeEvidenceIds = Array.isArray(body.decision_report?.evidence_ids)
-      ? body.decision_report.evidence_ids.filter(id => typeof id === "string")
-      : [];
-    el("#evidence-count").textContent = String(activeEvidenceIds.length);
-    evidenceButton.disabled = activeEvidenceIds.length === 0;
-    line("Wynik przebiegu", runtimeStatus);
-    line("NINA", JSON.stringify(body.nina || {}));
-    line("IGOR · niezależna weryfikacja", JSON.stringify(body.igor || {}));
-    line("Pochodzenie runtime", JSON.stringify(body.provenance || {}));
-    line("Replay", JSON.stringify(body.replay_verification || {}));
-    line("Polityka", JSON.stringify(body.policy || {}));
-    line("Human Gate", gateStatus + " — wymaga tożsamości operatora i MFA; ta konfiguracja nie jest jeszcze produkcyjnie potwierdzona.");
-    line("Dowody", activeEvidenceIds.length ? activeEvidenceIds.join(", ") : "Brak identyfikatorów dowodów.");
-    if (body.decision_report) line("Raport decyzji", JSON.stringify(body.decision_report).slice(0, 8000));
-    taskInput.value = "";
-  } catch (_) {
-    clearResult();
-    showStatus("#runtime-status", "UNKNOWN");
-    line("BŁĄD", "Brak potwierdzenia wykonania. Nie ponawiaj automatycznie; najpierw sprawdź Evidence.");
-  } finally { busy(false); }
-}
-async function loadEvidence() {
-  if (!activeEvidenceIds.length || !keyInput.value.trim()) return;
-  busy(true); clearResult();
-  try {
-    for (const id of activeEvidenceIds.slice(0, 20)) {
-      const response = await fetch(`/evidence/${encodeURIComponent(id)}`, {
-        headers:{"X-API-Key":keyInput.value.trim()}
-      });
-      const body = await readJson(response);
-      if (!response.ok) {
-        line("EVIDENCE BLOCK", body.detail || `HTTP ${response.status}`);
-        continue;
-      }
-      line(`Evidence ${body.seq} · ${body.record_type}`,
-        JSON.stringify({id:body.id, prev_hash:body.prev_hash, record_hash:body.record_hash, payload:body.payload}).slice(0, 5000));
+    if(opts.body!==undefined) headers["Content-Type"]="application/json";
+    const response=await fetch(path,{method:method,headers:headers,body:opts.body===undefined?undefined:JSON.stringify(opts.body)});
+    let data={};try{data=await response.json();}catch(_){data={};}
+    if(needsAuth) setStatus("#key-status",response.status===401?"KLUCZ ODRZUCONY":response.ok?"KLUCZ PRZYJĘTY":"API: "+response.status,response.status===401?"bad":response.ok?"good":"warn");
+    return {ok:response.ok,status:response.status,data:data};
+  }
+  async function refreshSystemStatus(){
+    setStatus("#health-status","API: SPRAWDZANIE","warn");setStatus("#ready-status","CORE: SPRAWDZANIE","warn");
+    try{
+      const responses=await Promise.all([api("/health",{auth:false}),api("/readyz",{auth:false})]);
+      const health=responses[0],ready=responses[1],h=health.ok?"API: ONLINE":"API: BŁĄD",c=(ready.data.core_status||"UNKNOWN")+" · CORE ONLY";
+      setStatus("#health-status",h,health.ok?"good":"bad");setStatus("#ready-status",c,ready.ok?"good":"warn");
+      setStatus("#overview-health",h,health.ok?"good":"bad");setStatus("#overview-core",c,ready.ok?"good":"warn");
+    }catch(_){
+      setStatus("#health-status","API: BRAK POŁĄCZENIA","bad");setStatus("#ready-status","CORE: UNKNOWN","warn");
+      setStatus("#overview-health","BRAK POŁĄCZENIA","bad");setStatus("#overview-core","UNKNOWN","warn");
     }
-  } catch (_) { line("BŁĄD", "Nie udało się pobrać wszystkich rekordów Evidence."); }
-  finally { busy(false); }
-}
-async function verifyEvidenceChain() {
-  const key = keyInput.value.trim();
-  if (!key) { keyInput.reportValidity(); return; }
-  busy(true); clearResult();
-  showStatus("#evidence-integrity-status", "UNKNOWN");
-  line("IGOR · integralność Evidence", "Weryfikuję cały łańcuch tego tenant-a…");
-  try {
-    const response = await fetch("/evidence/verify", {
-      headers: {"X-API-Key": key}
-    });
-    const body = await readJson(response);
-    const integrity = typeof body.integrity === "string" ? body.integrity : "UNKNOWN";
-    showStatus("#evidence-integrity-status", integrity);
-    clearResult();
-    line("Integralność całego rejestru", integrity);
-    line("Liczba rekordów", body.record_count ?? "UNKNOWN");
-    line("Hash końcowy", body.tip_hash || "UNKNOWN");
-    line("Zakres weryfikacji", body.trust_scope || "UNKNOWN");
-    line("Autentyczność źródeł", body.event_authenticity || "NOT_VERIFIED");
-    line("Uprawnienie produkcyjne", body.production_authorized === true ? "TRUE" : "FALSE");
-    if (!response.ok) line("BLOKADA", body.reason || body.detail || `HTTP ${response.status}`);
-    else line("Wynik", body.reason || body.status || "UNKNOWN");
-  } catch (_) {
-    clearResult();
-    showStatus("#evidence-integrity-status", "UNKNOWN");
-    line("BŁĄD", "Nie udało się zweryfikować łańcucha. Wynik pozostaje UNKNOWN.");
-  } finally { busy(false); }
-}
-el("#task-form").addEventListener("submit", sendChat);
-runButton.addEventListener("click", runNina);
-evidenceButton.addEventListener("click", loadEvidence);
-verifyEvidenceButton.addEventListener("click", verifyEvidenceChain);
-addEventListener("beforeunload", () => { keyInput.value = ""; });
+  }
+  function busy(ids,value){ids.forEach(function(id){const node=$(id);if(node) node.disabled=value;});}
+  function rememberEvidence(ids){
+    if(!Array.isArray(ids)) return;
+    ids.forEach(function(id){if(typeof id==="string"&&!state.evidenceIds.includes(id)) state.evidenceIds.push(id);});
+    $("#run-evidence-count").textContent=String(state.evidenceIds.length);
+  }
+  async function sendChat(){
+    const task=$("#task-input").value.trim();if(!task){$("#task-input").focus();return;}
+    const next=state.messages.concat([{role:"user",content:task}]);busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);
+    addChat("TY",task);addChat("NINA","Oczekiwanie na odpowiedź…");
+    try{
+      const result=await api("/chat",{method:"POST",body:{messages:next}}),log=$("#chat-log");
+      if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
+      if(!result.ok){addChat("OLA · BLOKADA",result.data.detail||("HTTP "+result.status));return;}
+      const answer=typeof result.data.message==="string"?result.data.message:"API nie zwróciło tekstu odpowiedzi.";
+      state.messages=next.concat([{role:"assistant",content:answer}]);addChat("NINA",answer);
+    }catch(error){
+      const log=$("#chat-log");if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
+      addChat("OLA · BŁĄD",error.message||"Połączenie z NINĄ jest niedostępne.");
+    }finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+  }
+  async function runNina(){
+    const task=$("#task-input").value.trim();if(!task){$("#task-input").focus();return;}
+    busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);setStatus("#run-status","RUNNING","warn");
+    setStatus("#run-igor","UNKNOWN","warn");setStatus("#run-gate","NOT_APPROVED","warn");$("#run-id").textContent="—";
+    try{
+      const result=await api("/nina-run",{method:"POST",body:{task:task,requested_tools:["safe_expression"]}});
+      showOutput("#run-output",result.data);if(!result.ok){setStatus("#run-status","BLOCK","bad");return;}
+      const data=result.data,rs=data.status||"UNKNOWN",igor=data.igor&&data.igor.status?data.igor.status:"UNKNOWN";
+      const gate=data.status_fields&&data.status_fields.HUMAN_GATE?data.status_fields.HUMAN_GATE:"REVIEW";
+      setStatus("#run-status",rs,toneFor(rs));setStatus("#run-igor",igor,toneFor(igor));setStatus("#run-gate",gate,toneFor(gate));
+      $("#run-id").textContent=data.run_id||"—";rememberEvidence(data.decision_report&&data.decision_report.evidence_ids);
+    }catch(error){setStatus("#run-status","UNKNOWN","warn");showOutput("#run-output",error.message||"Nie udało się potwierdzić wyniku.");}
+    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+  }
+  async function runAudit(){
+    busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);
+    try{
+      const result=await api("/audit",{method:"POST",body:{task:"Syntetyczny test kontrolowanego odzyskiwania OLA",scenario:"fault_then_recovery"}});
+      showOutput("#audit-output",result.data);if(result.ok) rememberEvidence(result.data.evidence_ids);
+    }catch(error){showOutput("#audit-output",error.message||"Test audytu nie został wykonany.");}
+    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+  }
+  async function runInvoice(){
+    busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);
+    const invoice={invoice_id:"OLA-SYNTHETIC-DEMO-001",supplier:"SYNTHETIC-DEMO-SUPPLIER",currency:"EUR",net:1000,vat_rate:0.21};
+    try{
+      const result=await api("/business-invoice-run",{method:"POST",body:{invoice:invoice}});
+      showOutput("#invoice-output",result.data);if(result.ok) rememberEvidence(result.data.evidence_ids);
+    }catch(error){showOutput("#invoice-output",error.message||"Przykład faktury nie został wykonany.");}
+    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+  }
+  async function verifyEvidence(){
+    setStatus("#chain-status","SPRAWDZANIE","warn");setStatus("#overview-evidence","SPRAWDZANIE","warn");busy(["#verify-button"],true);
+    try{
+      const result=await api("/evidence/verify"),data=result.data,integrity=data.integrity||"UNKNOWN";
+      setStatus("#chain-status",integrity,toneFor(integrity));setStatus("#overview-evidence",integrity,toneFor(integrity));
+      $("#chain-count").textContent=String(data.record_count===undefined?"—":data.record_count);$("#chain-tip").textContent=data.tip_hash||"—";showOutput("#verify-output",data);
+    }catch(error){setStatus("#chain-status","UNKNOWN","warn");setStatus("#overview-evidence","UNKNOWN","warn");showOutput("#verify-output",error.message||"Weryfikacja nie powiodła się.");}
+    finally{busy(["#verify-button"],false);}
+  }
+  function renderRecord(record){
+    const article=document.createElement("article"),top=document.createElement("div"),title=document.createElement("strong"),seq=document.createElement("small");
+    const hash=document.createElement("div"),details=document.createElement("details"),summary=document.createElement("summary"),pre=document.createElement("pre");
+    article.className="record";top.className="record-top";title.textContent=record.record_type||"UNKNOWN";seq.textContent="SEQ "+String(record.seq);
+    hash.className="record-hash";hash.textContent="SHA-256 · "+String(record.record_hash||"UNKNOWN");summary.textContent="Pokaż payload";
+    pre.textContent=JSON.stringify(record.payload||{},null,2);details.append(summary,pre);top.append(title,seq);article.append(top,hash,details);return article;
+  }
+  async function loadEvidence(reset){
+    if(reset){state.evidenceCursor=null;state.evidenceLoaded=0;state.evidenceExhausted=false;$("#evidence-list").replaceChildren();}
+    busy(["#load-evidence-button","#load-more-button"],true);const params=new URLSearchParams();params.set("limit","20");
+    if(state.evidenceCursor!==null) params.set("before_seq",String(state.evidenceCursor));
+    try{
+      const result=await api("/evidence?"+params.toString());if(!result.ok){showOutput("#verify-output",result.data);return;}
+      const records=Array.isArray(result.data.records)?result.data.records:[];
+      records.forEach(function(record){$("#evidence-list").appendChild(renderRecord(record));});
+      state.evidenceLoaded+=records.length;$("#loaded-count").textContent=String(state.evidenceLoaded);
+      if(records.length){state.evidenceCursor=records[records.length-1].seq;$("#evidence-cursor").textContent=String(state.evidenceCursor);}
+      state.evidenceExhausted=records.length<20;$("#load-more-button").disabled=state.evidenceExhausted;
+      if(state.evidenceLoaded===0){const empty=document.createElement("p");empty.className="hint";empty.textContent="Brak rekordów Evidence dla tego tenant-a.";$("#evidence-list").appendChild(empty);}
+    }catch(error){showOutput("#verify-output",error.message||"Nie udało się wczytać rejestru.");}
+    finally{$("#load-evidence-button").disabled=false;$("#load-more-button").disabled=state.evidenceExhausted;}
+  }
+  $$("[data-view]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.view);});});
+  $$("[data-go]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.go);});});
+  $("#chat-button").addEventListener("click",sendChat);$("#run-button").addEventListener("click",runNina);
+  $("#audit-button").addEventListener("click",runAudit);$("#invoice-button").addEventListener("click",runInvoice);
+  $("#verify-button").addEventListener("click",verifyEvidence);$("#load-evidence-button").addEventListener("click",function(){loadEvidence(true);});
+  $("#load-more-button").addEventListener("click",function(){loadEvidence(false);});
+  $("#refresh-status").addEventListener("click",refreshSystemStatus);$("#refresh-overview").addEventListener("click",refreshSystemStatus);
+  $("#clear-chat").addEventListener("click",function(){state.messages=[];$("#chat-log").replaceChildren();addChat("OLA","Historia rozmowy została wyczyszczona w tej karcie.");});
+  window.addEventListener("hashchange",function(){setView(location.hash.slice(1));});
+  window.addEventListener("beforeunload",function(){keyInput.value="";});
+  setView(location.hash.slice(1));refreshSystemStatus();
+})();
 </script>
 </body>
 </html>
