@@ -152,7 +152,7 @@ def test_dashboard_clears_all_tenant_state_and_aborts_requests_on_key_change():
     assert '["#chat-log","#evidence-list"]' in script
     assert '["#run-output","#audit-output","#invoice-output","#verify-output"]' in script
     assert "Odpowiedź odrzucona po zmianie klucza API" in script
-    assert "select:focus-visible" in html
+    assert "select:focus-visible" in TestClient(app).get("/assets/ola.css").text
 
 def test_dashboard_html_has_unique_ids_labelled_controls_and_explicit_button_types():
     html, _, _ = _dashboard()
@@ -176,10 +176,14 @@ def test_dashboard_html_has_unique_ids_labelled_controls_and_explicit_button_typ
 def test_dashboard_has_mobile_layout_and_keyboard_focus_for_all_form_controls():
     html, _, _ = _dashboard()
     assert '<meta name="viewport"' in html
-    assert "@media(max-width:850px)" in html
-    assert "@media(max-width:520px)" in html
-    assert "select:focus-visible" in html
-    assert "prefers-reduced-motion" in html or "animation:" not in html
+    css_response = TestClient(app).get("/assets/ola.css")
+    assert css_response.status_code == 200
+    assert css_response.headers["content-type"].startswith("text/css")
+    css = css_response.text
+    assert "@media(max-width:850px)" in css
+    assert "@media(max-width:520px)" in css
+    assert "select:focus-visible" in css
+    assert "prefers-reduced-motion" in css or "animation:" not in css
 
 def test_dashboard_retries_sales_create_with_stable_idempotency_key():
     html, _, script = _dashboard()
@@ -223,12 +227,16 @@ def test_dashboard_guards_every_async_handler_with_the_current_tenant_epoch():
     assert 'window.addEventListener("pagehide"' in script
     assert 'busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],true)' in script
 
-def test_dashboard_uses_only_same_origin_external_javascript_under_strict_script_csp():
+def test_dashboard_uses_only_same_origin_external_assets_under_strict_csp():
     html, parsed, _ = _dashboard()
     assert parsed.script_sources == ["/assets/ola.js"]
     assert '<script src="/assets/ola.js" defer></script>' in html
+    assert '<link rel="stylesheet" href="/assets/ola.css">' in html
     assert "<script>" not in html
+    assert "<style>" not in html
+    assert ' style="' not in html
     response = TestClient(app).get("/")
     policy = response.headers["content-security-policy"]
     assert "script-src 'self'" in policy
-    assert "unsafe-inline" not in policy.split("script-src", 1)[1].split(";", 1)[0]
+    assert "style-src 'self'" in policy
+    assert "unsafe-inline" not in policy
