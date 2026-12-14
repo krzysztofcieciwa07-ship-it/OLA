@@ -376,5 +376,5 @@
   window.addEventListener("hashchange",function(){setView(location.hash.slice(1));});
   window.addEventListener("pagehide",function(){keyInput.value="";resetTenantWorkspace();});
   window.addEventListener("beforeunload",function(){keyInput.value="";});
-  setView(location.hash.slice(1));refreshSystemStatus();
+  setView(location.hash.slice(1)||(location.pathname==="/revenue"?"revenue":"overview"));refreshSystemStatus();
 })();
