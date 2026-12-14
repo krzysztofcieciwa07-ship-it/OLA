@@ -1262,8 +1262,9 @@ def _sales_snapshot_from_record(record):
     created_at = payload.get("created_at")
     updated_at = payload.get("updated_at")
     if (
-        type(created_at) is not int or created_at < 0
+        type(created_at) is not int or created_at < 0 or created_at > 253402300799
         or type(updated_at) is not int or updated_at < created_at
+        or updated_at > 253402300799
     ):
         return None
 
