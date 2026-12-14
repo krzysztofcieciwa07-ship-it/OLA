@@ -357,3 +357,12 @@ for (const value of ["1.234", "-1", "1e2", "1000000.01", "abc", ".50"]) {
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+def test_sales_pipeline_disables_existing_card_actions_during_refresh():
+    _, _, script = _dashboard()
+    start = script.index("async function loadSalesPipeline")
+    end = script.index("async function createSalesOpportunity", start)
+    load = script[start:end]
+    assert "setSalesActionsDisabled(true);" in load
+    assert "setSalesActionsDisabled(false);" in load
+    assert "requestEpoch===state.tenantEpoch" in load
