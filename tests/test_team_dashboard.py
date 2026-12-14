@@ -15,6 +15,7 @@ class DashboardParser(HTMLParser):
         super().__init__()
         self.ids = set()
         self.scripts = []
+        self.script_sources = []
         self.in_script = False
 
     def handle_starttag(self, tag, attrs):
@@ -23,6 +24,8 @@ class DashboardParser(HTMLParser):
             self.ids.add(attrs["id"])
         if tag == "script":
             self.in_script = True
+            if attrs.get("src"):
+                self.script_sources.append(attrs["src"])
 
     def handle_endtag(self, tag):
         if tag == "script":
@@ -34,10 +37,17 @@ class DashboardParser(HTMLParser):
 
 
 def _dashboard():
-    html = TestClient(app).get("/").text
+    client = TestClient(app)
+    html = client.get("/").text
     parsed = DashboardParser()
     parsed.feed(html)
-    return html, parsed, "\n".join(parsed.scripts)
+    scripts = list(parsed.scripts)
+    for source in parsed.script_sources:
+        response = client.get(source)
+        assert response.status_code == 200, source
+        assert response.headers["content-type"].startswith("application/javascript")
+        scripts.append(response.text)
+    return html, parsed, "\n".join(scripts)
 
 
 def test_dashboard_is_the_unified_ola_surface_and_starts_unverified():
@@ -89,7 +99,7 @@ def test_dashboard_keeps_human_gate_as_review_not_automatic_approval():
     assert "NOT_APPROVED" in html
 
 
-def test_inline_dashboard_javascript_parses_with_node():
+def test_dashboard_javascript_parses_with_node():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is unavailable; browser syntax check is delegated to CI runtime")
@@ -212,3 +222,13 @@ def test_dashboard_guards_every_async_handler_with_the_current_tenant_epoch():
     assert "while(log.children.length>100)" in script
     assert 'window.addEventListener("pagehide"' in script
     assert 'busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],true)' in script
+
+def test_dashboard_uses_only_same_origin_external_javascript_under_strict_script_csp():
+    html, parsed, _ = _dashboard()
+    assert parsed.script_sources == ["/assets/ola.js"]
+    assert '<script src="/assets/ola.js" defer></script>' in html
+    assert "<script>" not in html
+    response = TestClient(app).get("/")
+    policy = response.headers["content-security-policy"]
+    assert "script-src 'self'" in policy
+    assert "unsafe-inline" not in policy.split("script-src", 1)[1].split(";", 1)[0]
