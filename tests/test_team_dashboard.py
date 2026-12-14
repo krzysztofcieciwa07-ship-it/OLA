@@ -55,6 +55,7 @@ def test_dashboard_uses_authenticated_api_and_exposes_one_module_for_each_workfl
         "key", "input", "run-button", "chat-button", "evidence-button",
         "runtime-status", "igor-status", "gate-status", "run-id",
         "audit-button", "invoice-button", "verify-button",
+        "sales-form", "sales-create-button", "sales-load-button", "sales-opportunity-list", "sales-status",
     }
     assert expected_ids <= parsed.ids
     assert 'api("/chat"' in script
@@ -113,3 +114,18 @@ def test_dashboard_bounds_api_waits_and_allows_operator_to_clear_api_key():
     assert '$("#clear-key").addEventListener("click"' in script
     assert 'keyInput.value="";' in script
     assert 'if($("#input").value.trim()===task) $("#input").value="";' in script
+
+def test_dashboard_connects_the_pseudonymous_sales_pipeline_without_contact_fields():
+    html, parsed, script = _dashboard()
+    assert {
+        "sales-count", "sales-value", "sales-revenue", "sales-segment",
+        "sales-problem", "sales-workflow", "sales-estimate", "sales-form",
+    } <= parsed.ids
+    assert 'api("/sales/opportunities"' in script
+    assert 'method:"PATCH"' in script
+    assert "Przychód potwierdzony płatnością" in html
+    assert "nie wysyła ofert" in html
+    assert "Nie wpisuj nazwy firmy ani osoby" in html
+    assert "DISCOVERY_READY" in script
+    assert "localStorage" not in script
+    assert "sessionStorage" not in script
