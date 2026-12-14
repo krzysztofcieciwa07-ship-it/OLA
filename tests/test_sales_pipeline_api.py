@@ -89,7 +89,10 @@ def test_create_and_progress_pseudonymous_opportunity_with_unweighted_pipeline_v
     assert body["open_count"] == 1
     assert body["pipeline_value_cents"] == 49000
     assert body["pipeline_value_basis"] == "UNWEIGHTED_OPERATOR_ESTIMATE_NOT_REVENUE"
-    assert body["verified_revenue_cents"] == 0
+    assert body["verified_revenue_cents"] is None
+    assert body["verified_revenue_status"] == "NOT_LINKED"
+    assert body["pipeline_currency"] == "EUR"
+    assert body["verified_revenue_currency"] == "EUR"
     assert body["seller_clearance"] == "NOT_VERIFIED"
     assert body["offers_enabled"] is False
     assert body["checkout_enabled"] is False
