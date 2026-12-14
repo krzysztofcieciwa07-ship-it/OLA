@@ -266,3 +266,10 @@ def test_dashboard_renders_api_data_as_text_without_unsafe_html_sinks():
     ):
         assert unsafe_sink not in script
     assert "JSON.stringify(record.payload||{},null,2)" in script
+
+def test_sales_stage_badge_is_short_and_mobile_record_headers_can_wrap():
+    _, _, script = _dashboard()
+    assert 'DISCOVERY_READY:"Discovery — blokada"' in script
+    css = TestClient(app).get("/assets/ola.css").text
+    assert ".record-top{display:flex;flex-wrap:wrap;" in css
+    assert "max-width:100%;overflow-wrap:anywhere" in css
