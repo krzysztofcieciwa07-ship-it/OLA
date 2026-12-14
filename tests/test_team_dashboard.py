@@ -169,3 +169,12 @@ def test_dashboard_has_mobile_layout_and_keyboard_focus_for_all_form_controls():
     assert "@media(max-width:520px)" in html
     assert "select:focus-visible" in html
     assert "prefers-reduced-motion" in html or "animation:" not in html
+
+def test_dashboard_retries_sales_create_with_stable_idempotency_key():
+    html, _, script = _dashboard()
+    assert 'headers["Idempotency-Key"]' in script
+    assert "pendingSalesIdempotencyKey" in script
+    assert "pendingSalesFingerprint" in script
+    assert "newIdempotencyKey()" in script
+    assert 'idempotencyKey:state.pendingSalesIdempotencyKey' in script
+    assert 'result.data.deduplicated?"ZAPIS JUŻ ISTNIAŁ":"SZANSA ZAPISANA"' in script
