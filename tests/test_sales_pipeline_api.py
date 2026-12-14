@@ -172,6 +172,7 @@ def test_sales_pipeline_requires_authentication_and_rejects_corrupted_chain(monk
 
 def test_v4_sealer_and_independent_verifier_reserve_sales_event_prefix():
     from app.evidence_v4 import InvalidRecordError, load_keyring, seal_payload_v4
+    from app.evidence_v5 import InvalidV5RecordError, KeyringV5, seal_payload_v5
     from app.igor_evidence_verifier import is_privileged_type
 
     with pytest.raises(InvalidRecordError):
@@ -179,6 +180,13 @@ def test_v4_sealer_and_independent_verifier_reserve_sales_event_prefix():
             "sales.opportunity.snapshot",
             {"opportunity_id": str(uuid.uuid4())},
             load_keyring(),
+            producer="tenant_api",
+        )
+    with pytest.raises(InvalidV5RecordError):
+        seal_payload_v5(
+            "sales.opportunity.snapshot",
+            {"opportunity_id": str(uuid.uuid4())},
+            KeyringV5({"sales-test": b"s" * 32}, "sales-test"),
             producer="tenant_api",
         )
     assert is_privileged_type("sales.opportunity.snapshot") is True
