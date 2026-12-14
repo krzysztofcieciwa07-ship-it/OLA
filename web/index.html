@@ -380,9 +380,9 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         idempotencyKey:state.pendingSalesIdempotencyKey
       });
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
-      $("#sales-estimate").value="";
       const refreshed=await loadSalesPipeline();
       if(refreshed){
+        $("#sales-estimate").value="";
         state.pendingSalesIdempotencyKey=null;
         state.pendingSalesFingerprint=null;
       }
