@@ -173,7 +173,7 @@
     return ({
       IDENTIFIED:"Zidentyfikowana",
       QUALIFIED:"Zakwalifikowana",
-      DISCOVERY_READY:"Gotowość do discovery · zablokowana przed kontaktem",
+      DISCOVERY_READY:"Discovery — blokada",
       NOT_A_FIT:"Poza zakresem"
     })[stage]||"Nieznany etap";
   }
