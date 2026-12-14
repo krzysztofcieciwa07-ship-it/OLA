@@ -295,3 +295,83 @@ def test_concurrent_sales_updates_are_serialized_and_preserve_both_changes():
     current = listing.json()["opportunities"][0]
     assert current["stage"] == "QUALIFIED"
     assert current["estimated_value_cents"] == 73500
+
+def test_sales_snapshot_parser_rejects_wrong_types_extra_fields_and_invalid_timestamps():
+    from app.evidence_v4 import load_keyring, seal_payload_v4
+    from app.main import _sales_snapshot_from_record
+
+    base = {
+        "opportunity_id": str(uuid.uuid4()),
+        "segment": "saas",
+        "problem": "agent_evidence",
+        "workflow": "customer_support",
+        "estimated_value_cents": 49000,
+        "stage": "IDENTIFIED",
+        "created_at": 100,
+        "updated_at": 100,
+    }
+
+    def parse(payload):
+        return _sales_snapshot_from_record({
+            "payload_json": seal_payload_v4(
+                "sales.opportunity.snapshot", payload, load_keyring()
+            )
+        })
+
+    assert parse(base)["stage"] == "IDENTIFIED"
+    assert parse({**base, "segment": {"value": "saas"}}) is None
+    assert parse({**base, "problem": ["agent_evidence"]}) is None
+    assert parse({**base, "workflow": 42}) is None
+    assert parse({**base, "estimated_value_cents": True}) is None
+    assert parse({**base, "created_at": True}) is None
+    assert parse({**base, "updated_at": 99}) is None
+    assert parse({**base, "opportunity_id": "not-a-uuid"}) is None
+    assert parse({**base, "customer_email": "private@example.com"}) is None
+
+
+def test_sales_pipeline_rejects_no_op_update_without_appending_evidence():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = CLIENT.post(
+        "/sales/opportunities", headers=headers, json=_valid_opportunity()
+    )
+    assert created.status_code == 200
+    opportunity_id = created.json()["opportunity_id"]
+    before = CLIENT.get("/evidence/verify", headers=headers).json()["record_count"]
+
+    no_op = CLIENT.patch(
+        f"/sales/opportunities/{opportunity_id}",
+        headers=headers,
+        json={"stage": "IDENTIFIED"},
+    )
+    assert no_op.status_code == 409
+    assert no_op.json()["detail"] == "sales opportunity update contains no changes"
+    after = CLIENT.get("/evidence/verify", headers=headers).json()["record_count"]
+    assert after == before
+
+
+def test_sales_pipeline_rejects_illegal_history_even_when_each_record_is_signed():
+    tenant_id, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = CLIENT.post(
+        "/sales/opportunities", headers=headers, json=_valid_opportunity()
+    )
+    assert created.status_code == 200
+    item = created.json()
+
+    from app.main import append_sales_snapshot
+
+    # A trusted but invalid lifecycle jump is still not a valid CRM history.
+    append_sales_snapshot(tenant_id, {
+        "opportunity_id": item["opportunity_id"],
+        "segment": item["segment"],
+        "problem": item["problem"],
+        "workflow": item["workflow"],
+        "estimated_value_cents": item["estimated_value_cents"],
+        "stage": "DISCOVERY_READY",
+        "created_at": item["created_at"],
+        "updated_at": item["updated_at"] + 1,
+    })
+    blocked = CLIENT.get("/sales/opportunities", headers=headers)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"] == "sales opportunity lifecycle transition is invalid"
