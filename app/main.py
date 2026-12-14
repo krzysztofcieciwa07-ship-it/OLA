@@ -938,9 +938,10 @@ def _sales_snapshot_from_record(record):
         return None
     if not isinstance(payload, dict):
         return None
-    metadata = payload.get("__ola_evidence_v2__")
+    metadata = payload.get("__ola_evidence_v4__")
     if (
         not isinstance(metadata, dict)
+        or metadata.get("version") != 4
         or metadata.get("producer") != "ola_runtime"
         or metadata.get("record_type") != SALES_OPPORTUNITY_RECORD
     ):
