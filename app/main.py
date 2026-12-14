@@ -1373,14 +1373,20 @@ def list_sales_opportunities(x_api_key: str | None = Header(default=None)):
         item for item in opportunities
         if item["stage"] in {"IDENTIFIED", "QUALIFIED", "DISCOVERY_READY"}
     ]
-    pipeline_value = sum(
-        item["estimated_value_cents"] or 0 for item in open_opportunities
-    )
+    estimates = [
+        item["estimated_value_cents"]
+        for item in open_opportunities
+        if item["estimated_value_cents"] is not None
+    ]
+    pipeline_value = sum(estimates) if estimates else None
     return {
         "opportunities": opportunities,
         "count": len(opportunities),
         "open_count": len(open_opportunities),
         "pipeline_value_cents": pipeline_value,
+        "pipeline_value_status": "ESTIMATED" if estimates else "NOT_ESTIMATED",
+        "pipeline_estimated_count": len(estimates),
+        "pipeline_unestimated_count": len(open_opportunities) - len(estimates),
         "pipeline_value_basis": "UNWEIGHTED_OPERATOR_ESTIMATE_NOT_REVENUE",
         "verified_revenue_cents": None,
         "verified_revenue_status": "NOT_LINKED",
