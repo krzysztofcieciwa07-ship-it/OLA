@@ -183,6 +183,14 @@ def transition_sales_opportunity(tenant_id, opportunity_id, body):
                     status_code=400,
                     detail="estimated_value_cents must be an integer from 0 to 100000000",
                 )
+            if (
+                new_stage == current["stage"]
+                and estimated == current["estimated_value_cents"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity update contains no changes",
+                )
 
             snapshot = {
                 **{
