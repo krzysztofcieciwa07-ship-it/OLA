@@ -900,6 +900,198 @@ def create_business_invoice_run(body: dict, x_api_key: str | None = Header(defau
         raise HTTPException(status_code=400, detail="invalid invoice input") from exc
 
 
+
+
+# Internal commercial pipeline: deliberately pseudonymous until seller/invoice
+# clearance is independently verified. No names, contact details, free text,
+# customer documents, quotes, or payments are accepted here.
+SALES_OPPORTUNITY_RECORD = "sales.opportunity.snapshot"
+SALES_SEGMENTS = {"saas", "agency", "fintech", "operations", "other"}
+SALES_PROBLEMS = {
+    "agent_evidence", "approval_control", "audit_readiness", "manual_reconciliation",
+}
+SALES_WORKFLOWS = {
+    "customer_support", "finance_ops", "sales_ops", "internal_operations",
+}
+SALES_STAGES = {"IDENTIFIED", "QUALIFIED", "DISCOVERY_READY", "NOT_A_FIT"}
+SALES_TRANSITIONS = {
+    "IDENTIFIED": {"QUALIFIED", "NOT_A_FIT"},
+    "QUALIFIED": {"DISCOVERY_READY", "NOT_A_FIT"},
+    "DISCOVERY_READY": set(),
+    "NOT_A_FIT": set(),
+}
+
+
+def _sales_next_action(stage):
+    return {
+        "IDENTIFIED": "REVIEW_SCOPE_FIT",
+        "QUALIFIED": "PREPARE_DISCOVERY_INTERNALLY",
+        "DISCOVERY_READY": "BLOCKED_PENDING_SELLER_AND_INVOICE_CLEARANCE",
+        "NOT_A_FIT": "NO_ACTION",
+    }[stage]
+
+
+def _sales_snapshot_from_record(record):
+    try:
+        payload = json.loads(record["payload_json"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    metadata = payload.get("__ola_evidence_v2__")
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("producer") != "ola_runtime"
+        or metadata.get("record_type") != SALES_OPPORTUNITY_RECORD
+    ):
+        return None
+    return {
+        "opportunity_id": payload.get("opportunity_id"),
+        "segment": payload.get("segment"),
+        "problem": payload.get("problem"),
+        "workflow": payload.get("workflow"),
+        "estimated_value_cents": payload.get("estimated_value_cents"),
+        "stage": payload.get("stage"),
+        "created_at": payload.get("created_at"),
+        "updated_at": payload.get("updated_at"),
+        "next_action": _sales_next_action(payload.get("stage"))
+            if payload.get("stage") in SALES_STAGES else "UNKNOWN",
+    }
+
+
+def _read_sales_opportunities(tenant_id):
+    records = read_tenant_evidence(tenant_id)
+    chain_ok, reason = verify_chain(records)
+    if not chain_ok:
+        raise HTTPException(status_code=409, detail="sales evidence chain integrity check failed")
+    latest = {}
+    for record in records:
+        if record.get("record_type") != SALES_OPPORTUNITY_RECORD:
+            continue
+        snapshot = _sales_snapshot_from_record(record)
+        if snapshot is None or not isinstance(snapshot.get("opportunity_id"), str):
+            raise HTTPException(status_code=409, detail="sales pipeline record is invalid")
+        if snapshot["stage"] not in SALES_STAGES:
+            raise HTTPException(status_code=409, detail="sales pipeline stage is invalid")
+        latest[snapshot["opportunity_id"]] = snapshot
+    return sorted(latest.values(), key=lambda item: (item["created_at"] or 0, item["opportunity_id"]), reverse=True)
+
+
+@app.get("/sales/opportunities")
+def list_sales_opportunities(x_api_key: str | None = Header(default=None)):
+    tenant_id = tenant_from_key(x_api_key)
+    opportunities = _read_sales_opportunities(tenant_id)
+    open_opportunities = [
+        item for item in opportunities
+        if item["stage"] in {"IDENTIFIED", "QUALIFIED", "DISCOVERY_READY"}
+    ]
+    pipeline_value = sum(
+        item["estimated_value_cents"] or 0 for item in open_opportunities
+    )
+    return {
+        "opportunities": opportunities,
+        "count": len(opportunities),
+        "open_count": len(open_opportunities),
+        "pipeline_value_cents": pipeline_value,
+        "pipeline_value_basis": "UNWEIGHTED_OPERATOR_ESTIMATE_NOT_REVENUE",
+        "verified_revenue_cents": 0,
+        "verified_revenue_scope": "NO_PAYMENT_LINKED_TO_THIS_PIPELINE",
+        "seller_clearance": "NOT_VERIFIED",
+        "offers_enabled": False,
+        "checkout_enabled": False,
+        "contact_data_storage": False,
+    }
+
+
+@app.post("/sales/opportunities")
+def create_sales_opportunity(body: dict, x_api_key: str | None = Header(default=None)):
+    tenant_id = tenant_from_key(x_api_key)
+    allowed_fields = {"segment", "problem", "workflow", "estimated_value_cents"}
+    if not isinstance(body, dict) or set(body) - allowed_fields:
+        raise HTTPException(
+            status_code=400,
+            detail="only pseudonymous category fields are accepted; contact details and free text are not accepted",
+        )
+    for field, permitted in (
+        ("segment", SALES_SEGMENTS),
+        ("problem", SALES_PROBLEMS),
+        ("workflow", SALES_WORKFLOWS),
+    ):
+        if body.get(field) not in permitted:
+            raise HTTPException(status_code=400, detail=f"invalid {field}")
+    estimated = body.get("estimated_value_cents")
+    if estimated is not None and (
+        type(estimated) is not int or estimated < 0 or estimated > 100_000_000
+    ):
+        raise HTTPException(status_code=400, detail="estimated_value_cents must be an integer from 0 to 100000000")
+    now = int(time.time())
+    snapshot = {
+        "opportunity_id": str(uuid.uuid4()),
+        "segment": body["segment"],
+        "problem": body["problem"],
+        "workflow": body["workflow"],
+        "estimated_value_cents": estimated,
+        "stage": "IDENTIFIED",
+        "created_at": now,
+        "updated_at": now,
+    }
+    evidence = append_record(tenant_id, SALES_OPPORTUNITY_RECORD, snapshot)
+    return {
+        **snapshot,
+        "next_action": _sales_next_action(snapshot["stage"]),
+        "evidence_id": evidence["id"],
+        "contact_data_stored": False,
+        "offer_enabled": False,
+    }
+
+
+@app.patch("/sales/opportunities/{opportunity_id}")
+def update_sales_opportunity(
+    opportunity_id: str,
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+):
+    tenant_id = tenant_from_key(x_api_key)
+    try:
+        normalized_id = str(uuid.UUID(opportunity_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=404, detail="opportunity not found") from None
+    if not isinstance(body, dict) or not body or set(body) - {"stage", "estimated_value_cents"}:
+        raise HTTPException(status_code=400, detail="only stage and estimated estimate fields may be updated")
+    current = next(
+        (item for item in _read_sales_opportunities(tenant_id)
+         if item["opportunity_id"] == normalized_id),
+        None,
+    )
+    if current is None:
+        raise HTTPException(status_code=404, detail="opportunity not found")
+    new_stage = body.get("stage", current["stage"])
+    if new_stage != current["stage"] and new_stage not in SALES_TRANSITIONS[current["stage"]]:
+        raise HTTPException(status_code=409, detail="invalid or blocked sales stage transition")
+    estimated = body.get("estimated_value_cents", current["estimated_value_cents"])
+    if estimated is not None and (
+        type(estimated) is not int or estimated < 0 or estimated > 100_000_000
+    ):
+        raise HTTPException(status_code=400, detail="estimated_value_cents must be an integer from 0 to 100000000")
+    now = int(time.time())
+    snapshot = {
+        **{key: current[key] for key in (
+            "opportunity_id", "segment", "problem", "workflow", "created_at"
+        )},
+        "estimated_value_cents": estimated,
+        "stage": new_stage,
+        "updated_at": now,
+    }
+    evidence = append_record(tenant_id, SALES_OPPORTUNITY_RECORD, snapshot)
+    return {
+        **snapshot,
+        "next_action": _sales_next_action(new_stage),
+        "evidence_id": evidence["id"],
+        "contact_data_stored": False,
+        "offer_enabled": False,
+    }
+
+
 @app.get("/evidence/tip")
 def get_evidence_tip(x_api_key: str | None = Header(default=None)):
     """Return only the authenticated tenant's current chain tip for Human Gate."""
