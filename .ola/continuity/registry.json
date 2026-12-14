@@ -13,11 +13,12 @@
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install.",
+      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install. 2026-12-14 reconciliation: PR #108 is already merged (merge commit f0a568b61b26836e66b138fb5b8ee61f5dd112b0; merged 2026-11-24). The former note describing it as awaiting merge is stale. Keep this task BLOCKED until ChatGPT Project instructions are manually installed and independently verified; GitHub merge alone does not change ChatGPT Project settings.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/39035789356",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/CHATGPT_PROJECT_INSTRUCTIONS.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/commit/f0a568b61b26836e66b138fb5b8ee61f5dd112b0"
       ]
     },
     {
@@ -28,11 +29,20 @@
       "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Deep static audit 2026-10-17: 7 ZIPs (887 file entries), AI STUDIO tar (50), nested historical archive (348) examined; historical manifest 344/344 hashes and lengths independently confirmed; newer Drive candidate 200/200 source files SHA-256 + Git blob verified; 38 ADR001-stage4 identical files found in 2ca9d8f package. Candidate local commits 2ca9d8f and 978fc95 not found in queried GitHub repo. Physical Windows runtime untested. Remain: full Library pages, linked repositories, CI/branch ancestry and real ZBook proof. INVENTORY INCOMPLETE.",
+      "scope_note": "Deep static audit 2026-10-17: 7 ZIPs (887 file entries), AI STUDIO tar (50), nested historical archive (348) examined; historical manifest 344/344 hashes and lengths independently confirmed; newer Drive candidate 200/200 source files SHA-256 + Git blob verified; 38 ADR001-stage4 identical files found in 2ca9d8f package. Candidate local commits 2ca9d8f and 978fc95 not found in queried GitHub repo. Physical Windows runtime untested. Remain: full Library pages, linked repositories, CI/branch ancestry and real ZBook proof. INVENTORY INCOMPLETE. 2026-12-14 fresh repository snapshot: main HEAD d3a2f13549c71f1ce705530ed4b30c5c191326e7; registry blob a9ae358adcd2951b3dcf71b00d88ffa2019652c7; 61 open PRs returned by GitHub search. Main latest merge is #389. Main push run #48982691910: final-production job succeeded, but release-attestation failed with RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED and finalize-production-evidence failed because successful attestations were absent; Project Continuity Guard run #48982691933 passed. Newer candidates requiring reconciliation: #406 (DRAFT, main-based, 127 commits/42 files; no reviews; product gate failed because the served homepage did not contain the expected X-API-Key marker; final-production gate also failed on exact-source required gate evidence), #400 (DRAFT, stacked on the #374 branch; no reviews; governance preflight blocked because human-gate-approval.yml is disabled_manually), and #402 (DRAFT, docs-only commercial package; not a release candidate). This is a partial snapshot only: the 61-PR inventory and historical task ancestry are not yet fully reconciled. Do not mark DONE.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/19",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/continuity/SOURCE_ENVIRONMENT_DEDUP_AUDIT_2026-10-17.md"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/continuity/SOURCE_ENVIRONMENT_DEDUP_AUDIT_2026-10-17.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/389",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/406",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/400",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/402",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691910",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691933",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352355",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352291",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49156485186"
       ]
     },
     {
@@ -43,11 +53,13 @@
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Production GO blocked by missing signed commits, independent review and main protection despite 18/18 PR108 CI successes. This does not mean the whole system is down.",
+      "scope_note": "Production GO blocked by missing signed commits, independent review and main protection despite 18/18 PR108 CI successes. This does not mean the whole system is down. 2026-12-14 exact-main evidence: run #48982691910 is still a hard NO-GO. Source and image attestations were created, including an SBOM attestation, but independent verification did not find the required SPDX predicate and emitted RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; final manifest generation then failed because release attestations were unsuccessful. Do not treat successful individual build/test gates as release authorization.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691910",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/attestations/80276667"
       ]
     },
     {
@@ -60,9 +72,10 @@
       "watched_files": {},
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/rules/25853037"
       ],
-      "scope_note": "Issue #70 still open; main protected=false and visible rulesets=[] on 2026-10-17. GitHub-connected branch-protection mutation not available. Do not equate 18 green workflows with secured main."
+      "scope_note": "Issue #70 still open; main protected=false and visible rulesets=[] on 2026-10-17. GitHub-connected branch-protection mutation not available. Do not equate 18 green workflows with secured main. 2026-12-14 ruleset refresh: one active repository ruleset #25853037 exists, but it contains only deletion and non_fast_forward rules; it does not demonstrate signed-commit enforcement, required reviews or required status checks. Direct branch-protection read returned HTTP 403 Resource not accessible by integration, so branch protection remains UNVERIFIED rather than confirmed absent. No governance settings were changed."
     },
     {
       "id": "OLA-EVIDENCE-002",
@@ -151,9 +164,14 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/103",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/105",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/106",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/400",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/406",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/402",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49156485186",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352355"
       ],
-      "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures."
+      "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures. 2026-12-14 release candidate refresh: do not treat historical #102/#103/#105/#106/#107 as the only candidates. #400 is the current aggregate signed-report/worker/SPDX/ruleset draft but is stacked on the #374 feature branch and its governance preflight fails because human-gate-approval.yml is disabled_manually. #406 is an independent main-based workspace/evidence candidate; its product surface test and final-production evidence gate fail. #402 is a commercial documentation draft only. Reconcile dependencies, exact base/head SHAs, tests and review state before selecting a merge candidate; none of these three is merge-ready."
     }
   ]
 }
