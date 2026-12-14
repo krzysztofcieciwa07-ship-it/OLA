@@ -290,3 +290,12 @@ def test_nina_chat_supports_control_enter_and_meta_enter_shortcut():
     assert '$("#input").addEventListener("keydown"' in script
     assert 'event.key==="Enter"&&(event.ctrlKey||event.metaKey)' in script
     assert "event.preventDefault();sendChat();" in script
+
+def test_data_go_navigation_moves_focus_to_the_new_panel_heading():
+    _, _, script = _dashboard()
+    html = TestClient(app).get("/").text
+    assert "function setView(name,focusContent)" in script
+    assert 'setView(button.dataset.go,true)' in script
+    assert 'heading.setAttribute("tabindex","-1");heading.focus();' in script
+    for target in ("overview", "work", "evidence", "revenue"):
+        assert f'aria-controls="panel-{target}"' in html
