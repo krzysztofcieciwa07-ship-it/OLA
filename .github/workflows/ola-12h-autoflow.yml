@@ -21,8 +21,8 @@ on:
 # All main triggers intentionally share one group to prevent overlapping
 # schedule, push and Watchdog-dispatched full flows.
 concurrency:
-  group: ola-12h-autoflow-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || 'main' }}
-  cancel-in-progress: false
+  group: ola-12h-autoflow-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
