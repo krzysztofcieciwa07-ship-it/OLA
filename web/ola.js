@@ -246,7 +246,8 @@
       items.forEach(function(item){list.appendChild(renderOpportunity(item));});
       if(!items.length){const empty=document.createElement("p");empty.className="hint";empty.textContent="Lejek jest pusty. Nie dodano jeszcze żadnych pseudonimowych szans.";list.appendChild(empty);}
       $("#sales-count").textContent=String(data.open_count===undefined?"—":data.open_count);
-      $("#sales-value").textContent=formatEur(data.pipeline_value_cents);
+      $("#sales-value").textContent=data.pipeline_value_status==="NOT_ESTIMATED"?"NIE OSZACOWANO":formatEur(data.pipeline_value_cents);
+      $("#sales-estimate-count").textContent="Oszacowane: "+String(data.pipeline_estimated_count||0)+" · bez kwoty: "+String(data.pipeline_unestimated_count||0);
       $("#sales-revenue").textContent=data.verified_revenue_status==="NOT_LINKED"?"NIEPOWIĄZANE":formatEur(data.verified_revenue_cents);
       setStatus("#sales-status","LEJEK WCZYTANY","good");
       return true;
@@ -393,7 +394,7 @@
     [
       ["#run-id","—"],["#run-evidence-count","0"],["#chain-count","—"],["#chain-tip","—"],
       ["#loaded-count","0"],["#evidence-cursor","—"],["#sales-count","—"],
-      ["#sales-value","—"],["#sales-revenue","—"]
+      ["#sales-value","—"],["#sales-estimate-count","—"],["#sales-revenue","—"]
     ].forEach(function(item){const node=$(item[0]);if(node) node.textContent=item[1];});
     $("#input").value="";
     $("#sales-estimate").value="";
