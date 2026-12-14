@@ -1116,11 +1116,14 @@ def _sales_snapshot_from_record(record):
     if str(parsed_id) != opportunity_id:
         return None
 
-    if payload.get("segment") not in SALES_SEGMENTS:
+    segment = payload.get("segment")
+    problem = payload.get("problem")
+    workflow = payload.get("workflow")
+    if not isinstance(segment, str) or segment not in SALES_SEGMENTS:
         return None
-    if payload.get("problem") not in SALES_PROBLEMS:
+    if not isinstance(problem, str) or problem not in SALES_PROBLEMS:
         return None
-    if payload.get("workflow") not in SALES_WORKFLOWS:
+    if not isinstance(workflow, str) or workflow not in SALES_WORKFLOWS:
         return None
     stage = payload.get("stage")
     if not isinstance(stage, str) or stage not in SALES_STAGES:
@@ -1141,9 +1144,9 @@ def _sales_snapshot_from_record(record):
 
     return {
         "opportunity_id": opportunity_id,
-        "segment": payload["segment"],
-        "problem": payload["problem"],
-        "workflow": payload["workflow"],
+        "segment": segment,
+        "problem": problem,
+        "workflow": workflow,
         "estimated_value_cents": estimate,
         "stage": stage,
         "created_at": created_at,
