@@ -30,7 +30,7 @@ jobs:
           grep -Fq 'id="sales-form"' web/index.html
           grep -Fq 'api("/sales/opportunities"' web/index.html
           grep -Fq 'nie przyjmuje danych kontaktowych' web/index.html
-          grep -Fq 'CHECKOUT NOT AVAILABLE' web/index.html
+          grep -Fq 'SPRZEDAŻ I CHECKOUT ZABLOKOWANE' web/index.html
           grep -Fq 'aria-disabled="true"' web/index.html
           grep -qi 'checkout' web/index.html
           if grep -Fq 'https://buy.stripe.com/' revenue/index.html web/index.html; then
