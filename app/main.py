@@ -916,6 +916,44 @@ def get_evidence_tip(x_api_key: str | None = Header(default=None)):
         }
 
 
+@app.get("/evidence/verify")
+def verify_evidence_chain(x_api_key: str | None = Header(default=None)):
+    """Verify the complete authenticated tenant chain without returning payloads.
+
+    A valid hash chain establishes integrity of stored records only. It does
+    not establish that an event is true, that its source is authentic, or that
+    any production action is authorized.
+    """
+    tenant_id = tenant_from_key(x_api_key)
+    records = read_tenant_evidence(tenant_id)
+    if not records:
+        return {
+            "status": "EMPTY",
+            "integrity": "UNKNOWN",
+            "record_count": 0,
+            "tip_hash": "0" * 64,
+            "reason": "empty evidence chain",
+            "trust_scope": "TENANT_CHAIN_INTEGRITY_ONLY",
+            "event_authenticity": "NOT_VERIFIED",
+            "production_authorized": False,
+        }
+
+    chain_ok, reason = verify_chain(records)
+    return JSONResponse(
+        status_code=200 if chain_ok else 409,
+        content={
+            "status": "VERIFIED" if chain_ok else "BLOCK",
+            "integrity": "VERIFIED" if chain_ok else "INVALID",
+            "record_count": len(records),
+            "tip_hash": records[-1]["record_hash"],
+            "reason": reason,
+            "trust_scope": "TENANT_CHAIN_INTEGRITY_ONLY",
+            "event_authenticity": "NOT_VERIFIED",
+            "production_authorized": False,
+        },
+    )
+
+
 @app.get("/evidence")
 def list_evidence(
     limit: int = 20,

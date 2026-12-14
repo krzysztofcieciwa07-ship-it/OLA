@@ -53,6 +53,9 @@ footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px
   <div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div>
   <div class="detail"><span>Dowody</span><strong id="evidence-count">0</strong></div>
   <button type="button" id="evidence-button" disabled>Pobierz dowody wykonania</button>
+  <div class="detail"><span>Integralność rejestru</span><span id="evidence-integrity-status" class="status warn">UNKNOWN</span></div>
+  <button type="button" id="verify-evidence-button">Zweryfikuj cały rejestr Evidence</button>
+  <p class="hint">Sprawdzana jest spójność łańcucha hashy. To nie potwierdza prawdziwości zdarzeń, autentyczności ich źródeł ani zgody na działania produkcyjne.</p>
   <p class="hint">COMPLETED_UNVERIFIED oznacza ukończenie zadania, ale nie potwierdza niezależnego wyniku ani zgody na wdrożenie.</p>
 </aside></section>
 <footer>OLA di-OS · Bez automatycznego zatwierdzania działań zewnętrznych · Wynik nie jest promowany do VERIFIED przez interfejs.</footer>
@@ -62,6 +65,7 @@ footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px
 const el = selector => document.querySelector(selector);
 const keyInput = el("#key"), taskInput = el("#input"), result = el("#result");
 const chatButton = el("#chat-button"), runButton = el("#run-button"), evidenceButton = el("#evidence-button");
+const verifyEvidenceButton = el("#verify-evidence-button");
 let messages = [], activeEvidenceIds = [];
 
 function showStatus(selector, value) {
@@ -69,8 +73,8 @@ function showStatus(selector, value) {
   const status = typeof value === "string" && value ? value : "UNKNOWN";
   target.textContent = status;
   target.className = "status" + (status === "VERIFIED" ? " good" :
-    ["BLOCK", "FAILED", "DENY"].includes(status) ? " bad" :
-    ["REVIEW", "PENDING", "UNKNOWN", "NOT_APPROVED"].includes(status) ? " warn" : "");
+    ["BLOCK", "FAILED", "DENY", "INVALID"].includes(status) ? " bad" :
+    ["REVIEW", "PENDING", "UNKNOWN", "NOT_APPROVED", "EMPTY"].includes(status) ? " warn" : "");
 }
 function clearResult() { result.replaceChildren(); }
 function line(label, value) {
@@ -84,8 +88,8 @@ function line(label, value) {
   result.appendChild(entry);
 }
 function busy(value) {
-  chatButton.disabled = runButton.disabled = evidenceButton.disabled = value || !activeEvidenceIds.length;
-  chatButton.disabled = runButton.disabled = value;
+  chatButton.disabled = runButton.disabled = verifyEvidenceButton.disabled = value;
+  evidenceButton.disabled = value || !activeEvidenceIds.length;
 }
 function credentials() {
   const key = keyInput.value.trim(), task = taskInput.value.trim();
@@ -195,9 +199,38 @@ async function loadEvidence() {
   } catch (_) { line("BŁĄD", "Nie udało się pobrać wszystkich rekordów Evidence."); }
   finally { busy(false); }
 }
+async function verifyEvidenceChain() {
+  const key = keyInput.value.trim();
+  if (!key) { keyInput.reportValidity(); return; }
+  busy(true); clearResult();
+  showStatus("#evidence-integrity-status", "UNKNOWN");
+  line("IGOR · integralność Evidence", "Weryfikuję cały łańcuch tego tenant-a…");
+  try {
+    const response = await fetch("/evidence/verify", {
+      headers: {"X-API-Key": key}
+    });
+    const body = await readJson(response);
+    const integrity = typeof body.integrity === "string" ? body.integrity : "UNKNOWN";
+    showStatus("#evidence-integrity-status", integrity);
+    clearResult();
+    line("Integralność całego rejestru", integrity);
+    line("Liczba rekordów", body.record_count ?? "UNKNOWN");
+    line("Hash końcowy", body.tip_hash || "UNKNOWN");
+    line("Zakres weryfikacji", body.trust_scope || "UNKNOWN");
+    line("Autentyczność źródeł", body.event_authenticity || "NOT_VERIFIED");
+    line("Uprawnienie produkcyjne", body.production_authorized === true ? "TRUE" : "FALSE");
+    if (!response.ok) line("BLOKADA", body.reason || body.detail || `HTTP ${response.status}`);
+    else line("Wynik", body.reason || body.status || "UNKNOWN");
+  } catch (_) {
+    clearResult();
+    showStatus("#evidence-integrity-status", "UNKNOWN");
+    line("BŁĄD", "Nie udało się zweryfikować łańcucha. Wynik pozostaje UNKNOWN.");
+  } finally { busy(false); }
+}
 el("#task-form").addEventListener("submit", sendChat);
 runButton.addEventListener("click", runNina);
 evidenceButton.addEventListener("click", loadEvidence);
+verifyEvidenceButton.addEventListener("click", verifyEvidenceChain);
 addEventListener("beforeunload", () => { keyInput.value = ""; });
 </script>
 </body>
