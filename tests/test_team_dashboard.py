@@ -124,7 +124,8 @@ def test_dashboard_connects_the_pseudonymous_sales_pipeline_without_contact_fiel
     } <= parsed.ids
     assert 'api("/sales/opportunities"' in script
     assert 'method:"PATCH"' in script
-    assert "Przychód potwierdzony płatnością" in html
+    assert "Przychód powiązany z płatnościami" in html
+    assert "NIEPOWIĄZANE" in script
     assert "nie wysyła ofert" in html
     assert "Nie wpisuj nazwy firmy ani osoby" in html
     assert "DISCOVERY_READY" in script
@@ -178,3 +179,12 @@ def test_dashboard_retries_sales_create_with_stable_idempotency_key():
     assert "newIdempotencyKey()" in script
     assert 'idempotencyKey:state.pendingSalesIdempotencyKey' in script
     assert 'result.data.deduplicated?"ZAPIS JUŻ ISTNIAŁ":"SZANSA ZAPISANA"' in script
+
+def test_dashboard_retains_the_same_idempotency_key_until_refresh_completes():
+    _, _, script = _dashboard()
+    create_start = script.index("async function createSalesOpportunity")
+    create_end = script.index("async function updateOpportunityStage", create_start)
+    create_fn = script[create_start:create_end]
+    assert create_fn.index("const refreshed=await loadSalesPipeline()") < create_fn.index("state.pendingSalesIdempotencyKey=null")
+    assert create_fn.index("if(refreshed){") < create_fn.index("state.pendingSalesIdempotencyKey=null")
+    assert "PONÓW ODŚWIEŻENIE BEZ DUPLIKATU" in create_fn
