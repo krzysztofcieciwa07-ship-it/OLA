@@ -110,9 +110,9 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     <div class="status-grid">
       <div class="status-tile"><span>Otwarte szanse</span><strong id="sales-count" class="status">—</strong></div>
       <div class="status-tile"><span>Potencjalna wartość · bez wag</span><strong id="sales-value" class="status">—</strong></div>
-      <div class="status-tile"><span>Przychód potwierdzony płatnością</span><strong id="sales-revenue" class="status">—</strong></div>
+      <div class="status-tile"><span>Przychód powiązany z płatnościami</span><strong id="sales-revenue" class="status">—</strong></div>
     </div>
-    <p class="warning" style="margin-top:13px">Nie wpisuj nazwy firmy ani osoby, e-maila, telefonu, danych finansowych, dokumentów, identyfikatorów klienta ani opisów swobodnym tekstem. Formularz przyjmuje wyłącznie kategorie i wewnętrzną kwotę szacunkową. Kwota nie jest ceną ani ofertą.</p>
+    <p class="warning" style="margin-top:13px">Nie wpisuj nazwy firmy ani osoby, e-maila, telefonu, danych finansowych, dokumentów, identyfikatorów klienta ani opisów swobodnym tekstem. Formularz przyjmuje wyłącznie kategorie i wewnętrzną kwotę szacunkową. Kwota nie jest ceną ani ofertą.<p class="hint">Wartość potencjalna jest niezważoną prognozą. Przychód pozostaje „niepowiązany”, dopóki płatność nie zostanie potwierdzona i przypisana do konkretnej szansy.</p></p>
     <form id="sales-form" style="margin-top:15px">
       <div class="grid two">
         <div><label for="sales-segment">Segment rynku</label><select id="sales-segment" required><option value="saas">SaaS / software</option><option value="agency">Agencja</option><option value="fintech">Fintech</option><option value="operations">Operacje / back-office</option><option value="other">Inny</option></select></div>
@@ -345,7 +345,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       if(!items.length){const empty=document.createElement("p");empty.className="hint";empty.textContent="Lejek jest pusty. Nie dodano jeszcze żadnych pseudonimowych szans.";list.appendChild(empty);}
       $("#sales-count").textContent=String(data.open_count===undefined?"—":data.open_count);
       $("#sales-value").textContent=formatEur(data.pipeline_value_cents);
-      $("#sales-revenue").textContent=formatEur(data.verified_revenue_cents);
+      $("#sales-revenue").textContent=data.verified_revenue_status==="NOT_LINKED"?"NIEPOWIĄZANE":formatEur(data.verified_revenue_cents);
       setStatus("#sales-status","LEJEK WCZYTANY","good");
       return true;
     }catch(error){
