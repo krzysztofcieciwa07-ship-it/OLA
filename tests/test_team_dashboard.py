@@ -331,13 +331,29 @@ def test_dashboard_converts_euro_estimates_to_cents_without_rounding():
     assert "Podaj kwotę w EUR z maksymalnie dwoma miejscami po przecinku" in script
 
 
-def test_sales_estimate_precision_and_bounds_are_validated_in_cents():
-    from app.main import SALES_SEGMENTS, SALES_PROBLEMS, SALES_WORKFLOWS
-    from app.main import create_sales_opportunity
-    from fastapi import HTTPException
-
-    assert SALES_SEGMENTS and SALES_PROBLEMS and SALES_WORKFLOWS
-    # The API stores only integer cents and rejects booleans/floats/negative values.
-    assert "estimated_value_cents must be an integer" in open(
-        "app/main.py", encoding="utf-8"
-    ).read()
+def test_sales_estimate_parser_uses_exact_cents_and_rejects_bad_precision():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is unavailable; JavaScript syntax is tested separately")
+    _, _, script = _dashboard()
+    start = script.index("function parseSalesEstimate(raw)")
+    end = script.index("async function createSalesOpportunity", start)
+    parser = script[start:end]
+    assertions = r"""
+const assert = require("node:assert/strict");
+assert.deepEqual(parseSalesEstimate(""), {valid:true,cents:null});
+assert.deepEqual(parseSalesEstimate("0"), {valid:true,cents:0});
+assert.deepEqual(parseSalesEstimate("49.99"), {valid:true,cents:4999});
+assert.deepEqual(parseSalesEstimate("1.5"), {valid:true,cents:150});
+assert.deepEqual(parseSalesEstimate("1000000.00"), {valid:true,cents:100000000});
+for (const value of ["1.234", "-1", "1e2", "1000000.01", "abc", ".50"]) {
+  assert.deepEqual(parseSalesEstimate(value), {valid:false,cents:null}, value);
+}
+"""
+    result = subprocess.run(
+        [node, "-e", parser + assertions],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
