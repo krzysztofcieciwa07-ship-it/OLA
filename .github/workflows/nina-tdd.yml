@@ -1,4 +1,7 @@
 name: Nina TDD
+concurrency:
+  group: ola-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
+  cancel-in-progress: true
 
 on:
   push:

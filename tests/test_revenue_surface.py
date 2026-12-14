@@ -1,20 +1,27 @@
 from pathlib import Path
 
+from fastapi.testclient import TestClient
+
+from app.main import app
+
 
 ROOT = Path(__file__).resolve().parents[1]
+CLIENT = TestClient(app)
 
 
-def test_landing_page_does_not_advertise_an_unverified_stripe_link():
+def test_legacy_revenue_page_redirects_to_the_unified_product_section():
     html = (ROOT / "revenue" / "index.html").read_text(encoding="utf-8")
+    assert 'http-equiv="refresh"' in html
+    assert "url=../#revenue" in html
+    assert 'href="../#revenue"' in html
     assert "buy.stripe.com" not in html
-    assert "CI-VERIFIED" in html
-    assert "CHECKOUT NOT AVAILABLE" in html
+
+
+def test_checkout_is_still_disabled_in_the_unified_product_section():
+    html = CLIENT.get("/").text
+    assert 'id="panel-revenue"' in html
+    assert "SPRZEDAŻ I CHECKOUT ZABLOKOWANE" in html
     assert 'aria-disabled="true"' in html
-    assert "public customer onboarding flow" in html.lower()
-
-
-def test_checkout_cta_is_not_a_clickable_anchor():
-    html = (ROOT / "revenue" / "index.html").read_text(encoding="utf-8")
-    offer = html.split('<div class="offer">', 1)[1].split("</div>", 1)[0]
-    assert "<a " not in offer
-    assert '<span class="cta cta-disabled"' in offer
+    assert "buy.stripe.com" not in html
+    assert "Checkout / płatności" in html
+    assert "WYŁĄCZONE" in html

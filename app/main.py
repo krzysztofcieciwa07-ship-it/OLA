@@ -11,7 +11,7 @@ from starlette.responses import FileResponse, JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -32,6 +32,41 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 
 app = FastAPI(title="OLA Execution Gate")
+
+
+@app.middleware("http")
+async def apply_security_headers(request: Request, call_next):
+    """Apply browser security headers and prevent caching of tenant data."""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+
+    if request.url.path in {"/", "/revenue"}:
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; "
+            "script-src 'self'; "
+            "style-src 'self'; "
+            "connect-src 'self'; "
+            "img-src 'self' data:; "
+            "font-src 'self'; "
+            "form-action 'self'; "
+            "base-uri 'none'; "
+            "frame-ancestors 'none'"
+        )
+    if request.url.path in {"/", "/revenue", "/assets/ola.js", "/assets/ola.css"}:
+        response.headers["Cache-Control"] = "no-store"
+
+    authorization = request.headers.get("authorization", "")
+    if "x-api-key" in request.headers or authorization.lower().startswith("bearer "):
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Pragma"] = "no-cache"
+
+    return response
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
@@ -70,6 +105,239 @@ def bearer_identity(authorization):
 def append_record(tenant_id, record_type, payload, *, deduplicate=False):
     return append_evidence_atomic(tenant_id, record_type, payload, deduplicate=deduplicate)
 
+
+def _sales_chain_records(db, tenant_id):
+    rows = db.scalars(
+        select(EvidenceRecord)
+        .where(EvidenceRecord.tenant_id == tenant_id)
+        .order_by(EvidenceRecord.seq.asc())
+    ).all()
+    records = [{
+        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+        "record_type": row.record_type, "payload_json": row.payload_json,
+        "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+    } for row in rows]
+    if records:
+        chain_ok, _ = verify_chain(records)
+        if not chain_ok:
+            raise HTTPException(
+                status_code=409,
+                detail="sales evidence chain integrity check failed",
+            )
+    return records
+
+
+def _append_sales_snapshot_locked(db, tenant_id, snapshot, existing):
+    """Append using the current chain version under the caller's tenant lock."""
+    from .evidence_writer import append_evidence_v4_locked
+    from .evidence_writer_v5 import append_evidence_v5_locked
+    from .evidence_v5 import load_keyring_v5
+    from .igor_evidence_verifier import evidence_version
+
+    version = evidence_version(existing[-1]) if existing else 4
+    if version == 5:
+        return append_evidence_v5_locked(
+            db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
+            keyring=load_keyring_v5(),
+        )
+    return append_evidence_v4_locked(
+        db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
+    )
+
+
+def append_sales_snapshot(tenant_id, snapshot):
+    """Append one trusted sales snapshot without downgrading an existing V5 chain."""
+    try:
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            existing = _sales_chain_records(db, tenant_id)
+            result = _append_sales_snapshot_locked(db, tenant_id, snapshot, existing)
+            db.commit()
+            return {
+                "id": result["id"],
+                "tenant_id": tenant_id,
+                "seq": result["seq"],
+                "record_hash": result["record_hash"],
+            }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="sales evidence writer unavailable",
+        ) from None
+
+
+def create_sales_opportunity_snapshot(tenant_id, snapshot):
+    """Create exactly one opportunity for a tenant-scoped Idempotency-Key."""
+    try:
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            records = _sales_chain_records(db, tenant_id)
+            opportunities = _sales_opportunities_from_records(records)
+            existing = next(
+                (
+                    item for item in opportunities
+                    if item["opportunity_id"] == snapshot["opportunity_id"]
+                ),
+                None,
+            )
+            if existing is not None:
+                history = [
+                    _sales_snapshot_from_record(record)
+                    for record in records
+                    if record.get("record_type") == SALES_OPPORTUNITY_RECORD
+                    and (
+                        json.loads(record["payload_json"]).get("opportunity_id")
+                        == snapshot["opportunity_id"]
+                    )
+                ]
+                first = history[0] if history else None
+                original_matches = (
+                    first is not None
+                    and first["stage"] == "IDENTIFIED"
+                    and all(
+                        first[field] == snapshot[field]
+                        for field in (
+                            "segment", "problem", "workflow", "estimated_value_cents"
+                        )
+                    )
+                )
+                if not original_matches:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency-Key was already used with a different opportunity payload",
+                    )
+                last_record = next(
+                    record for record in reversed(records)
+                    if record.get("record_type") == SALES_OPPORTUNITY_RECORD
+                    and json.loads(record["payload_json"]).get("opportunity_id")
+                    == snapshot["opportunity_id"]
+                )
+                db.rollback()
+                return {
+                    **existing,
+                    "evidence_id": last_record["id"],
+                    "deduplicated": True,
+                }
+
+            result = _append_sales_snapshot_locked(
+                db, tenant_id, snapshot, records
+            )
+            db.commit()
+            return {
+                **snapshot,
+                "next_action": _sales_next_action(snapshot["stage"]),
+                "evidence_id": result["id"],
+                "deduplicated": False,
+            }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="sales evidence writer unavailable",
+        ) from None
+
+
+def transition_sales_opportunity(tenant_id, opportunity_id, body):
+    """Read, validate and append a stage transition under one tenant-chain lock."""
+    try:
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            existing = _sales_chain_records(db, tenant_id)
+            latest = {}
+            for record in existing:
+                if record.get("record_type") != SALES_OPPORTUNITY_RECORD:
+                    continue
+                item = _sales_snapshot_from_record(record)
+                if (
+                    item is None
+                    or not isinstance(item.get("opportunity_id"), str)
+                    or item.get("stage") not in SALES_STAGES
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="sales pipeline record is invalid",
+                    )
+                latest[item["opportunity_id"]] = item
+
+            current = latest.get(opportunity_id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="opportunity not found")
+
+            if current["stage"] in {"DISCOVERY_READY", "NOT_A_FIT"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity has already reached a terminal stage",
+                )
+            new_stage = body.get("stage", current["stage"])
+            if isinstance(new_stage, str) and new_stage in SALES_BLOCKED_STAGES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales offers, won deals and paid stages are not enabled",
+                )
+            if not isinstance(new_stage, str) or new_stage not in SALES_STAGES:
+                raise HTTPException(status_code=400, detail="invalid sales stage")
+            if (
+                new_stage != current["stage"]
+                and new_stage not in SALES_TRANSITIONS[current["stage"]]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="invalid or blocked sales stage transition",
+                )
+
+            estimated = body.get(
+                "estimated_value_cents", current["estimated_value_cents"]
+            )
+            if estimated is not None and (
+                type(estimated) is not int
+                or estimated < 0
+                or estimated > 100_000_000
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="estimated_value_cents must be an integer from 0 to 100000000",
+                )
+            if (
+                new_stage == current["stage"]
+                and estimated == current["estimated_value_cents"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity update contains no changes",
+                )
+
+            snapshot = {
+                **{
+                    key: current[key]
+                    for key in (
+                        "opportunity_id", "segment", "problem", "workflow", "created_at"
+                    )
+                },
+                "estimated_value_cents": estimated,
+                "stage": new_stage,
+                "updated_at": int(time.time()),
+            }
+            result = _append_sales_snapshot_locked(
+                db, tenant_id, snapshot, existing
+            )
+            db.commit()
+            return {
+                **snapshot,
+                "next_action": _sales_next_action(new_stage),
+                "evidence_id": result["id"],
+                "contact_data_stored": False,
+                "offer_enabled": False,
+            }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="sales evidence writer unavailable",
+        ) from None
 
 def read_tenant_evidence(tenant_id):
     """Read the complete tenant chain, not only current-run rows."""
@@ -210,6 +478,22 @@ def core_readiness():
 def home():
     web_path = Path(__file__).resolve().parent.parent / "web" / "index.html"
     return FileResponse(web_path, media_type="text/html")
+
+@app.get("/assets/ola.js", include_in_schema=False)
+def frontend_javascript():
+    script_path = Path(__file__).resolve().parent.parent / "web" / "ola.js"
+    return FileResponse(script_path, media_type="application/javascript")
+
+@app.get("/assets/ola.css", include_in_schema=False)
+def frontend_stylesheet():
+    stylesheet_path = Path(__file__).resolve().parent.parent / "web" / "ola.css"
+    return FileResponse(stylesheet_path, media_type="text/css")
+
+ 
+@app.get("/revenue", include_in_schema=False)
+def revenue_frontend():
+    """Legacy revenue URL serves the single unified OLA workspace."""
+    return home()
 
 
 @app.post("/chat")
@@ -894,6 +1178,324 @@ def create_business_invoice_run(body: dict, x_api_key: str | None = Header(defau
         raise HTTPException(status_code=400, detail="invalid invoice input") from exc
 
 
+
+
+# Internal commercial pipeline: deliberately pseudonymous until seller/invoice
+# clearance is independently verified. No names, contact details, free text,
+# customer documents, quotes, or payments are accepted here.
+SALES_OPPORTUNITY_RECORD = "sales.opportunity.snapshot"
+SALES_SEGMENTS = {"saas", "agency", "fintech", "operations", "other"}
+SALES_PROBLEMS = {
+    "agent_evidence", "approval_control", "audit_readiness", "manual_reconciliation",
+}
+SALES_WORKFLOWS = {
+    "customer_support", "finance_ops", "sales_ops", "internal_operations",
+}
+SALES_STAGES = {"IDENTIFIED", "QUALIFIED", "DISCOVERY_READY", "NOT_A_FIT"}
+# Recognized downstream commercial states remain disabled in this pseudonymous pipeline.
+SALES_BLOCKED_STAGES = frozenset({"PROPOSAL_READY", "WON", "PAID", "CLOSED_WON"})
+SALES_TRANSITIONS = {
+    "IDENTIFIED": {"QUALIFIED", "NOT_A_FIT"},
+    "QUALIFIED": {"DISCOVERY_READY", "NOT_A_FIT"},
+    "DISCOVERY_READY": set(),
+    "NOT_A_FIT": set(),
+}
+
+
+def _sales_next_action(stage):
+    return {
+        "IDENTIFIED": "REVIEW_SCOPE_FIT",
+        "QUALIFIED": "PREPARE_DISCOVERY_INTERNALLY",
+        "DISCOVERY_READY": "BLOCKED_PENDING_SELLER_AND_INVOICE_CLEARANCE",
+        "NOT_A_FIT": "NO_ACTION",
+    }[stage]
+
+
+def _sales_snapshot_from_record(record):
+    try:
+        payload = json.loads(record["payload_json"])
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    metadata_key = (
+        "__ola_evidence_v5__"
+        if "__ola_evidence_v5__" in payload
+        else "__ola_evidence_v4__"
+    )
+    metadata = payload.get(metadata_key)
+    expected_version = 5 if metadata_key == "__ola_evidence_v5__" else 4
+    expected_payload_fields = {
+        "opportunity_id", "segment", "problem", "workflow",
+        "estimated_value_cents", "stage", "created_at", "updated_at",
+        metadata_key,
+    }
+    if set(payload) != expected_payload_fields:
+        return None
+    if (
+        not isinstance(metadata, dict)
+        or set(metadata) != {"version", "key_id", "record_type", "producer"}
+        or type(metadata.get("version")) is not int
+        or metadata.get("version") != expected_version
+        or not isinstance(metadata.get("key_id"), str)
+        or not metadata.get("key_id")
+        or metadata.get("producer") != "ola_runtime"
+        or metadata.get("record_type") != SALES_OPPORTUNITY_RECORD
+    ):
+        return None
+
+    opportunity_id = payload.get("opportunity_id")
+    try:
+        parsed_id = uuid.UUID(opportunity_id)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if str(parsed_id) != opportunity_id:
+        return None
+
+    segment = payload.get("segment")
+    problem = payload.get("problem")
+    workflow = payload.get("workflow")
+    if not isinstance(segment, str) or segment not in SALES_SEGMENTS:
+        return None
+    if not isinstance(problem, str) or problem not in SALES_PROBLEMS:
+        return None
+    if not isinstance(workflow, str) or workflow not in SALES_WORKFLOWS:
+        return None
+    stage = payload.get("stage")
+    if not isinstance(stage, str) or stage not in SALES_STAGES:
+        return None
+
+    estimate = payload.get("estimated_value_cents")
+    if estimate is not None and (
+        type(estimate) is not int or estimate < 0 or estimate > 100_000_000
+    ):
+        return None
+    created_at = payload.get("created_at")
+    updated_at = payload.get("updated_at")
+    if (
+        type(created_at) is not int or created_at < 0 or created_at > 253402300799
+        or type(updated_at) is not int or updated_at < created_at
+        or updated_at > 253402300799
+    ):
+        return None
+
+    return {
+        "opportunity_id": opportunity_id,
+        "segment": segment,
+        "problem": problem,
+        "workflow": workflow,
+        "estimated_value_cents": estimate,
+        "stage": stage,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "next_action": _sales_next_action(stage),
+    }
+
+
+def _sales_opportunities_from_records(records):
+    if not records:
+        return []
+    chain_ok, _ = verify_chain(records)
+    if not chain_ok:
+        raise HTTPException(
+            status_code=409,
+            detail="sales evidence chain integrity check failed",
+        )
+
+    latest = {}
+    immutable_fields = ("opportunity_id", "segment", "problem", "workflow", "created_at")
+    for record in records:
+        if record.get("record_type") != SALES_OPPORTUNITY_RECORD:
+            continue
+        snapshot = _sales_snapshot_from_record(record)
+        if snapshot is None:
+            raise HTTPException(
+                status_code=409,
+                detail="sales pipeline record is invalid",
+            )
+
+        previous = latest.get(snapshot["opportunity_id"])
+        if previous is None:
+            if (
+                snapshot["stage"] != "IDENTIFIED"
+                or snapshot["updated_at"] != snapshot["created_at"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales pipeline lifecycle does not start at IDENTIFIED",
+                )
+        else:
+            if previous["stage"] in {"DISCOVERY_READY", "NOT_A_FIT"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity has already reached a terminal stage",
+                )
+            if any(snapshot[field] != previous[field] for field in immutable_fields):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity identity fields changed",
+                )
+            if snapshot["updated_at"] < previous["updated_at"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity timestamp moved backwards",
+                )
+            if (
+                snapshot["stage"] != previous["stage"]
+                and snapshot["stage"] not in SALES_TRANSITIONS[previous["stage"]]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity lifecycle transition is invalid",
+                )
+            if (
+                snapshot["stage"] == previous["stage"]
+                and snapshot["estimated_value_cents"] == previous["estimated_value_cents"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="sales opportunity contains a no-op snapshot",
+                )
+        latest[snapshot["opportunity_id"]] = snapshot
+
+    return sorted(
+        latest.values(),
+        key=lambda item: (item["created_at"], item["opportunity_id"]),
+        reverse=True,
+    )
+
+
+def _read_sales_opportunities(tenant_id):
+    return _sales_opportunities_from_records(read_tenant_evidence(tenant_id))
+
+
+
+
+@app.get("/sales/opportunities")
+def list_sales_opportunities(x_api_key: str | None = Header(default=None)):
+    tenant_id = tenant_from_key(x_api_key)
+    opportunities = _read_sales_opportunities(tenant_id)
+    open_opportunities = [
+        item for item in opportunities
+        if item["stage"] in {"IDENTIFIED", "QUALIFIED", "DISCOVERY_READY"}
+    ]
+    estimates = [
+        item["estimated_value_cents"]
+        for item in open_opportunities
+        if item["estimated_value_cents"] is not None
+    ]
+    pipeline_value = sum(estimates) if estimates else None
+    return {
+        "opportunities": opportunities,
+        "count": len(opportunities),
+        "open_count": len(open_opportunities),
+        "pipeline_value_cents": pipeline_value,
+        "pipeline_value_status": "ESTIMATED" if estimates else "NOT_ESTIMATED",
+        "pipeline_estimated_count": len(estimates),
+        "pipeline_unestimated_count": len(open_opportunities) - len(estimates),
+        "pipeline_value_basis": "UNWEIGHTED_OPERATOR_ESTIMATE_NOT_REVENUE",
+        "verified_revenue_cents": None,
+        "verified_revenue_status": "NOT_LINKED",
+        "pipeline_currency": "EUR",
+        "verified_revenue_currency": "EUR",
+        "verified_revenue_scope": "NO_PAYMENT_LINKED_TO_THIS_PIPELINE",
+        "seller_clearance": "NOT_VERIFIED",
+        "offers_enabled": False,
+        "checkout_enabled": False,
+        "contact_data_storage": False,
+    }
+
+
+@app.post("/sales/opportunities")
+def create_sales_opportunity(
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    tenant_id = tenant_from_key(x_api_key)
+    try:
+        parsed_idempotency_key = uuid.UUID(idempotency_key)
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(
+            status_code=400,
+            detail="a canonical UUID Idempotency-Key header is required",
+        ) from None
+    if str(parsed_idempotency_key) != idempotency_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Idempotency-Key must be a canonical lowercase UUID",
+        )
+    opportunity_id = str(uuid.uuid5(
+        uuid.UUID("b263e6ea-9088-45d7-b315-dc74b1bcf4dc"),
+        tenant_id + ":" + str(parsed_idempotency_key),
+    ))
+    allowed_fields = {"segment", "problem", "workflow", "estimated_value_cents"}
+    if not isinstance(body, dict) or set(body) - allowed_fields:
+        raise HTTPException(
+            status_code=400,
+            detail="only pseudonymous category fields are accepted; contact details and free text are not accepted",
+        )
+    for field, permitted in (
+        ("segment", SALES_SEGMENTS),
+        ("problem", SALES_PROBLEMS),
+        ("workflow", SALES_WORKFLOWS),
+    ):
+        value = body.get(field)
+        if not isinstance(value, str) or value not in permitted:
+            raise HTTPException(status_code=400, detail=f"invalid {field}")
+    estimated = body.get("estimated_value_cents")
+    if estimated is not None and (
+        type(estimated) is not int or estimated < 0 or estimated > 100_000_000
+    ):
+        raise HTTPException(status_code=400, detail="estimated_value_cents must be an integer from 0 to 100000000")
+    now = int(time.time())
+    snapshot = {
+        "opportunity_id": opportunity_id,
+        "segment": body["segment"],
+        "problem": body["problem"],
+        "workflow": body["workflow"],
+        "estimated_value_cents": estimated,
+        "stage": "IDENTIFIED",
+        "created_at": now,
+        "updated_at": now,
+    }
+    result = create_sales_opportunity_snapshot(tenant_id, snapshot)
+    return {
+        **{key: result[key] for key in (
+            "opportunity_id", "segment", "problem", "workflow",
+            "estimated_value_cents", "stage", "created_at", "updated_at",
+            "next_action", "evidence_id",
+        )},
+        "contact_data_stored": False,
+        "offer_enabled": False,
+        "deduplicated": result["deduplicated"],
+    }
+
+
+@app.patch("/sales/opportunities/{opportunity_id}")
+def update_sales_opportunity(
+    opportunity_id: str,
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+):
+    tenant_id = tenant_from_key(x_api_key)
+    try:
+        normalized_id = str(uuid.UUID(opportunity_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=404, detail="opportunity not found") from None
+    if (
+        not isinstance(body, dict)
+        or not body
+        or set(body) - {"stage", "estimated_value_cents"}
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="only stage and estimated value fields may be updated",
+        )
+    return transition_sales_opportunity(tenant_id, normalized_id, body)
+
+
 @app.get("/evidence/tip")
 def get_evidence_tip(x_api_key: str | None = Header(default=None)):
     """Return only the authenticated tenant's current chain tip for Human Gate."""
@@ -914,6 +1516,44 @@ def get_evidence_tip(x_api_key: str | None = Header(default=None)):
             "tip_hash": latest.record_hash if latest else "0" * 64,
             "record_count": int(count),
         }
+
+
+@app.get("/evidence/verify")
+def verify_evidence_chain(x_api_key: str | None = Header(default=None)):
+    """Verify the complete authenticated tenant chain without returning payloads.
+
+    A valid hash chain establishes integrity of stored records only. It does
+    not establish that an event is true, that its source is authentic, or that
+    any production action is authorized.
+    """
+    tenant_id = tenant_from_key(x_api_key)
+    records = read_tenant_evidence(tenant_id)
+    if not records:
+        return {
+            "status": "EMPTY",
+            "integrity": "UNKNOWN",
+            "record_count": 0,
+            "tip_hash": "0" * 64,
+            "reason": "empty evidence chain",
+            "trust_scope": "TENANT_CHAIN_INTEGRITY_ONLY",
+            "event_authenticity": "NOT_VERIFIED",
+            "production_authorized": False,
+        }
+
+    chain_ok, reason = verify_chain(records)
+    return JSONResponse(
+        status_code=200 if chain_ok else 409,
+        content={
+            "status": "VERIFIED" if chain_ok else "BLOCK",
+            "integrity": "VERIFIED" if chain_ok else "INVALID",
+            "record_count": len(records),
+            "tip_hash": records[-1]["record_hash"],
+            "reason": reason,
+            "trust_scope": "TENANT_CHAIN_INTEGRITY_ONLY",
+            "event_authenticity": "NOT_VERIFIED",
+            "production_authorized": False,
+        },
+    )
 
 
 @app.get("/evidence")

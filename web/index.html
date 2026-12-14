@@ -4,201 +4,128 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
+<meta name="description" content="OLA di-OS — jedno centrum pracy, kontroli i dowodów.">
 <title>OLA di-OS | Centrum dowodzenia</title>
-<style>
-:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#f1f3ff;background:#080c19}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 0%,#26224f,transparent 45%),#080c19}
-main{max-width:1050px;margin:auto;padding:28px 20px 60px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:16px}
-header{margin-bottom:56px}.brand{font-size:19px;font-weight:800}.orb{display:inline-block;width:28px;height:28px;border-radius:10px;vertical-align:middle;margin-right:10px;background:conic-gradient(#57e6d5,#7770ed,#ad99ef,#57e6d5);box-shadow:0 0 26px #8a7afc88}
-.eyebrow{font-weight:800;color:#8ce1d5;font-size:12px;letter-spacing:.15em}h1{font-size:clamp(36px,6vw,62px);line-height:1.08;letter-spacing:-.05em;max-width:760px;margin:15px 0}h1 em{font-style:normal;color:#aa9aff}
-.muted,p{color:#afb7cf;line-height:1.6}.lead{max-width:750px;margin-bottom:36px}h2{font-size:20px;margin:0 0 15px}h3{font-size:24px;margin:0 0 3px}
-.team{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:34px}.card,.workspace{background:#111727e8;border:1px solid #303650;border-radius:18px;padding:23px}
-.symbol{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;background:#31305d;color:#c9bfff;font-size:26px;margin-bottom:20px}.card:nth-child(2) .symbol{background:#174247;color:#71e6db}.card:nth-child(3) .symbol{background:#263f62;color:#a3c5ff}
-.role{font-size:13px;font-weight:750;color:#aba4ff;margin:0 0 12px}.card p:last-child{font-size:14px;margin:0}
-.workspace{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:25px}label{display:block;font-size:13px;font-weight:700;margin:18px 0 9px}
-input,textarea{font:inherit;width:100%;padding:12px 14px;border:1px solid #49516e;border-radius:11px;background:#090e1c;color:white}textarea{min-height:120px;resize:vertical}
-button{font:inherit;font-weight:700;cursor:pointer;color:white;background:#29314c;border:1px solid #656b92;border-radius:11px;padding:12px 15px}
-button.primary{background:linear-gradient(120deg,#6860da,#5e76dc)}button:disabled{opacity:.55;cursor:not-allowed}
-input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid #c0b5ff;outline-offset:2px}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}.hint{font-size:12px;margin:8px 0 16px}
-.status{font-size:11px;font-weight:800;color:#d5d0e4;padding:5px 9px;border:1px solid #646381;background:#28283a;border-radius:100px;white-space:nowrap}
-.status.good{color:#91ebc5;border-color:#36705b;background:#173b31}.status.bad{color:#ffb0bd;border-color:#92566a;background:#4a2833}.status.warn{color:#f3d397;border-color:#8d6d43;background:#43351c}
-.detail{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;font-size:13px;border-bottom:1px solid #333a51}.detail strong{overflow-wrap:anywhere;max-width:70%;text-align:right}
-.result{margin-top:20px;padding:15px;background:#090f1e;border:1px solid #333a53;border-radius:12px;min-height:80px}.result p{font-size:14px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}.entry{padding-bottom:9px;margin-bottom:9px;border-bottom:1px solid #303650}.entry:last-child{border:0;margin-bottom:0}.entry strong{font-size:13px;color:#ad9fff}
-footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px;width:100%}
-@media(max-width:790px){header{margin-bottom:32px}.team,.workspace{grid-template-columns:1fr}.card .symbol{margin-bottom:10px}.card{padding:18px}}
-</style>
+<link rel="stylesheet" href="/assets/ola.css">
 </head>
 <body>
-<main>
-<header><div class="brand"><span class="orb" aria-hidden="true"></span>OLA di-OS</div><span class="status warn">PRODUKCJA NIEPOTWIERDZONA</span></header>
-<section aria-labelledby="intro"><div class="eyebrow">PRYWATNE CENTRUM DOWODZENIA</div><h1 id="intro">Jeden cel. <em>Wspólny zespół.</em> Dowody zamiast obietnic.</h1><p class="lead">OLA kontroluje wykonanie, NINA koordynuje zadania, a IGOR niezależnie sprawdza dowody. Dostępność systemu wymaga osobnej weryfikacji.</p></section>
-<section aria-labelledby="team-title"><h2 id="team-title">Zespół OLA</h2><div class="team">
-  <article class="card"><div class="symbol" aria-hidden="true">◈</div><h3>OLA</h3><p class="role">Polityka i kontrola</p><p>Uprawnienia, Evidence Ledger i Human Gate.</p></article>
-  <article class="card"><div class="symbol" aria-hidden="true">✧</div><h3>NINA</h3><p class="role">Planowanie i komunikacja</p><p>Rozmowa, dozwolone narzędzia, równoległe zadania DAG.</p></article>
-  <article class="card"><div class="symbol" aria-hidden="true">◇</div><h3>IGOR</h3><p class="role">Niezależna weryfikacja</p><p>Łańcuch dowodów, pochodzenie wyników i integralność.</p></article>
-</div></section>
-<section class="workspace" aria-label="Praca z zespołem"><div>
-  <h2>Przekaż zadanie</h2><p class="hint">Rozmowa to nie wykonanie. Praca równoległa wymaga aktywnej bramy i rzeczywistego dostawcy LLM.</p>
-  <form id="task-form"><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" placeholder="X-API-Key" required>
-  <p class="hint">Klucz nie jest zapisywany w pamięci trwałej przeglądarki. Nie wklejaj sekretów do polecenia.</p>
-  <label for="input">Polecenie</label><textarea id="input" maxlength="2000" placeholder="Przeanalizuj, zweryfikuj źródła i przedstaw rezultat" required></textarea>
-  <div class="actions"><button type="submit" id="chat-button">Rozmawiaj z NINĄ</button><button type="button" id="run-button" class="primary">Uruchom przez NINĘ</button></div></form>
-  
-  <div class="result" id="result" role="status" aria-live="polite"><p>Brak wykonania. Wpisz polecenie, aby rozpocząć.</p></div>
-</div><aside><h2>Dowód wykonania</h2>
-  <div class="detail"><span>Wykonanie</span><span id="runtime-status" class="status">NOT_RUN</span></div>
-  <div class="detail"><span>IGOR</span><span id="igor-status" class="status">UNKNOWN</span></div>
-  <div class="detail"><span>Human Gate</span><span id="gate-status" class="status warn">NOT_APPROVED</span></div>
-  <div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div>
-  <div class="detail"><span>Dowody</span><strong id="evidence-count">0</strong></div>
-  <button type="button" id="evidence-button" disabled>Pobierz dowody wykonania</button>
-  <p class="hint">COMPLETED_UNVERIFIED oznacza ukończenie zadania, ale nie potwierdza niezależnego wyniku ani zgody na wdrożenie.</p>
-</aside></section>
-<footer>OLA di-OS · Bez automatycznego zatwierdzania działań zewnętrznych · Wynik nie jest promowany do VERIFIED przez interfejs.</footer>
-</main>
-<script>
-"use strict";
-const el = selector => document.querySelector(selector);
-const keyInput = el("#key"), taskInput = el("#input"), result = el("#result");
-const chatButton = el("#chat-button"), runButton = el("#run-button"), evidenceButton = el("#evidence-button");
-let messages = [], activeEvidenceIds = [];
+<div class="shell">
+<a class="skip-link" href="#main-content">Przejdź do głównej treści</a>
+<header class="topbar">
+  <a class="brand" href="#overview" aria-label="OLA — strona główna"><span class="orb" aria-hidden="true"></span><span>OLA di-OS</span></a>
+  <div class="top-status"><span id="health-status" role="status" aria-live="polite" class="status warn">API: SPRAWDZANIE</span><span id="ready-status" role="status" aria-live="polite" class="status warn">CORE: NIEZNANY</span><span class="badge">PRODUKCJA NIEPOTWIERDZONA</span></div>
+</header>
+<section class="hero">
+  <div><div class="eyebrow">JEDEN PANEL · WSPÓLNY SYSTEM</div><h1>Praca, kontrola i dowody.<br><em>W jednym miejscu.</em></h1><p class="lead">OLA pilnuje granic wykonania, NINA prowadzi zadania, a IGOR sprawdza dowody. Każdy moduł pokazuje własny wynik i ograniczenia — bez automatycznego podnoszenia statusu do produkcyjnego GO.</p></div>
+  <aside class="hero-note"><span class="module-code">ZASADA KONTROLI</span><strong>Wynik to nie zgoda. Integralność to nie prawdziwość zdarzenia.</strong><p>Panel nie uruchamia płatności, zmian produkcyjnych ani działań zewnętrznych. Akcje testowe używają ograniczonych funkcji i syntetycznych danych.</p></aside>
+</section>
+<nav class="navigation" aria-label="Moduły OLA">
+  <button class="nav-link" type="button" data-view="overview" aria-controls="panel-overview" aria-pressed="true">Przegląd</button>
+  <button class="nav-link" type="button" data-view="work" aria-controls="panel-work" aria-pressed="false">NINA · praca</button>
+  <button class="nav-link" type="button" data-view="evidence" aria-controls="panel-evidence" aria-pressed="false">Evidence · IGOR</button>
+  <button class="nav-link" type="button" data-view="revenue" aria-controls="panel-revenue" aria-pressed="false">Produkt · sprzedaż</button>
+</nav>
+<section class="access" aria-label="Dostęp do OLA">
+  <div><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Wklej klucz API OLA"><small>Klucz pozostaje w pamięci tej karty. Nie zapisujemy go w localStorage ani cookies.</small></div>
+  <div class="access-actions"><button id="refresh-status" type="button">Odśwież stan systemu</button><button id="clear-key" type="button">Wyczyść klucz</button><span id="key-status" role="status" aria-live="polite" class="status">KLUCZ NIEZWERYFIKOWANY</span></div>
+</section>
+<main id="main-content">
+<section id="panel-overview" class="view-panel" data-panel="overview">
+  <div class="section-title"><div><h2>Centrum dowodzenia</h2><p>Moduły, stan podstawowy i najkrótsza droga do działania.</p></div></div>
+  <div class="grid three">
+    <article class="card"><div class="card-head"><div class="card-icon">O</div><span class="module-code">CONTROL GATE</span></div><h3>OLA · kontrola</h3><p>Granice działań, uprawnienia, rejestr zdarzeń i bezpieczne blokowanie niezatwierdzonych operacji.</p><div class="card-actions"><button type="button" data-go="evidence">Otwórz rejestr</button></div></article>
+    <article class="card"><div class="card-head"><div class="card-icon">N</div><span class="module-code">TASK RUNTIME</span></div><h3>NINA · zadania</h3><p>Rozmowa, ograniczony przebieg narzędzia i kontrolowany test odzyskiwania. Różne akcje mają różne znaczenie.</p><div class="card-actions"><button type="button" data-go="work">Przejdź do pracy</button></div></article>
+    <article class="card"><div class="card-head"><div class="card-icon">I</div><span class="module-code">INDEPENDENT CHECK</span></div><h3>IGOR · Niezależna weryfikacja</h3><p>Sprawdzenie integralności całego łańcucha Evidence i kontrola jego granicy zaufania.</p><div class="card-actions"><button type="button" data-go="evidence">Sprawdź Evidence</button></div></article>
+  </div>
+  <div class="card mt-14"><div class="section-title"><div><h2>Stan systemu</h2><p>/health potwierdza liveness, /readyz dotyczy lokalnego CORE. Żaden z nich samodzielnie nie daje produkcyjnego GO.</p></div><button id="refresh-overview" type="button">Odśwież</button></div>
+    <div class="status-grid"><div class="status-tile"><span>API · liveness</span><strong id="overview-health" class="status warn">NIEZNANY</strong></div><div class="status-tile"><span>CORE · readiness</span><strong id="overview-core" class="status warn">NIEZNANY</strong></div><div class="status-tile"><span>Evidence · integralność</span><strong id="overview-evidence" class="status warn">NIEZBADANA</strong></div></div>
+  </div>
+  <div class="grid two mt-14">
+    <article class="card"><h3>Funkcje w panelu</h3><div class="detail-list"><div class="detail"><span>Rozmowa NINA</span><span class="status good">API</span></div><div class="detail"><span>Ograniczony przebieg NINA</span><span class="status good">SAFE EXPRESSION</span></div><div class="detail"><span>Test odzyskiwania</span><span class="status good">SYNTHETIC</span></div><div class="detail"><span>Test faktury sześciu ról</span><span class="status good">SYNTHETIC</span></div><div class="detail"><span>Lista i weryfikacja Evidence</span><span class="status good">READ ONLY</span></div></div></article>
+    <article class="card"><h3>Funkcje z dodatkowymi warunkami</h3><div class="detail-list"><div class="detail"><span>Równoległy DAG NINA</span><span class="status warn">FEATURE-GATED</span></div><div class="detail"><span>Human Gate OIDC / MFA</span><span class="status warn">NIEZATWIERDZONY</span></div><div class="detail"><span>Checkout / płatności</span><span class="status bad">WYŁĄCZONE</span></div><div class="detail"><span>Wdrożenie produkcyjne</span><span class="status bad">NO-GO</span></div></div><p class="hint">Nie udajemy aktywności funkcji zależnych od konfiguracji operatora, odrębnej tożsamości albo autoryzacji.</p></article>
+  </div>
+</section>
 
-function showStatus(selector, value) {
-  const target = el(selector);
-  const status = typeof value === "string" && value ? value : "UNKNOWN";
-  target.textContent = status;
-  target.className = "status" + (status === "VERIFIED" ? " good" :
-    ["BLOCK", "FAILED", "DENY"].includes(status) ? " bad" :
-    ["REVIEW", "PENDING", "UNKNOWN", "NOT_APPROVED"].includes(status) ? " warn" : "");
-}
-function clearResult() { result.replaceChildren(); }
-function line(label, value) {
-  const entry = document.createElement("div");
-  const heading = document.createElement("strong");
-  const body = document.createElement("p");
-  entry.className = "entry";
-  heading.textContent = label;
-  body.textContent = String(value ?? "UNKNOWN");
-  entry.append(heading, body);
-  result.appendChild(entry);
-}
-function busy(value) {
-  chatButton.disabled = runButton.disabled = evidenceButton.disabled = value || !activeEvidenceIds.length;
-  chatButton.disabled = runButton.disabled = value;
-}
-function credentials() {
-  const key = keyInput.value.trim(), task = taskInput.value.trim();
-  if (!key || !task) {
-    if (!key) keyInput.reportValidity();
-    if (!task) taskInput.reportValidity();
-    return null;
-  }
-  return {key, task};
-}
-async function readJson(response) {
-  try { return await response.json(); } catch (_) { return {}; }
-}
-async function sendChat(event) {
-  event.preventDefault();
-  const data = credentials();
-  if (!data) return;
-  const next = [...messages, {role:"user", content:data.task}];
-  busy(true); clearResult(); line("NINA", "Oczekiwanie na odpowiedź…");
-  try {
-    const response = await fetch("/chat", {
-      method:"POST",
-      headers:{"Content-Type":"application/json", "X-API-Key":data.key},
-      body:JSON.stringify({messages:next})
-    });
-    const body = await readJson(response);
-    clearResult();
-    if (!response.ok) { line("BLOKADA", body.detail || `HTTP ${response.status}`); return; }
-    const answer = typeof body.message === "string" ? body.message : "Brak tekstu odpowiedzi";
-    messages = [...next, {role:"assistant", content:answer}];
-    line("NINA · rozmowa", answer);
-    line("Granica zaufania", "Rozmowa nie jest wykonaniem ani niezależnym dowodem.");
-    taskInput.value = "";
-  } catch (_) {
-    clearResult(); line("BŁĄD", "Połączenie z NINĄ jest niedostępne.");
-  } finally { busy(false); }
-}
-async function runNina() {
-  const data = credentials();
-  if (!data) return;
-  activeEvidenceIds = [];
-  evidenceButton.disabled = true;
-  busy(true); clearResult();
-  showStatus("#runtime-status", "UNKNOWN");
-  showStatus("#igor-status", "UNKNOWN");
-  showStatus("#gate-status", "NOT_APPROVED");
-  el("#run-id").textContent = "—";
-  el("#evidence-count").textContent = "0";
-  line("OLA", "Uruchamiam kontrolowany przebieg NINA…");
-  try {
-    const response = await fetch("/nina-run", {
-      method:"POST",
-      headers:{"Content-Type":"application/json", "X-API-Key":data.key},
-      body:JSON.stringify({task:data.task, requested_tools:["safe_expression"]})
-    });
-    const body = await readJson(response);
-    clearResult();
-    if (!response.ok) {
-      showStatus("#runtime-status", "BLOCK");
-      line("BLOKADA", body.detail || `HTTP ${response.status}`);
-      return;
-    }
-    const runtimeStatus = body.status || "UNKNOWN";
-    const igorStatus = body.igor?.status || "UNKNOWN";
-    const gateStatus = body.status_fields?.HUMAN_GATE || "REVIEW";
-    showStatus("#runtime-status", runtimeStatus);
-    showStatus("#igor-status", igorStatus);
-    showStatus("#gate-status", gateStatus);
-    el("#run-id").textContent = body.run_id || "—";
-    activeEvidenceIds = Array.isArray(body.decision_report?.evidence_ids)
-      ? body.decision_report.evidence_ids.filter(id => typeof id === "string")
-      : [];
-    el("#evidence-count").textContent = String(activeEvidenceIds.length);
-    evidenceButton.disabled = activeEvidenceIds.length === 0;
-    line("Wynik przebiegu", runtimeStatus);
-    line("NINA", JSON.stringify(body.nina || {}));
-    line("IGOR · niezależna weryfikacja", JSON.stringify(body.igor || {}));
-    line("Pochodzenie runtime", JSON.stringify(body.provenance || {}));
-    line("Replay", JSON.stringify(body.replay_verification || {}));
-    line("Polityka", JSON.stringify(body.policy || {}));
-    line("Human Gate", gateStatus + " — wymaga tożsamości operatora i MFA; ta konfiguracja nie jest jeszcze produkcyjnie potwierdzona.");
-    line("Dowody", activeEvidenceIds.length ? activeEvidenceIds.join(", ") : "Brak identyfikatorów dowodów.");
-    if (body.decision_report) line("Raport decyzji", JSON.stringify(body.decision_report).slice(0, 8000));
-    taskInput.value = "";
-  } catch (_) {
-    clearResult();
-    showStatus("#runtime-status", "UNKNOWN");
-    line("BŁĄD", "Brak potwierdzenia wykonania. Nie ponawiaj automatycznie; najpierw sprawdź Evidence.");
-  } finally { busy(false); }
-}
-async function loadEvidence() {
-  if (!activeEvidenceIds.length || !keyInput.value.trim()) return;
-  busy(true); clearResult();
-  try {
-    for (const id of activeEvidenceIds.slice(0, 20)) {
-      const response = await fetch(`/evidence/${encodeURIComponent(id)}`, {
-        headers:{"X-API-Key":keyInput.value.trim()}
-      });
-      const body = await readJson(response);
-      if (!response.ok) {
-        line("EVIDENCE BLOCK", body.detail || `HTTP ${response.status}`);
-        continue;
-      }
-      line(`Evidence ${body.seq} · ${body.record_type}`,
-        JSON.stringify({id:body.id, prev_hash:body.prev_hash, record_hash:body.record_hash, payload:body.payload}).slice(0, 5000));
-    }
-  } catch (_) { line("BŁĄD", "Nie udało się pobrać wszystkich rekordów Evidence."); }
-  finally { busy(false); }
-}
-el("#task-form").addEventListener("submit", sendChat);
-runButton.addEventListener("click", runNina);
-evidenceButton.addEventListener("click", loadEvidence);
-addEventListener("beforeunload", () => { keyInput.value = ""; });
-</script>
+<section id="panel-work" class="view-panel" data-panel="work" hidden>
+  <div class="section-title"><div><h2>NINA · stanowisko pracy</h2><p>Rozmowa i ograniczone wykonanie są osobnymi operacjami.</p></div><span class="status warn">BEZ SKUTKÓW ZEWNĘTRZNYCH</span></div>
+  <div class="grid two">
+    <article class="card"><div class="card-head"><div><h3>Rozmowa z NINĄ</h3><p>/chat — rozmowa nie uruchamia zadania ani nie tworzy dowodu wykonania.</p></div><span class="module-code">CHAT</span></div>
+      <label for="input">Treść zadania lub pytanie</label><p class="warning">Wiadomości z tego pola są wysyłane do skonfigurowanego OpenAI API. Nie wprowadzaj haseł, kluczy API, danych osobowych ani poufnych danych klientów.</p><textarea id="input" maxlength="2000" placeholder="Wpisz polecenie albo pytanie..."></textarea>\n      <p class="hint">Skrót: Ctrl+Enter (Windows/Linux) lub Cmd+Enter (Mac) wysyła wiadomość.</p>
+      <div class="actions"><button id="chat-button" type="button" class="primary">Wyślij do NINY</button><button id="clear-chat" type="button">Wyczyść rozmowę</button></div>
+      <div id="chat-log" class="chat-log" aria-live="polite"><p class="hint">Rozmowa rozpocznie się po wysłaniu wiadomości.</p></div>
+    </article>
+    <article class="card"><div class="card-head"><div><h3>Ograniczony przebieg NINA</h3><p>/nina-run z narzędziem safe_expression. To nie jest dowolne wykonywanie kodu.</p></div><span class="module-code">BOUNDED RUN</span></div>
+      <div class="warning">Używaj prostego zadania obliczeniowego. Ten przycisk nie ma dostępu do powłoki, płatności ani zewnętrznych systemów.</div>
+      <div class="actions"><button id="run-button" class="primary" type="button">Uruchom ograniczony przebieg</button></div>
+      <div class="detail-list"><div class="detail"><span>Status wykonania</span><strong id="runtime-status" role="status" aria-live="polite" class="status">NOT_RUN</strong></div><div class="detail"><span>IGOR</span><strong id="igor-status" role="status" aria-live="polite" class="status">UNKNOWN</strong></div><div class="detail"><span>Human Gate</span><strong id="gate-status" role="status" aria-live="polite" class="status warn">NOT_APPROVED</strong></div><p class="hint">Zatwierdzenia wymagają tożsamości operatora i MFA. Ten panel ich nie wykonuje automatycznie.</p><div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div><div class="detail"><span>Identyfikatory dowodów</span><strong id="run-evidence-count">0</strong></div></div>
+      <pre id="run-output" class="output" aria-live="polite"></pre>
+    </article>
+  </div>
+  <div class="grid two mt-14">
+    <article class="card"><div class="card-head"><div><h3>Kontrolowany test odzyskiwania</h3><p>/audit · scenariusz fault_then_recovery. Zapisuje syntetyczny przebieg w Evidence.</p></div><span class="module-code">RECOVERY TEST</span></div><div class="warning">To symulacja awarii i odzyskania, a nie test infrastruktury klienta.</div><div class="actions"><button id="audit-button" type="button">Uruchom test odzyskiwania</button></div><pre id="audit-output" class="output" aria-live="polite"></pre></article>
+    <article class="card"><div class="card-head"><div><h3>Przykładowa faktura · sześć ról</h3><p>/business-invoice-run · dane testowe i obliczenie VAT.</p></div><span class="module-code">INVOICE DEMO</span></div>
+      <div class="detail-list"><div class="detail"><span>Identyfikator</span><strong>OLA-SYNTHETIC-DEMO-001</strong></div><div class="detail"><span>Dostawca</span><strong>SYNTHETIC-DEMO-SUPPLIER</strong></div><div class="detail"><span>Netto</span><strong>1 000,00 EUR</strong></div><div class="detail"><span>VAT testowy</span><strong>21%</strong></div><div class="detail"><span>Brutto</span><strong>1 210,00 EUR</strong></div></div>
+      <p class="warning">Tylko dane syntetyczne. Nie wprowadzaj prawdziwych faktur ani danych klientów. Transfer pozostaje READY_NOT_SENT — nic nie zostanie wysłane.</p><div class="actions"><button id="invoice-button" class="primary" type="button">Uruchom syntetyczny przykład</button></div><pre id="invoice-output" class="output" aria-live="polite"></pre>
+    </article>
+  </div>
+</section>
+
+<section id="panel-evidence" class="view-panel" data-panel="evidence" hidden>
+  <div class="section-title"><div><h2>Evidence · kontrola i odczyt</h2><p>Odczyt i weryfikacja obejmują tenant powiązany z kluczem API.</p></div><span class="status">READ ONLY</span></div>
+  <div class="grid two">
+    <article class="card"><h3>Weryfikacja całego łańcucha</h3><p>Sprawdza kolejność, powiązanie hashy i integralność zapisanych rekordów. Nie dowodzi prawdziwości zdarzeń ani autentyczności ich źródeł.</p>
+      <div class="detail-list"><div class="detail"><span>Integralność</span><strong id="chain-status" role="status" aria-live="polite" class="status warn">NIEZBADANA</strong></div><div class="detail"><span>Liczba rekordów</span><strong id="chain-count">—</strong></div><div class="detail"><span>Hash końcowy</span><strong id="chain-tip">—</strong></div><div class="detail"><span>Autentyczność źródła</span><strong class="status warn">NOT_VERIFIED</strong></div><div class="detail"><span>Autoryzacja produkcyjna</span><strong class="status bad">FALSE</strong></div></div>
+      <div class="actions"><button id="verify-button" type="button" class="primary">Zweryfikuj cały rejestr</button></div><pre id="verify-output" class="output" aria-live="polite"></pre>
+    </article>
+    <article class="card"><h3>Rejestr zdarzeń</h3><p>Najnowsze rekordy z paginacją. Rozwiń wpis, aby zobaczyć jego payload.</p><div class="actions"><button id="evidence-button" type="button">Wczytaj rejestr</button><button id="load-more-button" type="button" disabled>Wczytaj starsze</button></div>
+      <div class="detail-list"><div class="detail"><span>Załadowane wpisy</span><strong id="loaded-count">0</strong></div><div class="detail"><span>Kursor paginacji</span><strong id="evidence-cursor">—</strong></div></div>
+    </article>
+  </div>
+  <div id="evidence-list" class="record-list" aria-live="polite"></div><p class="hint">Pobranie listy nie jest równoznaczne z pozytywną weryfikacją. Sprawdź integralność osobnym przyciskiem.</p>
+</section>
+
+<section id="panel-revenue" class="view-panel" data-panel="revenue" hidden>
+  <div class="offer-hero"><div class="eyebrow">OLA EXECUTION AUDIT · PRODUKT I SPRZEDAŻ</div><h2>Od kontrolowanego demo do płatnej usługi.</h2><p>OLA porządkuje przebieg zadania, rejestruje kontrolowane dowody i pozwala sprawdzić integralność wyniku. Ten panel wspiera kwalifikację szans sprzedaży — nie wysyła ofert, nie przyjmuje danych kontaktowych i nie uruchamia płatności.</p>
+    <div class="actions"><span class="status warn" aria-disabled="true">SPRZEDAŻ I CHECKOUT ZABLOKOWANE</span><button type="button" data-go="work" class="primary">Uruchom demonstrację</button></div>
+  </div>
+  <div class="offer-points"><div class="offer-point"><strong>Kontrolowany przebieg</strong><span>Ograniczone zadanie NINA z zachowaniem granicy narzędzi.</span></div><div class="offer-point"><strong>Rejestr Evidence</strong><span>Rekordy tenant-scoped, identyfikatory i łańcuch hashy.</span></div><div class="offer-point"><strong>Niezależna kontrola</strong><span>Sprawdzenie integralności zapisanych rekordów przez IGOR.</span></div><div class="offer-point"><strong>Jawne ograniczenia</strong><span>Brak potwierdzenia źródła zdarzeń, pełnej izolacji i produkcyjnego GO.</span></div></div>
+  <div class="card">
+    <div class="section-title"><div><h3>Lejek sprzedażowy OLA</h3><p>Wewnętrzne, pseudonimowe szanse. Bez danych osób, danych kontaktowych i treści klientów.</p></div><span class="status warn">INTERNAL ONLY</span></div>
+    <div class="status-grid">
+      <div class="status-tile"><span>Otwarte szanse</span><strong id="sales-count" class="status">—</strong></div>
+      <div class="status-tile"><span>Suma podanych szacunków · bez wag</span><strong id="sales-value" class="status">—</strong><span id="sales-estimate-count" class="metric-note">—</span></div>
+      <div class="status-tile"><span>Przychód powiązany z płatnościami</span><strong id="sales-revenue" class="status">—</strong></div>
+    </div>
+    <p class="warning mt-13">Nie wpisuj nazwy firmy ani osoby, e-maila, telefonu, danych finansowych, dokumentów, identyfikatorów klienta ani opisów swobodnym tekstem. Formularz przyjmuje wyłącznie kategorie i wewnętrzną kwotę szacunkową. Kwota nie jest ceną ani ofertą.<p class="hint">Wartość potencjalna jest niezważoną prognozą. Przychód pozostaje „niepowiązany”, dopóki płatność nie zostanie potwierdzona i przypisana do konkretnej szansy.</p></p>
+    <form id="sales-form" class="mt-15">
+      <div class="grid two">
+        <div><label for="sales-segment">Segment rynku</label><select id="sales-segment" required><option value="saas">SaaS / software</option><option value="agency">Agencja</option><option value="fintech">Fintech</option><option value="operations">Operacje / back-office</option><option value="other">Inny</option></select></div>
+        <div><label for="sales-problem">Problem do rozwiązania</label><select id="sales-problem" required><option value="agent_evidence">Dowody działań AI</option><option value="approval_control">Kontrola zatwierdzeń</option><option value="audit_readiness">Gotowość audytowa</option><option value="manual_reconciliation">Ręczne uzgadnianie</option></select></div>
+        <div><label for="sales-workflow">Rodzaj procesu</label><select id="sales-workflow" required><option value="customer_support">Obsługa klienta</option><option value="finance_ops">Finanse / księgowość</option><option value="sales_ops">Sprzedaż</option><option value="internal_operations">Operacje wewnętrzne</option></select></div>
+        <div><label for="sales-estimate">Szacowana wartość szansy (€)</label><input id="sales-estimate" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" placeholder="Opcjonalnie"></div>
+      </div>
+      <div class="actions"><button id="sales-create-button" class="primary" type="submit">Dodaj szansę</button><button id="sales-load-button" type="button">Odśwież lejek</button><span id="sales-status" role="status" aria-live="polite" class="status">NIE WCZYTANO</span></div>
+    </form>
+    <div id="sales-opportunity-list" class="record-list" aria-live="polite"><p class="hint">Wklej klucz API OLA i wybierz „Odśwież lejek”.</p></div>
+  </div>
+  <div class="card mt-14"><h3>Warunki kolejnego etapu</h3><div class="detail-list">
+    <div class="detail"><span>Eksport kontaktów / CRM z danymi osobowymi</span><strong class="status bad">WYŁĄCZONE</strong></div>
+    <div class="detail"><span>Wysyłka ofert i follow-upów</span><strong class="status bad">WYŁĄCZONE</strong></div>
+    <div class="detail"><span>Legalny sprzedawca i fakturowanie</span><strong class="status bad">NIEZWERYFIKOWANE</strong></div>
+    <div class="detail"><span>Checkout / płatności</span><strong class="status bad">WYŁĄCZONE</strong></div>
+    <div class="detail"><span>Automatyczne uznanie przychodu</span><strong class="status bad">WYŁĄCZONE</strong></div>
+  </div><p>Etap „Gotowość do discovery” oznacza wyłącznie wewnętrzne przygotowanie. Nie oznacza umówionego spotkania ani zgody na kontakt handlowy. Przychód nie jest księgowany przez lejek; wymaga potwierdzonego zdarzenia płatności i zgodnej ścieżki fakturowania.</p></div>
+  <div class="card mt-14"><h3>Aktualne granice komercyjne</h3><div class="detail-list">
+    <div class="detail"><span>Aktywny checkout</span><strong class="status bad">WYŁĄCZONY</strong></div>
+    <div class="detail"><span>Aktywna cena / płatność</span><strong class="status warn">NIEPOTWIERDZONE</strong></div>
+    <div class="detail"><span>Publiczne wdrożenie dla klienta</span><strong class="status warn">NIEPOTWIERDZONE</strong></div>
+    <div class="detail"><span>Certyfikacja / audyt niezależny</span><strong class="status bad">NIE JEST OFEROWANA</strong></div>
+  </div></div>
+</section>
+</main>
+<footer class="foot">OLA di-OS · Jeden interfejs dla pracy, kontroli i dowodów · Bez automatycznego zatwierdzania operacji zewnętrznych.</footer>
+</div>
+
+<script src="/assets/ola.js" defer></script>
 </body>
 </html>

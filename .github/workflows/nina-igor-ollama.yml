@@ -1,4 +1,7 @@
 name: NINA IGOR Ollama Full Flow
+concurrency:
+  group: ola-${{ github.workflow }}-reusable-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
+  cancel-in-progress: true
 
 on:
   workflow_dispatch:

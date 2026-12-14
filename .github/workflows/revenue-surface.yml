@@ -1,4 +1,7 @@
 name: Revenue Surface Gate
+concurrency:
+  group: ola-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
+  cancel-in-progress: true
 
 on:
   push:
@@ -7,7 +10,6 @@ on:
 
 permissions:
   contents: read
-
 
 jobs:
   revenue-surface:
@@ -18,20 +20,43 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify revenue surface
+      - name: Verify the single product frontend and disabled checkout
         run: |
           set -euo pipefail
           test -f revenue/index.html
-          grep -q "OLA Execution Audit" revenue/index.html
-          if grep -Fq 'https://buy.stripe.com/' revenue/index.html; then
+          grep -Fq 'url=../#revenue' revenue/index.html
+          grep -Fq 'href="../#revenue"' revenue/index.html
+          test -f web/index.html
+          test -f web/ola.js
+          test -f web/ola.css
+          grep -Fq 'src="/assets/ola.js" defer' web/index.html
+          grep -Fq 'href="/assets/ola.css"' web/index.html
+          grep -Fq "script-src 'self'" app/main.py
+          grep -Fq "style-src 'self'" app/main.py
+          if grep -Fq ' style="' web/index.html; then
+            echo "::error::Inline style attribute is forbidden."
+            exit 1
+          fi
+          if grep -Fq '<script>' web/index.html; then
+            echo "::error::Inline script is forbidden."
+            exit 1
+          fi
+          grep -Fq 'api("/sales/opportunities"' web/ola.js
+          grep -Fq 'id="panel-revenue"' web/index.html
+          grep -Fq 'id="panel-work"' web/index.html
+          grep -Fq 'id="panel-evidence"' web/index.html
+          grep -Fq 'id="sales-form"' web/index.html
+          grep -Fq 'nie przyjmuje danych kontaktowych' web/index.html
+          grep -Fq 'SPRZEDAŻ I CHECKOUT ZABLOKOWANE' web/index.html
+          grep -Fq 'aria-disabled="true"' web/index.html
+          grep -qi 'checkout' web/index.html
+          if grep -Fq 'https://buy.stripe.com/' revenue/index.html web/index.html; then
             echo "::error::Unverified Stripe Payment Link must not be published as a working CTA."
             exit 1
           fi
-          grep -q "CI-VERIFIED" revenue/index.html
-          grep -q "CHECKOUT NOT AVAILABLE" revenue/index.html
-          grep -Fq 'aria-disabled="true"' revenue/index.html
-          grep -qi "Checkout remains disabled" revenue/index.html
           grep -qi 'public customer-onboarding path' docs/revenue-marketing-flow.md
-          echo "REVENUE_SURFACE=HONEST_DISABLED"
-          echo "STRIPE_MODE=NOT_CONFIGURED"
+          echo "REVENUE_SURFACE=UNIFIED_WORKSPACE"
+          echo "CHECKOUT=DISABLED"
+          echo "SALES_PIPELINE=PSEUDONYMOUS_ONLY"
           echo "PRODUCTION_REVENUE=NOT_PROVEN"
+
