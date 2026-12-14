@@ -1018,7 +1018,8 @@ def create_sales_opportunity(body: dict, x_api_key: str | None = Header(default=
         ("problem", SALES_PROBLEMS),
         ("workflow", SALES_WORKFLOWS),
     ):
-        if body.get(field) not in permitted:
+        value = body.get(field)
+        if not isinstance(value, str) or value not in permitted:
             raise HTTPException(status_code=400, detail=f"invalid {field}")
     estimated = body.get("estimated_value_cents")
     if estimated is not None and (
@@ -1058,7 +1059,7 @@ def update_sales_opportunity(
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(status_code=404, detail="opportunity not found") from None
     if not isinstance(body, dict) or not body or set(body) - {"stage", "estimated_value_cents"}:
-        raise HTTPException(status_code=400, detail="only stage and estimated estimate fields may be updated")
+        raise HTTPException(status_code=400, detail="only stage and estimated value fields may be updated")
     current = next(
         (item for item in _read_sales_opportunities(tenant_id)
          if item["opportunity_id"] == normalized_id),
@@ -1067,6 +1068,8 @@ def update_sales_opportunity(
     if current is None:
         raise HTTPException(status_code=404, detail="opportunity not found")
     new_stage = body.get("stage", current["stage"])
+    if not isinstance(new_stage, str) or new_stage not in SALES_STAGES:
+        raise HTTPException(status_code=400, detail="invalid sales stage")
     if new_stage != current["stage"] and new_stage not in SALES_TRANSITIONS[current["stage"]]:
         raise HTTPException(status_code=409, detail="invalid or blocked sales stage transition")
     estimated = body.get("estimated_value_cents", current["estimated_value_cents"])
