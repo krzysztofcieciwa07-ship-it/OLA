@@ -10,6 +10,7 @@
 </head>
 <body>
 <div class="shell">
+<a class="skip-link" href="#main-content">Przejdź do głównej treści</a>
 <header class="topbar">
   <a class="brand" href="#overview" aria-label="OLA — strona główna"><span class="orb" aria-hidden="true"></span><span>OLA di-OS</span></a>
   <div class="top-status"><span id="health-status" role="status" aria-live="polite" class="status warn">API: SPRAWDZANIE</span><span id="ready-status" role="status" aria-live="polite" class="status warn">CORE: NIEZNANY</span><span class="badge">PRODUKCJA NIEPOTWIERDZONA</span></div>
@@ -28,7 +29,7 @@
   <div><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Wklej klucz API OLA"><small>Klucz pozostaje w pamięci tej karty. Nie zapisujemy go w localStorage ani cookies.</small></div>
   <div class="access-actions"><button id="refresh-status" type="button">Odśwież stan systemu</button><button id="clear-key" type="button">Wyczyść klucz</button><span id="key-status" role="status" aria-live="polite" class="status">KLUCZ NIEZWERYFIKOWANY</span></div>
 </section>
-<main>
+<main id="main-content">
 <section id="panel-overview" class="view-panel" data-panel="overview">
   <div class="section-title"><div><h2>Centrum dowodzenia</h2><p>Moduły, stan podstawowy i najkrótsza droga do działania.</p></div></div>
   <div class="grid three">
