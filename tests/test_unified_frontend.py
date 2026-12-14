@@ -41,3 +41,5 @@ def test_unified_frontend_contains_all_primary_modules_and_no_live_checkout():
     assert "/evidence/verify" in html
     assert "CHECKOUT NOT AVAILABLE" in html
     assert 'aria-disabled="true"' in html
+    assert 'for="key"' in html
+    assert 'for="input"' in html
