@@ -260,7 +260,7 @@
   }
   function parseSalesEstimate(raw){
     if(raw==="") return {valid:true,cents:null};
-    const match=/^([0-9]+)(?:\\.([0-9]{1,2}))?$/.exec(raw);
+    const match=/^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(raw);
     if(!match) return {valid:false,cents:null};
     const euros=Number(match[1]);
     const fractional=Number((match[2]||"").padEnd(2,"0"));
