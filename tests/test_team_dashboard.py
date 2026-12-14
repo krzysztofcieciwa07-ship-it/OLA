@@ -240,3 +240,8 @@ def test_dashboard_uses_only_same_origin_external_assets_under_strict_csp():
     assert "script-src 'self'" in policy
     assert "style-src 'self'" in policy
     assert "unsafe-inline" not in policy
+
+def test_legacy_revenue_route_opens_the_product_sales_view_by_default():
+    _, _, script = _dashboard()
+    assert 'location.pathname==="/revenue"?"revenue":"overview"' in script
+    assert 'setView(location.hash.slice(1)||(location.pathname==="/revenue"?"revenue":"overview"))' in script
