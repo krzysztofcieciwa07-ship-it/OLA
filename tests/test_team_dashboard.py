@@ -283,3 +283,10 @@ def test_dashboard_has_keyboard_skip_link_to_main_content():
     assert '<main id="main-content">' in html
     css = TestClient(app).get("/assets/ola.css").text
     assert ".skip-link:focus" in css
+
+def test_nina_chat_supports_control_enter_and_meta_enter_shortcut():
+    html, _, script = _dashboard()
+    assert "Ctrl+Enter (Windows/Linux) lub Cmd+Enter (Mac)" in html
+    assert '$("#input").addEventListener("keydown"' in script
+    assert 'event.key==="Enter"&&(event.ctrlKey||event.metaKey)' in script
+    assert "event.preventDefault();sendChat();" in script
