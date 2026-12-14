@@ -239,6 +239,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     $("#run-evidence-count").textContent=String(state.evidenceIds.length);
   }
   async function sendChat(){
+    const requestEpoch=state.tenantEpoch;
     const task=$("#input").value.trim();if(!task){$("#input").focus();return;}
     const next=state.messages.concat([{role:"user",content:task}]);busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],true);
     addChat("TY",task);addChat("NINA","Oczekiwanie na odpowiedź…");
@@ -260,9 +261,10 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       if(error&&error.code==="STALE_TENANT") return;
       const log=$("#chat-log");if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
       addChat("OLA · BŁĄD",error.message||"Połączenie z NINĄ jest niedostępne.");
-    }finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],false);}
+    }finally{if(requestEpoch===state.tenantEpoch) busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],false);}
   }
   async function runNina(){
+    const requestEpoch=state.tenantEpoch;
     const task=$("#input").value.trim();if(!task){$("#input").focus();return;}
     busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],true);setStatus("#runtime-status","RUNNING","warn");
     setStatus("#igor-status","UNKNOWN","warn");setStatus("#gate-status","NOT_APPROVED","warn");$("#run-id").textContent="—";
@@ -275,18 +277,20 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       $("#run-id").textContent=data.run_id||"—";rememberEvidence(data.decision_report&&data.decision_report.evidence_ids);
     }catch(error){
       if(error&&error.code==="STALE_TENANT") return;setStatus("#runtime-status","UNKNOWN","warn");showOutput("#run-output",error.message||"Nie udało się potwierdzić wyniku.");}
-    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],false);}
+    finally{if(requestEpoch===state.tenantEpoch) busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],false);}
   }
   async function runAudit(){
+    const requestEpoch=state.tenantEpoch;
     busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);
     try{
       const result=await api("/audit",{method:"POST",body:{task:"Syntetyczny test kontrolowanego odzyskiwania OLA",scenario:"fault_then_recovery"},timeoutMs:25000});
       showOutput("#audit-output",result.data);if(result.ok) rememberEvidence(result.data.evidence_ids);
     }catch(error){
       if(error&&error.code==="STALE_TENANT") return;showOutput("#audit-output",error.message||"Test audytu nie został wykonany.");}
-    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+    finally{if(requestEpoch===state.tenantEpoch) busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
   async function runInvoice(){
+    const requestEpoch=state.tenantEpoch;
     busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);
     const invoice={invoice_id:"OLA-SYNTHETIC-DEMO-001",supplier:"SYNTHETIC-DEMO-SUPPLIER",currency:"EUR",net:1000,vat_rate:0.21};
     try{
@@ -294,7 +298,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       showOutput("#invoice-output",result.data);if(result.ok) rememberEvidence(result.data.evidence_ids);
     }catch(error){
       if(error&&error.code==="STALE_TENANT") return;showOutput("#invoice-output",error.message||"Przykład faktury nie został wykonany.");}
-    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+    finally{if(requestEpoch===state.tenantEpoch) busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
   }
   function newIdempotencyKey(){
     const bytes=new Uint8Array(16);
@@ -343,6 +347,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     $("#sales-opportunity-list button").forEach(function(button){button.disabled=value;});
   }
   async function loadSalesPipeline(){
+    const requestEpoch=state.tenantEpoch;
     busy(["#sales-load-button","#sales-create-button"],true);
     setStatus("#sales-status","WCZYTYWANIE","warn");
     try{
@@ -363,10 +368,11 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       setStatus("#sales-status","BŁĄD ODCZYTU","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się wczytać lejka.");
       return false;
-    }finally{busy(["#sales-load-button","#sales-create-button"],false);}
+    }finally{if(requestEpoch===state.tenantEpoch) busy(["#sales-load-button","#sales-create-button"],false);}
   }
   async function createSalesOpportunity(event){
     event.preventDefault();
+    const requestEpoch=state.tenantEpoch;
     const raw=$("#sales-estimate").value.trim();
     const estimated=raw===""?null:Math.round(Number(raw)*100);
     if(raw!==""&&(!Number.isSafeInteger(estimated)||estimated<0||estimated>100000000)){
@@ -393,6 +399,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       });
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
       const refreshed=await loadSalesPipeline();
+      if(requestEpoch!==state.tenantEpoch) return;
       if(refreshed){
         $("#sales-estimate").value="";
         state.pendingSalesIdempotencyKey=null;
@@ -409,9 +416,10 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       if(error&&error.code==="STALE_TENANT") return;
       setStatus("#sales-status","BŁĄD ZAPISU — PONÓW BEZ ZMIANY DANYCH","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");
-    }finally{busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}
+    }finally{if(requestEpoch===state.tenantEpoch){busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}}
   }
   async function updateOpportunityStage(opportunityId,stage){
+    const requestEpoch=state.tenantEpoch;
     busy(["#sales-load-button","#sales-create-button"],true);
     setSalesActionsDisabled(true);
     setStatus("#sales-status","AKTUALIZACJA ETAPU","warn");
@@ -421,6 +429,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       });
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
       const refreshed=await loadSalesPipeline();
+      if(requestEpoch!==state.tenantEpoch) return;
       setStatus(
         "#sales-status",
         refreshed?"ETAP ZAKTUALIZOWANY":"ETAP ZAPISANY · NIE UDAŁO SIĘ ODŚWIEŻYĆ",
@@ -428,9 +437,10 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       );
     }catch(error){
       if(error&&error.code==="STALE_TENANT") return;setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");showOutput("#sales-opportunity-list",error.message||"Zmiana etapu została zablokowana.");}
-    finally{busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}
+    finally{if(requestEpoch===state.tenantEpoch){busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}}
   }
   async function verifyEvidence(){
+    const requestEpoch=state.tenantEpoch;
     setStatus("#chain-status","SPRAWDZANIE","warn");setStatus("#overview-evidence","SPRAWDZANIE","warn");busy(["#verify-button"],true);
     try{
       const result=await api("/evidence/verify",{timeoutMs:20000}),data=result.data,integrity=data.integrity||"UNKNOWN";
@@ -438,7 +448,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       $("#chain-count").textContent=String(data.record_count===undefined?"—":data.record_count);$("#chain-tip").textContent=data.tip_hash||"—";showOutput("#verify-output",data);
     }catch(error){
       if(error&&error.code==="STALE_TENANT") return;setStatus("#chain-status","UNKNOWN","warn");setStatus("#overview-evidence","UNKNOWN","warn");showOutput("#verify-output",error.message||"Weryfikacja nie powiodła się.");}
-    finally{busy(["#verify-button"],false);}
+    finally{if(requestEpoch===state.tenantEpoch) busy(["#verify-button"],false);}
   }
   function renderRecord(record){
     const article=document.createElement("article"),top=document.createElement("div"),title=document.createElement("strong"),seq=document.createElement("small");
@@ -448,6 +458,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     pre.textContent=JSON.stringify(record.payload||{},null,2);details.append(summary,pre);top.append(title,seq);article.append(top,hash,details);return article;
   }
   async function loadEvidence(reset){
+    const requestEpoch=state.tenantEpoch;
     if(reset){state.evidenceCursor=null;state.evidenceLoaded=0;state.evidenceExhausted=false;$("#evidence-list").replaceChildren();}
     busy(["#evidence-button","#load-more-button"],true);const params=new URLSearchParams();params.set("limit","20");
     if(state.evidenceCursor!==null) params.set("before_seq",String(state.evidenceCursor));
@@ -461,7 +472,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       if(state.evidenceLoaded===0){const empty=document.createElement("p");empty.className="hint";empty.textContent="Brak rekordów Evidence dla tego tenant-a.";$("#evidence-list").appendChild(empty);}
     }catch(error){
       if(error&&error.code==="STALE_TENANT") return;showOutput("#verify-output",error.message||"Nie udało się wczytać rejestru.");}
-    finally{$("#evidence-button").disabled=false;$("#load-more-button").disabled=state.evidenceExhausted;}
+    finally{if(requestEpoch===state.tenantEpoch){$("#evidence-button").disabled=false;$("#load-more-button").disabled=state.evidenceExhausted;}}
   }
   $$("[data-view]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.view);});});
   $$("[data-go]").forEach(function(button){button.addEventListener("click",function(){setView(button.dataset.go);});});
@@ -474,6 +485,8 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     state.tenantEpoch+=1;
     state.activeRequests.forEach(function(controller){controller.abort();});
     state.activeRequests.clear();
+    busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat","#verify-button","#evidence-button","#load-more-button","#sales-load-button","#sales-create-button"],false);
+    setSalesActionsDisabled(false);
     state.messages=[];
     state.evidenceCursor=null;
     state.evidenceLoaded=0;
