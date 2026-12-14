@@ -40,4 +40,6 @@ jobs:
           grep -qi 'public customer-onboarding path' docs/revenue-marketing-flow.md
           echo "REVENUE_SURFACE=UNIFIED_WORKSPACE"
           echo "CHECKOUT=DISABLED"
-          echo "SALES_PIPELINE=PSEUDONYMOUS_ONLY"\n          echo "PRODUCTION_REVENUE=NOT_PROVEN"
+          echo "SALES_PIPELINE=PSEUDONYMOUS_ONLY"
+          echo "PRODUCTION_REVENUE=NOT_PROVEN"
+
