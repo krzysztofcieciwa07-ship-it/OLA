@@ -475,3 +475,39 @@ def test_concurrent_retries_with_same_idempotency_key_create_one_opportunity():
     assert len({response.json()["opportunity_id"] for response in responses}) == 1
     assert CLIENT.get("/sales/opportunities", headers=headers).json()["count"] == 1
     assert CLIENT.get("/evidence/verify", headers=headers).json()["record_count"] == 1
+
+def test_sales_history_rejects_signed_mutations_after_terminal_stage():
+    tenant_id, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = _create_opportunity(headers, _valid_opportunity())
+    assert created.status_code == 200
+    item = created.json()
+
+    qualified = CLIENT.patch(
+        f"/sales/opportunities/{item['opportunity_id']}",
+        headers=headers,
+        json={"stage": "QUALIFIED"},
+    )
+    assert qualified.status_code == 200
+    ready = CLIENT.patch(
+        f"/sales/opportunities/{item['opportunity_id']}",
+        headers=headers,
+        json={"stage": "DISCOVERY_READY"},
+    )
+    assert ready.status_code == 200
+
+    from app.main import append_sales_snapshot
+
+    append_sales_snapshot(tenant_id, {
+        "opportunity_id": item["opportunity_id"],
+        "segment": item["segment"],
+        "problem": item["problem"],
+        "workflow": item["workflow"],
+        "estimated_value_cents": 85000,
+        "stage": "DISCOVERY_READY",
+        "created_at": item["created_at"],
+        "updated_at": ready.json()["updated_at"] + 1,
+    })
+    blocked = CLIENT.get("/sales/opportunities", headers=headers)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"] == "sales opportunity has already reached a terminal stage"
