@@ -19,3 +19,5 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
 @media(max-width:520px){.shell{width:calc(100% - 22px);padding-top:14px}.topbar{align-items:flex-start;flex-direction:column;margin-bottom:24px}.navigation{display:grid;grid-template-columns:1fr 1fr}.nav-link{padding:10px 6px}.status-grid,.offer-points{grid-template-columns:1fr}}
 
 .mt-14{margin-top:14px}.mt-13{margin-top:13px}.mt-15{margin-top:15px}
+
+.metric-note{display:block;margin-top:6px;color:var(--muted);font-size:10px;line-height:1.4}
