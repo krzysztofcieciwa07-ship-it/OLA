@@ -177,6 +177,14 @@
       NOT_A_FIT:"Poza zakresem"
     })[stage]||"Nieznany etap";
   }
+  function salesNextActionLabel(action){
+    return ({
+      REVIEW_SCOPE_FIT:"Sprawdź dopasowanie do zakresu OLA",
+      PREPARE_DISCOVERY_INTERNALLY:"Przygotuj rozmowę wewnętrznie",
+      BLOCKED_PENDING_SELLER_AND_INVOICE_CLEARANCE:"Zablokowane: potwierdź sprzedawcę i fakturowanie",
+      NO_ACTION:"Brak dalszego działania"
+    })[action]||"Wymaga ręcznej oceny";
+  }
   function salesCategoryLabels(item){
     const labels={
       segment:{saas:"SaaS / software",agency:"Agencja",fintech:"Fintech",operations:"Operacje / back-office",other:"Inny segment"},
@@ -201,7 +209,7 @@
     status.className="status warn";status.textContent=stageName(item.stage);
     meta.className="hint";meta.textContent=salesCategoryLabels(item).join(" · ");
     dates.className="hint";dates.textContent="Dodano: "+salesDate(item.created_at)+" · ostatnia zmiana: "+salesDate(item.updated_at);
-    next.className="hint";next.textContent="Następny krok: "+String(item.next_action||"UNKNOWN").replaceAll("_"," ").toLowerCase();
+    next.className="hint";next.textContent="Następny krok: "+salesNextActionLabel(item.next_action);
     const hasEstimate=item.estimated_value_cents!==null&&item.estimated_value_cents!==undefined;
     value.className="record-hash";value.textContent="Wartość szacunkowa: "+(hasEstimate?formatEur(item.estimated_value_cents):"nie podano")+" · to nie jest przychód";
     top.append(title,status);article.append(top,meta,dates,next,value);actions.className="actions";
