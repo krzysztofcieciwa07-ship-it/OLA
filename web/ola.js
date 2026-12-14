@@ -177,16 +177,31 @@
       NOT_A_FIT:"Poza zakresem"
     })[stage]||"Nieznany etap";
   }
+  function salesCategoryLabels(item){
+    const labels={
+      segment:{saas:"SaaS / software",agency:"Agencja",fintech:"Fintech",operations:"Operacje / back-office",other:"Inny segment"},
+      problem:{agent_evidence:"Dowody działań AI",approval_control:"Kontrola zatwierdzeń",audit_readiness:"Gotowość audytowa",manual_reconciliation:"Ręczne uzgadnianie"},
+      workflow:{customer_support:"Obsługa klienta",finance_ops:"Finanse / księgowość",sales_ops:"Operacje sprzedażowe",internal_operations:"Operacje wewnętrzne"}
+    };
+    return [labels.segment[item.segment]||"Nieznany segment",labels.problem[item.problem]||"Nieznany problem",labels.workflow[item.workflow]||"Nieznany proces"];
+  }
+  function salesDate(value){
+    if(!Number.isSafeInteger(value)||value<0) return "data nieznana";
+    try{return new Intl.DateTimeFormat("pl-BE",{dateStyle:"medium",timeStyle:"short"}).format(new Date(value*1000));}
+    catch(_){return new Date(value*1000).toISOString();}
+  }
   function renderOpportunity(item){
     const article=document.createElement("article");
     const top=document.createElement("div"),title=document.createElement("strong"),status=document.createElement("span");
-    const meta=document.createElement("p"),next=document.createElement("p"),value=document.createElement("div"),actions=document.createElement("div");
+    const meta=document.createElement("p"),dates=document.createElement("p"),next=document.createElement("p"),value=document.createElement("div"),actions=document.createElement("div");
     article.className="record";top.className="record-top";title.textContent="Szansa "+String(item.opportunity_id||"").slice(0,8).toUpperCase();
     status.className="status warn";status.textContent=stageName(item.stage);
-    meta.className="hint";meta.textContent=[item.segment,item.problem,item.workflow].join(" · ");
+    meta.className="hint";meta.textContent=salesCategoryLabels(item).join(" · ");
+    dates.className="hint";dates.textContent="Dodano: "+salesDate(item.created_at)+" · ostatnia zmiana: "+salesDate(item.updated_at);
     next.className="hint";next.textContent="Następny krok: "+String(item.next_action||"UNKNOWN").replaceAll("_"," ").toLowerCase();
-    value.className="record-hash";value.textContent="Wartość szacunkowa: "+(item.estimated_value_cents===null?"nie podano":formatEur(item.estimated_value_cents))+" · to nie jest przychód";
-    top.append(title,status);article.append(top,meta,next,value);actions.className="actions";
+    const hasEstimate=item.estimated_value_cents!==null&&item.estimated_value_cents!==undefined;
+    value.className="record-hash";value.textContent="Wartość szacunkowa: "+(hasEstimate?formatEur(item.estimated_value_cents):"nie podano")+" · to nie jest przychód";
+    top.append(title,status);article.append(top,meta,dates,next,value);actions.className="actions";
     function addStageButton(label,stage){
       const button=document.createElement("button");button.type="button";button.textContent=label;
       button.addEventListener("click",function(){updateOpportunityStage(item.opportunity_id,stage);});
