@@ -356,7 +356,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       $("#sales-estimate").value="";
       await loadSalesPipeline();
       setStatus("#sales-status","SZANSA ZAPISANA","good");
-    }catch(error){setStatus("#sales-status","BŁĄD ZAPISU","bad");}
+    }catch(error){setStatus("#sales-status","BŁĄD ZAPISU","bad");showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");}
     finally{busy(["#sales-load-button","#sales-create-button"],false);}
   }
   async function updateOpportunityStage(opportunityId,stage){
@@ -369,7 +369,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       if(!result.ok) throw new Error(result.data.detail||("HTTP "+result.status));
       await loadSalesPipeline();
       setStatus("#sales-status","ETAP ZAKTUALIZOWANY","good");
-    }catch(error){setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");}
+    }catch(error){setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");showOutput("#sales-opportunity-list",error.message||"Zmiana etapu została zablokowana.");}
     finally{busy(["#sales-load-button","#sales-create-button"],false);}
   }
   async function verifyEvidence(){
