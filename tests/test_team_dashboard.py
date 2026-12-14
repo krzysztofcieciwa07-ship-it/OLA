@@ -100,3 +100,16 @@ def test_inline_dashboard_javascript_parses_with_node():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+def test_dashboard_bounds_api_waits_and_allows_operator_to_clear_api_key():
+    html, _, script = _dashboard()
+
+    assert 'id="clear-key"' in html
+    assert 'new AbortController()' in script
+    assert "controller.signal" in script
+    assert "clearTimeout(timeout)" in script
+    assert "Przekroczono limit czasu" in script
+    assert 'timeoutMs:55000' in script
+    assert '$("#clear-key").addEventListener("click"' in script
+    assert 'keyInput.value="";' in script
+    assert 'if($("#input").value.trim()===task) $("#input").value="";' in script
