@@ -71,45 +71,52 @@ def append_record(tenant_id, record_type, payload, *, deduplicate=False):
     return append_evidence_atomic(tenant_id, record_type, payload, deduplicate=deduplicate)
 
 
-def append_sales_snapshot(tenant_id, snapshot):
-    """Append one trusted sales snapshot without downgrading an existing V5 chain."""
+def _sales_chain_records(db, tenant_id):
+    rows = db.scalars(
+        select(EvidenceRecord)
+        .where(EvidenceRecord.tenant_id == tenant_id)
+        .order_by(EvidenceRecord.seq.asc())
+    ).all()
+    records = [{
+        "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
+        "record_type": row.record_type, "payload_json": row.payload_json,
+        "prev_hash": row.prev_hash, "record_hash": row.record_hash,
+    } for row in rows]
+    if records:
+        chain_ok, _ = verify_chain(records)
+        if not chain_ok:
+            raise HTTPException(
+                status_code=409,
+                detail="sales evidence chain integrity check failed",
+            )
+    return records
+
+
+def _append_sales_snapshot_locked(db, tenant_id, snapshot, existing):
+    """Append using the current chain version under the caller's tenant lock."""
     from .evidence_writer import append_evidence_v4_locked
     from .evidence_writer_v5 import append_evidence_v5_locked
     from .evidence_v5 import load_keyring_v5
     from .igor_evidence_verifier import evidence_version
 
+    version = evidence_version(existing[-1]) if existing else 4
+    if version == 5:
+        return append_evidence_v5_locked(
+            db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
+            keyring=load_keyring_v5(),
+        )
+    return append_evidence_v4_locked(
+        db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
+    )
+
+
+def append_sales_snapshot(tenant_id, snapshot):
+    """Append one trusted sales snapshot without downgrading an existing V5 chain."""
     try:
         with SessionLocal() as db:
             begin_write_transaction(db, tenant_id=tenant_id)
-            rows = db.scalars(
-                select(EvidenceRecord)
-                .where(EvidenceRecord.tenant_id == tenant_id)
-                .order_by(EvidenceRecord.seq.asc())
-            ).all()
-            existing = [{
-                "id": row.id, "tenant_id": row.tenant_id, "seq": row.seq,
-                "record_type": row.record_type, "payload_json": row.payload_json,
-                "prev_hash": row.prev_hash, "record_hash": row.record_hash,
-            } for row in rows]
-            version = 4
-            if existing:
-                chain_ok, reason = verify_chain(existing)
-                if not chain_ok:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="sales evidence chain integrity check failed",
-                    )
-                version = evidence_version(existing[-1])
-
-            if version == 5:
-                result = append_evidence_v5_locked(
-                    db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
-                    keyring=load_keyring_v5(),
-                )
-            else:
-                result = append_evidence_v4_locked(
-                    db, tenant_id, SALES_OPPORTUNITY_RECORD, snapshot,
-                )
+            existing = _sales_chain_records(db, tenant_id)
+            result = _append_sales_snapshot_locked(db, tenant_id, snapshot, existing)
             db.commit()
             return {
                 "id": result["id"],
@@ -125,6 +132,87 @@ def append_sales_snapshot(tenant_id, snapshot):
             detail="sales evidence writer unavailable",
         ) from None
 
+
+def transition_sales_opportunity(tenant_id, opportunity_id, body):
+    """Read, validate and append a stage transition under one tenant-chain lock."""
+    try:
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            existing = _sales_chain_records(db, tenant_id)
+            latest = {}
+            for record in existing:
+                if record.get("record_type") != SALES_OPPORTUNITY_RECORD:
+                    continue
+                item = _sales_snapshot_from_record(record)
+                if (
+                    item is None
+                    or not isinstance(item.get("opportunity_id"), str)
+                    or item.get("stage") not in SALES_STAGES
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="sales pipeline record is invalid",
+                    )
+                latest[item["opportunity_id"]] = item
+
+            current = latest.get(opportunity_id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="opportunity not found")
+
+            new_stage = body.get("stage", current["stage"])
+            if not isinstance(new_stage, str) or new_stage not in SALES_STAGES:
+                raise HTTPException(status_code=400, detail="invalid sales stage")
+            if (
+                new_stage != current["stage"]
+                and new_stage not in SALES_TRANSITIONS[current["stage"]]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="invalid or blocked sales stage transition",
+                )
+
+            estimated = body.get(
+                "estimated_value_cents", current["estimated_value_cents"]
+            )
+            if estimated is not None and (
+                type(estimated) is not int
+                or estimated < 0
+                or estimated > 100_000_000
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="estimated_value_cents must be an integer from 0 to 100000000",
+                )
+
+            snapshot = {
+                **{
+                    key: current[key]
+                    for key in (
+                        "opportunity_id", "segment", "problem", "workflow", "created_at"
+                    )
+                },
+                "estimated_value_cents": estimated,
+                "stage": new_stage,
+                "updated_at": int(time.time()),
+            }
+            result = _append_sales_snapshot_locked(
+                db, tenant_id, snapshot, existing
+            )
+            db.commit()
+            return {
+                **snapshot,
+                "next_action": _sales_next_action(new_stage),
+                "evidence_id": result["id"],
+                "contact_data_stored": False,
+                "offer_enabled": False,
+            }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="sales evidence writer unavailable",
+        ) from None
 
 def read_tenant_evidence(tenant_id):
     """Read the complete tenant chain, not only current-run rows."""
@@ -1119,42 +1207,16 @@ def update_sales_opportunity(
         normalized_id = str(uuid.UUID(opportunity_id))
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(status_code=404, detail="opportunity not found") from None
-    if not isinstance(body, dict) or not body or set(body) - {"stage", "estimated_value_cents"}:
-        raise HTTPException(status_code=400, detail="only stage and estimated value fields may be updated")
-    current = next(
-        (item for item in _read_sales_opportunities(tenant_id)
-         if item["opportunity_id"] == normalized_id),
-        None,
-    )
-    if current is None:
-        raise HTTPException(status_code=404, detail="opportunity not found")
-    new_stage = body.get("stage", current["stage"])
-    if not isinstance(new_stage, str) or new_stage not in SALES_STAGES:
-        raise HTTPException(status_code=400, detail="invalid sales stage")
-    if new_stage != current["stage"] and new_stage not in SALES_TRANSITIONS[current["stage"]]:
-        raise HTTPException(status_code=409, detail="invalid or blocked sales stage transition")
-    estimated = body.get("estimated_value_cents", current["estimated_value_cents"])
-    if estimated is not None and (
-        type(estimated) is not int or estimated < 0 or estimated > 100_000_000
+    if (
+        not isinstance(body, dict)
+        or not body
+        or set(body) - {"stage", "estimated_value_cents"}
     ):
-        raise HTTPException(status_code=400, detail="estimated_value_cents must be an integer from 0 to 100000000")
-    now = int(time.time())
-    snapshot = {
-        **{key: current[key] for key in (
-            "opportunity_id", "segment", "problem", "workflow", "created_at"
-        )},
-        "estimated_value_cents": estimated,
-        "stage": new_stage,
-        "updated_at": now,
-    }
-    evidence = append_sales_snapshot(tenant_id, snapshot)
-    return {
-        **snapshot,
-        "next_action": _sales_next_action(new_stage),
-        "evidence_id": evidence["id"],
-        "contact_data_stored": False,
-        "offer_enabled": False,
-    }
+        raise HTTPException(
+            status_code=400,
+            detail="only stage and estimated value fields may be updated",
+        )
+    return transition_sales_opportunity(tenant_id, normalized_id, body)
 
 
 @app.get("/evidence/tip")
