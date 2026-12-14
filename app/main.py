@@ -962,6 +962,8 @@ def _sales_snapshot_from_record(record):
 
 def _read_sales_opportunities(tenant_id):
     records = read_tenant_evidence(tenant_id)
+    if not records:
+        return []
     chain_ok, reason = verify_chain(records)
     if not chain_ok:
         raise HTTPException(status_code=409, detail="sales evidence chain integrity check failed")
