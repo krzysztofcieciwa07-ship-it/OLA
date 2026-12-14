@@ -58,3 +58,29 @@ def test_unified_frontend_exposes_the_pseudonymous_sales_pipeline():
     assert 'api("/sales/opportunities"' in html
     assert "SPRZEDAŻ I CHECKOUT ZABLOKOWANE" in html
     assert "nie przyjmuje danych kontaktowych" in html
+
+def test_product_pages_receive_browser_security_headers_and_no_store():
+    for path in ("/", "/revenue"):
+        response = CLIENT.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert response.headers["cross-origin-opener-policy"] == "same-origin"
+        policy = response.headers["content-security-policy"]
+        assert "default-src 'none'" in policy
+        assert "connect-src 'self'" in policy
+        assert "base-uri 'none'" in policy
+        assert "frame-ancestors 'none'" in policy
+
+
+def test_authenticated_api_responses_are_never_cached_even_on_auth_failure():
+    response = CLIENT.get(
+        "/evidence/verify",
+        headers={"X-API-Key": "not-a-valid-key"},
+    )
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store, private"
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["x-content-type-options"] == "nosniff"
