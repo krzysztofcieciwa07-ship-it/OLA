@@ -24,11 +24,14 @@ jobs:
           grep -Fq 'url=../#revenue' revenue/index.html
           grep -Fq 'href="../#revenue"' revenue/index.html
           test -f web/index.html
+          test -f web/ola.js
+          grep -Fq 'src="/assets/ola.js" defer' web/index.html
+          grep -Fq "script-src 'self'" app/main.py
+          grep -Fq 'api("/sales/opportunities"' web/ola.js
           grep -Fq 'id="panel-revenue"' web/index.html
           grep -Fq 'id="panel-work"' web/index.html
           grep -Fq 'id="panel-evidence"' web/index.html
           grep -Fq 'id="sales-form"' web/index.html
-          grep -Fq 'api("/sales/opportunities"' web/index.html
           grep -Fq 'nie przyjmuje danych kontaktowych' web/index.html
           grep -Fq 'SPRZEDAŻ I CHECKOUT ZABLOKOWANE' web/index.html
           grep -Fq 'aria-disabled="true"' web/index.html
