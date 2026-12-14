@@ -24,4 +24,4 @@ def test_checkout_is_still_disabled_in_the_unified_product_section():
     assert 'aria-disabled="true"' in html
     assert "buy.stripe.com" not in html
     assert "Checkout / płatności" in html
-    assert "WYŁĄCZONY" in html
+    assert "WYŁĄCZONE" in html
