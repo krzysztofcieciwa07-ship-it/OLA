@@ -129,3 +129,15 @@ def test_dashboard_connects_the_pseudonymous_sales_pipeline_without_contact_fiel
     assert "DISCOVERY_READY" in script
     assert "localStorage" not in script
     assert "sessionStorage" not in script
+
+def test_dashboard_clears_all_tenant_state_and_aborts_requests_on_key_change():
+    html, _, script = _dashboard()
+    assert "tenantEpoch" in script
+    assert "activeRequests" in script
+    assert "controller.abort()" in script
+    assert "resetTenantWorkspace()" in script
+    assert 'keyInput.addEventListener("input"' in script
+    assert '["#chat-log","#evidence-list"]' in script
+    assert '["#run-output","#audit-output","#invoice-output","#verify-output"]' in script
+    assert "Odpowiedź odrzucona po zmianie klucza API" in script
+    assert "select:focus-visible" in html
