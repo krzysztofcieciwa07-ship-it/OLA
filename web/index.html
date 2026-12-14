@@ -29,7 +29,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
 <div class="shell">
 <header class="topbar">
   <a class="brand" href="#overview" aria-label="OLA — strona główna"><span class="orb" aria-hidden="true"></span><span>OLA di-OS</span></a>
-  <div class="top-status"><span id="health-status" class="status warn">API: SPRAWDZANIE</span><span id="ready-status" class="status warn">CORE: NIEZNANY</span><span class="badge">PRODUKCJA NIEPOTWIERDZONA</span></div>
+  <div class="top-status"><span id="health-status" role="status" aria-live="polite" class="status warn">API: SPRAWDZANIE</span><span id="ready-status" role="status" aria-live="polite" class="status warn">CORE: NIEZNANY</span><span class="badge">PRODUKCJA NIEPOTWIERDZONA</span></div>
 </header>
 <section class="hero">
   <div><div class="eyebrow">JEDEN PANEL · WSPÓLNY SYSTEM</div><h1>Praca, kontrola i dowody.<br><em>W jednym miejscu.</em></h1><p class="lead">OLA pilnuje granic wykonania, NINA prowadzi zadania, a IGOR sprawdza dowody. Każdy moduł pokazuje własny wynik i ograniczenia — bez automatycznego podnoszenia statusu do produkcyjnego GO.</p></div>
@@ -43,7 +43,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
 </nav>
 <section class="access" aria-label="Dostęp do OLA">
   <div><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Wklej klucz API OLA"><small>Klucz pozostaje w pamięci tej karty. Nie zapisujemy go w localStorage ani cookies.</small></div>
-  <div class="access-actions"><button id="refresh-status" type="button">Odśwież stan systemu</button><button id="clear-key" type="button">Wyczyść klucz</button><span id="key-status" class="status">KLUCZ NIEZWERYFIKOWANY</span></div>
+  <div class="access-actions"><button id="refresh-status" type="button">Odśwież stan systemu</button><button id="clear-key" type="button">Wyczyść klucz</button><span id="key-status" role="status" aria-live="polite" class="status">KLUCZ NIEZWERYFIKOWANY</span></div>
 </section>
 <main>
 <section id="panel-overview" class="view-panel" data-panel="overview">
@@ -73,7 +73,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     <article class="card"><div class="card-head"><div><h3>Ograniczony przebieg NINA</h3><p>/nina-run z narzędziem safe_expression. To nie jest dowolne wykonywanie kodu.</p></div><span class="module-code">BOUNDED RUN</span></div>
       <div class="warning">Używaj prostego zadania obliczeniowego. Ten przycisk nie ma dostępu do powłoki, płatności ani zewnętrznych systemów.</div>
       <div class="actions"><button id="run-button" class="primary" type="button">Uruchom ograniczony przebieg</button></div>
-      <div class="detail-list"><div class="detail"><span>Status wykonania</span><strong id="runtime-status" class="status">NOT_RUN</strong></div><div class="detail"><span>IGOR</span><strong id="igor-status" class="status">UNKNOWN</strong></div><div class="detail"><span>Human Gate</span><strong id="gate-status" class="status warn">NOT_APPROVED</strong></div><p class="hint">Zatwierdzenia wymagają tożsamości operatora i MFA. Ten panel ich nie wykonuje automatycznie.</p><div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div><div class="detail"><span>Identyfikatory dowodów</span><strong id="run-evidence-count">0</strong></div></div>
+      <div class="detail-list"><div class="detail"><span>Status wykonania</span><strong id="runtime-status" role="status" aria-live="polite" class="status">NOT_RUN</strong></div><div class="detail"><span>IGOR</span><strong id="igor-status" role="status" aria-live="polite" class="status">UNKNOWN</strong></div><div class="detail"><span>Human Gate</span><strong id="gate-status" role="status" aria-live="polite" class="status warn">NOT_APPROVED</strong></div><p class="hint">Zatwierdzenia wymagają tożsamości operatora i MFA. Ten panel ich nie wykonuje automatycznie.</p><div class="detail"><span>Run ID</span><strong id="run-id">—</strong></div><div class="detail"><span>Identyfikatory dowodów</span><strong id="run-evidence-count">0</strong></div></div>
       <pre id="run-output" class="output" aria-live="polite"></pre>
     </article>
   </div>
@@ -90,7 +90,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   <div class="section-title"><div><h2>Evidence · kontrola i odczyt</h2><p>Odczyt i weryfikacja obejmują tenant powiązany z kluczem API.</p></div><span class="status">READ ONLY</span></div>
   <div class="grid two">
     <article class="card"><h3>Weryfikacja całego łańcucha</h3><p>Sprawdza kolejność, powiązanie hashy i integralność zapisanych rekordów. Nie dowodzi prawdziwości zdarzeń ani autentyczności ich źródeł.</p>
-      <div class="detail-list"><div class="detail"><span>Integralność</span><strong id="chain-status" class="status warn">NIEZBADANA</strong></div><div class="detail"><span>Liczba rekordów</span><strong id="chain-count">—</strong></div><div class="detail"><span>Hash końcowy</span><strong id="chain-tip">—</strong></div><div class="detail"><span>Autentyczność źródła</span><strong class="status warn">NOT_VERIFIED</strong></div><div class="detail"><span>Autoryzacja produkcyjna</span><strong class="status bad">FALSE</strong></div></div>
+      <div class="detail-list"><div class="detail"><span>Integralność</span><strong id="chain-status" role="status" aria-live="polite" class="status warn">NIEZBADANA</strong></div><div class="detail"><span>Liczba rekordów</span><strong id="chain-count">—</strong></div><div class="detail"><span>Hash końcowy</span><strong id="chain-tip">—</strong></div><div class="detail"><span>Autentyczność źródła</span><strong class="status warn">NOT_VERIFIED</strong></div><div class="detail"><span>Autoryzacja produkcyjna</span><strong class="status bad">FALSE</strong></div></div>
       <div class="actions"><button id="verify-button" type="button" class="primary">Zweryfikuj cały rejestr</button></div><pre id="verify-output" class="output" aria-live="polite"></pre>
     </article>
     <article class="card"><h3>Rejestr zdarzeń</h3><p>Najnowsze rekordy z paginacją. Rozwiń wpis, aby zobaczyć jego payload.</p><div class="actions"><button id="evidence-button" type="button">Wczytaj rejestr</button><button id="load-more-button" type="button" disabled>Wczytaj starsze</button></div>
@@ -120,7 +120,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         <div><label for="sales-workflow">Rodzaj procesu</label><select id="sales-workflow" required><option value="customer_support">Obsługa klienta</option><option value="finance_ops">Finanse / księgowość</option><option value="sales_ops">Sprzedaż</option><option value="internal_operations">Operacje wewnętrzne</option></select></div>
         <div><label for="sales-estimate">Szacowana wartość szansy (€)</label><input id="sales-estimate" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="Opcjonalnie"></div>
       </div>
-      <div class="actions"><button id="sales-create-button" class="primary" type="submit">Dodaj szansę</button><button id="sales-load-button" type="button">Odśwież lejek</button><span id="sales-status" class="status">NIE WCZYTANO</span></div>
+      <div class="actions"><button id="sales-create-button" class="primary" type="submit">Dodaj szansę</button><button id="sales-load-button" type="button">Odśwież lejek</button><span id="sales-status" role="status" aria-live="polite" class="status">NIE WCZYTANO</span></div>
     </form>
     <div id="sales-opportunity-list" class="record-list" aria-live="polite"><p class="hint">Wklej klucz API OLA i wybierz „Odśwież lejek”.</p></div>
   </div>
@@ -166,7 +166,9 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   }
   function addChat(role,message){
     const log=$("#chat-log"),item=document.createElement("div"),title=document.createElement("strong"),body=document.createElement("p");
-    item.className="chat-item";title.textContent=role;body.textContent=String(message);item.append(title,body);log.appendChild(item);log.scrollTop=log.scrollHeight;
+    item.className="chat-item";title.textContent=role;body.textContent=String(message);item.append(title,body);log.appendChild(item);
+    while(log.children.length>100) log.removeChild(log.firstElementChild);
+    log.scrollTop=log.scrollHeight;
   }
   function setView(name){
     const valid=["overview","work","evidence","revenue"],view=valid.includes(name)?name:"overview";
@@ -250,7 +252,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         addChat("NINA · "+responseStatus,answer);
         return;
       }
-      state.messages=next.concat([{role:"assistant",content:answer}]);
+      state.messages=next.concat([{role:"assistant",content:answer}]).slice(-20);
       addChat("NINA · odpowiedź",answer);
       if($("#input").value.trim()===task) $("#input").value="";
     }catch(error){
@@ -260,7 +262,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   }
   async function runNina(){
     const task=$("#input").value.trim();if(!task){$("#input").focus();return;}
-    busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);setStatus("#runtime-status","RUNNING","warn");
+    busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],true);setStatus("#runtime-status","RUNNING","warn");
     setStatus("#igor-status","UNKNOWN","warn");setStatus("#gate-status","NOT_APPROVED","warn");$("#run-id").textContent="—";
     try{
       const result=await api("/nina-run",{method:"POST",body:{task:task,requested_tools:["safe_expression"]},timeoutMs:45000});
@@ -270,7 +272,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       setStatus("#runtime-status",rs,toneFor(rs));setStatus("#igor-status",igor,toneFor(igor));setStatus("#gate-status",gate,toneFor(gate));
       $("#run-id").textContent=data.run_id||"—";rememberEvidence(data.decision_report&&data.decision_report.evidence_ids);
     }catch(error){setStatus("#runtime-status","UNKNOWN","warn");showOutput("#run-output",error.message||"Nie udało się potwierdzić wyniku.");}
-    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button"],false);}
+    finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],false);}
   }
   async function runAudit(){
     busy(["#chat-button","#run-button","#audit-button","#invoice-button"],true);
@@ -488,6 +490,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   $("#sales-form").addEventListener("submit",createSalesOpportunity);$("#sales-load-button").addEventListener("click",loadSalesPipeline);
   $("#clear-chat").addEventListener("click",function(){state.messages=[];$("#chat-log").replaceChildren();addChat("OLA","Historia rozmowy została wyczyszczona w tej karcie.");});
   window.addEventListener("hashchange",function(){setView(location.hash.slice(1));});
+  window.addEventListener("pagehide",function(){keyInput.value="";resetTenantWorkspace();});
   window.addEventListener("beforeunload",function(){keyInput.value="";});
   setView(location.hash.slice(1));refreshSystemStatus();
 })();
