@@ -88,6 +88,9 @@ def test_create_and_progress_pseudonymous_opportunity_with_unweighted_pipeline_v
     assert body["count"] == 1
     assert body["open_count"] == 1
     assert body["pipeline_value_cents"] == 49000
+    assert body["pipeline_value_status"] == "ESTIMATED"
+    assert body["pipeline_estimated_count"] == 1
+    assert body["pipeline_unestimated_count"] == 0
     assert body["pipeline_value_basis"] == "UNWEIGHTED_OPERATOR_ESTIMATE_NOT_REVENUE"
     assert body["verified_revenue_cents"] is None
     assert body["verified_revenue_status"] == "NOT_LINKED"
@@ -513,3 +516,19 @@ def test_sales_history_rejects_signed_mutations_after_terminal_stage():
     blocked = CLIENT.get("/sales/opportunities", headers=headers)
     assert blocked.status_code == 409
     assert blocked.json()["detail"] == "sales opportunity has already reached a terminal stage"
+
+def test_pipeline_without_any_estimates_is_not_reported_as_zero_value():
+    _, key = _tenant_with_key()
+    headers = {"X-API-Key": key}
+    created = _create_opportunity(
+        headers,
+        _valid_opportunity(estimated_value_cents=None),
+    )
+    assert created.status_code == 200
+    listing = CLIENT.get("/sales/opportunities", headers=headers)
+    assert listing.status_code == 200
+    body = listing.json()
+    assert body["pipeline_value_cents"] is None
+    assert body["pipeline_value_status"] == "NOT_ESTIMATED"
+    assert body["pipeline_estimated_count"] == 0
+    assert body["pipeline_unestimated_count"] == 1
