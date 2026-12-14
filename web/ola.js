@@ -236,6 +236,7 @@
   async function loadSalesPipeline(){
     const requestEpoch=state.tenantEpoch;
     busy(["#sales-load-button","#sales-create-button"],true);
+    setSalesActionsDisabled(true);
     setStatus("#sales-status","WCZYTYWANIE","warn");
     try{
       const result=await api("/sales/opportunities",{timeoutMs:20000});
@@ -256,7 +257,7 @@
       setStatus("#sales-status","BŁĄD ODCZYTU","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się wczytać lejka.");
       return false;
-    }finally{if(requestEpoch===state.tenantEpoch) busy(["#sales-load-button","#sales-create-button"],false);}
+    }finally{if(requestEpoch===state.tenantEpoch){busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}}
   }
   function parseSalesEstimate(raw){
     if(raw==="") return {valid:true,cents:null};
