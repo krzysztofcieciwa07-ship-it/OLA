@@ -239,7 +239,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
   }
   async function sendChat(){
     const task=$("#input").value.trim();if(!task){$("#input").focus();return;}
-    const next=state.messages.concat([{role:"user",content:task}]);busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],true);
+    const next=state.messages.concat([{role:"user",content:task}]);busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],true);
     addChat("TY",task);addChat("NINA","Oczekiwanie na odpowiedź…");
     try{
       const result=await api("/chat",{method:"POST",body:{messages:next},timeoutMs:55000}),log=$("#chat-log");
@@ -258,7 +258,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     }catch(error){
       const log=$("#chat-log");if(log.lastElementChild&&log.lastElementChild.textContent.includes("Oczekiwanie na odpowiedź")) log.removeChild(log.lastElementChild);
       addChat("OLA · BŁĄD",error.message||"Połączenie z NINĄ jest niedostępne.");
-    }finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input"],false);}
+    }finally{busy(["#chat-button","#run-button","#audit-button","#invoice-button","#input","#clear-chat"],false);}
   }
   async function runNina(){
     const task=$("#input").value.trim();if(!task){$("#input").focus();return;}
@@ -334,6 +334,9 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     }
     article.appendChild(actions);return article;
   }
+  function setSalesActionsDisabled(value){
+    $("#sales-opportunity-list button").forEach(function(button){button.disabled=value;});
+  }
   async function loadSalesPipeline(){
     busy(["#sales-load-button","#sales-create-button"],true);
     setStatus("#sales-status","WCZYTYWANIE","warn");
@@ -375,6 +378,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
       state.pendingSalesIdempotencyKey=newIdempotencyKey();
     }
     busy(["#sales-load-button","#sales-create-button"],true);
+    setSalesActionsDisabled(true);
     setStatus("#sales-status","ZAPISYWANIE","warn");
     try{
       const result=await api("/sales/opportunities",{
@@ -398,10 +402,11 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
     }catch(error){
       setStatus("#sales-status","BŁĄD ZAPISU — PONÓW BEZ ZMIANY DANYCH","bad");
       showOutput("#sales-opportunity-list",error.message||"Nie udało się zapisać szansy.");
-    }finally{busy(["#sales-load-button","#sales-create-button"],false);}
+    }finally{busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}
   }
   async function updateOpportunityStage(opportunityId,stage){
     busy(["#sales-load-button","#sales-create-button"],true);
+    setSalesActionsDisabled(true);
     setStatus("#sales-status","AKTUALIZACJA ETAPU","warn");
     try{
       const result=await api("/sales/opportunities/"+encodeURIComponent(opportunityId),{
@@ -415,7 +420,7 @@ a{color:#b6c4ff}.shell{width:min(1160px,calc(100% - 32px));margin:auto;padding:2
         refreshed?"good":"warn"
       );
     }catch(error){setStatus("#sales-status","ZMIANA ZABLOKOWANA","bad");showOutput("#sales-opportunity-list",error.message||"Zmiana etapu została zablokowana.");}
-    finally{busy(["#sales-load-button","#sales-create-button"],false);}
+    finally{busy(["#sales-load-button","#sales-create-button"],false);setSalesActionsDisabled(false);}
   }
   async function verifyEvidence(){
     setStatus("#chain-status","SPRAWDZANIE","warn");setStatus("#overview-evidence","SPRAWDZANIE","warn");busy(["#verify-button"],true);
