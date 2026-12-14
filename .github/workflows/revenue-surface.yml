@@ -25,8 +25,19 @@ jobs:
           grep -Fq 'href="../#revenue"' revenue/index.html
           test -f web/index.html
           test -f web/ola.js
+          test -f web/ola.css
           grep -Fq 'src="/assets/ola.js" defer' web/index.html
+          grep -Fq 'href="/assets/ola.css"' web/index.html
           grep -Fq "script-src 'self'" app/main.py
+          grep -Fq "style-src 'self'" app/main.py
+          if grep -Fq ' style="' web/index.html; then
+            echo "::error::Inline style attribute is forbidden."
+            exit 1
+          fi
+          if grep -Fq '<script>' web/index.html; then
+            echo "::error::Inline script is forbidden."
+            exit 1
+          fi
           grep -Fq 'api("/sales/opportunities"' web/ola.js
           grep -Fq 'id="panel-revenue"' web/index.html
           grep -Fq 'id="panel-work"' web/index.html
