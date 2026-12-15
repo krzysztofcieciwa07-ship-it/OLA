@@ -9,7 +9,6 @@ import base64
 import json
 import subprocess
 import sys
-from datetime import datetime
 
 REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
@@ -159,12 +158,12 @@ def validate_check_runs(payload, expected_sha):
             missing.append(context)
             continue
 
-        # GitHub can return more than one run with the same context. Inspect
-        # the newest run, not an older success that hides a newer failure.
+        # GitHub can return more than one run with the same context. Select
+        # by start time, not completion time: a newer in-progress run has no
+        # completed_at and must not be hidden by an older successful run.
         newest = max(
             matching,
             key=lambda item: (
-                item.get("completed_at") or "",
                 item.get("started_at") or "",
                 item.get("id") or 0,
             ),
