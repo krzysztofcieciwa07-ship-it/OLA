@@ -44,12 +44,24 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         for gate in (
             "Evidence Cryptography V4 Contract",
             "Evidence Cryptography V5 Contract",
-            "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",
         ):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
+
+    def test_postgres_contract_is_a_required_exact_sha_reusable_dependency(self):
+        gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        postgres = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
+        self.assertIn("  paid-order-postgres-contract:\n    uses: ./.github/workflows/paid-order-postgres.yml", gate)
+        self.assertIn("    needs: paid-order-postgres-contract", gate)
+        self.assertIn("source_sha: ${{ github.event.pull_request.head.sha || github.sha }}", gate)
+        self.assertIn("  workflow_call:", postgres)
+        self.assertIn("ref: ${{ inputs.source_sha }}", postgres)
+        self.assertIn("EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}", postgres)
+        self.assertIn('git rev-parse HEAD', postgres)
+        self.assertIn('if [ "$actual" != "$EXPECTED_SOURCE_SHA" ]; then', postgres)
+        self.assertNotIn("cache: pip", postgres)
 
 
 
