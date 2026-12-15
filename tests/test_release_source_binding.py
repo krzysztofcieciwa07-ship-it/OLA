@@ -50,6 +50,22 @@ class ReleaseSourceBindingTest(unittest.TestCase):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
 
+    def test_codeql_is_a_required_exact_sha_reusable_dependency(self):
+        gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        codeql = (ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
+        start = gate.index("required_exact = [")
+        end = gate.index('with open("required-runs.json"', start)
+        required = gate[start:end]
+        self.assertNotIn('"OLA CodeQL"', required)
+        self.assertIn("  codeql-contract:\\n    uses: ./.github/workflows/codeql.yml", gate)
+        self.assertIn("      - codeql-contract", gate)
+        self.assertIn("source_sha: ${{ github.event.pull_request.head.sha || github.sha }}", gate)
+        self.assertIn("pull_request_number: ${{ github.event.pull_request.number || 0 }}", gate)
+        self.assertIn("  workflow_call:", codeql)
+        self.assertIn("ref: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}", codeql)
+        self.assertIn("EXPECTED_SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}", codeql)
+        self.assertIn("security-events: write", gate)
+
     def test_postgres_contract_is_a_required_exact_sha_reusable_dependency(self):
         gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         postgres = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
