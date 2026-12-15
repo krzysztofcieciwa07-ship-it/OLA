@@ -118,7 +118,7 @@ def policy():
                 "parameters": {
                     "allowed_merge_methods": ["merge", "squash"],
                     "dismiss_stale_reviews_on_push": True,
-                    "require_code_owner_review": False,
+                    "require_code_owner_review": True,
                     "require_last_push_approval": True,
                     "required_approving_review_count": 1,
                     "required_review_thread_resolution": True,
