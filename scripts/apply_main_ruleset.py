@@ -13,6 +13,8 @@ import sys
 REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
+FINAL_WORKFLOW_NAME = "OLA FINAL PRODUCTION GATE"
+FINAL_WORKFLOW_PATH = ".github/workflows/final-production-gate.yml"
 
 # The final-production check is the exact-SHA umbrella job. Its workflow
 # polls the required producer workflows and verifies their event, source SHA,
@@ -187,6 +189,55 @@ def validate_check_runs(payload, expected_sha):
     return {"sha": expected_sha, "passed_contexts": len(CHECKS)}
 
 
+def validate_workflow_runs(payload, expected_sha):
+    """Require the complete final-production workflow to pass on a push to main.
+
+    The final-production job can succeed while the separate release-attestation
+    or finalize-production-evidence job fails. Checking only its check-run
+    therefore does not prove that the full push workflow passed.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("workflow_runs"), list):
+        raise RuntimeError("GitHub workflow-runs response is malformed")
+    if not isinstance(expected_sha, str) or len(expected_sha) != 40:
+        raise RuntimeError("main must resolve to a full 40-character commit SHA")
+
+    matching = [
+        run for run in payload["workflow_runs"]
+        if run.get("head_sha") == expected_sha
+        and run.get("head_branch") == "main"
+        and run.get("event") == "push"
+        and run.get("name") == FINAL_WORKFLOW_NAME
+        and run.get("path") == FINAL_WORKFLOW_PATH
+    ]
+    if not matching:
+        raise RuntimeError(
+            "main exact-SHA final-production push workflow is missing"
+        )
+
+    newest = max(
+        matching,
+        key=lambda run: (
+            run.get("run_started_at") or run.get("created_at") or "",
+            run.get("id") or 0,
+        ),
+    )
+    if newest.get("status") != "completed" or newest.get("conclusion") != "success":
+        raise RuntimeError(
+            "main exact-SHA final-production workflow is not successful: "
+            + json.dumps({
+                "run_id": newest.get("id"),
+                "status": newest.get("status"),
+                "conclusion": newest.get("conclusion"),
+            }, sort_keys=True)
+        )
+    return {
+        "sha": expected_sha,
+        "workflow_run_id": newest.get("id"),
+        "status": newest.get("status"),
+        "conclusion": newest.get("conclusion"),
+    }
+
+
 def gh(method, path, data=None):
     command = ["gh", "api", "--method", method, path]
     if data is not None:
@@ -329,6 +380,15 @@ def apply():
 
     codeowners_proof = validate_codeowners(codeowners_text, collaborator_permission)
 
+    # The required status context alone is insufficient: the release
+    # attestation and final manifest are separate jobs in this same workflow.
+    # Require the overall successful push workflow on this exact main SHA too.
+    workflow_runs = gh_paginated(
+        f"repos/{REPO}/actions/runs?head_sha={target_sha}&event=push",
+        "workflow_runs",
+    )
+    workflow_proof = validate_workflow_runs(workflow_runs, target_sha)
+
     checks = gh_paginated(f"repos/{REPO}/commits/{target_sha}/check-runs", "check_runs")
     check_proof = validate_check_runs(checks, target_sha)
 
@@ -347,6 +407,7 @@ def apply():
     detail = gh("GET", f"repos/{REPO}/rulesets/{ruleset_id}")
     effective = gh("GET", f"repos/{REPO}/rules/branches/main")
     result = verify_ruleset(detail, effective, target_sha)
+    result["workflow_preflight"] = workflow_proof
     result["check_preflight"] = check_proof
     result["codeowners_preflight"] = codeowners_proof
     print(json.dumps(result, sort_keys=True))
