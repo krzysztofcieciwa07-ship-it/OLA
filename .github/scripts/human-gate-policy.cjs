@@ -71,8 +71,15 @@ function evaluateHumanGate(input) {
   const labels = input.pullRequestLabels || [];
   const paths = files.map((f) => typeof f === "string" ? f : f.filename).filter(Boolean);
 
-  if (!isHighRisk(labels, paths)) {
-    return { status: "NOT_APPLICABLE", reason: "PR is not labelled or scoped as a Human Gate task" };
+  // A declared Human Gate task is authoritative. Removing a PR label or
+  // changing paths to look low-risk must never downgrade a linked P0/P1 task.
+  const taskIssueNumber = extractTaskIssue(pr.body || "");
+  const prHighRisk = isHighRisk(labels, paths);
+  if (!taskIssueNumber && !prHighRisk) {
+    return { status: "NOT_APPLICABLE", reason: "PR has no Human Gate task and is not high-risk by labels or paths" };
+  }
+  if (!taskIssueNumber) {
+    return { status: "BLOCKED", reason: "HUMAN_GATE_TASK_ISSUE_REFERENCE_MISSING" };
   }
   if (pr.state !== "open") return { status: "BLOCKED", reason: "PR_NOT_OPEN" };
   if (pr.draft === true) return { status: "BLOCKED", reason: "PR_IS_DRAFT" };
@@ -80,13 +87,13 @@ function evaluateHumanGate(input) {
     return { status: "BLOCKED", reason: "CURRENT_HEAD_SHA_MISSING" };
   }
 
-  const taskIssueNumber = extractTaskIssue(pr.body || "");
-  if (!taskIssueNumber) return { status: "BLOCKED", reason: "HUMAN_GATE_TASK_ISSUE_REFERENCE_MISSING" };
   const taskIssue = (input.issues || {})[taskIssueNumber];
   if (!taskIssue || taskIssue.state !== "open") {
     return { status: "BLOCKED", reason: "TASK_ISSUE_MISSING_OR_CLOSED", taskIssueNumber };
   }
-  const issueLabels = (taskIssue.labels || []).map((x) => typeof x === "string" ? x.toLowerCase() : x.name.toLowerCase());
+  const issueLabels = (taskIssue.labels || [])
+    .map((x) => typeof x === "string" ? x : x && typeof x.name === "string" ? x.name : "")
+    .map((x) => x.toLowerCase());
   if (!issueLabels.some((x) => HIGH_RISK_LABELS.has(x))) {
     return { status: "BLOCKED", reason: "TASK_ISSUE_NOT_MARKED_HIGH_RISK", taskIssueNumber };
   }
