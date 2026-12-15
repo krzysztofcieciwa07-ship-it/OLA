@@ -29,6 +29,7 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     rules = {rule["type"]: rule for rule in module.policy()["rules"]}
     review = rules["pull_request"]["parameters"]
     assert review["required_approving_review_count"] == 1
+    assert review["require_code_owner_review"] is True
     assert review["dismiss_stale_reviews_on_push"]
     assert review["require_last_push_approval"]
     assert review["required_review_thread_resolution"]
@@ -36,14 +37,13 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     checks = rules["required_status_checks"]["parameters"]
     assert checks["strict_required_status_checks_policy"]
     entries = checks["required_status_checks"]
+    assert module.CHECKS == ("final-production",)
     assert len(entries) == len(module.CHECKS)
     assert {entry["context"] for entry in entries} == set(module.CHECKS)
     assert all(
         entry["integration_id"] == module.GITHUB_ACTIONS_INTEGRATION_ID
         for entry in entries
     )
-    assert "CodeQL" not in {entry["context"] for entry in entries}
-    assert "CodeQL / actions" in {entry["context"] for entry in entries}
 
 
 def _check(context, sha, conclusion="success", app_id=None):
@@ -106,8 +106,109 @@ def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     assert module.main() == 0
     assert '"status": "DRY_RUN_ONLY"' in capsys.readouterr().out
 
-def test_policy_uses_exact_current_main_matrix_job_context_names():
-    assert "real_ollama_flow / nina-igor-ollama-full-flow" in module.CHECKS
-    assert "real_ollama_flow / pr2-focused-tests" in module.CHECKS
-    assert "nina-igor-ollama-full-flow" not in module.CHECKS
-    assert "pr2-focused-tests" not in module.CHECKS
+def test_policy_uses_exact_source_umbrella_check():
+    # final-production itself verifies all required evidence producer workflows
+    # on the exact source SHA and matching push/pull_request event.
+    assert module.CHECKS == ("final-production",)
+
+
+def _ruleset_payload(code_owner_review=True):
+    policy = module.policy()
+    rules = [dict(rule) for rule in policy["rules"]]
+    for rule in rules:
+        if rule["type"] == "pull_request":
+            rule["parameters"] = dict(rule["parameters"])
+            rule["parameters"]["require_code_owner_review"] = code_owner_review
+    checks = {
+        "type": "required_status_checks",
+        "parameters": {
+            "strict_required_status_checks_policy": True,
+            "required_status_checks": module.required_check_entries(),
+        },
+    }
+    effective = [dict(rule) for rule in rules]
+    return (
+        {
+            "id": 123,
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+            "rules": rules,
+        },
+        effective,
+    )
+
+
+def test_verify_ruleset_requires_codeowners_in_stored_and_effective_policy():
+    detail, effective = _ruleset_payload()
+    proof = module.verify_ruleset(detail, effective, "a" * 40)
+    assert proof["status"] == "VERIFIED"
+
+    detail_bad, effective_bad = _ruleset_payload(code_owner_review=False)
+    with pytest.raises(RuntimeError, match="require_code_owner_review"):
+        module.verify_ruleset(detail_bad, effective, "a" * 40)
+
+    detail_bad, effective_bad = _ruleset_payload()
+    for rule in effective_bad:
+        if rule["type"] == "pull_request":
+            rule["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="require_code_owner_review"):
+        module.verify_ruleset(detail_bad, effective_bad, "a" * 40)
+
+
+def test_codeowners_requires_non_owner_write_enabled_owner_for_every_sensitive_scope():
+    lines = [
+        "* @krzysztofcieciwa07-ship-it @reviewer",
+        "/.github/ @krzysztofcieciwa07-ship-it @reviewer",
+        "/scripts/ @krzysztofcieciwa07-ship-it @reviewer",
+        "/app/ @krzysztofcieciwa07-ship-it @reviewer",
+    ]
+    proof = module.validate_codeowners("\n".join(lines), lambda login: "write")
+    assert set(proof) == set(module.CODEOWNER_SCOPES)
+    assert all(entry["login"] == "reviewer" for owners in proof.values() for entry in owners)
+
+
+def test_codeowners_rejects_owner_only_mapping():
+    current = "\n".join(
+        f"{scope} @{module.OWNER_LOGIN}" for scope in module.CODEOWNER_SCOPES
+    )
+    with pytest.raises(RuntimeError, match="only to the repository owner"):
+        module.validate_codeowners(current, lambda login: "admin")
+
+
+def test_codeowners_rejects_read_only_or_missing_collaborator_permission():
+    candidate = "\n".join(
+        f"{scope} @{module.OWNER_LOGIN} @reviewer" for scope in module.CODEOWNER_SCOPES
+    )
+    with pytest.raises(RuntimeError, match="no non-owner collaborator with write permission"):
+        module.validate_codeowners(candidate, lambda login: "read")
+
+
+def test_codeowners_rejects_missing_sensitive_scope():
+    current = "\n".join(
+        f"{scope} @{module.OWNER_LOGIN} @reviewer"
+        for scope in module.CODEOWNER_SCOPES[:-1]
+    )
+    with pytest.raises(RuntimeError, match="lacks explicit ownership"):
+        module.validate_codeowners(current, lambda login: "write")
+
+
+def test_gh_paginated_reads_all_pages(monkeypatch):
+    first = {"check_runs": [{"id": i} for i in range(100)]}
+    second = {"check_runs": [{"id": i} for i in range(100, 129)]}
+    responses = [first, second]
+    paths = []
+
+    def fake_gh(method, path, data=None):
+        assert method == "GET"
+        paths.append(path)
+        return responses.pop(0)
+
+    monkeypatch.setattr(module, "gh", fake_gh)
+    result = module.gh_paginated("repos/example/commits/main/check-runs", "check_runs")
+    assert len(result["check_runs"]) == 129
+    assert paths == [
+        "repos/example/commits/main/check-runs?per_page=100&page=1",
+        "repos/example/commits/main/check-runs?per_page=100&page=2",
+    ]
