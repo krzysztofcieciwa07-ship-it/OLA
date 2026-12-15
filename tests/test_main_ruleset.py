@@ -1,4 +1,5 @@
 """Regression contract for the GitHub main protection handoff."""
+import copy
 import importlib.util
 from pathlib import Path
 
@@ -126,7 +127,7 @@ def _ruleset_payload(code_owner_review=True):
             "required_status_checks": module.required_check_entries(),
         },
     }
-    effective = [dict(rule) for rule in rules]
+    effective = copy.deepcopy(rules)
     return (
         {
             "id": 123,
