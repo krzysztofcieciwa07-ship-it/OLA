@@ -1,12 +1,15 @@
 name: OLA paid-order PostgreSQL contract
 
-# This is a mandatory exact-SHA producer for final-production-gate.yml.
-# Do not add path filters unless the aggregate gate becomes path-aware.
+# Reusable exact-SHA PostgreSQL contract invoked as a required dependency
+# by final-production-gate.yml. This avoids relying on a separate workflow event
+# being scheduled before the aggregate gate's polling window expires.
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact source commit to test
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -30,11 +33,11 @@ jobs:
           --health-retries 20
     env:
       OLA_TEST_POSTGRES_URL: postgresql+psycopg://ola_test:ola_test_only@localhost:5432/ola_test
-      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Assert checkout matches exact candidate source SHA
         shell: bash
