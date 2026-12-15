@@ -113,6 +113,93 @@ def test_check_preflight_rejects_newer_in_progress_run_over_older_success():
         module.validate_check_runs({"check_runs": payload}, sha)
 
 
+def _workflow_run(
+    sha,
+    *,
+    status="completed",
+    conclusion="success",
+    event="push",
+    head_branch="main",
+    started_at="2026-11-05T06:00:00Z",
+    run_id=1,
+    name=None,
+    path=None,
+):
+    return {
+        "name": name or module.FINAL_WORKFLOW_NAME,
+        "path": path or module.FINAL_WORKFLOW_PATH,
+        "head_sha": sha,
+        "head_branch": head_branch,
+        "event": event,
+        "status": status,
+        "conclusion": conclusion,
+        "run_started_at": started_at,
+        "created_at": started_at,
+        "id": run_id,
+    }
+
+
+def test_workflow_preflight_accepts_successful_exact_sha_main_push():
+    sha = "a" * 40
+    payload = {"workflow_runs": [_workflow_run(sha)]}
+    result = module.validate_workflow_runs(payload, sha)
+    assert result == {
+        "sha": sha,
+        "workflow_run_id": 1,
+        "status": "completed",
+        "conclusion": "success",
+    }
+
+
+def test_workflow_preflight_rejects_failed_overall_workflow_even_if_job_check_passed():
+    sha = "a" * 40
+    payload = {
+        "workflow_runs": [
+            _workflow_run(sha, status="completed", conclusion="failure")
+        ]
+    }
+    with pytest.raises(RuntimeError, match="not successful"):
+        module.validate_workflow_runs(payload, sha)
+
+
+def test_workflow_preflight_rejects_pull_request_run_for_main_activation():
+    sha = "a" * 40
+    payload = {
+        "workflow_runs": [
+            _workflow_run(sha, event="pull_request", conclusion="success")
+        ]
+    }
+    with pytest.raises(RuntimeError, match="missing"):
+        module.validate_workflow_runs(payload, sha)
+
+
+def test_workflow_preflight_rejects_newer_in_progress_run_over_older_success():
+    sha = "a" * 40
+    payload = {
+        "workflow_runs": [
+            _workflow_run(sha, started_at="2026-11-05T06:00:00Z", run_id=1),
+            _workflow_run(
+                sha,
+                status="in_progress",
+                conclusion=None,
+                started_at="2026-11-05T06:01:00Z",
+                run_id=2,
+            ),
+        ]
+    }
+    with pytest.raises(RuntimeError, match="not successful"):
+        module.validate_workflow_runs(payload, sha)
+
+
+def test_workflow_preflight_rejects_wrong_sha_or_workflow_identity():
+    sha = "a" * 40
+    wrong_sha = _workflow_run("b" * 40)
+    wrong_path = _workflow_run(sha, path=".github/workflows/other.yml")
+    payload = {"workflow_runs": [wrong_sha, wrong_path]}
+    with pytest.raises(RuntimeError, match="missing"):
+        module.validate_workflow_runs(payload, sha)
+
+
 def test_never_mutates_without_explicit_apply(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["apply_main_ruleset.py"])
     monkeypatch.setattr(
