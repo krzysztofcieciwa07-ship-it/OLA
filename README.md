@@ -12,7 +12,7 @@ This repository is the canonical OLA runtime source. A successful test or CI wor
 - **Tenant isolation** — API-key-based tenant identity and tenant-scoped evidence access.
 - **Evidence integrity** — append-only SQLite records with per-tenant sequence numbers and a SHA-256 hash chain.
 - **Replay and decision reports** — reconstruction and verification of recorded execution events.
-- **Human Gate** — second-identity review paths bound to the evidence-chain tip; approval is not deployment authorization.
+- **Human Gate** — review endpoints and evidence models exist, but paid-order execution approval is deliberately fail-closed: `app.human_gate.require_human_gate_v1()` returns unavailable until OIDC subject verification, authoritative tenant membership/role lookup, step-up MFA, Ed25519 KMS/HSM signing, and atomic one-use nonce consumption are integrated. API-key role separation is not proof of distinct human identities.
 - **Business workflows** — controlled invoice processing and Stripe Checkout/webhook handling.
 - **Operational verification** — Docker health checks, automated tests, and GitHub Actions security, runtime, and provenance gates.
 
@@ -23,7 +23,7 @@ This repository is the canonical OLA runtime source. A successful test or CI wor
 - **Persistence:** SQLAlchemy with SQLite for the current application database.
 - **Runtime packaging:** Docker on Debian 13 slim, running as an unprivileged user.
 - **Testing:** pytest and HTTPX.
-- **Payments:** Stripe Checkout and signed webhook integration.
+- **Payments:** Stripe test-mode Checkout and signed sandbox-webhook integration only; live Stripe keys are rejected by the current application.
 - **CI/CD and assurance:** GitHub Actions, CodeQL, runtime tests, and provenance/evidence workflows.
 
 The repository does not currently declare PostgreSQL, Supabase, NumPy, or OpenTelemetry as runtime dependencies. Do not infer those technologies from the broader product roadmap.
@@ -60,7 +60,8 @@ The inspected application source defines these HTTP routes:
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/` | Serves the static web entry page. |
-| GET | `/health` | Basic process health response used by the container health check. |
+| GET | `/health` | Liveness response only; it does not establish dependency or system readiness. |
+| GET | `/readyz` | Read-only local CORE readiness check; even a `READY` result reports `system_acceptance: NOT_VERIFIED`. |
 | POST | `/chat` | Tenant-authenticated chat surface. |
 | POST | `/checkout` | Creates a Stripe Checkout Session when configured. |
 | GET | `/payment-success` | Retrieves and checks a Checkout Session and its matching webhook execution. |
@@ -70,10 +71,14 @@ The inspected application source defines these HTTP routes:
 | POST | `/audit` | Runs the currently supported controlled fault-and-recovery audit scenario. |
 | POST | `/agent-run` | Requests a registered agent execution through the execution safety controls. |
 | POST | `/nina-run` | Runs the bounded NINA orchestration path and returns IGOR, provenance, replay, policy, and Human Gate results. |
-| POST | `/nina-run/{run_id}/approve` | Records a second-identity approval bound to the current evidence-chain tip. |
+| POST | `/nina-run/{run_id}/approve` | Candidate review endpoint; its API-key role model is not proof of a verified human principal or production authorization. |
 | POST | `/nina-workflow` | Starts the opt-in bounded parallel workflow path; disabled unless explicitly enabled by configuration. |
 | GET | `/nina-workflow/{run_id}/report` | Refreshes a read-only, tenant-scoped IGOR report bound to the runtime commit and evidence tip. |
-| POST | `/nina-workflow/{run_id}/approve` | Records explicit second-identity workflow review; does not authorize deployment or PR merge. |
+| POST | `/nina-workflow/{run_id}/approve` | Workflow review endpoint; any API-key role separation is not proof of distinct human principals and does not authorize deployment or PR merge. |
+| POST | `/checkout-orders/{order_id}/approve` | Paid-order execution approval endpoint; currently returns HTTP 503 because the production Human Gate v1 identity/signing integration is not complete. |
+| POST | `/checkout-orders/{order_id}/review-report` | Customer report-review endpoint; do not treat its presence as proof of production identity assurance. |
+| GET | `/checkout-orders/{order_id}/report` | Tenant-scoped paid-order report retrieval endpoint. |
+| POST | `/internal/checkout-execution/{job_id}/run` | Worker-token-protected execution endpoint; paid-order execution remains fail-closed until Human Gate v1 is integrated. |
 | POST | `/business-invoice-run` | Runs the controlled invoice-processing workflow for tenant-submitted invoice JSON. |
 
 Check `app/main.py` for the complete route contract and current request/response details.
@@ -84,7 +89,7 @@ Check `app/main.py` for the complete route contract and current request/response
 - NINA is a bounded orchestration layer over registered capabilities; it does not create verification evidence.
 - IGOR is an independent verification component in the application flow; its presence in code is not proof that every execution is independently verified in production.
 - The current `ExecutionSafetyGate` denies unknown actions and returns `REVIEW` for HIGH-risk actions. Its source explicitly says a caller-controlled boolean is not trusted Human Gate approval and that a trusted approval verifier is not yet integrated at that execution boundary.
-- The current `HumanGate` model checks the review actor, approval decision, and candidate status. Do not treat this small decision model alone as proof of a complete authenticated production approval workflow.
+- The paid-order execution approval, execution, and report-review services call a hard fail-closed Human Gate v1 guard. The guard has no environment-variable override and rejects requests until OIDC subject verification, authoritative tenant membership/role lookup, step-up MFA, Ed25519 KMS/HSM signing, and atomic one-use nonce consumption are implemented and independently tested. Separate API-key records or role names do not prove separate human principals. Review endpoints elsewhere in the application must not be described as production-grade human identity assurance.
 - A local hash chain supports integrity checking; it does not independently prove the truth of submitted observations or the identity of an external source.
 - Stripe integration code is present. A configured checkout path or passing mocked test is not proof of a live paid order, successful fulfillment, or production revenue. Those require exact live Stripe event/session evidence and a verified execution result.
 
@@ -155,9 +160,9 @@ The application creates an additive `checkout_orders` table through SQLAlchemy m
 
 An order left in `CREATING` can be retried with the same client key while the Stripe idempotency retention window is safe. After 23 hours, automatic retries fail closed with HTTP 409 and require manual Stripe reconciliation; do not generate a new key to bypass that block.
 
-The signed webhook accepts only sandbox events. It retrieves the session from Stripe rather than trusting the event's embedded payment fields, checks the session's `order_id`, tenant, and exact stored Checkout Session binding, and moves the order through `PAYMENT_PROCESSING` to `PAID_PENDING_REVIEW`. Evidence writes are idempotent and can be retried after an interrupted webhook. A confirmed payment does **not** authorize NINA execution; Human Review remains a separate gate.
+The signed webhook accepts only sandbox events. The paid-order approval and execution path remains blocked by the Human Gate v1 integration guard even after a sandbox payment is confirmed; a payment is not permission to execute. It retrieves the session from Stripe rather than trusting the event's embedded payment fields, checks the session's `order_id`, tenant, and exact stored Checkout Session binding, and moves the order through `PAYMENT_PROCESSING` to `PAID_PENDING_REVIEW`. Evidence writes are idempotent and can be retried after an interrupted webhook. A confirmed payment does **not** authorize NINA execution; Human Review remains a separate gate.
 
-No live Stripe payment or production checkout is implied by these code paths or their mocked tests. Product pricing and commercial approval remain separate decisions.
+No live Stripe payment or production checkout is implied by these code paths or their mocked tests. Product pricing and commercial approval remain separate decisions. The current commercial flow is therefore a sandbox implementation, not a live paid offer.
 
 ## Verification and release status
 
@@ -172,6 +177,8 @@ Before any production claim, independently verify at minimum:
 5. provenance and release artifact attestations;
 6. real Stripe checkout, signed webhook, confirmed payment, execution, and customer deliverable evidence;
 7. the required human approval and production authorization.
+
+**Current release boundary:** paid-order Human Gate v1 is not integrated and deliberately returns HTTP 503. Do not enable paid-order execution by changing an environment variable or weakening the guard. The missing identity, MFA, signing, and nonce-consumption controls require a reviewed implementation and exact-SHA tests before this boundary can change.
 
 Until all required evidence is present, describe production readiness as `UNKNOWN`, `PARTIAL`, or `BLOCKED` as appropriate — never infer `VERIFIED` from documentation or workflow definitions.
 
