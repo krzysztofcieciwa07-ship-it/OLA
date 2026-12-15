@@ -67,7 +67,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         end = gate.index('with open("required-runs.json"', start)
         required = gate[start:end]
         self.assertNotIn('"OLA CodeQL"', required)
-        self.assertIn("  codeql-contract:\\n    uses: ./.github/workflows/codeql.yml", gate)
+        self.assertIn("  codeql-contract:\n    uses: ./.github/workflows/codeql.yml", gate)
         self.assertIn("      - codeql-contract", gate)
         self.assertIn("source_sha: ${{ github.event.pull_request.head.sha || github.sha }}", gate)
         self.assertIn("pull_request_number: ${{ github.event.pull_request.number || 0 }}", gate)
@@ -80,7 +80,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         postgres = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
         self.assertIn("  paid-order-postgres-contract:\n    uses: ./.github/workflows/paid-order-postgres.yml", gate)
-        self.assertIn("    needs: paid-order-postgres-contract", gate)
+        self.assertIn("  final-production:\n    needs:\n      - paid-order-postgres-contract", gate)
         self.assertIn("source_sha: ${{ github.event.pull_request.head.sha || github.sha }}", gate)
         self.assertIn("  workflow_call:", postgres)
         self.assertIn("ref: ${{ inputs.source_sha }}", postgres)
@@ -88,7 +88,8 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('git rev-parse HEAD', postgres)
         self.assertIn('if [ "$actual" != "$EXPECTED_SOURCE_SHA" ]; then', postgres)
         self.assertNotIn("cache: pip", postgres)
-        self.assertIn("    cache-mode: none", postgres)
+        self.assertIn("    if: >-\n      github.event_name == 'pull_request' ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main')", postgres)
+        self.assertNotIn("cache-mode:", postgres)
 
 
 
