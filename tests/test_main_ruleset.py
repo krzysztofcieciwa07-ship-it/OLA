@@ -54,6 +54,7 @@ def _check(context, sha, conclusion="success", app_id=None):
         "status": "completed",
         "conclusion": conclusion,
         "app": {"id": app_id if app_id is not None else module.GITHUB_ACTIONS_INTEGRATION_ID},
+        "started_at": "2026-11-05T05:59:00Z",
         "completed_at": "2026-11-05T06:00:00Z",
         "id": 1,
     }
@@ -91,6 +92,21 @@ def test_check_preflight_rejects_latest_failed_duplicate():
     payload.append({
         **_check(module.CHECKS[0], sha, conclusion="failure"),
         "completed_at": "2026-11-05T06:01:00Z",
+        "id": 2,
+    })
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": payload}, sha)
+
+
+def test_check_preflight_rejects_newer_in_progress_run_over_older_success():
+    sha = "a" * 40
+    payload = [_check(name, sha) for name in module.CHECKS]
+    payload.append({
+        **_check(module.CHECKS[0], sha),
+        "status": "in_progress",
+        "conclusion": None,
+        "started_at": "2026-11-05T06:01:00Z",
+        "completed_at": None,
         "id": 2,
     })
     with pytest.raises(RuntimeError, match="blocked"):
