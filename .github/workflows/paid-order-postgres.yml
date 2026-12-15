@@ -5,8 +5,11 @@ on:
     paths:
       - "app/**"
       - "scripts/migrate_postgres.py"
+      - "scripts/apply_main_ruleset.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
+      - "tests/test_main_ruleset.py"
+      - ".github/CODEOWNERS"
       - "requirements.txt"
       - ".github/workflows/paid-order-postgres.yml"
   push:
@@ -14,8 +17,11 @@ on:
     paths:
       - "app/**"
       - "scripts/migrate_postgres.py"
+      - "scripts/apply_main_ruleset.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
+      - "tests/test_main_ruleset.py"
+      - ".github/CODEOWNERS"
       - "requirements.txt"
       - ".github/workflows/paid-order-postgres.yml"
 
