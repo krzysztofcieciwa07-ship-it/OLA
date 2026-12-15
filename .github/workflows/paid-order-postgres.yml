@@ -1,29 +1,12 @@
 name: OLA paid-order PostgreSQL contract
 
+# This is a mandatory exact-SHA producer for final-production-gate.yml.
+# Do not add path filters unless the aggregate gate becomes path-aware.
 on:
   pull_request:
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "scripts/apply_main_ruleset.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "tests/test_main_ruleset.py"
-      - ".github/CODEOWNERS"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
+    branches: [main]
   push:
     branches: [main]
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "scripts/apply_main_ruleset.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "tests/test_main_ruleset.py"
-      - ".github/CODEOWNERS"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
 
 permissions:
   contents: read
