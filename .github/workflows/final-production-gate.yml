@@ -12,6 +12,16 @@ on:
 permissions: {}
 
 jobs:
+  codeql-contract:
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      pull_request_number: ${{ github.event.pull_request.number || 0 }}
+
   paid-order-postgres-contract:
     uses: ./.github/workflows/paid-order-postgres.yml
     permissions:
@@ -20,7 +30,9 @@ jobs:
       source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   final-production:
-    needs: paid-order-postgres-contract
+    needs:
+      - paid-order-postgres-contract
+      - codeql-contract
     runs-on: ubuntu-latest
     outputs:
       target_sha: ${{ steps.target.outputs.sha }}
@@ -101,7 +113,6 @@ jobs:
               "Nina TDD",
               "NINA Parallel DAG Gate",
               "OLA Supply Chain Evidence Gate",
-              "OLA CodeQL",
               "OLA DI-OS Product Gate",
               "OLA 12h Autonomous Evidence Flow",
               "OLA Decision Evidence Gate",
