@@ -12,7 +12,13 @@ on:
 permissions: {}
 
 jobs:
+  paid-order-postgres-contract:
+    uses: ./.github/workflows/paid-order-postgres.yml
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+
   final-production:
+    needs: paid-order-postgres-contract
     runs-on: ubuntu-latest
     outputs:
       target_sha: ${{ steps.target.outputs.sha }}
@@ -88,7 +94,6 @@ jobs:
           required_exact = [
               "Evidence Cryptography V4 Contract",
               "Evidence Cryptography V5 Contract",
-              "OLA paid-order PostgreSQL contract",
               "Python package CI",
               "OLA Local Staging Rehearsal",
               "Nina TDD",
