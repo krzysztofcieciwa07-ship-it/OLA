@@ -211,6 +211,16 @@ def test_codeowners_rejects_missing_sensitive_scope():
         module.validate_codeowners(current, lambda login: "write")
 
 
+def test_codeowners_rejects_unverified_specific_override():
+    current = "\n".join(
+        f"{scope} @{module.OWNER_LOGIN} @reviewer"
+        for scope in module.CODEOWNER_SCOPES
+    )
+    current += "\n/scripts/private.py @" + module.OWNER_LOGIN
+    with pytest.raises(RuntimeError, match="unsupported ownership pattern"):
+        module.validate_codeowners(current, lambda login: "write")
+
+
 def test_gh_paginated_reads_all_pages(monkeypatch):
     first = {"check_runs": [{"id": i} for i in range(100)]}
     second = {"check_runs": [{"id": i} for i in range(100, 129)]}
