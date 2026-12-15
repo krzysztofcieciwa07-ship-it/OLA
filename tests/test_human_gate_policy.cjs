@@ -42,10 +42,25 @@ function input(overrides = {}) {
   };
 }
 
-test("low-risk PR is not incorrectly forced into Human Gate", () => {
+test("linked high-risk task cannot be downgraded by low-risk PR labels or paths", () => {
   const result = policy.evaluateHumanGate(input({
     pullRequestLabels: ["documentation"],
     files: ["README.md"],
+    reviews: [],
+  }));
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(
+    result.reason,
+    "NO_CURRENT_HEAD_APPROVAL_FROM_INDEPENDENT_WRITE_ENABLED_CODEOWNER",
+  );
+});
+
+test("unlinked low-risk PR remains outside Human Gate", () => {
+  const result = policy.evaluateHumanGate(input({
+    pullRequest: { ...input().pullRequest, body: "No task reference" },
+    pullRequestLabels: ["documentation"],
+    files: ["README.md"],
+    issues: {},
   }));
   assert.equal(result.status, "NOT_APPLICABLE");
 });
@@ -158,6 +173,18 @@ test("Human Gate workflow requires the dedicated governance token and trusted en
 });
 
 
+test("workflow resolves an explicit task before considering NOT_APPLICABLE", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(
+    path.join(__dirname, "../.github/workflows/human-gate-approval.yml"),
+    "utf8",
+  );
+  assert.match(source, /const taskIssueNumber = expectedIssueNumber \|\| policy\.extractTaskIssue/);
+  assert.match(source, /if \(!taskIssueNumber && !prHighRisk\)/);
+  assert.doesNotMatch(source, /if \(!policy\.isHighRisk\(labels, files\.map/);
+});
+
 test("Human Gate policy re-evaluates closed Issues and inline review-comment changes", () => {
   const fs = require("node:fs");
   const path = require("node:path");
@@ -189,8 +216,16 @@ test("Human Gate policy unit tests run on every PR to main and every main push",
   const pullRequestIndex = lines.indexOf("  pull_request:", onIndex);
   const pushIndex = lines.indexOf("  push:", onIndex);
   assert.notEqual(onIndex, -1);
-  assert.equal(lines[pullRequestIndex + 1].trim(), "branches: [main]");
   assert.ok(pushIndex > pullRequestIndex);
+  const pullRequestBranches = lines
+    .slice(pullRequestIndex + 1, pushIndex)
+    .map(line => line.trim())
+    .filter(Boolean);
+  assert.deepEqual(pullRequestBranches, [
+    "branches:",
+    "- main",
+    "- feature/signed-report-release-v1b-20261207",
+  ]);
   assert.equal(lines[pushIndex + 1].trim(), "branches: [main]");
   assert.equal(lines.some(line => line.trim() === "paths:"), false);
 });

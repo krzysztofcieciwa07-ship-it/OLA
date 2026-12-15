@@ -288,6 +288,22 @@ def core_readiness():
         except OSError:
             failed.append("build_info_missing")
 
+    # Strict immutable container builds are only ready when every agent
+    # execution is routed through the isolated worker. A local compatibility
+    # override to in_process must never make a production image appear ready.
+    if os.getenv("OLA_REQUIRE_BUILD_INFO", "0") == "1":
+        execution_mode = os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower()
+        if execution_mode not in {"", "isolated_worker"}:
+            failed.append("agent_execution_boundary")
+        else:
+            try:
+                from .agent_worker_client import check_worker_health
+                check_worker_health()
+            except Exception:
+                # The worker may be unavailable or its channel may be invalid.
+                # Do not expose details; a failed check keeps the API unready.
+                failed.append("agent_worker")
+
     pepper = os.getenv("OLA_API_KEY_PEPPER", "")
     if len(pepper.encode("utf-8")) < 32:
         failed.append("api_key_pepper")
@@ -1012,6 +1028,14 @@ def create_agent_run(body: dict, x_api_key: str | None = Header(default=None)):
 def create_nina_workflow(body: dict, x_api_key: str | None = Header(default=None)):
     """Opt-in bounded DAG execution. No automatic production approval."""
     tenant_id, requester_id = identity_from_key(x_api_key)
+    if os.getenv("OLA_AGENT_EXECUTION_MODE", "").strip().lower() != "in_process":
+        # The DAG executor currently calls registered tools/provider functions
+        # directly and has not yet been adapted to the isolated worker protocol.
+        # Never let this second NINA execution path bypass the worker boundary.
+        raise HTTPException(
+            status_code=503,
+            detail="parallel NINA workflows require explicit in_process mode",
+        )
     if os.getenv("OLA_PARALLEL_WORKFLOWS_ENABLED", "0") != "1":
         raise HTTPException(status_code=503, detail="parallel NINA workflows are disabled")
     task_text = body.get("task")
