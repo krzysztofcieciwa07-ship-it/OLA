@@ -20,7 +20,12 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                         continue
                     count += 1
                     block = "\n".join(lines[index + 1:index + 9])
-                    self.assertIn("ref: " + SOURCE, block)
+                    expected_ref = (
+                        "ref: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}"
+                        if filename == ".github/workflows/codeql.yml"
+                        else "ref: " + SOURCE
+                    )
+                    self.assertIn(expected_ref, block)
                     self.assertIn("persist-credentials: false", block)
                 self.assertGreater(count, 0)
 
@@ -31,7 +36,12 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         ):
             with self.subTest(workflow=filename):
                 content = (ROOT / filename).read_text(encoding="utf-8")
-                self.assertIn('EXPECTED_SOURCE_SHA: ' + SOURCE, content)
+                expected_sha = (
+                    'EXPECTED_SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}'
+                    if filename == ".github/workflows/codeql.yml"
+                    else 'EXPECTED_SOURCE_SHA: ' + SOURCE
+                )
+                self.assertIn(expected_sha, content)
                 self.assertIn('git rev-parse HEAD', content)
                 self.assertIn('if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then', content)
                 self.assertIn('exit 1', content)
