@@ -252,7 +252,7 @@ def gh(method, path, data=None):
     if done.returncode:
         raise RuntimeError(
             f"GitHub API {method} {path} failed (exit {done.returncode}); "
-            "verify repository Administration:write and Checks:read permissions"
+            "verify repository Administration:write, Actions:read, and Checks:read permissions"
         )
     try:
         return json.loads(done.stdout)
