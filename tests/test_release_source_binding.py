@@ -62,6 +62,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('git rev-parse HEAD', postgres)
         self.assertIn('if [ "$actual" != "$EXPECTED_SOURCE_SHA" ]; then', postgres)
         self.assertNotIn("cache: pip", postgres)
+        self.assertIn("    cache-mode: none", postgres)
 
 
 
