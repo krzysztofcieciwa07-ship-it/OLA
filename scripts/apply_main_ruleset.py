@@ -52,7 +52,10 @@ def validate_codeowners(codeowners_text, permission_lookup):
         parts = line.split()
         scope = parts[0]
         if scope not in CODEOWNER_SCOPES:
-            continue
+            raise RuntimeError(
+                f"CODEOWNERS contains an unsupported ownership pattern: {scope!r}; "
+                "refuse activation until its precedence is explicitly verified"
+            )
         owners = []
         for token in parts[1:]:
             if not token.startswith("@") or len(token) == 1:
