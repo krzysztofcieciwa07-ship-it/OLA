@@ -445,6 +445,9 @@ def _process_revolut_refund_event(
                         previous = json.loads(pending.result_json)
                     except (ValueError, TypeError):
                         previous = {}
+                first_seen_at = previous.get("first_seen_at")
+                if type(first_seen_at) is not int:
+                    first_seen_at = pending.created_at if pending else now
                 pending_result = {
                     "status": "REFUND_PENDING",
                     "provider": "revolut",
@@ -454,9 +457,11 @@ def _process_revolut_refund_event(
                     "provider_order_id": related_order_id,
                     "order_id": order.id,
                     "refund_state": refund_state.upper() or "UNKNOWN",
-                    "first_seen_at": previous.get("first_seen_at", pending.created_at if pending else now),
+                    "refund_amount_minor": amount,
+                    "currency": currency,
+                    "first_seen_at": first_seen_at,
                     "last_checked_at": now,
-                    "manual_reconciliation_required": now - int(previous.get("first_seen_at", pending.created_at if pending else now)) >= 172800,
+                    "manual_reconciliation_required": now - first_seen_at >= 172800,
                 }
                 if pending is None:
                     pending = RevolutEvent(
@@ -699,7 +704,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "status": "COMPLETED",
         "checked": len(candidates),
         "pending": sum(item.get("status") == "REFUND_PENDING" for item in results),
-        "finalized": sum(item.get("status") in {"REFUNDED", "PARTIALLY_REFUNDED", "CHECKOUT_CREATED", "PAID_PENDING_REVIEW"} for item in results),
+        "finalized": sum(item.get("status") not in {"REFUND_PENDING", "RETRY_REQUIRED"} for item in results),
         "retry_required": sum(item.get("status") == "RETRY_REQUIRED" for item in results),
         "results": results,
     }
