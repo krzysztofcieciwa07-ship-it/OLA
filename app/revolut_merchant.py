@@ -432,10 +432,52 @@ def _process_revolut_refund_event(
                 raise HTTPException(409, detail="Revolut refund metadata does not match the OLA payment")
 
         refund_state = str(refund_order.get("state", "")).lower()
+        event_key = f"revolut:{refund_order_id}:REFUND_FINAL"
         if refund_state not in {"completed", "declined", "failed"}:
-            # Refunds can remain processing for up to two days; a final callback
-            # received before the authoritative order reaches a terminal state is retried.
-            raise HTTPException(503, detail="Revolut refund has not reached a final state")
+            # Persist a durable pending inbox item. A scheduled reconciliation
+            # worker continues polling it; webhook delivery retries are not our scheduler.
+            with SessionLocal() as db:
+                pending = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+                now = int(time.time())
+                previous = {}
+                if pending is not None and pending.result_json:
+                    try:
+                        previous = json.loads(pending.result_json)
+                    except (ValueError, TypeError):
+                        previous = {}
+                pending_result = {
+                    "status": "REFUND_PENDING",
+                    "provider": "revolut",
+                    "event_id": event_key,
+                    "provider_event_type": event_type,
+                    "refund_order_id": refund_order_id,
+                    "provider_order_id": related_order_id,
+                    "order_id": order.id,
+                    "refund_state": refund_state.upper() or "UNKNOWN",
+                    "first_seen_at": previous.get("first_seen_at", pending.created_at if pending else now),
+                    "last_checked_at": now,
+                    "manual_reconciliation_required": now - int(previous.get("first_seen_at", pending.created_at if pending else now)) >= 172800,
+                }
+                if pending is None:
+                    pending = RevolutEvent(
+                        id=str(uuid.uuid4()),
+                        event_key=event_key,
+                        provider_order_id=refund_order_id,
+                        event_type=event_type,
+                        status="PENDING",
+                        result_json=canonical_json(pending_result),
+                    )
+                    db.add(pending)
+                elif pending.status in {"PENDING", "PROCESSING"}:
+                    pending.event_type = event_type
+                    pending.status = "PENDING"
+                    pending.result_json = canonical_json(pending_result)
+                elif pending.status != "COMPLETED":
+                    raise HTTPException(409, detail="Revolut refund inbox item is not recoverable")
+                db.commit()
+            if pending.status == "COMPLETED" and pending.result_json:
+                return json.loads(pending.result_json)
+            return pending_result
         successful = refund_state == "completed"
         refunded_amount = original_order.get("refunded_amount", 0)
         if type(refunded_amount) is not int or not 0 <= refunded_amount <= original_amount:
@@ -459,7 +501,6 @@ def _process_revolut_refund_event(
         job_status = job.status if job is not None else "NOT_CREATED"
         execution_in_progress = job_status == "RUNNING"
 
-    event_key = f"revolut:{refund_order_id}:REFUND_FINAL"
     with SessionLocal() as db:
         existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
         if existing is not None and existing.status == "COMPLETED" and existing.result_json:
@@ -468,27 +509,36 @@ def _process_revolut_refund_event(
             except (ValueError, TypeError):
                 raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
         if existing is None:
-            db.add(RevolutEvent(
+            existing = RevolutEvent(
                 id=str(uuid.uuid4()),
                 event_key=event_key,
                 provider_order_id=refund_order_id,
                 event_type=event_type,
                 status="PROCESSING",
-            ))
+            )
+            db.add(existing)
+        elif existing.status in {"PENDING", "PROCESSING"}:
+            existing.status = "PROCESSING"
+            existing.event_type = event_type
+        elif existing.status == "COMPLETED" and existing.result_json:
             try:
-                db.commit()
-            except IntegrityError:
-                db.rollback()
-                existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
-                if existing is not None and existing.status == "COMPLETED" and existing.result_json:
-                    try:
-                        return json.loads(existing.result_json)
-                    except (ValueError, TypeError):
-                        raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
-                if existing is None:
-                    raise HTTPException(503, detail="Revolut refund inbox claim could not be established")
-        elif existing.status != "PROCESSING":
+                return json.loads(existing.result_json)
+            except (ValueError, TypeError):
+                raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
+        else:
             raise HTTPException(409, detail="Revolut refund event is not recoverable")
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+            if existing is not None and existing.status == "COMPLETED" and existing.result_json:
+                try:
+                    return json.loads(existing.result_json)
+                except (ValueError, TypeError):
+                    raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
+            if existing is None:
+                raise HTTPException(503, detail="Revolut refund inbox claim could not be established")
 
     evidence_type = "revolut.refund_completed" if successful else "revolut.refund_failed"
     evidence_payload = {
@@ -590,6 +640,69 @@ def _process_revolut_refund_event(
         event_row.result_json = canonical_json(result)
         db.commit()
     return result
+
+
+def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None) -> dict:
+    """Poll durable pending refunds; call from a protected scheduler every few minutes."""
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("refund reconciliation limit must be between 1 and 20")
+    checked_at = int(time.time()) if now is None else int(now)
+    with SessionLocal() as db:
+        pending_rows = db.scalars(
+            select(RevolutEvent)
+            .where(RevolutEvent.status == "PENDING")
+            .order_by(RevolutEvent.created_at.asc())
+            .limit(limit)
+        ).all()
+        candidates = [
+            (row.provider_order_id, row.event_type, row.event_key)
+            for row in pending_rows
+        ]
+
+    results = []
+    for refund_order_id, event_type, event_key in candidates:
+        try:
+            refund_order = retrieve_revolut_order(refund_order_id)
+            if not isinstance(refund_order, dict) or refund_order.get("type") != "refund":
+                raise RuntimeError("Revolut refund order lookup returned an invalid object")
+            result = _process_revolut_refund_event(
+                event_type=event_type,
+                refund_order_id=refund_order_id,
+                refund_order=refund_order,
+            )
+            results.append(result)
+        except Exception as exc:
+            with SessionLocal() as db:
+                row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+                if row is not None and row.status == "PENDING":
+                    try:
+                        stored = json.loads(row.result_json or "{}")
+                    except (ValueError, TypeError):
+                        stored = {}
+                    if not isinstance(stored, dict):
+                        stored = {}
+                    stored["last_checked_at"] = checked_at
+                    first_seen = stored.get("first_seen_at", row.created_at)
+                    stored["manual_reconciliation_required"] = (
+                        type(first_seen) is int and checked_at - first_seen >= 172800
+                    )
+                    stored["last_error_code"] = type(exc).__name__[:64]
+                    row.result_json = canonical_json(stored)
+                    db.commit()
+            results.append({
+                "status": "RETRY_REQUIRED",
+                "refund_order_id": refund_order_id,
+                "event_id": event_key,
+                "error_code": type(exc).__name__[:64],
+            })
+    return {
+        "status": "COMPLETED",
+        "checked": len(candidates),
+        "pending": sum(item.get("status") == "REFUND_PENDING" for item in results),
+        "finalized": sum(item.get("status") in {"REFUNDED", "PARTIALLY_REFUNDED", "CHECKOUT_CREATED", "PAID_PENDING_REVIEW"} for item in results),
+        "retry_required": sum(item.get("status") == "RETRY_REQUIRED" for item in results),
+        "results": results,
+    }
 
 
 def process_revolut_event(payload: bytes, timestamp_header: str | None,
