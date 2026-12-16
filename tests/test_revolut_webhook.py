@@ -549,3 +549,96 @@ def test_revolut_payment_revalidation_requires_live_authoritative_order(monkeypa
     actual = revolut_merchant.assert_revolut_payment_current(order)
     assert calls == [seed["provider_order_id"]]
     assert actual["refunded_amount"] == 0
+
+
+
+def test_revolut_pending_refund_is_persisted_and_reconciled_to_final_state(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    current = {
+        "refund": {
+            "id": refund_order_id,
+            "type": "refund",
+            "state": "processing",
+            "related_order_id": seed["provider_order_id"],
+            "amount": 500,
+            "currency": "EUR",
+        },
+        "original": _authoritative_order(seed),
+    }
+
+    def retrieve(order_id):
+        if order_id == refund_order_id:
+            return current["refund"]
+        if order_id == seed["provider_order_id"]:
+            return current["original"]
+        pytest.fail(f"unexpected Revolut order lookup: {order_id}")
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    payload = _refund_payload(refund_order_id)
+    timestamp, signature = _signed(payload)
+    pending = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    assert pending["status"] == "REFUND_PENDING"
+    assert pending["manual_reconciliation_required"] is False
+    with SessionLocal() as db:
+        inbox = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == pending["event_id"]))
+        order = db.get(CheckoutOrder, seed["order_id"])
+    assert inbox.status == "PENDING"
+    assert order.status == "CHECKOUT_CREATED"
+
+    current["refund"] = {
+        **current["refund"],
+        "state": "completed",
+    }
+    current["original"] = _authoritative_order(seed, refunded_amount=500)
+    reconciled = revolut_merchant.reconcile_pending_revolut_refunds(limit=10)
+    assert reconciled["checked"] == 1
+    assert reconciled["pending"] == 0
+    assert reconciled["finalized"] == 1
+    assert reconciled["retry_required"] == 0
+    result = reconciled["results"][0]
+    assert result["status"] == "PARTIALLY_REFUNDED"
+    with SessionLocal() as db:
+        inbox = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == pending["event_id"]))
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert inbox.status == "COMPLETED"
+    assert order.status == "PARTIALLY_REFUNDED"
+    assert control.status == "PARTIALLY_REFUNDED"
+
+
+def test_revolut_pending_refund_is_flagged_after_48_hour_window(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    refund_order = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "processing",
+        "related_order_id": seed["provider_order_id"],
+        "amount": 500,
+        "currency": "EUR",
+    }
+    original = _authoritative_order(seed)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: refund_order if order_id == refund_order_id else original,
+    )
+    payload = _refund_payload(refund_order_id)
+    timestamp, signature = _signed(payload)
+    pending = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    with SessionLocal() as db:
+        inbox = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == pending["event_id"]))
+        stored = json.loads(inbox.result_json)
+        stored["first_seen_at"] = int(time.time()) - 172801
+        inbox.result_json = json.dumps(stored)
+        db.commit()
+
+    checked = revolut_merchant.reconcile_pending_revolut_refunds(now=int(time.time()))
+    assert checked["pending"] == 1
+    assert checked["results"][0]["manual_reconciliation_required"] is True
