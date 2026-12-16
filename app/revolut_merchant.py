@@ -2017,11 +2017,30 @@ def reconcile_revolut_payment_order(
         raise RuntimeError("Revolut returned an invalid order during payment reconciliation")
     if provider_order.get("type") != "payment":
         return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
-    if provider_order.get("state") != "completed":
+    provider_state = provider_order.get("state")
+    if provider_state in {"cancelled", "failed"}:
+        with SessionLocal() as db:
+            order = db.scalar(select(CheckoutOrder).where(
+                CheckoutOrder.payment_provider == "revolut",
+                CheckoutOrder.provider_order_id == normalized_provider_id,
+            ))
+            if order is None:
+                return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
+            if expected_ola_order_id is not None and order.id != expected_ola_order_id:
+                raise RuntimeError("Revolut provider order does not match the expected OLA checkout")
+            ola_order_id = order.id
+        return _process_revolut_terminal_payment_event(
+            event_type="ORDER_CANCELLED" if provider_state == "cancelled" else "ORDER_FAILED",
+            provider_order_id=normalized_provider_id,
+            ext_ref=ola_order_id,
+            invalid_ext_ref=False,
+            provider_order=provider_order,
+        )
+    if provider_state != "completed":
         return {
             "status": "PAYMENT_NOT_COMPLETED",
             "provider_order_id": normalized_provider_id,
-            "provider_state": provider_order.get("state"),
+            "provider_state": provider_state,
         }
 
     with SessionLocal() as db:
