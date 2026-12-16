@@ -835,7 +835,9 @@ def test_multiple_pending_refunds_keep_order_fenced_until_all_finalize(monkeypat
 
 
 @pytest.mark.parametrize("inbox_status", ["PENDING", "PROCESSING"])
-def test_revolut_pending_refund_blocks_payment_revalidation_even_before_refunded_amount_changes(monkeypatch, inbox_status):
+def test_revolut_pending_refund_blocks_payment_revalidation_even_before_refunded_amount_changes(
+    monkeypatch, inbox_status
+):
     from app.revolut_merchant import RevolutPaymentStateError
 
     _enable_webhook_secrets(monkeypatch)
@@ -863,12 +865,14 @@ def test_revolut_pending_refund_blocks_payment_revalidation_even_before_refunded
     assert pending["status"] == "REFUND_PENDING"
 
     with SessionLocal() as db:
-        order = db.get(CheckoutOrder, seed["order_id"])
         inbox = db.scalar(select(RevolutEvent).where(
             RevolutEvent.event_key == pending["event_id"]
         ))
         inbox.status = inbox_status
         db.commit()
+    # Read the order after the commit so its ORM attributes are not expired.
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
     with pytest.raises(RevolutPaymentStateError) as exc:
         revolut_merchant.assert_revolut_payment_current(order)
     assert exc.value.code == 503
