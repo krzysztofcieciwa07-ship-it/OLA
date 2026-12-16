@@ -1536,3 +1536,104 @@ def test_revolut_reconciler_returns_completed_empty_result_without_bound_orders(
     assert result["retry_required"] == 0
     assert result["discovered_payments"] == 0
     assert result["discovered_refunds"] == 0
+
+
+def test_revolut_order_list_discovery_fetches_full_refund_when_summary_omits_parent(monkeypatch):
+    _enable_webhook_secrets(monkeypatch, stub_discovery=False)
+    now = int(time.time())
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    refund_order_id = str(uuid.uuid4())
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600))
+    # Merchant API's simplified order-list response does not always include
+    # related_order_id; the full Retrieve an order response is authoritative.
+    refund_summary = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "completed",
+        "created_at": created_at,
+    }
+    refund_detail = {
+        **refund_summary,
+        "related_order_id": seed["provider_order_id"],
+        "amount": 400,
+        "currency": "EUR",
+    }
+    original = _authoritative_order(seed, refunded_amount=400)
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [refund_summary]},
+    )
+    detail_calls = []
+
+    def retrieve(order_id):
+        detail_calls.append(order_id)
+        return refund_detail if order_id == refund_order_id else original
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+
+    discovery = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+
+    assert discovery["scan_complete"] is True
+    assert discovery["refund_candidates"] == 1
+    assert discovery["discovered_refunds"] == 1
+    assert discovery["results"][0]["refund_status"] == "COMPLETED"
+    assert discovery["results"][0]["status"] == "PARTIALLY_REFUNDED"
+    assert detail_calls == [refund_order_id, seed["provider_order_id"]]
+
+
+def test_revolut_order_list_discovery_remembers_unbound_foreign_refund(monkeypatch):
+    _enable_webhook_secrets(monkeypatch, stub_discovery=False)
+    now = int(time.time())
+    _seed_order(state="PAID_PENDING_REVIEW")
+    refund_order_id = str(uuid.uuid4())
+    foreign_parent_id = str(uuid.uuid4())
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 1800))
+    refund_summary = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "completed",
+        "created_at": created_at,
+    }
+    refund_detail = {
+        **refund_summary,
+        "related_order_id": foreign_parent_id,
+        "amount": 400,
+        "currency": "EUR",
+    }
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [refund_summary]},
+    )
+    detail_calls = []
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: detail_calls.append(order_id) or refund_detail,
+    )
+
+    first = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+    assert first["results"] == [{
+        "status": "IGNORED",
+        "provider_order_id": refund_order_id,
+        "source": "ORDER_LIST_RECONCILIATION",
+    }]
+    with SessionLocal() as db:
+        event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_order_id}:REFUND_FINAL"
+        ))
+    assert event is not None
+    assert event.status == "COMPLETED"
+    assert json.loads(event.result_json)["reason"] == "REFUND_NOT_BOUND_TO_OLA_ORDER"
+
+    second = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+    assert second["results"] == []
+    assert detail_calls == [refund_order_id]
