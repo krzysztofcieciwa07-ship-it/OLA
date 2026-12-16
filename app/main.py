@@ -601,10 +601,12 @@ def create_revolut_checkout_session(
                 stored_payment = json.loads(order.payment_result_json)
             except (ValueError, TypeError):
                 raise HTTPException(status_code=503, detail="durable Revolut payment result is invalid") from None
-            payment_state = (
-                order.status
-                if order.status in {"REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"}
-                else "CONFIRMED"
+            refund_state = order.status in {"REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"}
+            payment_state = order.status if refund_state else "CONFIRMED"
+            next_gate = (
+                "REFUND_RECONCILIATION" if order.status == "REFUND_PENDING"
+                else "MANUAL_RECONCILIATION" if order.status in {"PARTIALLY_REFUNDED", "REFUNDED"}
+                else stored_payment.get("next_gate")
             )
             existing_payment_state = {
                 "status": order.status,
@@ -613,7 +615,8 @@ def create_revolut_checkout_session(
                 "provider_order_id": order.provider_order_id,
                 "payment": payment_state,
                 "payment_result": stored_payment,
-                "execution_authorized": False if payment_state != "CONFIRMED" else stored_payment.get("execution_authorized", False),
+                "execution_authorized": False if refund_state else stored_payment.get("execution_authorized", False),
+                "next_gate": next_gate,
             }
         elif order.status == "CREATING" and created_now:
             order_id = order.id
