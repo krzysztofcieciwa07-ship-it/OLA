@@ -1611,6 +1611,16 @@ def test_idempotent_revolut_checkout_fails_closed_when_payment_scan_is_incomplet
 def test_revolut_order_discovery_returns_complete_empty_result_without_bound_orders(monkeypatch):
     seed = _seed_order(state="CREATING")
     with SessionLocal() as db:
+        # This test specifically exercises a database with no provider-bound OLA
+        # orders. Other cases share the local SQLite database, so isolate them.
+        for bound_order in db.scalars(select(CheckoutOrder).where(
+            CheckoutOrder.payment_provider == "revolut"
+        )).all():
+            bound_order.provider_order_id = None
+            bound_order.checkout_url = None
+        db.execute(delete(RevolutEvent).where(
+            RevolutEvent.status.in_(("PENDING", "PROCESSING"))
+        ))
         order = db.get(CheckoutOrder, seed["order_id"])
         order.provider_order_id = None
         order.checkout_url = None
@@ -1644,6 +1654,16 @@ def test_revolut_order_discovery_returns_complete_empty_result_without_bound_ord
 def test_revolut_reconciler_returns_completed_empty_result_without_bound_orders(monkeypatch):
     seed = _seed_order(state="CREATING")
     with SessionLocal() as db:
+        # This test specifically exercises a database with no provider-bound OLA
+        # orders. Other cases share the local SQLite database, so isolate them.
+        for bound_order in db.scalars(select(CheckoutOrder).where(
+            CheckoutOrder.payment_provider == "revolut"
+        )).all():
+            bound_order.provider_order_id = None
+            bound_order.checkout_url = None
+        db.execute(delete(RevolutEvent).where(
+            RevolutEvent.status.in_(("PENDING", "PROCESSING"))
+        ))
         order = db.get(CheckoutOrder, seed["order_id"])
         order.provider_order_id = None
         order.checkout_url = None
@@ -1791,11 +1811,7 @@ def test_idempotent_revolut_checkout_does_not_reuse_link_while_payment_is_active
     monkeypatch.setattr(
         revolut_merchant,
         "retrieve_revolut_order",
-        lambda _provider_id: {
-            "id": seed["provider_order_id"],
-            "type": "payment",
-            "state": provider_state,
-        },
+        lambda _provider_id: _authoritative_order(seed, state=provider_state),
     )
     monkeypatch.setattr(
         main_module,
@@ -1925,11 +1941,7 @@ def test_idempotent_revolut_checkout_requires_new_key_for_terminal_provider_orde
     monkeypatch.setattr(
         revolut_merchant,
         "retrieve_revolut_order",
-        lambda _provider_id: {
-            "id": seed["provider_order_id"],
-            "type": "payment",
-            "state": provider_state,
-        },
+        lambda _provider_id: _authoritative_order(seed, state=provider_state),
     )
     monkeypatch.setattr(
         main_module,
