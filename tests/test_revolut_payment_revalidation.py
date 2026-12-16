@@ -563,10 +563,23 @@ def test_human_gate_recovers_old_completed_payment_by_exact_provider_id(monkeypa
         lambda provider_id: provider_calls.append(provider_id) or _authoritative(seed),
     )
 
-    response = _approve(seed)
+    stale_tip_response = _approve(seed)
+
+    # The recovery writes trusted payment evidence, so the pre-recovery evidence tip
+    # must be rejected. A fresh tip is required before Human Gate can authorize work.
+    assert stale_tip_response.status_code == 409, stale_tip_response.text
+    assert "evidence tip is stale" in stale_tip_response.text
+
+    with SessionLocal() as db:
+        fresh_tip = db.scalar(
+            select(EvidenceRecord.record_hash)
+            .where(EvidenceRecord.tenant_id == seed["tenant_id"])
+            .order_by(EvidenceRecord.seq.desc())
+        )
+    response = _approve(seed, tip_hash=fresh_tip)
 
     assert response.status_code == 200, response.text
-    assert provider_calls == [seed["provider_order_id"]] * 3
+    assert provider_calls == [seed["provider_order_id"]] * 4
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
         control = db.scalar(select(CheckoutOrderControl).where(
