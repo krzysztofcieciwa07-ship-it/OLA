@@ -105,7 +105,7 @@ def test_staging_compose_passes_revolut_webhook_registration_and_sandbox_default
     api = compose.split("  ola:\n", 1)[1].split("\n  ola-paid-order-worker:", 1)[0]
     worker = compose.split("  ola-paid-order-worker:\n", 1)[1].split("\nvolumes:", 1)[0]
 
-    assert api.count("REVOLUT_WEBHOOK_ID:") == 1
+    assert sum(line.lstrip().startswith("REVOLUT_WEBHOOK_ID:") for line in api.splitlines()) == 1
     assert 'REVOLUT_WEBHOOK_ID: "${REVOLUT_WEBHOOK_ID:-}"' in api
     assert 'REVOLUT_WEBHOOK_SECRET: "${REVOLUT_WEBHOOK_SECRET:-}"' in api
     assert 'REVOLUT_ENVIRONMENT: "${REVOLUT_ENVIRONMENT:-sandbox}"' in api
