@@ -1863,8 +1863,11 @@ def _process_revolut_terminal_payment_event(
         else:
             existing.status = "PROCESSING"
             existing.event_type = event_type
+        # Claim the OLA order before committing so a racing ORDER_COMPLETED event
+        # cannot pass its CHECKOUT_CREATED/PAYMENT_PROCESSING guard concurrently.
         order.provider_order_id = provider_order_id
         order.payment_event_id = event_key
+        order.status = "PAYMENT_PROCESSING"
         db.commit()
 
     terminal_status = "CHECKOUT_CANCELLED" if expected_state == "cancelled" else "CHECKOUT_FAILED"
@@ -1899,9 +1902,21 @@ def _process_revolut_terminal_payment_event(
         "next_gate": "NEW_CHECKOUT_REQUIRED",
     }
     with SessionLocal() as db:
-        event_row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
-        order = db.get(CheckoutOrder, ola_order_id)
-        if event_row is None or order is None or order.provider_order_id != provider_order_id:
+        begin_write_transaction(db, tenant_id=tenant_id)
+        event_row = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == event_key
+        ).with_for_update())
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.id == ola_order_id,
+            CheckoutOrder.tenant_id == tenant_id,
+        ).with_for_update())
+        if (
+            event_row is None
+            or order is None
+            or order.provider_order_id != provider_order_id
+            or order.payment_event_id != event_key
+            or order.status != "PAYMENT_PROCESSING"
+        ):
             raise HTTPException(503, detail="durable Revolut terminal event recovery state is unavailable")
         order.status = terminal_status
         order.payment_result_json = canonical_json(result)
