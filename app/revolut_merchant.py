@@ -224,13 +224,15 @@ def _validate_revolut_webhook_registration(active_secrets: list[str] | None = No
         raise RuntimeError("Revolut returned an invalid webhook registration")
 
     expected_url = public_base_url + "/revolut/webhook"
+    # These are the documented Merchant webhook subscriptions used by this integration.
+    # ORDER_FAILED is retained as a defensive/internal normalized terminal outcome,
+    # but is not required from the provider's webhook registration.
     required_events = {
         "ORDER_COMPLETED",
         "ORDER_AUTHORISED",
         "ORDER_PAYMENT_DECLINED",
         "ORDER_PAYMENT_FAILED",
         "ORDER_CANCELLED",
-        "ORDER_FAILED",
     }
     events = registration.get("events")
     if (
