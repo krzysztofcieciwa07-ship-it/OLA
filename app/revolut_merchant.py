@@ -1217,15 +1217,16 @@ def _discover_missing_revolut_refunds(
             CheckoutOrder.payment_provider == "revolut",
             CheckoutOrder.provider_order_id.is_not(None),
         )).all()
-        known_orders = {
+        all_known_orders = {
             provider_order_id: {"order_id": order_id, "status": status}
             for provider_order_id, order_id, status in known_rows
             if isinstance(provider_order_id, str)
         }
+        known_orders = all_known_orders
         if only_provider_order_id is not None:
             known_orders = {
-                only_provider_order_id: known_orders[only_provider_order_id]
-            } if only_provider_order_id in known_orders else {}
+                only_provider_order_id: all_known_orders[only_provider_order_id]
+            } if only_provider_order_id in all_known_orders else {}
         if not known_orders:
             return {
                 "scan_complete": True,
@@ -1262,12 +1263,16 @@ def _discover_missing_revolut_refunds(
         order_type = item.get("type")
         if order_type == "refund":
             related_order_id = item.get("related_order_id")
-            try:
-                related_order_id = str(uuid.UUID(related_order_id))
-            except (ValueError, TypeError, AttributeError) as exc:
-                raise RuntimeError("Revolut order-list contains a refund with invalid correlation") from exc
-            if related_order_id not in known_orders:
-                continue
+            if related_order_id is not None:
+                try:
+                    related_order_id = str(uuid.UUID(related_order_id))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise RuntimeError("Revolut order-list contains a refund with invalid correlation") from exc
+                if related_order_id not in all_known_orders or related_order_id not in known_orders:
+                    continue
+            # The Merchant API returns a simplified Order object from GET /api/orders.
+            # related_order_id is optional in that response; retrieve the full refund
+            # object below before deciding which OLA order (if any) owns the refund.
             created_at = _merchant_datetime_to_seconds(item.get("created_at"))
             refund_candidates[provider_order_id] = {
                 "related_order_id": related_order_id,
@@ -1334,8 +1339,60 @@ def _discover_missing_revolut_refunds(
                 raise RuntimeError("Revolut order detail does not match order-list candidate")
 
             if candidate["kind"] == "refund":
-                if provider_order.get("related_order_id") != candidate["related_order_id"]:
+                raw_related_order_id = provider_order.get("related_order_id")
+                try:
+                    related_order_id = str(uuid.UUID(raw_related_order_id))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise RuntimeError("Revolut refund detail is missing a valid related_order_id") from exc
+                listed_related_order_id = candidate.get("related_order_id")
+                if listed_related_order_id is not None and related_order_id != listed_related_order_id:
                     raise RuntimeError("Revolut refund detail does not match order-list correlation")
+
+                # A merchant account can contain non-OLA refunds. Once their full
+                # provider relationship proves they do not belong to any OLA payment,
+                # record an ignored inbox key so they do not starve OLA reconciliation.
+                if related_order_id not in all_known_orders:
+                    if only_provider_order_id is None:
+                        with SessionLocal() as db:
+                            event_key = f"revolut:{provider_order_id}:REFUND_FINAL"
+                            existing = db.scalar(select(RevolutEvent).where(
+                                RevolutEvent.event_key == event_key
+                            ))
+                            if existing is None:
+                                db.add(RevolutEvent(
+                                    id=str(uuid.uuid4()),
+                                    event_key=event_key,
+                                    provider_order_id=provider_order_id,
+                                    event_type="ORDER_LIST_RECONCILIATION_IGNORED",
+                                    status="COMPLETED",
+                                    result_json=canonical_json({
+                                        "status": "IGNORED",
+                                        "source": "ORDER_LIST_RECONCILIATION",
+                                        "reason": "REFUND_NOT_BOUND_TO_OLA_ORDER",
+                                    }),
+                                ))
+                                try:
+                                    db.commit()
+                                except IntegrityError:
+                                    db.rollback()
+                    results.append({
+                        "status": "IGNORED",
+                        "provider_order_id": provider_order_id,
+                        "source": "ORDER_LIST_RECONCILIATION",
+                    })
+                    continue
+
+                # A targeted payment revalidation may encounter another OLA payment's
+                # refund while scanning the merchant-wide list. Leave it for the next
+                # unfiltered worker pass instead of permanently classifying it as foreign.
+                if related_order_id not in known_orders:
+                    results.append({
+                        "status": "IGNORED",
+                        "provider_order_id": provider_order_id,
+                        "source": "ORDER_LIST_RECONCILIATION",
+                    })
+                    continue
+
                 result = _process_revolut_refund_event(
                     event_type="ORDER_LIST_RECONCILIATION",
                     refund_order_id=provider_order_id,
