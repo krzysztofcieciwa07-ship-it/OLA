@@ -1300,6 +1300,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
 
     discovery = {
         "scan_complete": True,
+        "scan_deferred": False,
         "scan_requests": 0,
         "listed_orders": 0,
         "refund_candidates": 0,
@@ -1307,22 +1308,29 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "backlog": 0,
         "results": [],
     }
-    try:
-        discovery = _discover_missing_revolut_refunds(
-            now=checked_at,
-            limit=limit,
-        )
-        results.extend(discovery["results"])
-    except Exception as exc:
-        discovery.update({
-            "scan_complete": False,
-            "scan_error_code": type(exc).__name__[:64],
-        })
-        results.append({
-            "status": "RETRY_REQUIRED",
-            "source": "ORDER_LIST_RECONCILIATION",
-            "error_code": type(exc).__name__[:64],
-        })
+    remaining_discovery_limit = max(0, limit - len(candidates))
+    if remaining_discovery_limit == 0:
+        discovery["scan_complete"] = None
+        discovery["scan_deferred"] = True
+    else:
+        try:
+            discovery = _discover_missing_revolut_refunds(
+                now=checked_at,
+                limit=remaining_discovery_limit,
+            )
+            discovery["scan_deferred"] = False
+            results.extend(discovery["results"])
+        except Exception as exc:
+            discovery.update({
+                "scan_complete": False,
+                "scan_deferred": False,
+                "scan_error_code": type(exc).__name__[:64],
+            })
+            results.append({
+                "status": "RETRY_REQUIRED",
+                "source": "ORDER_LIST_RECONCILIATION",
+                "error_code": type(exc).__name__[:64],
+            })
 
     return {
         "status": "COMPLETED" if discovery["scan_complete"] else "PARTIAL",
@@ -1331,6 +1339,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "finalized": sum(item.get("status") not in {"REFUND_PENDING", "RETRY_REQUIRED"} for item in results),
         "retry_required": sum(item.get("status") == "RETRY_REQUIRED" for item in results),
         "scan_complete": discovery["scan_complete"],
+        "scan_deferred": discovery["scan_deferred"],
         "scan_requests": discovery["scan_requests"],
         "listed_orders": discovery["listed_orders"],
         "refund_candidates": discovery["refund_candidates"],
