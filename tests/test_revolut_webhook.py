@@ -368,3 +368,184 @@ def test_revolut_webhook_does_not_accept_refunds_as_original_paid_checkout(monke
     with pytest.raises(HTTPException) as exc:
         revolut_merchant.process_revolut_event(payload, timestamp, signature)
     assert exc.value.status_code == 409
+
+
+
+def _refund_payload(refund_order_id: str, *, event_type: str = "ORDER_COMPLETED") -> bytes:
+    return json.dumps({
+        "event": event_type,
+        "order_id": refund_order_id,
+    }, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("refund_amount", "provider_refunded_amount", "expected_status"),
+    [
+        (500, 500, "PARTIALLY_REFUNDED"),
+        (9900, 9900, "REFUNDED"),
+    ],
+)
+def test_revolut_completed_refund_updates_original_order_and_is_idempotent(
+    monkeypatch, refund_amount, provider_refunded_amount, expected_status,
+):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    original = _authoritative_order(seed, refunded_amount=provider_refunded_amount)
+    refund_order = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "completed",
+        "related_order_id": seed["provider_order_id"],
+        "amount": refund_amount,
+        "currency": "EUR",
+        "metadata": {
+            "ola_order_id": seed["order_id"],
+            "tenant_id": seed["tenant_id"],
+            "request_hash": seed["request_hash"],
+        },
+    }
+
+    def retrieve(order_id):
+        if order_id == refund_order_id:
+            return refund_order
+        if order_id == seed["provider_order_id"]:
+            return original
+        pytest.fail(f"unexpected Revolut order lookup: {order_id}")
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    payload = _refund_payload(refund_order_id)
+    timestamp, signature = _signed(payload)
+
+    first = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    second = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert first == second
+    assert first["status"] == expected_status
+    assert first["payment"] == expected_status
+    assert first["execution_authorized"] is False
+    assert first["refund_amount_minor"] == refund_amount
+    assert first["refunded_amount_minor"] == provider_refunded_amount
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        refund_event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == first["event_id"]
+        ))
+        evidence = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.refund_completed",
+        )).all()
+
+    assert order.status == expected_status
+    assert control.status == expected_status
+    assert refund_event.status == "COMPLETED"
+    assert len(evidence) == 1
+    proof = json.loads(evidence[0].payload_json)
+    assert proof["refund_revolut_order_id"] == refund_order_id
+    assert proof["original_revolut_order_id"] == seed["provider_order_id"]
+    assert proof["execution_authorized"] is False
+
+
+def test_revolut_failed_refund_does_not_mark_original_payment_refunded(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    original = _authoritative_order(seed, refunded_amount=0)
+    refund_order = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "failed",
+        "related_order_id": seed["provider_order_id"],
+        "amount": 500,
+        "currency": "EUR",
+        "payments": [{"decline_reason": "technical_error"}],
+    }
+
+    def retrieve(order_id):
+        return refund_order if order_id == refund_order_id else original
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    payload = _refund_payload(refund_order_id, event_type="ORDER_PAYMENT_FAILED")
+    timestamp, signature = _signed(payload)
+    result = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert result["refund_status"] == "FAILED"
+    assert result["status"] == "CHECKOUT_CREATED"
+    assert result["payment"] == "CONFIRMED"
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        evidence = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.refund_failed",
+        )).all()
+    assert order.status == "CHECKOUT_CREATED"
+    assert control.status == "CHECKOUT_CREATED"
+    assert len(evidence) == 1
+
+
+def test_revolut_refund_uses_authoritative_final_state_not_webhook_arrival_order(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    original = _authoritative_order(seed, refunded_amount=9900)
+    # The failure notification is delayed, but the canonical refund order is already completed.
+    refund_order = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "completed",
+        "related_order_id": seed["provider_order_id"],
+        "amount": 9900,
+        "currency": "EUR",
+    }
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: refund_order if order_id == refund_order_id else original,
+    )
+    payload = _refund_payload(refund_order_id, event_type="ORDER_PAYMENT_FAILED")
+    timestamp, signature = _signed(payload)
+
+    result = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    assert result["refund_status"] == "COMPLETED"
+    assert result["status"] == "REFUNDED"
+
+
+def test_revolut_payment_revalidation_rejects_partial_or_full_refund(monkeypatch):
+    from app.revolut_merchant import RevolutPaymentStateError
+
+    seed = _seed_order()
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _order_id: _authoritative_order(seed, refunded_amount=250),
+    )
+
+    with pytest.raises(RevolutPaymentStateError) as exc:
+        revolut_merchant.assert_revolut_payment_current(order)
+    assert exc.value.code == 409
+    assert exc.value.terminal_status == "PARTIALLY_REFUNDED"
+
+
+def test_revolut_payment_revalidation_requires_live_authoritative_order(monkeypatch):
+    seed = _seed_order()
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+    calls = []
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: calls.append(order_id) or _authoritative_order(seed),
+    )
+
+    actual = revolut_merchant.assert_revolut_payment_current(order)
+    assert calls == [seed["provider_order_id"]]
+    assert actual["refunded_amount"] == 0
