@@ -41,17 +41,37 @@ def test_refund_reconciliation_error_does_not_log_provider_error_text(monkeypatc
     assert "sensitive provider response body" not in caplog.text
 
 
-@pytest.mark.parametrize(
-    ("last_run", "now", "interval", "expected"),
-    [
-        (None, 100.0, 600, True),
-        (100.0, 699.9, 600, False),
-        (100.0, 700.0, 600, True),
-        (100.0, 901.0, 600, True),
-    ],
-)
-def test_refund_reconciliation_schedule_uses_interval(last_run, now, interval, expected):
-    assert worker.refund_reconciliation_due(last_run, now, interval) is expected
+def test_background_reconciler_runs_immediately_then_waits_for_interval(monkeypatch):
+    calls = []
+
+    class StopAfterOneWait:
+        def __init__(self):
+            self.waits = []
+            self.stopped = False
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, timeout):
+            self.waits.append(timeout)
+            self.stopped = True
+            return True
+
+    stop_event = StopAfterOneWait()
+    monkeypatch.setattr(
+        worker, "run_refund_reconciliation_once",
+        lambda: calls.append("reconciled"),
+    )
+
+    worker.run_refund_reconciliation_loop(600, stop_event)
+
+    assert calls == ["reconciled"]
+    assert stop_event.waits == [600]
+
+
+def test_background_reconciler_rejects_too_short_interval():
+    with pytest.raises(ValueError, match=">=60s"):
+        worker.run_refund_reconciliation_loop(59, object())
 
 
 
