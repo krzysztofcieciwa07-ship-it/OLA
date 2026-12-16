@@ -542,3 +542,43 @@ def test_worker_fails_closed_when_refund_discovery_is_incomplete(monkeypatch):
     assert job.status == "QUEUED"
     assert job.attempt_count == 0
     assert order.status == "PAID_PENDING_REVIEW"
+
+
+def test_human_gate_recovers_old_completed_payment_by_exact_provider_id(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.status = "CHECKOUT_CREATED"
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        control.status = "CHECKOUT_CREATED"
+        db.commit()
+
+    provider_calls = []
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: provider_calls.append(provider_id) or _authoritative(seed),
+    )
+
+    response = _approve(seed)
+
+    assert response.status_code == 200, response.text
+    assert provider_calls == [seed["provider_order_id"]]
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        payment_events = db.scalars(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{seed['provider_order_id']}:ORDER_COMPLETED"
+        )).all()
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert control.status == "APPROVED_FOR_EXECUTION"
+    assert len(payment_events) == 1 and payment_events[0].status == "COMPLETED"
+    assert len(approvals) == 1
