@@ -1301,6 +1301,12 @@ def _list_revolut_orders_window(
         "limit": REFUND_DISCOVERY_PAGE_SIZE,
         "from": _merchant_datetime_from_ms(start_ms),
         "to": _merchant_datetime_from_ms(end_ms),
+        # Include all payment/refund states that can affect checkout eligibility;
+        # the list endpoint accepts a JSON array in its state query parameter.
+        "state": json.dumps(
+            ["pending", "processing", "authorised", "completed", "declined", "cancelled", "failed"],
+            separators=(",", ":"),
+        ),
     })
     budget["requests"] = budget.get("requests", 0) + 1
     try:
