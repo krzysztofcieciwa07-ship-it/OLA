@@ -549,6 +549,7 @@ def test_human_gate_recovers_old_completed_payment_by_exact_provider_id(monkeypa
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
         order.status = "CHECKOUT_CREATED"
+        order.created_at = int(time.time()) - (8 * 24 * 60 * 60)
         control = db.scalar(select(CheckoutOrderControl).where(
             CheckoutOrderControl.order_id == seed["order_id"]
         ))
