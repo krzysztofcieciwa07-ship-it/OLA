@@ -9,7 +9,7 @@ The integration uses the **Revolut Merchant API**. It does not use the Revolut B
 ## Routes
 
 - `POST /revolut/checkout` — reserves a tenant-bound OLA order and creates one hosted Merchant API checkout order.
-- `GET /revolut/payment-success?order_id=...` — returns coarse OLA status only. The browser redirect is not payment evidence.
+- `GET /revolut/payment-success?order_id=...` — returns coarse OLA status only, including `REFUND_PENDING` and blocked execution while reconciliation is running. The browser redirect is not payment evidence.
 - `POST /revolut/webhook` — receives a signed Merchant API webhook and is the only asynchronous route that can move an order into `PAID_PENDING_REVIEW`.
 
 The checkout request requires `X-API-Key`, `Idempotency-Key` (8–128 permitted characters), and JSON containing a non-empty `task`. The amount is not supplied by the browser. The server snapshots the configured amount and currency into the OLA order before calling Revolut.
@@ -22,6 +22,7 @@ Set all secrets through a deployment secret manager or local secret store. Do no
 - `REVOLUT_MERCHANT_API_KEY` — Merchant API key for the selected environment.
 - `REVOLUT_WEBHOOK_SECRET` — webhook signing secret configured for the OLA webhook endpoint.
 - `REVOLUT_WEBHOOK_SECRET_PREVIOUS` or `REVOLUT_WEBHOOK_SECRETS` — optional overlapping secrets during webhook secret rotation.
+A checkout reservation is rejected unless at least one webhook signing secret is configured; do not accept a customer payment that OLA cannot authenticate when Revolut calls back.
 - `OLA_REVOLUT_AMOUNT_MINOR` — positive integer in the currency's smallest unit; no default price is assumed.
 - `OLA_REVOLUT_CURRENCY=EUR` — three-letter ISO currency code.
 - `OLA_PUBLIC_BASE_URL` — public HTTPS origin used for the Revolut return URL.
