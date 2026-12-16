@@ -94,3 +94,25 @@ def test_canonical_revolut_reconcile_route_is_registered_and_protected(monkeypat
     assert accepted.status_code == 200
     assert accepted.json() == {"status": "COMPLETED", "checked": 0}
     assert calls == [3]
+
+
+def test_staging_compose_passes_revolut_webhook_registration_and_sandbox_defaults():
+    from pathlib import Path
+
+    compose = (
+        Path(__file__).resolve().parents[1] / "deploy" / "staging" / "compose.yaml"
+    ).read_text(encoding="utf-8")
+    api = compose.split("  ola:\n", 1)[1].split("\n  ola-paid-order-worker:", 1)[0]
+    worker = compose.split("  ola-paid-order-worker:\n", 1)[1].split("\nvolumes:", 1)[0]
+
+    assert api.count("REVOLUT_WEBHOOK_ID:") == 1
+    assert 'REVOLUT_WEBHOOK_ID: "${REVOLUT_WEBHOOK_ID:-}"' in api
+    assert 'REVOLUT_WEBHOOK_SECRET: "${REVOLUT_WEBHOOK_SECRET:-}"' in api
+    assert 'REVOLUT_ENVIRONMENT: "${REVOLUT_ENVIRONMENT:-sandbox}"' in api
+    assert 'REVOLUT_LIVE_PAYMENTS_ENABLED: "${REVOLUT_LIVE_PAYMENTS_ENABLED:-false}"' in api
+
+    for block in (api, worker):
+        assert 'REVOLUT_MERCHANT_API_KEY: "${REVOLUT_MERCHANT_API_KEY:-}"' in block
+        assert 'REVOLUT_API_SIGNING_REQUIRED: "${REVOLUT_API_SIGNING_REQUIRED:-}"' in block
+
+    assert 'OLA_REVOLUT_REFUND_RECONCILE_INTERVAL_SECONDS: "${OLA_REVOLUT_REFUND_RECONCILE_INTERVAL_SECONDS:-600}"' in worker
