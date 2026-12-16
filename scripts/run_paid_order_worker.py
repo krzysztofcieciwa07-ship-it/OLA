@@ -65,7 +65,8 @@ def run_once(*, now: int | None = None, stale_after_seconds: int = 900) -> int:
 def run_refund_reconciliation_once() -> dict | None:
     """Poll durable Revolut refund inbox without weakening paid-order fail-closed checks."""
     try:
-        result = reconcile_pending_revolut_refunds(limit=20)
+        # Bound provider I/O so a slow refund backlog cannot starve the paid-order queue.
+        result = reconcile_pending_revolut_refunds(limit=5)
     except Exception as exc:
         # Keep the worker alive; every Revolut order is independently revalidated
         # before approval/execution, so a failed poll cannot authorize execution.
@@ -75,10 +76,12 @@ def run_refund_reconciliation_once() -> dict | None:
         )
         return None
 
-    LOG.info(
+    retry_required = result.get("retry_required", 0)
+    log = LOG.warning if retry_required else LOG.info
+    log(
         "Revolut refund reconciliation checked=%s pending=%s finalized=%s retry_required=%s",
         result.get("checked", 0), result.get("pending", 0),
-        result.get("finalized", 0), result.get("retry_required", 0),
+        result.get("finalized", 0), retry_required,
     )
     return result
 
