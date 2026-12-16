@@ -695,3 +695,39 @@ def test_revolut_failed_pending_refund_restores_previous_payment_state(monkeypat
     assert order.status == "CHECKOUT_CREATED"
     assert control.status == "CHECKOUT_CREATED"
     assert order.payment_result_json == previous_payment_json
+
+
+
+def test_revolut_pending_refund_blocks_payment_revalidation_even_before_refunded_amount_changes(monkeypatch):
+    from app.revolut_merchant import RevolutPaymentStateError
+
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    current = {
+        "refund": {
+            "id": refund_order_id,
+            "type": "refund",
+            "state": "processing",
+            "related_order_id": seed["provider_order_id"],
+            "amount": 500,
+            "currency": "EUR",
+        },
+        "original": _authoritative_order(seed, refunded_amount=0),
+    }
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: current["refund"] if order_id == refund_order_id else current["original"],
+    )
+    payload = _refund_payload(refund_order_id)
+    timestamp, signature = _signed(payload)
+    pending = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    assert pending["status"] == "REFUND_PENDING"
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+    with pytest.raises(RevolutPaymentStateError) as exc:
+        revolut_merchant.assert_revolut_payment_current(order)
+    assert exc.value.code == 503
+    assert exc.value.terminal_status == "REFUND_PENDING"
