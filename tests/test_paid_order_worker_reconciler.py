@@ -25,7 +25,7 @@ def test_refund_reconciliation_runs_once_with_bounded_batch(monkeypatch, caplog)
         actual = worker.run_refund_reconciliation_once()
 
     assert actual == result
-    assert calls == [20]
+    assert calls == [5]
     assert "checked=3 pending=1 finalized=1 retry_required=1" in caplog.text
 
 
@@ -52,3 +52,37 @@ def test_refund_reconciliation_error_does_not_log_provider_error_text(monkeypatc
 )
 def test_refund_reconciliation_schedule_uses_interval(last_run, now, interval, expected):
     assert worker.refund_reconciliation_due(last_run, now, interval) is expected
+
+
+
+def test_one_shot_worker_reconciles_before_processing_jobs(monkeypatch):
+    import sys
+
+    events = []
+    monkeypatch.setattr(sys, "argv", ["run_paid_order_worker.py", "--once"])
+    monkeypatch.setattr(worker, "prepare_runtime_schema", lambda: None)
+    monkeypatch.setattr(
+        worker, "run_refund_reconciliation_once",
+        lambda: events.append("refunds") or {"retry_required": 0},
+    )
+    monkeypatch.setattr(
+        worker, "run_once",
+        lambda **kwargs: events.append("jobs") or 0,
+    )
+
+    assert worker.main() == 0
+    assert events == ["refunds", "jobs"]
+
+
+def test_one_shot_worker_returns_failure_when_refund_reconciliation_needs_retry(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["run_paid_order_worker.py", "--once"])
+    monkeypatch.setattr(worker, "prepare_runtime_schema", lambda: None)
+    monkeypatch.setattr(
+        worker, "run_refund_reconciliation_once",
+        lambda: {"retry_required": 1},
+    )
+    monkeypatch.setattr(worker, "run_once", lambda **kwargs: 0)
+
+    assert worker.main() == 1
