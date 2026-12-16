@@ -1,0 +1,175 @@
+import hashlib
+import json
+import uuid
+
+import pytest
+from sqlalchemy import select
+
+from app.database import SessionLocal, append_evidence_atomic
+from app.models import CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+from app.main import app
+from fastapi.testclient import TestClient
+from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+from app import revolut_merchant
+
+from test_paid_order_approval import _seed_paid_order, _approve
+
+
+def _seed_revolut_paid_order(monkeypatch):
+    ctx = _seed_paid_order(monkeypatch)
+    provider_order_id = str(uuid.uuid4())
+    event_id = f"revolut:{provider_order_id}:ORDER_COMPLETED"
+    request_hash = hashlib.sha256(ctx["task"].encode("utf-8")).hexdigest()
+
+    checkout = append_evidence_atomic(ctx["tenant_id"], "revolut.checkout_created", {
+        "ola_order_id": ctx["order_id"],
+        "tenant_id": ctx["tenant_id"],
+        "requester_id": ctx["requester_id"],
+        "provider_order_id": provider_order_id,
+        "request_hash": request_hash,
+        "amount_minor": 9900,
+        "currency": "EUR",
+    })
+    proof = append_evidence_atomic(ctx["tenant_id"], "revolut.payment_confirmed", {
+        "ola_order_id": ctx["order_id"],
+        "provider": "revolut",
+        "revolut_order_id": provider_order_id,
+        "revolut_event_key": event_id,
+        "event_type": "ORDER_COMPLETED",
+        "amount_minor": 9900,
+        "currency": "EUR",
+        "request_hash": request_hash,
+        "execution_authorized": False,
+        "review_required": True,
+    })
+    payment_result = {
+        "status": "PAID_PENDING_REVIEW",
+        "provider": "revolut",
+        "event_id": event_id,
+        "provider_order_id": provider_order_id,
+        "order_id": ctx["order_id"],
+        "payment": "CONFIRMED",
+        "payment_evidence_id": proof["id"],
+        "execution_authorized": False,
+        "next_gate": "HUMAN_REVIEW",
+    }
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, ctx["order_id"])
+        order.payment_provider = "revolut"
+        order.provider_order_id = provider_order_id
+        order.provider_amount_minor = 9900
+        order.provider_currency = "EUR"
+        order.payment_event_id = event_id
+        order.payment_result_json = json.dumps(payment_result, sort_keys=True)
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ctx["order_id"]
+        ))
+        control.payment_evidence_id = proof["id"]
+        tip_hash = db.scalar(
+            select(EvidenceRecord.record_hash)
+            .where(EvidenceRecord.tenant_id == ctx["tenant_id"])
+            .order_by(EvidenceRecord.seq.desc())
+        )
+        db.commit()
+
+    ctx.update({
+        "provider_order_id": provider_order_id,
+        "payment_evidence_id": proof["id"],
+        "checkout_evidence_id": checkout["id"],
+        "tip_hash": tip_hash,
+    })
+    return ctx
+
+
+def _authoritative(seed, refunded_amount=0):
+    return {
+        "id": seed["provider_order_id"],
+        "type": "payment",
+        "state": "completed",
+        "capture_mode": "automatic",
+        "amount": 9900,
+        "currency": "EUR",
+        "outstanding_amount": 0,
+        "refunded_amount": refunded_amount,
+        "merchant_order_data": {"reference": seed["order_id"]},
+        "metadata": {
+            "ola_order_id": seed["order_id"],
+            "tenant_id": seed["tenant_id"],
+            "request_hash": hashlib.sha256(seed["task"].encode("utf-8")).hexdigest(),
+            "offer": "ola-execution-audit",
+            "product": "OLA Execution Audit",
+        },
+    }
+
+
+def test_human_gate_rejects_revolut_payment_refunded_before_approval(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: calls.append(provider_id) or _authoritative(seed, refunded_amount=250),
+    )
+
+    response = _approve(seed)
+    assert response.status_code == 409, response.text
+    assert calls == [seed["provider_order_id"]]
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == seed["order_id"]
+        ))
+        approval = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert job is None
+    assert approval == []
+
+
+def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    calls = []
+
+    def retrieve(provider_id):
+        calls.append(provider_id)
+        # 1 and 2: Human Gate's preflight + locked validation.
+        # 3: worker preflight. 4: final check immediately before NINA.
+        refunded = 250 if len(calls) >= 4 else 0
+        return _authoritative(seed, refunded_amount=refunded)
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    approved = _approve(seed)
+    assert approved.status_code == 200, approved.text
+    job_id = approved.json()["execution_job_id"]
+    runner_calls = []
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(
+            job_id,
+            runner=lambda *args, **kwargs: runner_calls.append((args, kwargs)) or {},
+        )
+
+    assert exc.value.code == 409
+    assert exc.value.order_status == "PARTIALLY_REFUNDED"
+    assert len(calls) == 4
+    assert runner_calls == []
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        job = db.get(CheckoutExecutionJob, job_id)
+        blocked = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revenue.execution_blocked",
+        )).all()
+    assert order.status == "PARTIALLY_REFUNDED"
+    assert control.status == "PARTIALLY_REFUNDED"
+    assert job.status == "BLOCKED"
+    assert job.attempt_count == 1
+    assert len(blocked) == 1
+    state = json.loads(order.payment_result_json)
+    assert state["payment"] == "PARTIALLY_REFUNDED"
+    assert state["execution_authorized"] is False
