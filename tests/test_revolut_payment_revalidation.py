@@ -141,16 +141,54 @@ def test_human_gate_rejects_revolut_payment_refunded_before_approval(monkeypatch
     assert approval == []
 
 
+def test_human_gate_blocks_durable_pending_revolut_refund_inbox(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    refund_order_id = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(RevolutEvent(
+            id=str(uuid.uuid4()),
+            event_key=f"revolut:{refund_order_id}:REFUND_FINAL",
+            provider_order_id=refund_order_id,
+            event_type="ORDER_COMPLETED",
+            status="PENDING",
+            result_json=json.dumps({
+                "status": "REFUND_PENDING",
+                "provider_order_id": seed["provider_order_id"],
+                "order_id": seed["order_id"],
+            }),
+        ))
+        db.commit()
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: _authoritative(seed, refunded_amount=0),
+    )
+    response = _approve(seed)
+    assert response.status_code == 503, response.text
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == seed["order_id"]
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert job is None
+    assert approvals == []
+
+
 def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch):
     seed = _seed_revolut_paid_order(monkeypatch)
     calls = []
 
     def retrieve(provider_id):
         calls.append(provider_id)
-        # 1: discovery before Human Gate; 2 and 3: approval preflight + locked validation.
-        # 4: discovery before worker claim; 5: locked worker preflight.
-        # 6: discovery after durable claim, immediately before NINA.
-        refunded = 250 if len(calls) >= 6 else 0
+        # 1: initial Human Gate discovery; 2: final provider revalidation before approval lock.
+        # 3: worker preflight before claim; 4: provider revalidation after claim, immediately before NINA.
+        refunded = 250 if len(calls) >= 4 else 0
         return _authoritative(seed, refunded_amount=refunded)
 
     monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
@@ -167,7 +205,7 @@ def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch
 
     assert exc.value.code == 409
     assert exc.value.order_status == "PARTIALLY_REFUNDED"
-    assert len(calls) == 6
+    assert len(calls) == 4
     assert runner_calls == []
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
