@@ -1462,6 +1462,12 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
             )
             discovery["scan_deferred"] = False
             results.extend(discovery["results"])
+            if discovery.get("scan_complete") is not True:
+                results.append({
+                    "status": "RETRY_REQUIRED",
+                    "source": "ORDER_LIST_RECONCILIATION",
+                    "error_code": "INCOMPLETE_ORDER_LIST_SCAN",
+                })
         except Exception as exc:
             discovery.update({
                 "scan_complete": False,
@@ -1491,6 +1497,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "scan_complete": discovery["scan_complete"],
         "scan_deferred": discovery["scan_deferred"],
         "scan_requests": discovery["scan_requests"],
+        "scan_error_codes": discovery["scan_error_codes"],
         "listed_orders": discovery["listed_orders"],
         "refund_candidates": discovery["refund_candidates"],
         "payment_candidates": discovery["payment_candidates"],
