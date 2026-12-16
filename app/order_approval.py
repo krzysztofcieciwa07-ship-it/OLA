@@ -191,7 +191,23 @@ def approve_paid_order(*, tenant_id: str, approver_id: str, order_id: str,
     if not isinstance(source_commit, str) or re.fullmatch(r"[0-9a-f]{40}", source_commit) is None:
         raise PaidOrderApprovalRejected(409, "runtime source commit is unknown; approval is blocked")
 
-    # Read-only preflight, followed by a locked revalidation before writing.
+    # Discover missed refund webhooks before taking any order/evidence row locks.
+    # This can persist a discovered refund and must not run inside the approval transaction.
+    with SessionLocal() as db:
+        order_snapshot = db.get(CheckoutOrder, order_id)
+    if order_snapshot is not None and getattr(order_snapshot, "payment_provider", None) == "revolut":
+        try:
+            assert_revolut_payment_current(
+                order_snapshot,
+                discover_missing_refunds=True,
+            )
+        except RevolutPaymentStateError as exc:
+            raise PaidOrderApprovalRejected(
+                exc.code,
+                "Revolut payment or refund status is not eligible for Human Gate approval",
+            ) from exc
+
+    # Read-only business/provenance preflight, followed by locked revalidation before writing.
     with SessionLocal() as db:
         _validate_paid_order(
             db, tenant_id=tenant_id, order_id=order_id,
