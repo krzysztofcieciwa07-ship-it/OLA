@@ -11,13 +11,36 @@ from sqlalchemy import delete, select
 from app import revolut_merchant
 from app.database import SessionLocal
 from app.models import (
-    ApiKey, CheckoutOrder, CheckoutOrderControl, EvidenceRecord,
-    RevolutEvent, Tenant,
+    ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob,
+    CheckoutReportReview, EvidenceRecord, RevolutEvent, Tenant,
 )
 
 
 SECRET = "wsk_test_revolut_ola_current"
 OLD_SECRET = "wsk_test_revolut_ola_previous"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_revolut_webhook_rows():
+    """Each webhook test owns its Revolut rows; the process-wide SQLite DB is shared."""
+    with SessionLocal() as db:
+        order_ids = db.scalars(
+            select(CheckoutOrder.id).where(CheckoutOrder.payment_provider == "revolut")
+        ).all()
+        if order_ids:
+            db.execute(delete(CheckoutExecutionJob).where(
+                CheckoutExecutionJob.order_id.in_(order_ids)
+            ))
+            db.execute(delete(CheckoutReportReview).where(
+                CheckoutReportReview.order_id.in_(order_ids)
+            ))
+            db.execute(delete(CheckoutOrderControl).where(
+                CheckoutOrderControl.order_id.in_(order_ids)
+            ))
+            db.execute(delete(CheckoutOrder).where(CheckoutOrder.id.in_(order_ids)))
+        db.execute(delete(RevolutEvent))
+        db.commit()
+    yield
 
 
 def _signed(payload: bytes, timestamp: str | None = None, secret: str = SECRET) -> tuple[str, str]:
@@ -119,9 +142,15 @@ def _enable_webhook_secrets(monkeypatch, *, stub_discovery: bool = True):
                 "scan_complete": True,
                 "scan_deferred": False,
                 "scan_requests": 0,
+                "scan_error_codes": [],
                 "listed_orders": 0,
                 "refund_candidates": 0,
+                "payment_candidates": 0,
+                "terminal_candidates": 0,
                 "discovered": 0,
+                "discovered_refunds": 0,
+                "discovered_payments": 0,
+                "discovered_terminal_payments": 0,
                 "backlog": 0,
                 "results": [],
             },
@@ -1789,12 +1818,11 @@ def test_idempotent_revolut_checkout_does_not_reuse_link_while_payment_is_active
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setattr(
-        revolut_merchant,
-        "retrieve_revolut_order",
-        lambda _provider_id: {
-            "id": seed["provider_order_id"],
-            "type": "payment",
-            "state": provider_state,
+        main_module,
+        "reconcile_revolut_payment_order",
+        lambda _provider_id, expected_ola_order_id: {
+            "status": "CHECKOUT_CANCELLED" if provider_state == "cancelled" else "CHECKOUT_FAILED",
+            "provider_state": provider_state,
         },
     )
     monkeypatch.setattr(

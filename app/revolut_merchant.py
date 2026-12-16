@@ -1110,10 +1110,39 @@ def _process_revolut_refund_event(
     }
 
     with SessionLocal() as db:
-        event_row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
-        order = db.get(CheckoutOrder, ola_order_id)
+        dialect = db.get_bind().dialect.name
+        if dialect == "sqlite":
+            begin_write_transaction(db)
+        elif dialect == "postgresql":
+            # PostgreSQL row-level lock is payment-scoped; no provider/network
+            # operation or evidence append is performed while this lock is held.
+            db.connection()
+        else:
+            raise HTTPException(503, detail="no atomic Revolut refund finalization policy for this database")
+
+        order = db.scalar(
+            select(CheckoutOrder)
+            .where(
+                CheckoutOrder.id == ola_order_id,
+                CheckoutOrder.tenant_id == tenant_id,
+                CheckoutOrder.payment_provider == "revolut",
+            )
+            .with_for_update()
+        )
+        event_row = db.scalar(
+            select(RevolutEvent)
+            .where(RevolutEvent.event_key == event_key)
+            .with_for_update()
+        )
         if event_row is None or order is None:
             raise HTTPException(503, detail="durable Revolut refund recovery state is unavailable")
+        # A duplicate finalizer may have waited for the payment lock while the
+        # first one committed. Return the durable result instead of replaying it.
+        if event_row.status == "COMPLETED" and event_row.result_json:
+            try:
+                return json.loads(event_row.result_json)
+            except (ValueError, TypeError):
+                raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
         if order.provider_order_id not in (None, related_order_id):
             raise HTTPException(409, detail="OLA order changed provider binding during refund processing")
         order.provider_order_id = related_order_id

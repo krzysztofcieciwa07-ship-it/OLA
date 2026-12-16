@@ -22,10 +22,17 @@ def _seed_revolut_paid_order(monkeypatch):
         "_discover_missing_revolut_refunds",
         lambda **kwargs: {
             "scan_complete": True,
+            "scan_deferred": False,
             "scan_requests": 0,
+            "scan_error_codes": [],
             "listed_orders": 0,
             "refund_candidates": 0,
+            "payment_candidates": 0,
+            "terminal_candidates": 0,
             "discovered": 0,
+            "discovered_refunds": 0,
+            "discovered_payments": 0,
+            "discovered_terminal_payments": 0,
             "backlog": 0,
             "results": [],
         },
@@ -92,6 +99,11 @@ def _seed_revolut_paid_order(monkeypatch):
         "checkout_evidence_id": checkout["id"],
         "tip_hash": tip_hash,
     })
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _provider_order_id: _authoritative(ctx),
+    )
     return ctx
 
 
