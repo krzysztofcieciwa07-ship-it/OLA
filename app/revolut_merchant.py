@@ -812,6 +812,7 @@ def _process_revolut_refund_event(
             ))
             if control is not None:
                 control.status = prior_control_status or prior_order_status
+            result["status"] = restored_order_status
             result["next_gate"] = (
                 "MANUAL_RECONCILIATION"
                 if manual_execution_reconciliation else "RESTORED_AFTER_FAILED_REFUND"
