@@ -1925,3 +1925,104 @@ def test_multiple_completed_partial_refunds_require_cumulative_reflection(monkey
     assert second_event.status == "COMPLETED"
     assert json.loads(first_event.result_json)["status"] == "PARTIALLY_REFUNDED"
     assert json.loads(second_event.result_json)["status"] == "PARTIALLY_REFUNDED"
+
+
+@pytest.mark.parametrize(
+    ("event_type", "provider_state", "terminal_status", "payment_status"),
+    [
+        ("ORDER_CANCELLED", "cancelled", "CHECKOUT_CANCELLED", "CANCELLED"),
+        ("ORDER_FAILED", "failed", "CHECKOUT_FAILED", "FAILED"),
+    ],
+)
+def test_revolut_terminal_payment_events_close_checkout_with_trusted_evidence(
+    monkeypatch, event_type, provider_state, terminal_status, payment_status
+):
+    from app.igor_evidence_verifier import trusted_record
+
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    provider_order = _authoritative_order(seed, state=provider_state)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: provider_order,
+    )
+
+    payload = _payload(seed, event_type=event_type)
+    timestamp, signature = _signed(payload)
+    result = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert result["status"] == terminal_status
+    assert result["payment"] == payment_status
+    assert result["execution_authorized"] is False
+    assert result["next_gate"] == "NEW_CHECKOUT_REQUIRED"
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{seed['provider_order_id']}:{event_type}"
+        ))
+        evidence = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_terminal",
+        )).all()
+    assert order.status == terminal_status
+    assert control.status == terminal_status
+    assert event is not None and event.status == "COMPLETED"
+    assert len(evidence) == 1
+    assert trusted_record({
+        "record_type": evidence[0].record_type,
+        "payload_json": evidence[0].payload_json,
+    })
+    state = json.loads(order.payment_result_json)
+    assert state["execution_authorized"] is False
+    assert state["next_gate"] == "NEW_CHECKOUT_REQUIRED"
+
+
+def test_revolut_payment_attempt_failure_is_not_terminal_and_remains_retryable(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    provider_order = _authoritative_order(seed, state="pending")
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: provider_order,
+    )
+
+    payload = _payload(seed, event_type="ORDER_PAYMENT_FAILED")
+    timestamp, signature = _signed(payload)
+    result = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert result["status"] == "IGNORED"
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert order.status == "CHECKOUT_CREATED"
+    assert control.status == "CREATING"
+
+
+def test_revolut_terminal_payment_event_rejects_mismatched_metadata(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    provider_order = _authoritative_order(
+        seed, state="cancelled",
+        metadata={"ola_order_id": seed["order_id"], "tenant_id": seed["tenant_id"],
+                  "request_hash": "0" * 64, "offer": "ola-execution-audit",
+                  "product": "OLA Execution Audit"},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: provider_order,
+    )
+
+    payload = _payload(seed, event_type="ORDER_CANCELLED")
+    timestamp, signature = _signed(payload)
+
+    with pytest.raises(HTTPException) as exc:
+        revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    assert exc.value.status_code == 409
