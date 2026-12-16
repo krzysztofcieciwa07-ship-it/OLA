@@ -445,7 +445,7 @@ def _process_revolut_refund_event(
         sibling_rows = db.scalars(
             select(RevolutEvent)
             .where(
-                RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+                RevolutEvent.status.in_(("PENDING", "PROCESSING", "COMPLETED")),
                 RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
                 RevolutEvent.event_key != event_key,
             )
@@ -456,9 +456,15 @@ def _process_revolut_refund_event(
                 sibling_payload = json.loads(sibling.result_json or "{}")
             except (ValueError, TypeError):
                 continue
+            if not isinstance(sibling_payload, dict):
+                continue
+            if sibling.status == "COMPLETED" and not (
+                order.status == "REFUND_PENDING"
+                and sibling_payload.get("status") == "REFUND_PENDING"
+            ):
+                continue
             if (
-                isinstance(sibling_payload, dict)
-                and sibling_payload.get("provider_order_id") == related_order_id
+                sibling_payload.get("provider_order_id") == related_order_id
                 and sibling_payload.get("order_id") == order.id
             ):
                 sibling_pending_snapshot = sibling_payload
@@ -478,6 +484,42 @@ def _process_revolut_refund_event(
         prior_job_status = previous_snapshot_value(
             "previous_job_status", job.status if job is not None else "NOT_CREATED"
         )
+        try:
+            prior_payment_state = json.loads(order.payment_result_json or "{}")
+        except (ValueError, TypeError):
+            prior_payment_state = {}
+        if not isinstance(prior_payment_state, dict):
+            prior_payment_state = {}
+        processing_snapshot = {
+            "status": "REFUND_PROCESSING",
+            "provider": "revolut",
+            "event_id": event_key,
+            "refund_order_id": refund_order_id,
+            "provider_order_id": related_order_id,
+            "order_id": order.id,
+            "first_seen_at": previous_snapshot_value("first_seen_at", int(time.time())),
+            "previous_order_status": prior_order_status,
+            "previous_control_status": prior_control_status,
+            "previous_job_status": prior_job_status,
+            "previous_payment_result_json": previous_snapshot_value(
+                "previous_payment_result_json", order.payment_result_json
+            ),
+            "previous_payment_status": previous_snapshot_value(
+                "previous_payment_status", prior_payment_state.get("status")
+            ),
+            "previous_payment_value": previous_snapshot_value(
+                "previous_payment_value", prior_payment_state.get("payment")
+            ),
+            "previous_execution_authorized": previous_snapshot_value(
+                "previous_execution_authorized", prior_payment_state.get("execution_authorized", False)
+            ),
+            "previous_next_gate": previous_snapshot_value(
+                "previous_next_gate", prior_payment_state.get("next_gate") or "HUMAN_REVIEW"
+            ),
+            "execution_in_progress": previous_snapshot_value(
+                "execution_in_progress", job is not None and job.status == "RUNNING"
+            ),
+        }
         try:
             _validate_authoritative_order(
                 order=order,
@@ -689,11 +731,14 @@ def _process_revolut_refund_event(
                 provider_order_id=refund_order_id,
                 event_type=event_type,
                 status="PROCESSING",
+                result_json=canonical_json(processing_snapshot),
             )
             db.add(existing)
         elif existing.status in {"PENDING", "PROCESSING"}:
             existing.status = "PROCESSING"
             existing.event_type = event_type
+            if not existing.result_json:
+                existing.result_json = canonical_json(processing_snapshot)
         elif existing.status == "COMPLETED" and existing.result_json:
             try:
                 return json.loads(existing.result_json)
