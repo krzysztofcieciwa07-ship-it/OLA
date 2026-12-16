@@ -593,6 +593,10 @@ def _process_revolut_refund_event(
                     })
                     live_order.payment_result_json = canonical_json(payment_state)
                     pending.result_json = canonical_json(pending_result)
+                # Snapshot ORM values before commit: SQLAlchemy expires instances on
+                # commit by default, and this session closes at the end of the block.
+                pending_status = pending.status
+                pending_result_json = pending.result_json
                 try:
                     db.commit()
                 except IntegrityError:
@@ -607,8 +611,8 @@ def _process_revolut_refund_event(
                             return json.loads(pending.result_json or "{}")
                         except (ValueError, TypeError):
                             raise HTTPException(503, detail="Revolut pending refund state is invalid") from None
-            if pending.status == "COMPLETED" and pending.result_json:
-                return json.loads(pending.result_json)
+            if pending_status == "COMPLETED" and pending_result_json:
+                return json.loads(pending_result_json)
             return pending_result
         successful = refund_state == "completed"
 
