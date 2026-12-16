@@ -409,6 +409,51 @@ class RevolutPaymentStateError(RuntimeError):
         self.terminal_status = terminal_status
 
 
+def assert_no_pending_revolut_refund_inbox(db, order: CheckoutOrder) -> None:
+    """Reject an order with a durable pending refund, using only the caller's DB session."""
+    provider_order_id = getattr(order, "provider_order_id", None)
+    if getattr(order, "payment_provider", None) != "revolut" or not provider_order_id:
+        raise RevolutPaymentStateError(409, "Revolut payment binding is missing")
+
+    pending_events = db.scalars(select(RevolutEvent).where(
+        RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+        RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+    )).all()
+    for pending_event in pending_events:
+        try:
+            pending_payload = json.loads(pending_event.result_json or "")
+        except (ValueError, TypeError):
+            raise RevolutPaymentStateError(
+                503, "a pending Revolut refund record is invalid; payment is blocked",
+                "REFUND_PENDING",
+            ) from None
+        if not isinstance(pending_payload, dict):
+            raise RevolutPaymentStateError(
+                503, "a pending Revolut refund record is invalid; payment is blocked",
+                "REFUND_PENDING",
+            )
+
+        pending_provider_order_id = pending_payload.get("provider_order_id")
+        pending_ola_order_id = pending_payload.get("order_id")
+        if (
+            pending_provider_order_id == provider_order_id
+            and pending_ola_order_id == order.id
+        ):
+            raise RevolutPaymentStateError(
+                503,
+                "a Revolut refund is still processing; payment is temporarily ineligible",
+                "REFUND_PENDING",
+            )
+        if (
+            pending_provider_order_id == provider_order_id
+            or pending_ola_order_id == order.id
+        ):
+            raise RevolutPaymentStateError(
+                503, "a pending Revolut refund has inconsistent order binding",
+                "REFUND_PENDING",
+            )
+
+
 def assert_revolut_payment_current(
     order: CheckoutOrder,
     *,
@@ -447,25 +492,7 @@ def assert_revolut_payment_current(
         raise RevolutPaymentStateError(409, message, terminal_status) from exc
 
     with SessionLocal() as db:
-        pending_events = db.scalars(select(RevolutEvent).where(
-            RevolutEvent.status.in_(("PENDING", "PROCESSING")),
-            RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
-        )).all()
-        for pending_event in pending_events:
-            try:
-                pending_payload = json.loads(pending_event.result_json or "{}")
-            except (ValueError, TypeError):
-                continue
-            if (
-                isinstance(pending_payload, dict)
-                and pending_payload.get("provider_order_id") == provider_order_id
-                and pending_payload.get("order_id") == order.id
-            ):
-                raise RevolutPaymentStateError(
-                    503,
-                    "a Revolut refund is still processing; payment is temporarily ineligible",
-                    "REFUND_PENDING",
-                )
+        assert_no_pending_revolut_refund_inbox(db, order)
 
     if (
         discover_missing_refunds
