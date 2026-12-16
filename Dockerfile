@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM public.ecr.aws/docker/library/alpine:3.24
 
 ENV PATH=/usr/local/bin:$PATH \
     LANG=C.UTF-8 \
