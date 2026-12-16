@@ -1268,3 +1268,97 @@ def test_revolut_order_list_discovery_fails_closed_when_minimum_window_is_satura
         _list_revolut_orders_window(1_000, 2_000, budget=budget)
 
     assert budget["requests"] == 1
+
+
+def test_revolut_order_list_discovery_backfills_completed_payment_without_webhook(monkeypatch):
+    now = int(time.time())
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 300))
+    payment_summary = {
+        "id": seed["provider_order_id"],
+        "type": "payment",
+        "state": "completed",
+        "created_at": created_at,
+    }
+    payment_detail = _authoritative_order(seed)
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [payment_summary]},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: payment_detail if order_id == seed["provider_order_id"] else pytest.fail(
+            f"unexpected provider order lookup: {order_id}"
+        ),
+    )
+
+    discovery = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+
+    assert discovery["scan_complete"] is True
+    assert discovery["payment_candidates"] == 1
+    assert discovery["refund_candidates"] == 0
+    assert discovery["discovered_payments"] == 1
+    assert discovery["discovered_refunds"] == 0
+    payment_result = discovery["results"][0]
+    assert payment_result["status"] == "PAID_PENDING_REVIEW"
+    assert payment_result["payment"] == "CONFIRMED"
+    assert payment_result["execution_authorized"] is False
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        inbox = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{seed['provider_order_id']}:ORDER_COMPLETED"
+        ))
+        payment_proofs = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_confirmed",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert control.status == "PAID_PENDING_REVIEW"
+    assert inbox is not None and inbox.status == "COMPLETED"
+    assert len(payment_proofs) == 1
+    assert json.loads(order.payment_result_json)["execution_authorized"] is False
+
+
+def test_revolut_order_list_discovery_skips_already_confirmed_payment(monkeypatch):
+    now = int(time.time())
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    summary = {
+        "id": seed["provider_order_id"],
+        "type": "payment",
+        "state": "completed",
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60)),
+    }
+    detail = _authoritative_order(seed)
+    lookups = []
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [summary]},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: lookups.append(order_id) or detail,
+    )
+
+    first = revolut_merchant._discover_missing_revolut_refunds(now=now, limit=5)
+    second = revolut_merchant._discover_missing_revolut_refunds(now=now, limit=5)
+
+    assert first["discovered_payments"] == 1
+    assert second["discovered_payments"] == 0
+    assert lookups == [seed["provider_order_id"]]
+    with SessionLocal() as db:
+        proofs = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_confirmed",
+        )).all()
+    assert len(proofs) == 1
