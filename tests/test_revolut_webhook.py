@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app import revolut_merchant
 from app.database import SessionLocal
@@ -655,6 +655,9 @@ def test_revolut_pending_refund_is_flagged_after_48_hour_window(monkeypatch):
 def test_revolut_failed_pending_refund_restores_previous_payment_state(monkeypatch):
     _enable_webhook_secrets(monkeypatch)
     seed = _seed_order()
+    with SessionLocal() as db:
+        initial_order = db.get(CheckoutOrder, seed["order_id"])
+        previous_payment_json = initial_order.payment_result_json
     refund_order_id = str(uuid.uuid4())
     current = {
         "refund": {
@@ -682,7 +685,6 @@ def test_revolut_failed_pending_refund_restores_previous_payment_state(monkeypat
         control = db.scalar(select(CheckoutOrderControl).where(
             CheckoutOrderControl.order_id == seed["order_id"]
         ))
-        previous_payment_json = order.payment_result_json
         assert order.status == "REFUND_PENDING"
         assert control.status == "REFUND_PENDING"
 
@@ -887,6 +889,14 @@ def test_reconciliation_recovers_refund_in_processing_state(monkeypatch):
 
 def test_multiple_pending_refunds_keep_order_fenced_until_all_finalize(monkeypatch):
     _enable_webhook_secrets(monkeypatch)
+    # This module uses one SQLite database per pytest process; remove leftover
+    # non-terminal refund inbox fixtures so this test exercises only its own pair.
+    with SessionLocal() as db:
+        db.execute(delete(RevolutEvent).where(
+            RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+            RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+        ))
+        db.commit()
     seed = _seed_order(state="PAID_PENDING_REVIEW")
     refund_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
     current = {
