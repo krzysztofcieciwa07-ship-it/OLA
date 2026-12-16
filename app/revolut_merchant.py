@@ -1802,16 +1802,15 @@ def _process_revolut_terminal_payment_event(
 
     metadata = provider_order.get("metadata")
     merchant_data = provider_order.get("merchant_order_data")
-    if not isinstance(metadata, dict) or not isinstance(merchant_data, dict):
-        raise HTTPException(409, detail="Revolut terminal order provenance is missing")
-    merchant_reference = merchant_data.get("reference")
+    merchant_reference = merchant_data.get("reference") if isinstance(merchant_data, dict) else None
     if ext_ref is None and not invalid_ext_ref and isinstance(merchant_reference, str):
         try:
             ext_ref = str(uuid.UUID(merchant_reference))
         except (ValueError, TypeError, AttributeError):
             ext_ref = None
 
-    # Read and validate tenant binding before entering the serialized write transaction.
+    # Resolve OLA ownership before requiring OLA-specific metadata. A shared
+    # Merchant account may deliver terminal events for unrelated products.
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, ext_ref) if ext_ref else None
         if order is None or order.payment_provider != "revolut":
@@ -1823,6 +1822,8 @@ def _process_revolut_terminal_payment_event(
             return {"status": "IGNORED", "event_type": event_type}
         if invalid_ext_ref or (ext_ref is not None and ext_ref != order.id):
             raise HTTPException(409, detail="Revolut terminal event external reference does not match the OLA order")
+        if not isinstance(metadata, dict) or not isinstance(merchant_data, dict):
+            raise HTTPException(409, detail="Revolut terminal order provenance is missing")
         if (
             provider_order.get("amount") != order.provider_amount_minor
             or str(provider_order.get("currency", "")).upper() != (order.provider_currency or "").upper()
