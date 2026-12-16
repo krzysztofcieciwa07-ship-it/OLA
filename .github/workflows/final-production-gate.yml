@@ -57,6 +57,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+          BEFORE_SOURCE_SHA: ${{ github.event.before || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -93,6 +94,7 @@ jobs:
             *) echo "::error::Unrecognized PostgreSQL gate scope: ${POSTGRES_GATE_SCOPE}"; exit 1 ;;
           esac
           printf '%s\n' "${POSTGRES_GATE_SCOPE}" > postgres-gate-scope.txt
+          export POSTGRES_GATE_SCOPE
           echo "POSTGRES_GATE_SCOPE=${POSTGRES_GATE_SCOPE}"
           if [ "${POSTGRES_GATE_SCOPE}" = "NOT_APPLICABLE" ]; then
             echo "POSTGRES_GATE_SCOPE_REASON=no application, database, migration, payment or PostgreSQL contract files changed"

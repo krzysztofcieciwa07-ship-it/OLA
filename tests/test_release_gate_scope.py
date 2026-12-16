@@ -2,7 +2,7 @@
 
 import unittest
 
-from app.release_gate_scope import requires_paid_order_postgres_contract
+from scripts.release_gate_scope import requires_paid_order_postgres_contract
 
 
 class PaidOrderPostgresScopeTest(unittest.TestCase):
