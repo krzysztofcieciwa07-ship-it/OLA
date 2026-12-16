@@ -1,0 +1,41 @@
+"""Path-scope tests for the paid-order PostgreSQL release gate."""
+
+import unittest
+
+from app.release_gate_scope import requires_paid_order_postgres_contract
+
+
+class PaidOrderPostgresScopeTest(unittest.TestCase):
+    def test_release_pipeline_only_change_does_not_require_postgres_contract(self):
+        changed = (
+            "Dockerfile",
+            ".github/workflows/final-production-gate.yml",
+            "tests/test_release_source_binding.py",
+        )
+        self.assertFalse(requires_paid_order_postgres_contract(changed))
+
+    def test_application_changes_require_postgres_contract(self):
+        self.assertTrue(
+            requires_paid_order_postgres_contract(("app/checkout.py",))
+        )
+
+    def test_database_and_dependency_contract_files_require_postgres_contract(self):
+        changed = (
+            "scripts/migrate_postgres.py",
+            "tests/test_database_postgres_support.py",
+            "tests/test_postgres_integration.py",
+            "requirements.txt",
+            ".github/workflows/paid-order-postgres.yml",
+        )
+        self.assertTrue(requires_paid_order_postgres_contract(changed))
+
+    def test_unrelated_documentation_does_not_require_postgres_contract(self):
+        self.assertFalse(
+            requires_paid_order_postgres_contract(
+                ("README.md", "docs/operations/DEPLOYMENT.md")
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
