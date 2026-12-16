@@ -1102,3 +1102,151 @@ def test_revolut_checkout_idempotent_retry_preserves_refund_state(
     assert body["next_gate"] == expected_gate
     assert body["execution_authorized"] is False
     assert body["payment_result"]["execution_authorized"] is False
+
+
+def test_revolut_order_list_discovery_splits_saturated_time_windows(monkeypatch):
+    from datetime import datetime, timezone
+    from urllib.parse import parse_qs
+    from app.revolut_merchant import _list_revolut_orders_window
+
+    calls = []
+
+    def fake_api_request(method, path, payload=None, *, query=""):
+        assert method == "GET"
+        assert path == "/api/orders"
+        params = parse_qs(query)
+        start = datetime.fromisoformat(params["from"][0].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(params["to"][0].replace("Z", "+00:00"))
+        width_ms = int((end - start).total_seconds() * 1000)
+        calls.append((start, end))
+        if width_ms > 10_000:
+            # A full page means the time window must be split, never truncated.
+            return {"orders": [{"id": str(uuid.uuid4())} for _ in range(100)]}
+        order_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{start.isoformat()}:{end.isoformat()}"))
+        return {"orders": [{"id": order_id, "type": "refund"}]}
+
+    monkeypatch.setattr(revolut_merchant, "_api_request", fake_api_request)
+    budget = {"requests": 0, "max_requests": 16}
+    orders = _list_revolut_orders_window(0, 40_000, budget=budget)
+
+    assert len(orders) == 4
+    assert len({item["id"] for item in orders}) == 4
+    assert budget["requests"] == 7
+    assert len(calls) == 7
+
+
+def test_revolut_order_list_discovery_fails_closed_when_request_budget_exhausts(monkeypatch):
+    from app.revolut_merchant import _list_revolut_orders_window
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda *args, **kwargs: {"orders": [{"id": str(uuid.uuid4())} for _ in range(100)]},
+    )
+    budget = {"requests": 0, "max_requests": 1}
+
+    with pytest.raises(RuntimeError, match="request budget exhausted"):
+        _list_revolut_orders_window(1_000, 40_000, budget=budget)
+
+
+def test_revolut_order_list_discovery_backfills_refund_without_webhook(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    now = int(time.time())
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    refund_order_id = str(uuid.uuid4())
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600))
+    refund_summary = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "completed",
+        "created_at": created_at,
+        "related_order_id": seed["provider_order_id"],
+    }
+    refund_detail = {
+        **refund_summary,
+        "amount": 400,
+        "currency": "EUR",
+    }
+    original = _authoritative_order(seed, refunded_amount=400)
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [refund_summary]},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: refund_detail if order_id == refund_order_id else original,
+    )
+
+    discovery = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+
+    assert discovery["scan_complete"] is True
+    assert discovery["refund_candidates"] == 1
+    assert discovery["discovered"] == 1
+    assert discovery["results"][0]["refund_status"] == "COMPLETED"
+    assert discovery["results"][0]["status"] == "PARTIALLY_REFUNDED"
+    with SessionLocal() as db:
+        event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_order_id}:REFUND_FINAL"
+        ))
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert event is not None and event.status == "COMPLETED"
+    assert order.status == "PARTIALLY_REFUNDED"
+    assert control.status == "PARTIALLY_REFUNDED"
+    payment = json.loads(order.payment_result_json)
+    assert payment["execution_authorized"] is False
+    assert payment["payment"] == "PARTIALLY_REFUNDED"
+
+
+def test_revolut_order_list_discovery_uses_provider_created_at_for_overdue_pending_refund(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    now = int(time.time())
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    refund_order_id = str(uuid.uuid4())
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 49 * 3600))
+    refund_summary = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "processing",
+        "created_at": created_at,
+        "related_order_id": seed["provider_order_id"],
+    }
+    refund_detail = {**refund_summary, "amount": 400, "currency": "EUR"}
+    original = _authoritative_order(seed, refunded_amount=0)
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [refund_summary]},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: refund_detail if order_id == refund_order_id else original,
+    )
+
+    discovery = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+
+    assert discovery["discovered"] == 1
+    pending_result = discovery["results"][0]
+    assert pending_result["status"] == "REFUND_PENDING"
+    assert pending_result["manual_reconciliation_required"] is True
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == pending_result["event_id"]
+        ))
+    assert order.status == "REFUND_PENDING"
+    assert event.status == "PENDING"
+    stored = json.loads(event.result_json)
+    assert stored["first_seen_at"] == now - 49 * 3600
+    assert stored["manual_reconciliation_required"] is True
