@@ -13,6 +13,7 @@ import re
 import time
 import uuid
 import http.client
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -118,8 +119,10 @@ def validate_revolut_configuration() -> tuple[int, str]:
     signing_required, signing_pem = _api_signing_settings(environment)
     if signing_required:
         _load_revolut_signing_key(signing_pem)
-    if not _webhook_secrets():
+    webhook_secrets = _webhook_secrets()
+    if not webhook_secrets:
         raise RuntimeError("REVOLUT_WEBHOOK_SECRET must be configured before accepting a checkout")
+    _validate_revolut_webhook_registration(webhook_secrets)
     return revolut_offer_config()
 
 
@@ -165,6 +168,71 @@ def _api_request(method: str, path: str, payload: dict | None = None) -> dict:
         return result
     finally:
         connection.close()
+
+
+def _validate_revolut_webhook_registration(active_secrets: list[str] | None = None) -> dict:
+    """Verify the registered webhook target, event subscriptions, and active signing secret."""
+    webhook_id = os.getenv("REVOLUT_WEBHOOK_ID", "").strip()
+    try:
+        normalized_webhook_id = str(uuid.UUID(webhook_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise RuntimeError("REVOLUT_WEBHOOK_ID must be a valid registered webhook UUID") from exc
+    if normalized_webhook_id != webhook_id.lower():
+        raise RuntimeError("REVOLUT_WEBHOOK_ID must use canonical UUID syntax")
+
+    public_base_url = os.getenv("OLA_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    try:
+        parsed = urlsplit(public_base_url)
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("OLA_PUBLIC_BASE_URL is invalid") from exc
+    if (
+        not public_base_url
+        or parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise RuntimeError("OLA_PUBLIC_BASE_URL must be an HTTPS origin without path, query, or fragment")
+
+    try:
+        registration = _api_request("GET", f"/api/webhooks/{normalized_webhook_id}")
+    except Exception as exc:
+        raise RuntimeError("registered Revolut webhook could not be verified") from exc
+    if not isinstance(registration, dict):
+        raise RuntimeError("Revolut returned an invalid webhook registration")
+
+    expected_url = public_base_url + "/revolut/webhook"
+    required_events = {
+        "ORDER_COMPLETED",
+        "ORDER_PAYMENT_DECLINED",
+        "ORDER_PAYMENT_FAILED",
+    }
+    events = registration.get("events")
+    if (
+        registration.get("id") != normalized_webhook_id
+        or registration.get("url") != expected_url
+        or not isinstance(events, list)
+        or not required_events.issubset({event for event in events if isinstance(event, str)})
+    ):
+        raise RuntimeError("registered Revolut webhook URL or required event subscriptions do not match OLA")
+
+    provider_secret = registration.get("signing_secret")
+    secrets = _webhook_secrets() if active_secrets is None else active_secrets
+    if not isinstance(provider_secret, str) or not provider_secret or not any(
+        hmac.compare_digest(provider_secret, secret) for secret in secrets
+    ):
+        raise RuntimeError("configured Revolut webhook secret does not match the registered webhook")
+    return {
+        "webhook_id": normalized_webhook_id,
+        "url": expected_url,
+        "events": sorted(required_events),
+        "secret_verified": True,
+    }
 
 
 def create_revolut_order(*, order_id: str, tenant_id: str, request_hash: str,
