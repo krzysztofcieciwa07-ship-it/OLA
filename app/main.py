@@ -651,12 +651,26 @@ def create_revolut_checkout_session(
                 status_code=503,
                 detail="Revolut order state is unavailable; checkout link reuse is blocked",
             ) from exc
-        if provider_state.get("status") == "PAYMENT_NOT_COMPLETED" and provider_state.get("provider_state") != "pending":
-            raise HTTPException(
-                status_code=409,
-                detail="Revolut order is processing or authorised; retry after its payment state becomes final",
-            )
-        if provider_state.get("status") not in {"PAYMENT_NOT_COMPLETED", "PAID_PENDING_REVIEW"}:
+        if provider_state.get("status") == "PAYMENT_NOT_COMPLETED":
+            current_provider_state = provider_state.get("provider_state")
+            if current_provider_state == "pending":
+                pass
+            elif current_provider_state in {"processing", "authorised"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Revolut order is still processing or authorised; retry only after its state becomes final",
+                )
+            elif current_provider_state in {"cancelled", "failed"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Revolut order is terminal; create a new checkout with a new Idempotency-Key",
+                )
+            else:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Revolut order has an unknown state; checkout link reuse is blocked",
+                )
+        elif provider_state.get("status") != "PAID_PENDING_REVIEW":
             raise HTTPException(
                 status_code=503,
                 detail="Revolut order state is not safe for checkout link reuse",
