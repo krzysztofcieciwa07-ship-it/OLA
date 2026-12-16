@@ -1013,3 +1013,23 @@ def test_revolut_pending_refund_blocks_payment_revalidation_even_before_refunded
         revolut_merchant.assert_revolut_payment_current(order)
     assert exc.value.code == 503
     assert exc.value.terminal_status == "REFUND_PENDING"
+
+
+def test_revolut_payment_success_reports_pending_refund_and_blocks_execution(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    seed = _seed_order(state="REFUND_PENDING")
+    response = TestClient(app).get(
+        "/revolut/payment-success",
+        params={"order_id": seed["order_id"]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "status": "REFUND_PENDING",
+        "payment": "REFUND_PENDING",
+        "execution": "BLOCKED",
+        "execution_authorized": False,
+        "next_gate": "REFUND_RECONCILIATION",
+    }
