@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from .database import (
     SessionLocal, append_evidence_atomic, begin_write_transaction,
@@ -281,7 +282,9 @@ def _validate_authoritative_order(*, order: CheckoutOrder, provider_order_id: st
     refunded_amount = provider_order.get("refunded_amount", 0)
     refund_amount_valid = (
         type(refunded_amount) is int
-        and (refunded_amount >= minimum_refunded_minor if allow_refunds else refunded_amount == 0)
+        and 0 <= refunded_amount <= expected_amount
+        and (allow_refunds or refunded_amount == 0)
+        and refunded_amount >= minimum_refunded_minor
     )
     if (
         provider_order.get("id") != provider_order_id
@@ -305,6 +308,288 @@ def _validate_authoritative_order(*, order: CheckoutOrder, provider_order_id: st
         raise HTTPException(status_code=409, detail="authoritative Revolut order does not match this OLA order")
 
 
+class RevolutPaymentStateError(RuntimeError):
+    """Fail-closed result when an OLA Revolut payment is no longer executable."""
+
+    def __init__(self, code: int, message: str, terminal_status: str | None = None):
+        super().__init__(message)
+        self.code = code
+        self.terminal_status = terminal_status
+
+
+def assert_revolut_payment_current(order: CheckoutOrder) -> dict:
+    """Re-fetch and validate the payment immediately before Human Gate or execution."""
+    provider_order_id = getattr(order, "provider_order_id", None)
+    if getattr(order, "payment_provider", None) != "revolut" or not provider_order_id:
+        raise RevolutPaymentStateError(409, "Revolut payment binding is missing")
+    try:
+        provider_order = retrieve_revolut_order(provider_order_id)
+    except Exception as exc:
+        raise RevolutPaymentStateError(
+            503, "authoritative Revolut payment status is unavailable"
+        ) from exc
+    if not isinstance(provider_order, dict):
+        raise RevolutPaymentStateError(503, "Revolut returned an invalid payment status")
+    refunded_amount = provider_order.get("refunded_amount", 0)
+    amount = getattr(order, "provider_amount_minor", None)
+    terminal_status = None
+    if type(refunded_amount) is int and refunded_amount > 0 and type(amount) is int:
+        terminal_status = "REFUNDED" if refunded_amount >= amount else "PARTIALLY_REFUNDED"
+    try:
+        _validate_authoritative_order(
+            order=order,
+            provider_order_id=provider_order_id,
+            ext_ref=order.id,
+            provider_order=provider_order,
+        )
+    except HTTPException as exc:
+        message = (
+            "Revolut payment has been refunded and is no longer executable"
+            if terminal_status else
+            "authoritative Revolut payment is no longer eligible"
+        )
+        raise RevolutPaymentStateError(409, message, terminal_status) from exc
+    return provider_order
+
+
+def _process_revolut_refund_event(
+    *, event_type: str, refund_order_id: str, refund_order: dict,
+) -> dict:
+    """Apply a terminal refund notification to the original tenant-bound OLA order."""
+    try:
+        related_order_id = str(uuid.UUID(refund_order.get("related_order_id", "")))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, detail="Revolut refund is missing a valid related_order_id") from exc
+
+    amount = refund_order.get("amount")
+    currency = str(refund_order.get("currency", "")).upper()
+    if type(amount) is not int or amount <= 0 or not re.fullmatch(r"[A-Z]{3}", currency):
+        raise HTTPException(409, detail="Revolut refund amount or currency is invalid")
+
+    try:
+        original_order = retrieve_revolut_order(related_order_id)
+    except Exception as exc:
+        raise HTTPException(503, detail="original Revolut payment lookup failed") from exc
+    if not isinstance(original_order, dict):
+        raise HTTPException(502, detail="Revolut returned an invalid original payment")
+
+    original_metadata = original_order.get("metadata")
+    original_ola_id = (
+        original_metadata.get("ola_order_id")
+        if isinstance(original_metadata, dict) else None
+    )
+    with SessionLocal() as db:
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.payment_provider == "revolut",
+            CheckoutOrder.provider_order_id == related_order_id,
+        ))
+        if order is None and isinstance(original_ola_id, str):
+            try:
+                candidate_id = str(uuid.UUID(original_ola_id))
+            except (ValueError, TypeError, AttributeError):
+                candidate_id = None
+            if candidate_id:
+                candidate = db.get(CheckoutOrder, candidate_id)
+                if candidate is not None and candidate.payment_provider == "revolut":
+                    order = candidate
+        if order is None or order.payment_provider != "revolut":
+            # Other Merchant products may share the account; do not mutate unrelated orders.
+            return {"status": "IGNORED", "event_type": event_type}
+        if order.provider_order_id not in (None, related_order_id):
+            raise HTTPException(409, detail="Revolut refund references another provider payment")
+        try:
+            _validate_authoritative_order(
+                order=order,
+                provider_order_id=related_order_id,
+                ext_ref=order.id,
+                provider_order=original_order,
+                allow_refunds=True,
+            )
+        except HTTPException as exc:
+            raise HTTPException(
+                409, detail="Revolut refund is not bound to a valid OLA payment"
+            ) from exc
+        original_amount = order.provider_amount_minor
+        if (
+            type(original_amount) is not int
+            or amount > original_amount
+            or currency != (order.provider_currency or "").upper()
+        ):
+            raise HTTPException(409, detail="Revolut refund does not match the OLA payment amount or currency")
+        refund_metadata = refund_order.get("metadata")
+        if isinstance(refund_metadata, dict):
+            optional_bindings = {
+                "ola_order_id": order.id,
+                "tenant_id": order.tenant_id,
+                "request_hash": order.request_hash,
+            }
+            if any(
+                key in refund_metadata and refund_metadata.get(key) != expected
+                for key, expected in optional_bindings.items()
+            ):
+                raise HTTPException(409, detail="Revolut refund metadata does not match the OLA payment")
+
+        refund_state = str(refund_order.get("state", "")).lower()
+        if refund_state not in {"completed", "declined", "failed"}:
+            # Refunds can remain processing for up to two days; a final callback
+            # received before the authoritative order reaches a terminal state is retried.
+            raise HTTPException(503, detail="Revolut refund has not reached a final state")
+        successful = refund_state == "completed"
+        refunded_amount = original_order.get("refunded_amount", 0)
+        if type(refunded_amount) is not int or not 0 <= refunded_amount <= original_amount:
+            raise HTTPException(503, detail="Revolut original payment has an invalid refunded_amount")
+        if successful and refunded_amount < amount:
+            raise HTTPException(503, detail="Revolut refund completion is not yet reflected on the original payment")
+
+        payment_status = (
+            "REFUNDED" if refunded_amount >= original_amount and refunded_amount > 0
+            else "PARTIALLY_REFUNDED" if refunded_amount > 0
+            else None
+        )
+        next_order_status = payment_status or order.status
+        previous_order_status = order.status
+        tenant_id = order.tenant_id
+        ola_order_id = order.id
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == order.id,
+            CheckoutExecutionJob.tenant_id == order.tenant_id,
+        ))
+        job_status = job.status if job is not None else "NOT_CREATED"
+        execution_in_progress = job_status == "RUNNING"
+
+    event_key = f"revolut:{refund_order_id}:REFUND_FINAL"
+    with SessionLocal() as db:
+        existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+        if existing is not None and existing.status == "COMPLETED" and existing.result_json:
+            try:
+                return json.loads(existing.result_json)
+            except (ValueError, TypeError):
+                raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
+        if existing is None:
+            db.add(RevolutEvent(
+                id=str(uuid.uuid4()),
+                event_key=event_key,
+                provider_order_id=refund_order_id,
+                event_type=event_type,
+                status="PROCESSING",
+            ))
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+                if existing is not None and existing.status == "COMPLETED" and existing.result_json:
+                    try:
+                        return json.loads(existing.result_json)
+                    except (ValueError, TypeError):
+                        raise HTTPException(503, detail="durable Revolut refund result is invalid") from None
+                if existing is None:
+                    raise HTTPException(503, detail="Revolut refund inbox claim could not be established")
+        elif existing.status != "PROCESSING":
+            raise HTTPException(409, detail="Revolut refund event is not recoverable")
+
+    evidence_type = "revolut.refund_completed" if successful else "revolut.refund_failed"
+    evidence_payload = {
+        "ola_order_id": ola_order_id,
+        "tenant_id": tenant_id,
+        "provider": "revolut",
+        "original_revolut_order_id": related_order_id,
+        "refund_revolut_order_id": refund_order_id,
+        "refund_event_key": event_key,
+        "provider_event_type": event_type,
+        "refund_state": refund_state.upper(),
+        "refund_amount_minor": amount,
+        "refunded_amount_minor": refunded_amount,
+        "original_amount_minor": original_amount,
+        "currency": currency,
+        "payment_status": payment_status or "CONFIRMED",
+        "previous_ola_order_status": previous_order_status,
+        "execution_job_status": job_status,
+        "execution_in_progress": execution_in_progress,
+        "execution_authorized": False,
+    }
+    evidence = append_evidence_atomic(
+        tenant_id, evidence_type, evidence_payload, deduplicate=True
+    )
+
+    result = {
+        "status": next_order_status,
+        "provider": "revolut",
+        "event_id": event_key,
+        "provider_event_type": event_type,
+        "provider_order_id": related_order_id,
+        "refund_order_id": refund_order_id,
+        "order_id": ola_order_id,
+        "refund_status": "COMPLETED" if successful else "FAILED",
+        "refund_amount_minor": amount,
+        "refunded_amount_minor": refunded_amount,
+        "original_amount_minor": original_amount,
+        "currency": currency,
+        "payment": payment_status or "CONFIRMED",
+        "payment_evidence_id": evidence["id"],
+        "execution_authorized": False if payment_status else None,
+        "execution_in_progress": execution_in_progress,
+        "execution_job_status": job_status,
+        "next_gate": "MANUAL_RECONCILIATION" if payment_status or execution_in_progress else "UNCHANGED",
+    }
+
+    with SessionLocal() as db:
+        event_row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+        order = db.get(CheckoutOrder, ola_order_id)
+        if event_row is None or order is None:
+            raise HTTPException(503, detail="durable Revolut refund recovery state is unavailable")
+        if order.provider_order_id not in (None, related_order_id):
+            raise HTTPException(409, detail="OLA order changed provider binding during refund processing")
+        order.provider_order_id = related_order_id
+        if payment_status:
+            order.status = payment_status
+            try:
+                payment_result = json.loads(order.payment_result_json or "{}")
+            except (ValueError, TypeError):
+                payment_result = {}
+            if not isinstance(payment_result, dict):
+                payment_result = {}
+            payment_result.update({
+                "status": payment_status,
+                "provider": "revolut",
+                "provider_order_id": related_order_id,
+                "order_id": ola_order_id,
+                "payment": payment_status,
+                "execution_authorized": False,
+                "refund": {
+                    "refund_order_id": refund_order_id,
+                    "refund_amount_minor": amount,
+                    "refunded_amount_minor": refunded_amount,
+                    "original_amount_minor": original_amount,
+                    "currency": currency,
+                    "state": refund_state.upper(),
+                },
+                "next_gate": "MANUAL_RECONCILIATION",
+            })
+            order.payment_result_json = canonical_json(payment_result)
+            control = db.scalar(select(CheckoutOrderControl).where(
+                CheckoutOrderControl.order_id == ola_order_id,
+                CheckoutOrderControl.tenant_id == tenant_id,
+            ))
+            if control is not None:
+                control.status = payment_status
+            execution_job = db.scalar(select(CheckoutExecutionJob).where(
+                CheckoutExecutionJob.order_id == ola_order_id,
+                CheckoutExecutionJob.tenant_id == tenant_id,
+            ))
+            if execution_job is not None and execution_job.status == "QUEUED":
+                execution_job.status = "BLOCKED"
+                execution_job.error_code = "payment_refunded_before_execution"
+                execution_job.finished_at = int(time.time())
+                result["execution_job_status"] = "BLOCKED"
+                result["next_gate"] = "MANUAL_RECONCILIATION"
+        event_row.event_type = event_type
+        event_row.status = "COMPLETED"
+        event_row.result_json = canonical_json(result)
+        db.commit()
+    return result
+
+
 def process_revolut_event(payload: bytes, timestamp_header: str | None,
                           signature_header: str | None) -> dict:
     if not verify_revolut_signature(payload, timestamp_header, signature_header):
@@ -319,7 +604,8 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
     provider_order_id = event.get("order_id")
     if not isinstance(event_type, str) or not isinstance(provider_order_id, str):
         raise HTTPException(status_code=400, detail="Revolut event and order_id are required")
-    if event_type != "ORDER_COMPLETED":
+    supported_events = {"ORDER_COMPLETED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED"}
+    if event_type not in supported_events:
         return {"status": "IGNORED", "event_type": event_type}
     try:
         provider_order_id = str(uuid.UUID(provider_order_id))
@@ -340,6 +626,14 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
         raise HTTPException(status_code=503, detail="authoritative Revolut order lookup failed") from exc
     if not isinstance(provider_order, dict):
         raise HTTPException(status_code=502, detail="Revolut returned an invalid order")
+    if provider_order.get("type") == "refund":
+        return _process_revolut_refund_event(
+            event_type=event_type,
+            refund_order_id=provider_order_id,
+            refund_order=provider_order,
+        )
+    if event_type != "ORDER_COMPLETED":
+        return {"status": "IGNORED", "event_type": event_type}
     if provider_order.get("state") != "completed":
         # The webhook is asynchronous; ask Revolut to retry rather than recording a provisional state.
         raise HTTPException(status_code=503, detail="Revolut order is not yet completed")
