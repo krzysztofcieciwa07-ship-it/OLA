@@ -1502,3 +1502,28 @@ def test_revolut_order_discovery_returns_complete_empty_result_without_bound_ord
         "backlog": 0,
         "results": [],
     }
+
+
+def test_revolut_reconciler_returns_completed_empty_result_without_bound_orders(monkeypatch):
+    seed = _seed_order(state="CREATING")
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.provider_order_id = None
+        order.checkout_url = None
+        db.commit()
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda *args, **kwargs: pytest.fail("order list must not be queried without bound OLA orders"),
+    )
+
+    result = revolut_merchant.reconcile_pending_revolut_refunds(limit=5)
+
+    assert result["status"] == "COMPLETED"
+    assert result["scan_complete"] is True
+    assert result["scan_error_codes"] == []
+    assert result["checked"] == 0
+    assert result["retry_required"] == 0
+    assert result["discovered_payments"] == 0
+    assert result["discovered_refunds"] == 0
