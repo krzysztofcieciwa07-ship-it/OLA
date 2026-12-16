@@ -170,6 +170,56 @@ def test_paid_checkout_creation_requires_tenant_role(monkeypatch):
         assert "role 'tenant' is required" in response.text
 
 
+def test_human_gate_rejects_non_tenant_checkout_requester(monkeypatch):
+    ctx = _seed_paid_order(monkeypatch)
+    with SessionLocal() as db:
+        requester = db.get(ApiKey, ctx["requester_id"])
+        requester.role = "report_reviewer"
+        db.commit()
+
+    response = _approve(ctx)
+    assert response.status_code == 403, response.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ctx["order_id"]
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == ctx["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert job is None
+    assert approvals == []
+
+
+def test_worker_rechecks_tenant_requester_identity_before_execution(monkeypatch):
+    ctx = _seed_paid_order(monkeypatch)
+    response = _approve(ctx)
+    assert response.status_code == 200, response.text
+    job_id = response.json()["execution_job_id"]
+
+    with SessionLocal() as db:
+        requester = db.get(ApiKey, ctx["requester_id"])
+        requester.role = "report_reviewer"
+        db.commit()
+
+    from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+    runner_calls = []
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(
+            job_id,
+            runner=lambda *args, **kwargs: runner_calls.append(True) or {},
+        )
+
+    assert exc.value.code == 409
+    assert runner_calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, ctx["order_id"])
+    assert job.status == "BLOCKED"
+    assert job.attempt_count == 0
+    assert order.status == "BLOCKED"
+
+
 def test_paid_order_approval_requires_second_identity_and_binds_payment_and_tip(monkeypatch):
     ctx = _seed_paid_order(monkeypatch)
     response = _approve(ctx)
