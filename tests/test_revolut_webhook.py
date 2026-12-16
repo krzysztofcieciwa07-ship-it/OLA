@@ -560,7 +560,7 @@ def test_revolut_pending_refund_is_persisted_and_reconciled_to_final_state(monke
         "refund": {
             "id": refund_order_id,
             "type": "refund",
-            "state": "processing",
+            "state": "completed",
             "related_order_id": seed["provider_order_id"],
             "amount": 500,
             "currency": "EUR",
@@ -581,6 +581,7 @@ def test_revolut_pending_refund_is_persisted_and_reconciled_to_final_state(monke
     pending = revolut_merchant.process_revolut_event(payload, timestamp, signature)
     assert pending["status"] == "REFUND_PENDING"
     assert pending["manual_reconciliation_required"] is False
+    assert pending["provider_reflection_pending"] is True
     with SessionLocal() as db:
         inbox = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == pending["event_id"]))
         order = db.get(CheckoutOrder, seed["order_id"])
