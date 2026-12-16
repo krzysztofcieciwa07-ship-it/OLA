@@ -107,15 +107,6 @@ def _payload(seed: dict, *, event_type: str = "ORDER_COMPLETED", ext_ref: str | 
 
 
 def _enable_webhook_secrets(monkeypatch, *, stub_discovery: bool = True):
-    # This module uses one SQLite database across tests. The production reconciler
-    # is intentionally global per DB, so clear prior test inbox work before each
-    # scenario and let that scenario create only the rows it expects to reconcile.
-    with SessionLocal() as db:
-        db.execute(delete(RevolutEvent).where(
-            RevolutEvent.status.in_(("PENDING", "PROCESSING"))
-        ))
-        db.commit()
-
     monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", SECRET)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRET_PREVIOUS", raising=False)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRETS", raising=False)
@@ -128,7 +119,6 @@ def _enable_webhook_secrets(monkeypatch, *, stub_discovery: bool = True):
                 "scan_complete": True,
                 "scan_deferred": False,
                 "scan_requests": 0,
-                "scan_error_codes": [],
                 "listed_orders": 0,
                 "refund_candidates": 0,
                 "discovered": 0,
@@ -509,93 +499,6 @@ def test_revolut_completed_refund_updates_original_order_and_is_idempotent(
     assert proof["refund_revolut_order_id"] == refund_order_id
     assert proof["original_revolut_order_id"] == seed["provider_order_id"]
     assert proof["execution_authorized"] is False
-
-
-def test_duplicate_refund_finalizer_does_not_overwrite_newer_locked_result(monkeypatch):
-    from app.models import CheckoutOrderControl
-
-    _enable_webhook_secrets(monkeypatch)
-    seed = _seed_order(state="PAID_PENDING_REVIEW")
-    refund_order_id = str(uuid.uuid4())
-    event_key = f"revolut:{refund_order_id}:REFUND_FINAL"
-    refund_order = {
-        "id": refund_order_id,
-        "type": "refund",
-        "state": "completed",
-        "related_order_id": seed["provider_order_id"],
-        "amount": 500,
-        "currency": "EUR",
-    }
-    # This worker performs its provider read before another duplicate delivery wins
-    # the final DB transaction. Its provider snapshot is deliberately older.
-    monkeypatch.setattr(
-        revolut_merchant,
-        "retrieve_revolut_order",
-        lambda _provider_id: _authoritative_order(seed, refunded_amount=500),
-    )
-    cached_result = {
-        "status": "REFUNDED",
-        "provider": "revolut",
-        "event_id": event_key,
-        "refund_order_id": refund_order_id,
-        "provider_order_id": seed["provider_order_id"],
-        "order_id": seed["order_id"],
-        "refund_status": "COMPLETED",
-        "refund_amount_minor": 500,
-        "refunded_amount_minor": 9900,
-        "payment": "REFUNDED",
-        "execution_authorized": False,
-        "next_gate": "MANUAL_RECONCILIATION",
-    }
-    original_begin = revolut_merchant.begin_write_transaction
-    raced = {"done": False}
-
-    def simulate_other_finalizer(db, *, tenant_id=None):
-        if not raced["done"]:
-            raced["done"] = True
-            with SessionLocal() as concurrent_db:
-                event_row = concurrent_db.scalar(select(RevolutEvent).where(
-                    RevolutEvent.event_key == event_key
-                ))
-                order = concurrent_db.get(CheckoutOrder, seed["order_id"])
-                control = concurrent_db.scalar(select(CheckoutOrderControl).where(
-                    CheckoutOrderControl.order_id == seed["order_id"]
-                ))
-                assert event_row is not None and order is not None
-                event_row.status = "COMPLETED"
-                event_row.result_json = json.dumps(cached_result, sort_keys=True)
-                order.status = "REFUNDED"
-                order.payment_result_json = json.dumps(cached_result, sort_keys=True)
-                if control is not None:
-                    control.status = "REFUNDED"
-                concurrent_db.commit()
-        return original_begin(db, tenant_id=tenant_id)
-
-    monkeypatch.setattr(
-        revolut_merchant,
-        "begin_write_transaction",
-        simulate_other_finalizer,
-    )
-    result = revolut_merchant._process_revolut_refund_event(
-        event_type="ORDER_COMPLETED",
-        refund_order_id=refund_order_id,
-        refund_order=refund_order,
-    )
-
-    assert raced["done"] is True
-    assert result == cached_result
-    with SessionLocal() as db:
-        event_row = db.scalar(select(RevolutEvent).where(
-            RevolutEvent.event_key == event_key
-        ))
-        order = db.get(CheckoutOrder, seed["order_id"])
-        control = db.scalar(select(CheckoutOrderControl).where(
-            CheckoutOrderControl.order_id == seed["order_id"]
-        ))
-    assert event_row.status == "COMPLETED"
-    assert json.loads(event_row.result_json) == cached_result
-    assert order.status == "REFUNDED"
-    assert control.status == "REFUNDED"
 
 
 def test_revolut_failed_refund_does_not_mark_original_payment_refunded(monkeypatch):
@@ -1708,16 +1611,6 @@ def test_idempotent_revolut_checkout_fails_closed_when_payment_scan_is_incomplet
 def test_revolut_order_discovery_returns_complete_empty_result_without_bound_orders(monkeypatch):
     seed = _seed_order(state="CREATING")
     with SessionLocal() as db:
-        # This test specifically exercises a database with no provider-bound OLA
-        # orders. Other cases share the local SQLite database, so isolate them.
-        for bound_order in db.scalars(select(CheckoutOrder).where(
-            CheckoutOrder.payment_provider == "revolut"
-        )).all():
-            bound_order.provider_order_id = None
-            bound_order.checkout_url = None
-        db.execute(delete(RevolutEvent).where(
-            RevolutEvent.status.in_(("PENDING", "PROCESSING"))
-        ))
         order = db.get(CheckoutOrder, seed["order_id"])
         order.provider_order_id = None
         order.checkout_url = None
@@ -1743,8 +1636,6 @@ def test_revolut_order_discovery_returns_complete_empty_result_without_bound_ord
         "discovered": 0,
         "discovered_refunds": 0,
         "discovered_payments": 0,
-        "discovered_terminal_payments": 0,
-        "terminal_candidates": 0,
         "backlog": 0,
         "results": [],
     }
@@ -1753,16 +1644,6 @@ def test_revolut_order_discovery_returns_complete_empty_result_without_bound_ord
 def test_revolut_reconciler_returns_completed_empty_result_without_bound_orders(monkeypatch):
     seed = _seed_order(state="CREATING")
     with SessionLocal() as db:
-        # This test specifically exercises a database with no provider-bound OLA
-        # orders. Other cases share the local SQLite database, so isolate them.
-        for bound_order in db.scalars(select(CheckoutOrder).where(
-            CheckoutOrder.payment_provider == "revolut"
-        )).all():
-            bound_order.provider_order_id = None
-            bound_order.checkout_url = None
-        db.execute(delete(RevolutEvent).where(
-            RevolutEvent.status.in_(("PENDING", "PROCESSING"))
-        ))
         order = db.get(CheckoutOrder, seed["order_id"])
         order.provider_order_id = None
         order.checkout_url = None
@@ -1910,7 +1791,11 @@ def test_idempotent_revolut_checkout_does_not_reuse_link_while_payment_is_active
     monkeypatch.setattr(
         revolut_merchant,
         "retrieve_revolut_order",
-        lambda _provider_id: _authoritative_order(seed, state=provider_state),
+        lambda _provider_id: {
+            "id": seed["provider_order_id"],
+            "type": "payment",
+            "state": provider_state,
+        },
     )
     monkeypatch.setattr(
         main_module,
@@ -2040,7 +1925,11 @@ def test_idempotent_revolut_checkout_requires_new_key_for_terminal_provider_orde
     monkeypatch.setattr(
         revolut_merchant,
         "retrieve_revolut_order",
-        lambda _provider_id: _authoritative_order(seed, state=provider_state),
+        lambda _provider_id: {
+            "id": seed["provider_order_id"],
+            "type": "payment",
+            "state": provider_state,
+        },
     )
     monkeypatch.setattr(
         main_module,

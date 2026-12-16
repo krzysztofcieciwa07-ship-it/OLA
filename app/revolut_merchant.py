@@ -1110,52 +1110,13 @@ def _process_revolut_refund_event(
     }
 
     with SessionLocal() as db:
-        # All Merchant API reads and the evidence append are complete. Serialize only
-        # the short final state transition so sibling refund finalizers cannot both
-        # observe each other as PROCESSING and strand the order in REFUND_PENDING.
-        begin_write_transaction(db, tenant_id=tenant_id)
-        event_row = db.scalar(
-            select(RevolutEvent)
-            .where(RevolutEvent.event_key == event_key)
-            .with_for_update()
-        )
-        order = db.scalar(
-            select(CheckoutOrder)
-            .where(
-                CheckoutOrder.id == ola_order_id,
-                CheckoutOrder.tenant_id == tenant_id,
-                CheckoutOrder.payment_provider == "revolut",
-            )
-            .with_for_update()
-        )
+        event_row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+        order = db.get(CheckoutOrder, ola_order_id)
         if event_row is None or order is None:
             raise HTTPException(503, detail="durable Revolut refund recovery state is unavailable")
-        # A duplicate webhook may have passed the earlier inbox read while another
-        # worker completed this same refund. Re-check the locked row before applying
-        # a provider snapshot that may now be stale.
-        if event_row.status == "COMPLETED":
-            if not event_row.result_json:
-                raise HTTPException(503, detail="completed Revolut refund event has no durable result")
-            try:
-                completed_result = json.loads(event_row.result_json)
-            except (ValueError, TypeError):
-                raise HTTPException(503, detail="completed Revolut refund result is invalid") from None
-            if not isinstance(completed_result, dict):
-                raise HTTPException(503, detail="completed Revolut refund result is invalid")
-            return completed_result
-        if event_row.status not in {"PENDING", "PROCESSING"}:
-            raise HTTPException(409, detail="Revolut refund inbox item is not in a finalizable state")
         if order.provider_order_id not in (None, related_order_id):
             raise HTTPException(409, detail="OLA order changed provider binding during refund processing")
         order.provider_order_id = related_order_id
-        control = db.scalar(select(CheckoutOrderControl).where(
-            CheckoutOrderControl.order_id == ola_order_id,
-            CheckoutOrderControl.tenant_id == tenant_id,
-        ).with_for_update())
-        execution_job = db.scalar(select(CheckoutExecutionJob).where(
-            CheckoutExecutionJob.order_id == ola_order_id,
-            CheckoutExecutionJob.tenant_id == tenant_id,
-        ).with_for_update())
         try:
             payment_result = json.loads(order.payment_result_json or "{}")
         except (ValueError, TypeError):
@@ -1168,61 +1129,13 @@ def _process_revolut_refund_event(
         sibling_rows = db.scalars(
             select(RevolutEvent)
             .where(
-                RevolutEvent.status.in_(("PENDING", "PROCESSING", "COMPLETED")),
+                RevolutEvent.status.in_(("PENDING", "PROCESSING")),
                 RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
                 RevolutEvent.event_key != event_key,
             )
-            .order_by(RevolutEvent.created_at.asc())
-            .with_for_update()
         ).all()
-
-        # Refresh the event's recovery snapshot and sibling group after acquiring
-        # the transaction lock. A sibling may have finalized while this worker waited.
-        pending_snapshot = {}
-        try:
-            pending_snapshot = json.loads(event_row.result_json or "{}")
-        except (ValueError, TypeError):
-            pending_snapshot = {}
-        if not isinstance(pending_snapshot, dict):
-            pending_snapshot = {}
-        sibling_pending_snapshot = {}
-        for sibling in sibling_rows:
-            try:
-                sibling_payload = json.loads(sibling.result_json or "{}")
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(sibling_payload, dict):
-                continue
-            if sibling.status == "COMPLETED" and not (
-                order.status == "REFUND_PENDING"
-                and sibling_payload.get("status") == "REFUND_PENDING"
-            ):
-                continue
-            if (
-                sibling_payload.get("provider_order_id") == related_order_id
-                and sibling_payload.get("order_id") == ola_order_id
-            ):
-                sibling_pending_snapshot = sibling_payload
-                break
-
-        prior_order_status = previous_snapshot_value("previous_order_status", order.status)
-        prior_control_status = previous_snapshot_value(
-            "previous_control_status", control.status if control is not None else None
-        )
-        prior_job_status = previous_snapshot_value(
-            "previous_job_status", execution_job.status if execution_job is not None else "NOT_CREATED"
-        )
-        job_status = execution_job.status if execution_job is not None else "NOT_CREATED"
-        previous_order_status = prior_order_status
-        next_order_status = payment_status or prior_order_status
-        execution_in_progress = previous_snapshot_value(
-            "execution_in_progress", job_status == "RUNNING"
-        )
-
         has_other_pending_refund = False
         for sibling in sibling_rows:
-            if sibling.status not in {"PENDING", "PROCESSING"}:
-                continue
             try:
                 sibling_payload = json.loads(sibling.result_json or "{}")
             except (ValueError, TypeError):
@@ -1361,7 +1274,6 @@ def _process_revolut_refund_event(
                     RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
                     RevolutEvent.event_key != event_key,
                 )
-                .with_for_update()
             ).all()
             for sibling_final in sibling_final_rows:
                 try:
@@ -1884,7 +1796,6 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
             discovery.update({
                 "scan_complete": False,
                 "scan_deferred": False,
-                "scan_error_codes": [type(exc).__name__[:64]],
                 "scan_error_code": type(exc).__name__[:64],
             })
             results.append({
@@ -1892,13 +1803,6 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
                 "source": "ORDER_LIST_RECONCILIATION",
                 "error_code": type(exc).__name__[:64],
             })
-
-    # The discovery adapter can be replaced by a test/provider adapter. Keep the
-    # public result schema stable even when an adapter omits optional diagnostics.
-    scan_error_codes = discovery.get("scan_error_codes")
-    if not isinstance(scan_error_codes, list):
-        scan_error_codes = []
-    discovery["scan_error_codes"] = scan_error_codes
 
     retry_required_count = sum(item.get("status") == "RETRY_REQUIRED" for item in results)
     discovery_backlog = discovery["backlog"]
@@ -1917,7 +1821,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "scan_complete": discovery["scan_complete"],
         "scan_deferred": discovery["scan_deferred"],
         "scan_requests": discovery["scan_requests"],
-        "scan_error_codes": scan_error_codes,
+        "scan_error_codes": discovery["scan_error_codes"],
         "listed_orders": discovery["listed_orders"],
         "refund_candidates": discovery["refund_candidates"],
         "payment_candidates": discovery["payment_candidates"],

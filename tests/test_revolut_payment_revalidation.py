@@ -4,7 +4,7 @@ import time
 import uuid
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.database import SessionLocal, append_evidence_atomic
 from app.models import CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord, RevolutEvent
@@ -179,13 +179,6 @@ def test_human_gate_blocks_durable_pending_revolut_refund_inbox(monkeypatch):
     assert order.status == "PAID_PENDING_REVIEW"
     assert job is None
     assert approvals == []
-    # Tests share the local SQLite database. Remove this synthetic orphan inbox
-    # row so later reconciliation tests only see the events they create themselves.
-    with SessionLocal() as db:
-        db.execute(delete(RevolutEvent).where(
-            RevolutEvent.event_key == f"revolut:{refund_order_id}:REFUND_FINAL"
-        ))
-        db.commit()
 
 
 def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch):
@@ -414,11 +407,6 @@ def test_human_gate_rejects_refund_discovered_without_webhook(monkeypatch):
 
 def test_worker_preflight_rejects_refund_discovered_without_webhook(monkeypatch):
     seed = _seed_revolut_paid_order(monkeypatch)
-    monkeypatch.setattr(
-        revolut_merchant,
-        "retrieve_revolut_order",
-        lambda provider_id: _authoritative(seed, refunded_amount=0),
-    )
     approved = _approve(seed)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
@@ -467,11 +455,6 @@ def test_worker_preflight_rejects_refund_discovered_without_webhook(monkeypatch)
 
 def test_worker_post_claim_rechecks_missed_refunds_before_nina(monkeypatch):
     seed = _seed_revolut_paid_order(monkeypatch)
-    monkeypatch.setattr(
-        revolut_merchant,
-        "retrieve_revolut_order",
-        lambda provider_id: _authoritative(seed, refunded_amount=0),
-    )
     approved = _approve(seed)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
@@ -564,11 +547,6 @@ def test_human_gate_fails_closed_when_refund_discovery_is_incomplete(monkeypatch
 
 def test_worker_fails_closed_when_refund_discovery_is_incomplete(monkeypatch):
     seed = _seed_revolut_paid_order(monkeypatch)
-    monkeypatch.setattr(
-        revolut_merchant,
-        "retrieve_revolut_order",
-        lambda provider_id: _authoritative(seed, refunded_amount=0),
-    )
     approved = _approve(seed)
     assert approved.status_code == 200, approved.text
     job_id = approved.json()["execution_job_id"]
