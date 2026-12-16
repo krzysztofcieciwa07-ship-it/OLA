@@ -1662,7 +1662,11 @@ def reconcile_revolut_payment_order(
     if provider_order.get("type") != "payment":
         return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
     if provider_order.get("state") != "completed":
-        return {"status": "PAYMENT_NOT_COMPLETED", "provider_order_id": normalized_provider_id}
+        return {
+            "status": "PAYMENT_NOT_COMPLETED",
+            "provider_order_id": normalized_provider_id,
+            "provider_state": provider_order.get("state"),
+        }
 
     with SessionLocal() as db:
         order = db.scalar(select(CheckoutOrder).where(
