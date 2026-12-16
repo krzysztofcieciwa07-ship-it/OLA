@@ -778,31 +778,80 @@ def create_revolut_checkout_session(
             # Merchant order creation has no create-order idempotency contract.
             # Leave CREATING and require reconciliation rather than risk a second charge/order.
             raise HTTPException(status_code=502, detail="Revolut checkout creation failed or is ambiguous; manual reconciliation is required") from exc
+        # A webhook may win the race between the provider create response and
+        # this local persistence step. Lock the reservation and only advance
+        # CREATING -> CHECKOUT_CREATED; never overwrite a later payment/refund state.
         with SessionLocal() as db:
-            order = db.get(CheckoutOrder, order_id)
-            if order is None or order.payment_provider != "revolut":
+            order = db.scalar(
+                select(CheckoutOrder)
+                .where(
+                    CheckoutOrder.id == order_id,
+                    CheckoutOrder.tenant_id == tenant_id,
+                    CheckoutOrder.payment_provider == "revolut",
+                )
+                .with_for_update()
+            )
+            if order is None:
                 raise HTTPException(status_code=503, detail="Revolut checkout reservation is unavailable")
             if order.provider_order_id not in (None, created["provider_order_id"]):
                 raise HTTPException(status_code=409, detail="OLA order is already bound to another Revolut order")
-            order.provider_order_id = created["provider_order_id"]
-            order.checkout_url = created["checkout_url"]
-            order.provider_amount_minor = created["amount_minor"]
-            order.provider_currency = created["currency"]
-            order.status = "CHECKOUT_CREATED"
-            control = db.scalar(select(CheckoutOrderControl).where(
-                CheckoutOrderControl.order_id == order_id,
-                CheckoutOrderControl.tenant_id == tenant_id,
-            ))
-            if control is not None and control.status == "CREATING":
-                control.status = "CHECKOUT_CREATED"
-            db.commit()
-        reused_order = {
-            "order_id": order_id,
-            "provider_order_id": created["provider_order_id"],
-            "checkout_url": created["checkout_url"],
-            "amount_minor": created["amount_minor"],
-            "currency": created["currency"],
-        }
+
+            if order.status == "CREATING":
+                order.provider_order_id = created["provider_order_id"]
+                order.checkout_url = created["checkout_url"]
+                order.provider_amount_minor = created["amount_minor"]
+                order.provider_currency = created["currency"]
+                order.status = "CHECKOUT_CREATED"
+                control = db.scalar(select(CheckoutOrderControl).where(
+                    CheckoutOrderControl.order_id == order_id,
+                    CheckoutOrderControl.tenant_id == tenant_id,
+                ).with_for_update())
+                if control is not None and control.status == "CREATING":
+                    control.status = "CHECKOUT_CREATED"
+                db.commit()
+                reused_order = {
+                    "order_id": order_id,
+                    "provider_order_id": created["provider_order_id"],
+                    "checkout_url": created["checkout_url"],
+                    "amount_minor": created["amount_minor"],
+                    "currency": created["currency"],
+                }
+            elif order.status in {
+                "PAID_PENDING_REVIEW", "COMPLETED", "EXECUTED_REVIEW_REQUIRED",
+                "EXECUTED_BLOCKED", "FAILED", "INTERRUPTED", "BLOCKED",
+                "REPORT_APPROVED", "REPORT_DELIVERED",
+                "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED",
+            }:
+                if order.provider_order_id != created["provider_order_id"]:
+                    raise HTTPException(status_code=409, detail="advanced Revolut order is bound to another provider order")
+                try:
+                    stored_payment = json.loads(order.payment_result_json or "")
+                except (ValueError, TypeError):
+                    raise HTTPException(status_code=503, detail="advanced Revolut payment result is invalid") from None
+                if not isinstance(stored_payment, dict):
+                    raise HTTPException(status_code=503, detail="advanced Revolut payment result must be an object")
+                refund_state = order.status in {"REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"}
+                existing_payment_state = {
+                    "status": order.status,
+                    "provider": "revolut",
+                    "order_id": order.id,
+                    "provider_order_id": order.provider_order_id,
+                    "payment": order.status if refund_state else "CONFIRMED",
+                    "payment_result": stored_payment,
+                    "execution_authorized": False if refund_state else stored_payment.get("execution_authorized", False),
+                    "next_gate": (
+                        "REFUND_RECONCILIATION" if order.status == "REFUND_PENDING"
+                        else "MANUAL_RECONCILIATION" if refund_state
+                        else stored_payment.get("next_gate")
+                    ),
+                }
+            else:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Revolut checkout is being reconciled; payment link is withheld until its state is final",
+                )
+        if existing_payment_state is not None:
+            return existing_payment_state
 
     append_record(tenant_id, "revolut.checkout_created", {
         "ola_order_id": reused_order["order_id"],
