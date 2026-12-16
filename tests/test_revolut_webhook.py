@@ -710,6 +710,71 @@ def test_revolut_failed_pending_refund_restores_previous_payment_state(monkeypat
 
 
 
+def test_terminal_refund_processing_claim_is_durable_and_recoverable(monkeypatch):
+    from app.revolut_merchant import RevolutPaymentStateError
+
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    refund_order_id = str(uuid.uuid4())
+    current = {
+        "refund": {
+            "id": refund_order_id,
+            "type": "refund",
+            "state": "failed",
+            "related_order_id": seed["provider_order_id"],
+            "amount": 500,
+            "currency": "EUR",
+        },
+        "original": _authoritative_order(seed),
+    }
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: current["refund"] if order_id == refund_order_id else current["original"],
+    )
+    real_append = revolut_merchant.append_evidence_atomic
+
+    def simulate_interrupted_finalization(*args, **kwargs):
+        raise RuntimeError("simulated failure after durable PROCESSING claim")
+
+    monkeypatch.setattr(
+        revolut_merchant, "append_evidence_atomic", simulate_interrupted_finalization
+    )
+    payload = _refund_payload(refund_order_id, event_type="ORDER_PAYMENT_FAILED")
+    timestamp, signature = _signed(payload)
+    with pytest.raises(RuntimeError, match="simulated failure"):
+        revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    with SessionLocal() as db:
+        inbox = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_order_id}:REFUND_FINAL"
+        ))
+        order = db.get(CheckoutOrder, seed["order_id"])
+        processing = json.loads(inbox.result_json)
+    assert inbox.status == "PROCESSING"
+    assert processing["provider_order_id"] == seed["provider_order_id"]
+    assert processing["order_id"] == seed["order_id"]
+
+    with pytest.raises(RevolutPaymentStateError) as exc:
+        revolut_merchant.assert_revolut_payment_current(order)
+    assert exc.value.terminal_status == "REFUND_PENDING"
+
+    monkeypatch.setattr(revolut_merchant, "append_evidence_atomic", real_append)
+    reconciled = revolut_merchant.reconcile_pending_revolut_refunds()
+    refund_result = next(
+        item for item in reconciled["results"]
+        if item.get("event_id") == f"revolut:{refund_order_id}:REFUND_FINAL"
+    )
+    assert refund_result["refund_status"] == "FAILED"
+    with SessionLocal() as db:
+        inbox = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_order_id}:REFUND_FINAL"
+        ))
+        restored = db.get(CheckoutOrder, seed["order_id"])
+    assert inbox.status == "COMPLETED"
+    assert restored.status == "PAID_PENDING_REVIEW"
+
+
 def test_reconciliation_recovers_refund_in_processing_state(monkeypatch):
     _enable_webhook_secrets(monkeypatch)
     seed = _seed_order(state="PAID_PENDING_REVIEW")
