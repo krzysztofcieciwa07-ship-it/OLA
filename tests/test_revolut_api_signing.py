@@ -81,6 +81,33 @@ def test_revolut_api_signature_rejects_non_utf8_body():
         )
 
 
+def test_revolut_checkout_configuration_fails_closed_without_webhook_secret(monkeypatch):
+    monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
+    monkeypatch.setenv("REVOLUT_API_SIGNING_REQUIRED", "false")
+    monkeypatch.delenv("REVOLUT_API_SIGNING_PRIVATE_KEY_PEM", raising=False)
+    monkeypatch.delenv("REVOLUT_WEBHOOK_SECRET", raising=False)
+    monkeypatch.delenv("REVOLUT_WEBHOOK_SECRET_PREVIOUS", raising=False)
+    monkeypatch.delenv("REVOLUT_WEBHOOK_SECRETS", raising=False)
+    monkeypatch.setenv("OLA_REVOLUT_AMOUNT_MINOR", "9900")
+    monkeypatch.setenv("OLA_REVOLUT_CURRENCY", "EUR")
+
+    with pytest.raises(RuntimeError, match="REVOLUT_WEBHOOK_SECRET"):
+        revolut_merchant.validate_revolut_configuration()
+
+
+def test_revolut_checkout_configuration_accepts_webhook_secret(monkeypatch):
+    monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
+    monkeypatch.setenv("REVOLUT_API_SIGNING_REQUIRED", "false")
+    monkeypatch.delenv("REVOLUT_API_SIGNING_PRIVATE_KEY_PEM", raising=False)
+    monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", "sandbox-webhook-secret")
+    monkeypatch.setenv("OLA_REVOLUT_AMOUNT_MINOR", "9900")
+    monkeypatch.setenv("OLA_REVOLUT_CURRENCY", "EUR")
+
+    assert revolut_merchant.validate_revolut_configuration() == (9900, "EUR")
+
+
 def test_revolut_signing_policy_is_explicit_in_production(monkeypatch):
     monkeypatch.setenv("REVOLUT_ENVIRONMENT", "production")
     monkeypatch.setenv("REVOLUT_LIVE_PAYMENTS_ENABLED", "true")
