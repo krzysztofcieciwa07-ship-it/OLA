@@ -644,9 +644,29 @@ def _process_revolut_refund_event(
             prior_payment_state = {}
         if not isinstance(prior_payment_state, dict):
             prior_payment_state = {}
+        known_completed_previous_refunds_minor = 0
+        for sibling in sibling_rows:
+            if sibling.status != "COMPLETED":
+                continue
+            try:
+                sibling_payload = json.loads(sibling.result_json or "{}")
+            except (ValueError, TypeError):
+                continue
+            if (
+                isinstance(sibling_payload, dict)
+                and sibling_payload.get("provider_order_id") == related_order_id
+                and sibling_payload.get("order_id") == order.id
+                and sibling_payload.get("status") != "REFUND_PENDING"
+                and sibling_payload.get("refund_status") == "COMPLETED"
+            ):
+                sibling_amount = sibling_payload.get("refund_amount_minor")
+                if type(sibling_amount) is not int or sibling_amount <= 0:
+                    raise HTTPException(503, detail="Revolut completed sibling refund amount is invalid")
+                known_completed_previous_refunds_minor += sibling_amount
+
         previous_refunded_amount_minor = previous_snapshot_value(
             "previous_refunded_amount_minor",
-            original_order.get("refunded_amount", 0),
+            known_completed_previous_refunds_minor,
         )
         if (
             type(previous_refunded_amount_minor) is not int
@@ -741,10 +761,16 @@ def _process_revolut_refund_event(
                 or sibling_payload.get("order_id") != order.id
             ):
                 continue
+            # A sibling terminal refund that is already represented by the baseline
+            # is not added again. A refund still fencing the group (even if its own
+            # inbox row reached COMPLETED) contributes to the pending group's total.
             sibling_completed = (
-                sibling_payload.get("refund_status") == "COMPLETED"
-                if sibling.status == "COMPLETED"
-                else str(sibling_payload.get("refund_state", "")).upper() == "COMPLETED"
+                sibling.status in {"PENDING", "PROCESSING"}
+                and str(sibling_payload.get("refund_state", "")).upper() == "COMPLETED"
+            ) or (
+                sibling.status == "COMPLETED"
+                and sibling_payload.get("status") == "REFUND_PENDING"
+                and sibling_payload.get("refund_status") == "COMPLETED"
             )
             if sibling_completed:
                 sibling_amount = sibling_payload.get("refund_amount_minor")
