@@ -472,10 +472,10 @@ def _process_revolut_refund_event(
             return fallback
 
         prior_order_status = previous_snapshot_value("previous_order_status", order.status)
-        prior_control_status = pending_snapshot.get(
+        prior_control_status = previous_snapshot_value(
             "previous_control_status", control.status if control is not None else None
         )
-        prior_job_status = pending_snapshot.get(
+        prior_job_status = previous_snapshot_value(
             "previous_job_status", job.status if job is not None else "NOT_CREATED"
         )
         try:
@@ -672,7 +672,7 @@ def _process_revolut_refund_event(
         ola_order_id = order.id
         job_status = job.status if job is not None else "NOT_CREATED"
         execution_in_progress = (
-            pending_snapshot.get("execution_in_progress", job_status == "RUNNING")
+            previous_snapshot_value("execution_in_progress", job_status == "RUNNING")
         )
 
     with SessionLocal() as db:
