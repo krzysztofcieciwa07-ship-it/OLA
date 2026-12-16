@@ -1973,8 +1973,12 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
     provider_order_id = event.get("order_id")
     if not isinstance(event_type, str) or not isinstance(provider_order_id, str):
         raise HTTPException(status_code=400, detail="Revolut event and order_id are required")
+    # Automatic capture may emit ORDER_AUTHORISED before ORDER_COMPLETED.
+    # It is informational only: acknowledge it without a provider lookup or OLA state change.
+    if event_type == "ORDER_AUTHORISED":
+        return {"status": "IGNORED", "event_type": event_type}
     supported_events = {
-        "ORDER_COMPLETED", "ORDER_AUTHORISED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED",
+        "ORDER_COMPLETED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED",
         "ORDER_CANCELLED", "ORDER_FAILED",
     }
     if event_type not in supported_events:
