@@ -104,6 +104,7 @@ def _configure_revolut_webhook_registration(monkeypatch, **overrides):
         "url": expected_url,
         "events": [
             "ORDER_COMPLETED",
+            "ORDER_AUTHORISED",
             "ORDER_PAYMENT_DECLINED",
             "ORDER_PAYMENT_FAILED",
             "ORDER_CANCELLED",
