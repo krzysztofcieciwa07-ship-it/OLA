@@ -463,7 +463,11 @@ def assert_revolut_payment_current(order: CheckoutOrder) -> dict:
 
 
 def _process_revolut_refund_event(
-    *, event_type: str, refund_order_id: str, refund_order: dict,
+    *,
+    event_type: str,
+    refund_order_id: str,
+    refund_order: dict,
+    first_seen_at: int | None = None,
 ) -> dict:
     """Apply a terminal refund notification to the original tenant-bound OLA order."""
     try:
@@ -656,9 +660,13 @@ def _process_revolut_refund_event(
                         previous = json.loads(pending.result_json)
                     except (ValueError, TypeError):
                         previous = {}
-                first_seen_at = previous.get("first_seen_at")
-                if type(first_seen_at) is not int:
-                    first_seen_at = pending.created_at if pending else now
+                stored_first_seen_at = previous.get("first_seen_at")
+                if type(stored_first_seen_at) is int:
+                    first_seen_at_value = stored_first_seen_at
+                elif type(first_seen_at) is int and first_seen_at > 0:
+                    first_seen_at_value = first_seen_at
+                else:
+                    first_seen_at_value = pending.created_at if pending else now
                 pending_result = {
                     "status": "REFUND_PENDING",
                     "provider": "revolut",
@@ -672,7 +680,7 @@ def _process_revolut_refund_event(
                     "refunded_amount_minor": refunded_amount,
                     "provider_reflection_pending": refund_reflection_pending,
                     "currency": currency,
-                    "first_seen_at": first_seen_at,
+                    "first_seen_at": first_seen_at_value,
                     "last_checked_at": now,
                     "previous_order_status": previous_snapshot_value("previous_order_status", order.status),
                     "previous_control_status": previous_snapshot_value(
@@ -761,7 +769,7 @@ def _process_revolut_refund_event(
                             "refund_amount_minor": amount,
                             "currency": currency,
                             "state": refund_state.upper() or "UNKNOWN",
-                            "first_seen_at": first_seen_at,
+                            "first_seen_at": first_seen_at_value,
                             "manual_reconciliation_required": pending_result["manual_reconciliation_required"],
                         },
                     })
@@ -1052,8 +1060,189 @@ def _process_revolut_refund_event(
     return result
 
 
+REFUND_DISCOVERY_LOOKBACK_SECONDS = 50 * 60 * 60
+REFUND_DISCOVERY_PAGE_SIZE = 100
+REFUND_DISCOVERY_MAX_REQUESTS = 16
+REFUND_DISCOVERY_MIN_WINDOW_MS = 1000
+
+
+def _merchant_datetime_from_ms(timestamp_ms: int) -> str:
+    return (
+        datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _merchant_datetime_to_seconds(value: object) -> int:
+    if not isinstance(value, str) or not value:
+        raise RuntimeError("refund order is missing provider created_at")
+    try:
+        normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise RuntimeError("refund order has invalid provider created_at") from exc
+    if parsed.tzinfo is None:
+        raise RuntimeError("refund order created_at is missing a timezone")
+    return int(parsed.timestamp())
+
+
+def _list_revolut_orders_window(
+    start_ms: int,
+    end_ms: int,
+    *,
+    budget: dict,
+    depth: int = 0,
+) -> list[dict]:
+    """Fetch every order in a time window; split saturated pages instead of dropping older rows."""
+    if type(start_ms) is not int or type(end_ms) is not int or start_ms < 0 or end_ms <= start_ms:
+        raise ValueError("invalid Revolut order discovery time window")
+    if budget.get("requests", 0) >= budget.get("max_requests", REFUND_DISCOVERY_MAX_REQUESTS):
+        raise RuntimeError("Revolut refund discovery request budget exhausted")
+
+    query = urlencode({
+        "limit": REFUND_DISCOVERY_PAGE_SIZE,
+        "from": _merchant_datetime_from_ms(start_ms),
+        "to": _merchant_datetime_from_ms(end_ms),
+    })
+    budget["requests"] = budget.get("requests", 0) + 1
+    response = _api_request("GET", "/api/orders", query=query)
+    orders = response.get("orders") if isinstance(response, dict) else None
+    if not isinstance(orders, list) or len(orders) > REFUND_DISCOVERY_PAGE_SIZE:
+        raise RuntimeError("Revolut order-list response is incomplete or invalid")
+    if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in orders):
+        raise RuntimeError("Revolut order-list contains an invalid order entry")
+
+    if len(orders) < REFUND_DISCOVERY_PAGE_SIZE:
+        return orders
+
+    if depth >= 24 or end_ms - start_ms <= REFUND_DISCOVERY_MIN_WINDOW_MS:
+        raise RuntimeError("Revolut order-list time window remains saturated at minimum resolution")
+
+    midpoint = start_ms + (end_ms - start_ms) // 2
+    if midpoint <= start_ms or midpoint >= end_ms:
+        raise RuntimeError("Revolut order-list time window cannot be split safely")
+    left = _list_revolut_orders_window(
+        start_ms, midpoint, budget=budget, depth=depth + 1,
+    )
+    right = _list_revolut_orders_window(
+        midpoint, end_ms, budget=budget, depth=depth + 1,
+    )
+    merged = {}
+    for item in left + right:
+        merged[item["id"]] = item
+    return list(merged.values())
+
+
+def _discover_missing_revolut_refunds(
+    *,
+    now: int,
+    limit: int,
+    max_requests: int = REFUND_DISCOVERY_MAX_REQUESTS,
+) -> dict:
+    """Discover refunds whose webhook never created a durable inbox row."""
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("refund discovery limit must be between 1 and 20")
+    if type(max_requests) is not int or not 1 <= max_requests <= 64:
+        raise ValueError("refund discovery request budget must be between 1 and 64")
+
+    with SessionLocal() as db:
+        known_rows = db.execute(select(
+            CheckoutOrder.provider_order_id, CheckoutOrder.id
+        ).where(
+            CheckoutOrder.payment_provider == "revolut",
+            CheckoutOrder.provider_order_id.is_not(None),
+        )).all()
+        known_orders = {
+            provider_order_id: order_id
+            for provider_order_id, order_id in known_rows
+            if isinstance(provider_order_id, str)
+        }
+        if not known_orders:
+            return {
+                "scan_complete": True,
+                "scan_requests": 0,
+                "listed_orders": 0,
+                "refund_candidates": 0,
+                "discovered": 0,
+                "backlog": 0,
+                "results": [],
+            }
+
+    end_ms = now * 1000
+    start_ms = max(0, now - REFUND_DISCOVERY_LOOKBACK_SECONDS) * 1000
+    budget = {"requests": 0, "max_requests": max_requests}
+    orders = _list_revolut_orders_window(start_ms, end_ms, budget=budget)
+    candidates = {}
+    for item in orders:
+        if item.get("type") != "refund":
+            continue
+        refund_order_id = item.get("id")
+        related_order_id = item.get("related_order_id")
+        try:
+            refund_order_id = str(uuid.UUID(refund_order_id))
+            related_order_id = str(uuid.UUID(related_order_id))
+        except (ValueError, TypeError, AttributeError):
+            raise RuntimeError("Revolut order-list contains a refund with invalid correlation")
+        if related_order_id not in known_orders:
+            continue
+        created_at = _merchant_datetime_to_seconds(item.get("created_at"))
+        candidates[refund_order_id] = {
+            "related_order_id": related_order_id,
+            "created_at": created_at,
+        }
+
+    with SessionLocal() as db:
+        existing_keys = set(db.scalars(select(RevolutEvent.event_key).where(
+            RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+            RevolutEvent.created_at >= now - REFUND_DISCOVERY_LOOKBACK_SECONDS - 60,
+        )).all())
+
+    missing = [
+        (refund_order_id, details)
+        for refund_order_id, details in candidates.items()
+        if f"revolut:{refund_order_id}:REFUND_FINAL" not in existing_keys
+    ]
+    missing.sort(key=lambda item: (item[1]["created_at"], item[0]))
+
+    results = []
+    for refund_order_id, details in missing[:limit]:
+        try:
+            refund_order = retrieve_revolut_order(refund_order_id)
+            if (
+                not isinstance(refund_order, dict)
+                or refund_order.get("id") != refund_order_id
+                or refund_order.get("type") != "refund"
+                or refund_order.get("related_order_id") != details["related_order_id"]
+            ):
+                raise RuntimeError("Revolut refund detail does not match order-list correlation")
+            results.append(_process_revolut_refund_event(
+                event_type="ORDER_LIST_RECONCILIATION",
+                refund_order_id=refund_order_id,
+                refund_order=refund_order,
+                first_seen_at=details["created_at"],
+            ))
+        except Exception as exc:
+            results.append({
+                "status": "RETRY_REQUIRED",
+                "refund_order_id": refund_order_id,
+                "error_code": type(exc).__name__[:64],
+                "source": "ORDER_LIST_RECONCILIATION",
+            })
+
+    return {
+        "scan_complete": True,
+        "scan_requests": budget["requests"],
+        "listed_orders": len(orders),
+        "refund_candidates": len(candidates),
+        "discovered": len(results),
+        "backlog": max(0, len(missing) - len(results)),
+        "results": results,
+    }
+
+
 def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None) -> dict:
-    """Poll durable pending refunds; call from a protected scheduler every few minutes."""
+    """Poll known refund inbox rows and backfill refunds missed by webhook delivery."""
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("refund reconciliation limit must be between 1 and 20")
     checked_at = int(time.time()) if now is None else int(now)
@@ -1108,12 +1297,45 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
                 "event_id": event_key,
                 "error_code": type(exc).__name__[:64],
             })
+
+    discovery = {
+        "scan_complete": True,
+        "scan_requests": 0,
+        "listed_orders": 0,
+        "refund_candidates": 0,
+        "discovered": 0,
+        "backlog": 0,
+        "results": [],
+    }
+    try:
+        discovery = _discover_missing_revolut_refunds(
+            now=checked_at,
+            limit=limit,
+        )
+        results.extend(discovery["results"])
+    except Exception as exc:
+        discovery.update({
+            "scan_complete": False,
+            "scan_error_code": type(exc).__name__[:64],
+        })
+        results.append({
+            "status": "RETRY_REQUIRED",
+            "source": "ORDER_LIST_RECONCILIATION",
+            "error_code": type(exc).__name__[:64],
+        })
+
     return {
-        "status": "COMPLETED",
-        "checked": len(candidates),
+        "status": "COMPLETED" if discovery["scan_complete"] else "PARTIAL",
+        "checked": len(candidates) + discovery["discovered"],
         "pending": sum(item.get("status") == "REFUND_PENDING" for item in results),
         "finalized": sum(item.get("status") not in {"REFUND_PENDING", "RETRY_REQUIRED"} for item in results),
         "retry_required": sum(item.get("status") == "RETRY_REQUIRED" for item in results),
+        "scan_complete": discovery["scan_complete"],
+        "scan_requests": discovery["scan_requests"],
+        "listed_orders": discovery["listed_orders"],
+        "refund_candidates": discovery["refund_candidates"],
+        "discovered": discovery["discovered"],
+        "discovery_backlog": discovery["backlog"],
         "results": results,
     }
 
