@@ -839,7 +839,10 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
     with SessionLocal() as db:
         pending_rows = db.scalars(
             select(RevolutEvent)
-            .where(RevolutEvent.status == "PENDING")
+            .where(
+                RevolutEvent.status == "PENDING",
+                RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+            )
             .order_by(RevolutEvent.created_at.asc())
             .limit(limit)
         ).all()
