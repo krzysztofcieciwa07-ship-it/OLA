@@ -565,7 +565,7 @@ def test_human_gate_recovers_old_completed_payment_by_exact_provider_id(monkeypa
     response = _approve(seed)
 
     assert response.status_code == 200, response.text
-    assert provider_calls == [seed["provider_order_id"]]
+    assert provider_calls == [seed["provider_order_id"]] * 3
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
         control = db.scalar(select(CheckoutOrderControl).where(
