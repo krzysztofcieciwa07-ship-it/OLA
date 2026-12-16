@@ -371,6 +371,41 @@ def test_revolut_webhook_recovers_provider_create_response_lost_before_local_per
     assert order.status == "PAID_PENDING_REVIEW"
 
 
+def test_revolut_declined_payment_attempt_keeps_order_retryable(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    # Revolut's order lifecycle returns a failed payment attempt to the pending
+    # order state so the customer can start another payment session on the same order.
+    pending_order = _authoritative_order(
+        seed,
+        state="pending",
+        outstanding_amount=9900,
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _provider_id: pending_order,
+    )
+
+    payload = _payload(seed, event_type="ORDER_PAYMENT_DECLINED")
+    timestamp, signature = _signed(payload)
+    result = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert result == {"status": "IGNORED", "event_type": "ORDER_PAYMENT_DECLINED"}
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        terminal_evidence = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_terminal",
+        )).all()
+    assert order.status == "CHECKOUT_CREATED"
+    assert control.status == "CHECKOUT_CREATED"
+    assert terminal_evidence == []
+
+
 def test_revolut_webhook_does_not_accept_refunds_as_original_paid_checkout(monkeypatch):
     _enable_webhook_secrets(monkeypatch)
     seed = _seed_order()
