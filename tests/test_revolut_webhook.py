@@ -1685,3 +1685,50 @@ def test_idempotent_revolut_checkout_does_not_reuse_link_while_payment_is_active
     assert response.status_code == 409, response.text
     assert "processing or authorised" in response.text
     assert "checkout_url" not in response.json()
+
+
+@pytest.mark.parametrize("refunded_amount", [1, 9900])
+def test_revolut_reused_checkout_rejects_cached_payment_after_old_partial_refund(
+    monkeypatch, refunded_amount,
+):
+    from app.models import RevolutEvent
+    from app.revolut_merchant import reconcile_revolut_payment_order
+
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    event_key = f"revolut:{seed['provider_order_id']}:ORDER_COMPLETED"
+    cached_paid_result = {
+        "status": "PAID_PENDING_REVIEW",
+        "provider": "revolut",
+        "event_id": event_key,
+        "provider_order_id": seed["provider_order_id"],
+        "order_id": seed["order_id"],
+        "payment": "CONFIRMED",
+        "execution_authorized": False,
+    }
+    with SessionLocal() as db:
+        db.add(RevolutEvent(
+            id=str(uuid.uuid4()),
+            event_key=event_key,
+            provider_order_id=seed["provider_order_id"],
+            event_type="ORDER_COMPLETED",
+            status="COMPLETED",
+            result_json=json.dumps(cached_paid_result, sort_keys=True),
+        ))
+        db.commit()
+
+    current_provider_order = _authoritative_order(
+        seed, refunded_amount=refunded_amount,
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_order_id: current_provider_order,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        reconcile_revolut_payment_order(
+            seed["provider_order_id"],
+            expected_ola_order_id=seed["order_id"],
+        )
+
+    assert exc.value.status_code == 409
