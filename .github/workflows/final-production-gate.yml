@@ -378,6 +378,7 @@ jobs:
           echo "::add-mask::$pepper"
           docker run -d --name ola-final-gate \
             -e OLA_REQUIRE_BUILD_INFO=1 \
+            -e OLA_BUILD_EXPECTED_SHA="$TARGET_SOURCE_SHA" \
             -e OLA_RUNTIME_COMMIT=0000000000000000000000000000000000000000 \
             -e OLA_API_KEY_PEPPER="$pepper" \
             -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' \

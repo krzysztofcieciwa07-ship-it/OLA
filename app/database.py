@@ -220,6 +220,21 @@ def create_postgres_append_only_triggers(connection):
     connection.exec_driver_sql(
         "REVOKE ALL ON TABLE ola_evidence_chain_modes FROM PUBLIC"
     )
+    # Default privileges for the migration owner grant broad rights to runtime
+    # on newly-created tables. The V5 chain-mode state must remain controlled
+    # exclusively by its SECURITY DEFINER trigger functions. Minimal CI schemas
+    # and isolated integration tests may not provision the production role; when
+    # it exists, enforce the exact same read-only ACL used in staging.
+    connection.exec_driver_sql("""
+        DO $ola$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ola_runtime') THEN
+                EXECUTE 'REVOKE ALL ON TABLE ola_evidence_chain_modes FROM ola_runtime';
+                EXECUTE 'GRANT SELECT ON TABLE ola_evidence_chain_modes TO ola_runtime';
+            END IF;
+        END;
+        $ola$;
+    """)
     connection.exec_driver_sql(
         "DROP TRIGGER IF EXISTS evidence_no_v5_downgrade ON evidence_records"
     )

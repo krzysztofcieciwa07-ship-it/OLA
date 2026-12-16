@@ -113,6 +113,7 @@ def test_strict_readyz_accepts_read_only_embedded_build_info(monkeypatch, tmp_pa
     monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
     monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(path))
     monkeypatch.setenv("OLA_RUNTIME_COMMIT", "d" * 40)
+    monkeypatch.setenv("OLA_BUILD_EXPECTED_SHA", source)
     monkeypatch.setenv("OLA_API_KEY_PEPPER", "runtime-check-fixture-0123456789abcdef")
     try:
         response = client().get("/readyz")
@@ -120,8 +121,43 @@ def test_strict_readyz_accepts_read_only_embedded_build_info(monkeypatch, tmp_pa
         body = response.json()
         assert body["source_commit"] == source
         assert body["core_status"] == "READY"
+        assert body["failed_checks"] == []
     finally:
         tmp_path.chmod(0o755)
+
+
+def test_strict_readyz_blocks_embedded_source_mismatch(monkeypatch, tmp_path):
+    import json
+    path = tmp_path / "ola-build-info.json"
+    embedded = "a" * 40
+    expected = "b" * 40
+    path.write_text(json.dumps({"schema": "ola-build-info/v1", "source_commit": embedded}))
+    path.chmod(0o444)
+    tmp_path.chmod(0o555)
+    monkeypatch.setenv("OLA_REQUIRE_BUILD_INFO", "1")
+    monkeypatch.setenv("OLA_BUILD_INFO_PATH", str(path))
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "c" * 40)
+    monkeypatch.setenv("OLA_BUILD_EXPECTED_SHA", expected)
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "runtime-check-fixture-0123456789abcdef")
+    try:
+        response = client().get("/readyz")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["source_commit"] == embedded
+        assert body["core_status"] == "BLOCKED"
+        assert "source_commit_mismatch" in body["failed_checks"]
+        assert expected not in response.text
+    finally:
+        tmp_path.chmod(0o755)
+
+
+def test_readyz_blocks_malformed_expected_build_sha(monkeypatch):
+    monkeypatch.setenv("OLA_RUNTIME_COMMIT", "a" * 40)
+    monkeypatch.setenv("OLA_BUILD_EXPECTED_SHA", "not-a-full-git-sha")
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "runtime-check-fixture-0123456789abcdef")
+    response = client().get("/readyz")
+    assert response.status_code == 503
+    assert "build_expected_sha" in response.json()["failed_checks"]
 
 
 

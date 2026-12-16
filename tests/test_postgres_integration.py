@@ -5,7 +5,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import LargeBinary, cast, create_engine, event, func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
@@ -587,3 +587,35 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
         "prev_hash": row.prev_hash, "record_hash": row.record_hash,
     } for row in rows]
     assert verify_chain(records) == (True, "ok")
+
+
+def test_postgres_evidence_payload_byte_count_includes_utf8_octets(postgres_db):
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    from app.models import EvidenceRecord
+
+    record_id = str(uuid.uuid4())
+    tenant_id = str(uuid.uuid4())
+    payload = '{"probe":"é"}'
+    with migration_engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            INSERT INTO evidence_records
+                (id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (record_id, tenant_id, 0, "system.probe", payload, "0" * 64, "1" * 64),
+        )
+
+    # Read through the restricted runtime role and exercise the same TEXT ->
+    # BYTEA length expression used by the telemetry preflight query.
+    with runtime_engine.connect() as connection:
+        text_chars, stored_bytes = connection.execute(
+            select(
+                func.length(EvidenceRecord.payload_json),
+                func.length(cast(EvidenceRecord.payload_json, LargeBinary)),
+            ).where(EvidenceRecord.id == record_id)
+        ).one()
+
+    assert text_chars == 13
+    assert stored_bytes == 14
+

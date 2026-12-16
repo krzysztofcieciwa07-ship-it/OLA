@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
+<title>OLA di-OS · Live Intelligence Cockpit</title>
+<style>
+:root{color-scheme:dark;--bg:#060a0f;--panel:#0d141d;--line:#203142;--text:#e9f1f8;--muted:#91a2b3;--dim:#617487;--cyan:#76e4ec;--green:#73d7a4;--amber:#f0c477;--red:#f08282;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 70% 0%,#122334 0,transparent 42%),var(--bg);color:var(--text)}button,input,textarea{font:inherit}button{cursor:pointer}.shell{max-width:1380px;margin:auto;padding:26px 24px 48px}.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:20px}.brand{display:flex;align-items:center;gap:13px}.mark{width:44px;height:44px;border:1px solid #6f9cab;border-radius:14px;display:grid;place-items:center;color:var(--cyan);font-weight:800}.eyebrow{font:10px ui-monospace,monospace;letter-spacing:2px;color:var(--cyan);text-transform:uppercase}h1{font-size:clamp(22px,3vw,32px);letter-spacing:-1px;margin:4px 0}.sub{color:var(--muted);font-size:12px}.status{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:8px 11px;font:10px ui-monospace,monospace;letter-spacing:.5px;color:var(--muted)}.dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}.good{color:var(--green)!important;border-color:#2b654a!important}.warn{color:var(--amber)!important;border-color:#654c2b!important}.bad{color:var(--red)!important;border-color:#633434!important}.good .dot{background:var(--green)}.warn .dot{background:var(--amber)}.bad .dot{background:var(--red)}.grid{display:grid;gap:13px}.kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:13px}.main{grid-template-columns:1.1fr .9fr}.panel{background:linear-gradient(145deg,#101923f5,#0a1119f5);border:1px solid var(--line);border-radius:16px;padding:17px;min-width:0}.k-label{color:var(--muted);font-size:11px}.k-value{font-size:23px;font-weight:650;margin:8px 0 3px;overflow-wrap:anywhere}.k-foot{color:var(--dim);font:10px ui-monospace,monospace}.head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:12px}.head h2{margin:0;font-size:12px;letter-spacing:1px;text-transform:uppercase}.row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:10px 0;border-bottom:1px solid #1a2a38}.row:last-child{border:0}.label{font-size:12px;color:var(--muted)}.value{font:11px ui-monospace,monospace;text-align:right;overflow-wrap:anywhere}.btn{border:1px solid #355166;background:#132533;color:var(--text);border-radius:9px;padding:9px 12px;font-size:11px}.btn:hover{border-color:var(--cyan)}.btn:disabled{opacity:.45;cursor:not-allowed}.btn.secondary{background:transparent;border-color:var(--line);color:var(--muted)}.input{width:100%;background:#070e15;border:1px solid #2a4052;color:var(--text);border-radius:9px;padding:11px 12px;outline:none}.input:focus{border-color:var(--cyan)}textarea.input{min-height:85px;resize:vertical}.field{display:grid;gap:6px;margin:12px 0}.field label{font-size:10px;letter-spacing:1px;color:var(--muted);text-transform:uppercase}.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.help{font-size:10px;line-height:1.55;color:var(--dim)}.notice{border:1px solid #5b492d;background:#251d12;color:#f1d4a0;border-radius:10px;padding:10px 12px;font-size:11px;line-height:1.5;margin:12px 0}.pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#070e15;border:1px solid var(--line);border-radius:9px;padding:11px;color:#bdcbd7;font:10px/1.6 ui-monospace,monospace;max-height:360px;overflow:auto}.list{display:grid;gap:8px;max-height:380px;overflow:auto}.record{border:1px solid #1c2d3b;border-radius:9px;padding:10px;background:#09121a}.record strong{font-size:11px}.record small{display:block;color:var(--dim);font:9px ui-monospace,monospace;margin-top:5px;overflow-wrap:anywhere}.empty{padding:18px;text-align:center;border:1px dashed #2a3c4d;border-radius:9px;color:var(--dim);font-size:11px}.source{color:var(--amber);font:10px ui-monospace,monospace}.footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:15px;color:var(--dim);font:9px ui-monospace,monospace}@media(max-width:900px){.main{grid-template-columns:1fr}}@media(max-width:620px){.shell{padding:16px 12px 32px}.top{align-items:flex-start;flex-direction:column}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:13px}.k-value{font-size:19px}}
+</style>
+</head>
+<body><main class="shell">
+<header class="top"><div class="brand"><div class="mark">OLA</div><div><div class="eyebrow">Decision intelligence · execution proof</div><h1>Live Intelligence Cockpit</h1><div class="sub">Panel operacyjny podłączony do rzeczywistego OLA FastAPI.</div></div></div><div class="status"><div id="apiPill" class="pill"><i class="dot"></i><span id="apiLabel">API CHECKING</span></div><div id="corePill" class="pill"><i class="dot"></i><span id="coreLabel">CORE UNKNOWN</span></div><div class="pill" id="clock">—</div></div></header>
+<section class="grid kpis">
+<article class="panel"><div class="k-label">API transport</div><div class="k-value" id="kApi">CHECKING</div><div class="k-foot">GET /health</div></article>
+<article class="panel"><div class="k-label">CORE readiness</div><div class="k-value" id="kCore">UNKNOWN</div><div class="k-foot" id="kCoreFoot">3 stable checks required</div></article>
+<article class="panel"><div class="k-label">Runtime source</div><div class="k-value" id="kCommit">UNKNOWN</div><div class="k-foot">Backend provenance SHA</div></article>
+<article class="panel"><div class="k-label">System acceptance</div><div class="k-value warn" id="kAcceptance">NOT VERIFIED</div><div class="k-foot">Readiness ≠ production certification</div></article>
+</section>
+<section class="grid main">
+<div class="grid">
+<article class="panel"><div class="head"><h2>Runtime & readiness · 01</h2><button class="btn secondary" id="refreshRuntime">Refresh</button></div>
+<div class="row"><span class="label">HTTP liveness</span><strong class="value" id="healthValue">UNKNOWN</strong></div>
+<div class="row"><span class="label">CORE readiness</span><strong class="value" id="readyValue">UNKNOWN</strong></div>
+<div class="row"><span class="label">Stable checks</span><strong class="value" id="stableValue">0 / 3</strong></div>
+<div class="row"><span class="label">Readiness scope</span><strong class="value" id="scopeValue">UNKNOWN</strong></div>
+<div class="row"><span class="label">Failed checks</span><strong class="value" id="failedValue">UNKNOWN</strong></div>
+<div class="row"><span class="label">Last successful poll</span><strong class="value" id="lastSeen">—</strong></div>
+<div class="row"><span class="label">Backend SHA</span><strong class="value" id="sourceValue">UNKNOWN</strong></div>
+<pre class="pre" id="readinessRaw">Waiting for backend response…</pre>
+<div class="notice">CORE READY oznacza wyłącznie wynik <span class="value">/readyz</span>. Backend raportuje <span class="value">system_acceptance: NOT_VERIFIED</span>; kokpit nie podnosi tego do statusu produkcyjnego.</div></article>
+<article class="panel"><div class="head"><h2>Tenant evidence chain · 02</h2><div class="controls"><span class="pill" id="evidenceState">AUTH REQUIRED</span><button class="btn secondary" id="refreshEvidence" disabled>Refresh</button></div></div>
+<div class="row"><span class="label">Records loaded</span><strong class="value" id="evidenceCount">—</strong></div><div class="row"><span class="label">Chain tip</span><strong class="value" id="evidenceTip">—</strong></div>
+<div class="list" id="evidenceList"><div class="empty">Uwierzytelnij tenant API key, aby odczytać własne Evidence.</div></div></article>
+</div>
+<div class="grid">
+<article class="panel"><div class="head"><h2>Tenant authentication · 03</h2><span class="pill" id="authState">LOCKED</span></div>
+<div class="field"><label for="apiKey">OLA tenant API key</label><input id="apiKey" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="Wklej tenant API key"></div>
+<div class="controls"><button class="btn" id="connectKey">Authenticate</button><button class="btn secondary" id="clearKey">Clear key</button></div>
+<p class="help">Klucz istnieje wyłącznie w pamięci bieżącej karty. Nie jest utrwalany na urządzeniu ani w adresie i nie trafia do logów. Odświeżenie karty usuwa klucz.</p></article>
+<article class="panel"><div class="head"><h2>Controlled NINA run · 04</h2><span class="pill">OPERATOR ACTION</span></div>
+<div class="field"><label for="taskInput">Task</label><textarea id="taskInput" class="input" maxlength="4000" placeholder="Opisz zadanie do kontrolowanego przebiegu NINA…"></textarea></div>
+<div class="controls"><button class="btn" id="runNina" disabled>Run NINA · safe_expression only</button><button class="btn secondary" id="clearRun">Clear result</button></div>
+<p class="help">Kliknięcie wysyła rzeczywiste <span class="value">POST /nina-run</span>. Nie zatwierdza transakcji, wdrożeń ani działań zewnętrznych. Wynik i identyfikatory Evidence pochodzą z backendu.</p>
+<pre class="pre" id="runResult">No run requested.</pre></article>
+<article class="panel"><div class="head"><h2>Data sources · 05</h2><span class="pill">SOURCE-AWARE</span></div>
+<div class="row"><span class="label">Operational API</span><strong class="value good">SAME ORIGIN</strong></div>
+<div class="row"><span class="label">Tenant Evidence</span><strong class="value" id="evidenceSourceState">LOCKED</strong></div>
+<div class="row"><span class="label">Market / Watchlist</span><strong class="source">NOT CONFIGURED</strong></div>
+<div class="row"><span class="label">Revenue / MRR</span><strong class="source">NOT EXPOSED</strong></div>
+<div class="row"><span class="label">API source</span><strong class="value">GET /cockpit/telemetry · tenant-authenticated</strong></div>
+<div class="row"><span class="label">Agent Evidence integrity</span><strong class="value" id="agentChainState">LOCKED</strong></div>
+<div class="row"><span class="label">Trusted agent Evidence</span><strong class="value" id="agentEvidenceCount">—</strong></div>
+<div class="row"><span class="label">Runs · full six-role coverage</span><strong class="value" id="agentRunCoverage">—</strong></div>
+<div class="row"><span class="label">Runs · all roles VERIFIED</span><strong class="value" id="agentVerifiedRuns">—</strong></div>
+<div class="row"><span class="label">Lifecycle start / end / error</span><strong class="value" id="agentLifecycleEvents">—</strong></div>
+<div class="row"><span class="label">Ordered run.start → run.end</span><strong class="value" id="agentLifecycleComplete">—</strong></div>
+<div class="row"><span class="label">Observed roles</span><strong class="value" id="agentRoleCoverage">—</strong></div>
+<div class="row"><span class="label">Recorded runtime profile</span><strong class="value" id="agentRuntimeProfile">—</strong></div>
+<div class="row"><span class="label">Evidence source vs runtime</span><strong class="value" id="agentSourceMatch">—</strong></div>
+<div class="row"><span class="label">Event timestamps / freshness</span><strong class="value warn" id="agentTimestampState">NOT AVAILABLE</strong></div>
+<p class="help" id="agentTelemetryNote">Uwierzytelnij tenant API key. Telemetria jest wyliczana z pełnego łańcucha Evidence; nie jest heartbeat-em działających procesów agentów.</p>
+<p class="help">Market / Watchlist pozostaje NOT CONFIGURED, a Revenue / MRR pozostaje NOT EXPOSED. Brak źródła oznacza UNKNOWN — bez syntetycznych cen, przychodów ani aktywności.</p></article>
+</div></section>
+<footer class="footer"><span>OLA di-OS · API-ONLY · MOCK FALLBACK DISABLED</span><span>Cockpit 0.1.0 · same-origin FastAPI</span></footer>
+</main>
+<script>
+'use strict';
+const REQUIRED=3,INTERVAL=15000,$=id=>document.getElementById(id);
+let key='',stable=0,lastSample=0,lastPoll=null,busy=false;
+const txt=(id,v)=>{$(id).textContent=String(v??'UNKNOWN')};
+const json=v=>JSON.stringify(v,null,2);
+async function api(path,opts={}){
+ const auth=opts.auth!==false,headers={'Accept':'application/json',...(opts.headers||{})};
+ if(opts.body)headers['Content-Type']='application/json';
+ if(key&&auth)headers['X-API-Key']=key;
+ const r=await fetch(path,{method:opts.method||'GET',headers,body:opts.body,cache:'no-store',credentials:'same-origin',redirect:'error'});
+ const raw=await r.text();let data={};try{data=raw?JSON.parse(raw):{}}catch{data={detail:'Non-JSON response'}};
+ if(!r.ok){const e=new Error(data.detail||('HTTP '+r.status));e.status=r.status;e.body=data;throw e}return data;
+}
+function pill(id,label,tone){$(id).className='pill'+(tone?' '+tone:'');txt(id.replace('Pill','Label'),label)}
+function showRuntime(h,r){
+ const ok=r.core_status==='READY'&&Array.isArray(r.failed_checks)&&r.failed_checks.length===0;
+ txt('healthValue',h.status==='ok'?'OK · HTTP 200':'UNKNOWN');txt('readyValue',r.core_status||'UNKNOWN');
+ txt('stableValue',stable+' / '+REQUIRED);txt('scopeValue',r.scope||'UNKNOWN');
+ txt('failedValue',r.failed_checks?.length?r.failed_checks.join(', '):'NONE');
+ txt('sourceValue',r.source_commit||'UNKNOWN');txt('kCommit',r.source_commit?r.source_commit.slice(0,12):'UNKNOWN');
+ txt('kApi',h.status==='ok'?'ONLINE':'UNKNOWN');
+ txt('kCore',ok?(stable>=REQUIRED?'STABLE':'WARMING'):(r.core_status||'UNKNOWN'));
+ txt('kCoreFoot',stable+'/'+REQUIRED+' consecutive successful checks');
+ txt('kAcceptance',r.system_acceptance||'NOT VERIFIED');
+ txt('lastSeen',lastPoll?new Date(lastPoll).toLocaleTimeString('pl-PL'):'—');
+ $('readinessRaw').textContent=json({health:h,readiness:r});
+ pill('apiPill','API ONLINE','good');
+ pill('corePill',ok?(stable>=REQUIRED?'CORE READY · STABLE':'CORE READY · WARMING'):'CORE '+(r.core_status||'UNKNOWN'),ok?(stable>=REQUIRED?'good':'warn'):'bad');
+}
+async function refreshRuntime(){
+ if(busy)return;busy=true;
+ try{
+  const h=await api('/health',{auth:false});let r;
+  try{r=await api('/readyz',{auth:false})}catch(e){r=e.body||{core_status:'BLOCKED',system_acceptance:'NOT_VERIFIED',failed_checks:['readyz_http_'+(e.status||'error')]}}
+  const ok=r.core_status==='READY'&&Array.isArray(r.failed_checks)&&r.failed_checks.length===0,now=Date.now();
+  if(!ok){stable=0;lastSample=now}else if(!lastSample||now-lastSample>=INTERVAL-1000){stable=Math.min(REQUIRED,stable+1);lastSample=now}
+  lastPoll=new Date().toISOString();showRuntime(h,r);
+ }catch(e){stable=0;lastSample=Date.now();txt('healthValue','FAILED · '+(e.status||e.message));txt('readyValue','UNKNOWN');txt('stableValue','0 / '+REQUIRED);txt('kApi','OFFLINE');txt('kCore','UNKNOWN');pill('apiPill','API OFFLINE','bad');pill('corePill','CORE UNKNOWN','bad');$('readinessRaw').textContent=json(e.body||{error:e.message})}
+ finally{busy=false}
+}
+function showEvidence(rows,tip){
+ txt('evidenceCount',rows.length);txt('evidenceTip',tip.tip_hash?tip.tip_hash.slice(0,20)+'…':'EMPTY CHAIN');
+ txt('evidenceState','AUTHENTICATED');txt('evidenceSourceState','TENANT-SCOPED');
+ const list=$('evidenceList');list.replaceChildren();
+ if(!rows.length){const e=document.createElement('div');e.className='empty';e.textContent='Backend zwrócił pustą tenant chain.';list.append(e);return}
+ for(const row of rows){const d=document.createElement('article');d.className='record';const b=document.createElement('strong');b.textContent='#'+row.seq+' · '+row.record_type;const s=document.createElement('small');s.textContent='ID '+row.id+' · SHA-256 '+(row.record_hash||'UNKNOWN');d.append(b,s);d.addEventListener('click',()=>{$('runResult').textContent=json(row)});list.append(d)}
+}
+function telemetryValue(id,value,tone=''){$(id).textContent=String(value??'UNKNOWN');$(id).className='value'+(tone?' '+tone:'')}
+function showTelemetry(t){
+ const state=t.chain_integrity||'UNKNOWN';
+ telemetryValue('agentChainState',state,state==='VERIFIED'?'good':state==='BLOCK'?'bad':'warn');
+ if(t.telemetry_available!==true){
+  for(const id of ['agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentLifecycleEvents','agentLifecycleComplete','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'UNKNOWN');
+  telemetryValue('agentTimestampState','NOT AVAILABLE','warn');
+  $('agentTelemetryNote').textContent='Telemetry unavailable: '+(t.reason||'source unavailable')+'. No partial or unverified statistics are displayed.';
+  return;
+ }
+ telemetryValue('agentEvidenceCount',t.agent_evidence_count);
+ telemetryValue('agentRunCoverage',t.complete_six_role_run_count+' / '+t.run_count);
+ telemetryValue('agentVerifiedRuns',t.verified_six_role_run_count+' / '+t.run_count);
+ const life=t.execution_lifecycle||{};
+ telemetryValue('agentLifecycleEvents',(life.start_records??0)+' / '+(life.end_records??0)+' / '+(life.error_records??0));
+ telemetryValue('agentLifecycleComplete',(life.runs_with_ordered_start_and_end??0)+' paired · '+
+  (life.completed_runs??0)+' completed · '+(life.failed_runs??0)+' failed · '+
+  (life.runs_missing_terminal??0)+' missing end');
+ telemetryValue('agentRoleCoverage',t.role_coverage.observed+' / '+t.role_coverage.expected+
+  (t.role_coverage.missing.length?' · missing: '+t.role_coverage.missing.join(', '):''));
+ const profiles=(t.runtime_profiles||[]).map(p=>p.provider+' · '+p.model+' · '+p.invocation_type+' ('+p.record_count+')');
+ telemetryValue('agentRuntimeProfile',profiles.length?profiles.join(' | '):'NO PROFILE EVIDENCE');
+ const commits=t.source_commits||[];
+ const matching=commits.filter(c=>c.matches_runtime);
+ telemetryValue('agentSourceMatch',commits.length?(matching.length?'MATCH · '+matching.map(c=>c.commit.slice(0,12)).join(', '):
+  'HISTORICAL · '+commits.map(c=>c.commit.slice(0,12)).join(', ')):'NO SOURCE SHA');
+ telemetryValue('agentTimestampState',t.timestamps_available?'AVAILABLE':'NOT AVAILABLE',t.timestamps_available?'good':'warn');
+ $('agentTelemetryNote').textContent=t.activity_state==='HISTORICAL_EVIDENCE_ONLY'
+  ?'Historical evidence only. Cryptographic integrity was checked across '+t.evidence_records_examined+
+   ' tenant records. This does not prove a running agent process, uptime, or present activity.'
+  :'No trusted agent execution evidence exists in this tenant chain.';
+ if(t.execution_lifecycle&&t.execution_lifecycle.start_records===0&&t.execution_lifecycle.end_records===0)
+  $('agentTelemetryNote').textContent+=' Execution run.start/run.end lifecycle records are not present.';
+}
+async function loadEvidence(){
+ if(!key)throw Error('Tenant API key is required');
+ const [evidence,telemetry]=await Promise.all([
+  Promise.all([api('/evidence?limit=20'),api('/evidence/tip')]),
+  api('/cockpit/telemetry').catch(e=>({
+   chain_integrity:e.status===409?'BLOCK':'UNKNOWN',
+   telemetry_available:false,
+   reason:e.body?.detail||e.message
+  }))
+ ]);
+ showEvidence(Array.isArray(evidence[0].records)?evidence[0].records:[],evidence[1]);
+ showTelemetry(telemetry);
+}
+async function connect(){const v=$('apiKey').value.trim();if(!v)return;$('connectKey').disabled=true;key=v;try{await loadEvidence();$('apiKey').value='';txt('authState','AUTHENTICATED');$('runNina').disabled=false;$('refreshEvidence').disabled=false;$('connectKey').textContent='Connected'}catch(e){key='';$('apiKey').value='';txt('authState','REJECTED');txt('evidenceState','AUTH FAILED');$('evidenceList').textContent='Access denied: '+e.message}finally{$('connectKey').disabled=false}}
+function clearKey(){key='';$('apiKey').value='';$('runNina').disabled=true;$('refreshEvidence').disabled=true;$('connectKey').textContent='Authenticate';txt('authState','LOCKED');txt('evidenceState','AUTH REQUIRED');txt('evidenceSourceState','LOCKED');txt('evidenceCount','—');txt('evidenceTip','—');$('evidenceList').innerHTML='<div class="empty">Uwierzytelnij tenant API key, aby odczytać Evidence.</div>';for(const id of ['agentChainState','agentEvidenceCount','agentRunCoverage','agentVerifiedRuns','agentLifecycleEvents','agentLifecycleComplete','agentRoleCoverage','agentRuntimeProfile','agentSourceMatch'])telemetryValue(id,'LOCKED');telemetryValue('agentTimestampState','NOT AVAILABLE','warn');$('agentTelemetryNote').textContent='Uwierzytelnij tenant API key.'}
+async function runNina(){const task=$('taskInput').value.trim();if(!key||!task)return;$('runNina').disabled=true;$('runResult').textContent='POST /nina-run…';try{const r=await api('/nina-run',{method:'POST',body:JSON.stringify({task:task,requested_tools:['safe_expression']})});$('runResult').textContent=json(r);await loadEvidence().catch(()=>{})}catch(e){$('runResult').textContent=json({status:'FAILED_OR_UNKNOWN',http_status:e.status||null,detail:e.message,response:e.body||null})}finally{$('runNina').disabled=!key}}
+$('refreshRuntime').addEventListener('click',refreshRuntime);
+$('connectKey').addEventListener('click',connect);
+$('clearKey').addEventListener('click',clearKey);
+$('refreshEvidence').addEventListener('click',()=>loadEvidence().catch(e=>{$('evidenceList').textContent=e.message}));
+$('runNina').addEventListener('click',runNina);
+$('clearRun').addEventListener('click',()=>{$('runResult').textContent='No run requested.'});
+$('clock').textContent=new Date().toLocaleString('pl-PL');
+setInterval(()=>$('clock').textContent=new Date().toLocaleString('pl-PL'),1000);
+refreshRuntime();setInterval(refreshRuntime,INTERVAL);
+window.addEventListener('beforeunload',()=>{key=''});
+</script></body></html>
