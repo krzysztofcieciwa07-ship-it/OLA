@@ -228,6 +228,8 @@ def _validate_revolut_webhook_registration(active_secrets: list[str] | None = No
         "ORDER_COMPLETED",
         "ORDER_PAYMENT_DECLINED",
         "ORDER_PAYMENT_FAILED",
+        "ORDER_CANCELLED",
+        "ORDER_FAILED",
     }
     events = registration.get("events")
     if (
@@ -793,7 +795,7 @@ def _process_revolut_refund_event(
                 + (amount if refund_state == "completed" else 0)
             )
         )
-        if refund_state not in {"completed", "declined", "failed"} or refund_reflection_pending:
+        if refund_state not in {"completed", "declined", "failed", "cancelled"} or refund_reflection_pending:
             # Persist a durable pending inbox item. A scheduled reconciliation
             # worker continues polling it; webhook delivery retries are not our scheduler.
             with SessionLocal() as db:
