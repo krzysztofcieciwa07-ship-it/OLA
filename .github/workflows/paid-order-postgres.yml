@@ -2,21 +2,18 @@ name: OLA paid-order PostgreSQL contract
 
 on:
   pull_request:
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
+    branches: [main]
   push:
     branches: [main]
     paths:
       - "app/**"
       - "scripts/migrate_postgres.py"
+      - "scripts/preflight_postgres_evidence_v5.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
       - "requirements.txt"
+      - ".github/workflows/final-production-gate.yml"
+      - "tests/test_autoflow_workflow_contract.py"
       - ".github/workflows/paid-order-postgres.yml"
 
 permissions:
