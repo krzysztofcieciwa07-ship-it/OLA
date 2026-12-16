@@ -406,8 +406,12 @@ class RevolutPaymentStateError(RuntimeError):
         self.terminal_status = terminal_status
 
 
-def assert_revolut_payment_current(order: CheckoutOrder) -> dict:
-    """Re-fetch and validate the payment immediately before Human Gate or execution."""
+def assert_revolut_payment_current(
+    order: CheckoutOrder,
+    *,
+    discover_missing_refunds: bool = False,
+) -> dict:
+    """Re-fetch payment status and, outside DB locks, optionally backfill missed refund webhooks."""
     provider_order_id = getattr(order, "provider_order_id", None)
     if getattr(order, "payment_provider", None) != "revolut" or not provider_order_id:
         raise RevolutPaymentStateError(409, "Revolut payment binding is missing")
@@ -458,6 +462,41 @@ def assert_revolut_payment_current(order: CheckoutOrder) -> dict:
                     503,
                     "a Revolut refund is still processing; payment is temporarily ineligible",
                     "REFUND_PENDING",
+                )
+    if discover_missing_refunds:
+        try:
+            discovery = _discover_missing_revolut_refunds(
+                now=int(time.time()),
+                limit=20,
+                only_provider_order_id=provider_order_id,
+            )
+        except Exception as exc:
+            raise RevolutPaymentStateError(
+                503,
+                "Revolut refund discovery is incomplete; execution is fail-closed",
+                "REFUND_PENDING",
+            ) from exc
+        if (
+            discovery.get("scan_complete") is not True
+            or discovery.get("backlog", 0) > 0
+            or any(item.get("status") == "RETRY_REQUIRED" for item in discovery.get("results", []))
+        ):
+            raise RevolutPaymentStateError(
+                503,
+                "Revolut refund discovery requires reconciliation; execution is fail-closed",
+                "REFUND_PENDING",
+            )
+        for refund_result in discovery.get("results", []):
+            if refund_result.get("order_id") != order.id:
+                continue
+            if refund_result.get("status") in {
+                "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED",
+            }:
+                status = refund_result["status"]
+                raise RevolutPaymentStateError(
+                    503 if status == "REFUND_PENDING" else 409,
+                    "a Revolut refund was discovered; payment is not executable",
+                    status,
                 )
     return provider_order
 
@@ -1139,6 +1178,7 @@ def _discover_missing_revolut_refunds(
     now: int,
     limit: int,
     max_requests: int = REFUND_DISCOVERY_MAX_REQUESTS,
+    only_provider_order_id: str | None = None,
 ) -> dict:
     """Discover refunds whose webhook never created a durable inbox row."""
     if type(limit) is not int or not 1 <= limit <= 20:
@@ -1158,6 +1198,10 @@ def _discover_missing_revolut_refunds(
             for provider_order_id, order_id in known_rows
             if isinstance(provider_order_id, str)
         }
+        if only_provider_order_id is not None:
+            known_orders = {
+                only_provider_order_id: known_orders[only_provider_order_id]
+            } if only_provider_order_id in known_orders else {}
         if not known_orders:
             return {
                 "scan_complete": True,
