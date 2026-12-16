@@ -760,9 +760,8 @@ def _process_revolut_refund_event(
                 result["next_gate"] = "MANUAL_RECONCILIATION"
         elif order.status == "REFUND_PENDING":
             order.status = prior_order_status
-            previous_payment_json = pending_snapshot.get("previous_payment_result_json")
-            if isinstance(previous_payment_json, str):
-                order.payment_result_json = previous_payment_json
+            if "previous_payment_result_json" in pending_snapshot:
+                order.payment_result_json = pending_snapshot["previous_payment_result_json"]
             else:
                 payment_result["status"] = pending_snapshot.get(
                     "previous_payment_status"
