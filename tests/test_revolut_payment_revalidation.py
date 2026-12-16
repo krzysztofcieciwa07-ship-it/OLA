@@ -14,6 +14,21 @@ from test_paid_order_approval import _seed_paid_order, _approve
 
 
 def _seed_revolut_paid_order(monkeypatch):
+    # These tests cover the approval/worker state transitions independently of
+    # the Merchant order-list backfill; dedicated webhook tests exercise the real scanner.
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": True,
+            "scan_requests": 0,
+            "listed_orders": 0,
+            "refund_candidates": 0,
+            "discovered": 0,
+            "backlog": 0,
+            "results": [],
+        },
+    )
     ctx = _seed_paid_order(monkeypatch)
     provider_order_id = str(uuid.uuid4())
     event_id = f"revolut:{provider_order_id}:ORDER_COMPLETED"
