@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,13 +87,14 @@ def run_refund_reconciliation_once() -> dict | None:
     return result
 
 
-def refund_reconciliation_due(
-    last_run_monotonic: float | None,
-    now_monotonic: float,
-    interval_seconds: int,
-) -> bool:
-    """Return true on worker start and after the configured monotonic interval."""
-    return last_run_monotonic is None or now_monotonic - last_run_monotonic >= interval_seconds
+def run_refund_reconciliation_loop(interval_seconds: int, stop_event) -> None:
+    """Run refund reconciliation independently of potentially long NINA executions."""
+    if interval_seconds < 60:
+        raise ValueError("refund reconciliation interval must be >=60s")
+    while not stop_event.is_set():
+        run_refund_reconciliation_once()
+        if stop_event.wait(interval_seconds):
+            break
 
 
 def main() -> int:
@@ -123,17 +125,21 @@ def main() -> int:
             return 1
         return batch_exit_code
 
-    last_refund_reconcile = None
-    while True:
-        now_monotonic = time.monotonic()
-        if refund_reconciliation_due(
-            last_refund_reconcile, now_monotonic, args.refund_reconcile_interval_seconds,
-        ):
-            run_refund_reconciliation_once()
-            # Measure from completion, so slow provider requests never shorten the next interval.
-            last_refund_reconcile = time.monotonic()
-        run_once(stale_after_seconds=args.stale_after_seconds)
-        time.sleep(args.poll_seconds)
+    stop_event = threading.Event()
+    refund_thread = threading.Thread(
+        target=run_refund_reconciliation_loop,
+        args=(args.refund_reconcile_interval_seconds, stop_event),
+        name="revolut-refund-reconciler",
+        daemon=True,
+    )
+    refund_thread.start()
+    try:
+        while True:
+            run_once(stale_after_seconds=args.stale_after_seconds)
+            time.sleep(args.poll_seconds)
+    except KeyboardInterrupt:
+        stop_event.set()
+        raise
 
 
 if __name__ == "__main__":
