@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
-from .database import Base, engine, SessionLocal, append_evidence_atomic, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -782,6 +782,10 @@ def create_revolut_checkout_session(
         # this local persistence step. Lock the reservation and only advance
         # CREATING -> CHECKOUT_CREATED; never overwrite a later payment/refund state.
         with SessionLocal() as db:
+            # SQLite serializes writers with BEGIN IMMEDIATE; PostgreSQL takes
+            # the tenant advisory lock. The provider call has finished, so the
+            # short local transaction can now safely fence checkout/webhook races.
+            begin_write_transaction(db, tenant_id=tenant_id)
             order = db.scalar(
                 select(CheckoutOrder)
                 .where(
