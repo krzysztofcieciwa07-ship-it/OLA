@@ -697,7 +697,7 @@ def _process_revolut_refund_event(
                     "execution_in_progress": previous_snapshot_value(
                         "execution_in_progress", job is not None and job.status == "RUNNING"
                     ),
-                    "manual_reconciliation_required": now - first_seen_at >= 172800,
+                    "manual_reconciliation_required": now - first_seen_at_value >= 172800,
                 }
                 if pending is None:
                     pending = RevolutEvent(
