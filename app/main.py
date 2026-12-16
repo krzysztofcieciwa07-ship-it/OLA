@@ -33,7 +33,7 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 from .revolut_merchant import (
     create_revolut_order, process_revolut_event, validate_revolut_configuration,
-    reconcile_pending_revolut_refunds,
+    reconcile_pending_revolut_refunds, _discover_missing_revolut_refunds,
 )
 
 app = FastAPI(title="OLA Execution Gate")
