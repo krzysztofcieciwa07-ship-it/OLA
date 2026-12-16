@@ -1161,8 +1161,10 @@ def _list_revolut_orders_window(
     midpoint = start_ms + (end_ms - start_ms) // 2
     if midpoint <= start_ms or midpoint >= end_ms:
         raise RuntimeError("Revolut order-list time window cannot be split safely")
+    # Overlap by one millisecond so exclusive/inclusive provider bounds cannot
+    # create a hole at the split point. Duplicate IDs are merged below.
     left = _list_revolut_orders_window(
-        start_ms, midpoint, budget=budget, depth=depth + 1,
+        start_ms, midpoint + 1, budget=budget, depth=depth + 1,
     )
     right = _list_revolut_orders_window(
         midpoint, end_ms, budget=budget, depth=depth + 1,
@@ -1287,7 +1289,12 @@ def _discover_missing_revolut_refunds(
                 "ola_order_id": details["ola_order_id"],
                 "created_at": details["created_at"],
             })
-    missing.sort(key=lambda item: (item["created_at"], item["provider_order_id"]))
+    # At equal provider timestamps, reconcile the originating payment before its refund.
+    missing.sort(key=lambda item: (
+        item["created_at"],
+        0 if item["kind"] == "payment" else 1,
+        item["provider_order_id"],
+    ))
 
     results = []
     discovered_refunds = 0
@@ -1444,12 +1451,20 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
                 "error_code": type(exc).__name__[:64],
             })
 
+    retry_required_count = sum(item.get("status") == "RETRY_REQUIRED" for item in results)
+    discovery_backlog = discovery["backlog"]
+    scan_is_complete = discovery["scan_complete"] is True
+    pass_complete = (
+        scan_is_complete
+        and discovery_backlog == 0
+        and retry_required_count == 0
+    )
     return {
-        "status": "COMPLETED" if discovery["scan_complete"] else "PARTIAL",
+        "status": "COMPLETED" if pass_complete else "PARTIAL",
         "checked": len(candidates) + discovery["discovered"],
         "pending": sum(item.get("status") == "REFUND_PENDING" for item in results),
         "finalized": sum(item.get("status") not in {"REFUND_PENDING", "RETRY_REQUIRED"} for item in results),
-        "retry_required": sum(item.get("status") == "RETRY_REQUIRED" for item in results),
+        "retry_required": retry_required_count,
         "scan_complete": discovery["scan_complete"],
         "scan_deferred": discovery["scan_deferred"],
         "scan_requests": discovery["scan_requests"],
@@ -1459,7 +1474,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "discovered": discovery["discovered"],
         "discovered_refunds": discovery["discovered_refunds"],
         "discovered_payments": discovery["discovered_payments"],
-        "discovery_backlog": discovery["backlog"],
+        "discovery_backlog": discovery_backlog,
         "results": results,
     }
 
