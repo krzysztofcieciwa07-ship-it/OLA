@@ -2181,3 +2181,36 @@ def test_revolut_payment_success_reports_terminal_checkout_state(
         "execution_authorized": False,
         "next_gate": "NEW_CHECKOUT_REQUIRED",
     }
+
+
+def test_revolut_terminal_event_for_unrelated_merchant_order_is_ignored(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    provider_order_id = str(uuid.uuid4())
+    unrelated_order = {
+        "id": provider_order_id,
+        "type": "payment",
+        "state": "cancelled",
+        "capture_mode": "automatic",
+        "amount": 9900,
+        "currency": "EUR",
+        "refunded_amount": 0,
+    }
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda order_id: unrelated_order,
+    )
+    payload = json.dumps({
+        "event": "ORDER_CANCELLED",
+        "order_id": provider_order_id,
+    }, separators=(",", ":")).encode("utf-8")
+    timestamp, signature = _signed(payload)
+
+    result = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert result == {"status": "IGNORED", "event_type": "ORDER_CANCELLED"}
+    with SessionLocal() as db:
+        event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{provider_order_id}:ORDER_CANCELLED"
+        ))
+    assert event is None
