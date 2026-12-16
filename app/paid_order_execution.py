@@ -105,8 +105,11 @@ def _execution_context(db, job: CheckoutExecutionJob):
     payment_record_type = f"{provider}.payment_confirmed"
 
     approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
+    requester = db.get(ApiKey, control.requester_id) if control.requester_id else None
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
+            or requester is None or requester.tenant_id != job.tenant_id
+            or requester.role != "tenant"
             or approver is None or approver.tenant_id != job.tenant_id
             or approver.role != "execution_approver"
             or approval_payload.get("approver_role") != "execution_approver"
