@@ -1229,6 +1229,7 @@ def _discover_missing_revolut_refunds(
         if not known_orders:
             return {
                 "scan_complete": True,
+                "scan_error_codes": [],
                 "scan_requests": 0,
                 "listed_orders": 0,
                 "refund_candidates": 0,
@@ -1441,6 +1442,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "scan_complete": True,
         "scan_deferred": False,
         "scan_requests": 0,
+        "scan_error_codes": [],
         "listed_orders": 0,
         "refund_candidates": 0,
         "payment_candidates": 0,
