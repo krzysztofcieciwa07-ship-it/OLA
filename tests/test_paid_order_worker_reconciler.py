@@ -16,6 +16,8 @@ def test_refund_reconciliation_runs_once_with_bounded_batch(monkeypatch, caplog)
         "scan_complete": True,
         "scan_requests": 2,
         "discovered": 1,
+        "discovered_payments": 1,
+        "discovered_refunds": 0,
         "discovery_backlog": 0,
         "results": [],
     }
@@ -31,7 +33,8 @@ def test_refund_reconciliation_runs_once_with_bounded_batch(monkeypatch, caplog)
     assert actual == result
     assert calls == [5]
     assert "checked=3 pending=1 finalized=1" in caplog.text
-    assert "discovered=1" in caplog.text
+    assert "discovered_payments=1" in caplog.text
+    assert "discovered_refunds=0" in caplog.text
     assert "scan_complete=True" in caplog.text
     assert "retry_required=1" in caplog.text
 
