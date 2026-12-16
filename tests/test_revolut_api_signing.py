@@ -308,3 +308,58 @@ def test_revolut_payment_evidence_is_privileged_for_both_writers():
         assert is_privileged_type(record_type)
         assert igor_is_privileged_type(record_type)
         assert v4_is_privileged_type(record_type)
+
+
+def test_revolut_api_signature_covers_encoded_query_string():
+    private_key, pem = _new_test_signing_key()
+    query = "limit=100&from=2026-12-14T00%3A00%3A00.000Z&to=2026-12-16T00%3A00%3A00.000Z"
+    signature = revolut_merchant.build_revolut_api_signature(
+        FIXED_TIMESTAMP, "GET", "/api/orders", query, None, pem
+    )
+    _verify_test_signature(
+        private_key,
+        signature,
+        FIXED_TIMESTAMP + "GET" + "/api/orders" + query,
+    )
+
+
+def test_revolut_api_request_signs_and_sends_exact_query_string(monkeypatch):
+    private_key, pem = _new_test_signing_key()
+    monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
+    monkeypatch.setenv("REVOLUT_API_SIGNING_REQUIRED", "true")
+    monkeypatch.setenv("REVOLUT_API_SIGNING_PRIVATE_KEY_PEM", pem)
+    monkeypatch.setattr(revolut_merchant.time, "time", lambda: int(FIXED_TIMESTAMP) / 1000)
+
+    captured = {}
+
+    class FakeResponse:
+        status = 200
+
+        def read(self):
+            return b'{"orders":[]}'
+
+    class FakeConnection:
+        def __init__(self, host, timeout):
+            captured["host"] = host
+
+        def request(self, method, path, *, body, headers):
+            captured.update({"method": method, "path": path, "headers": dict(headers)})
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(revolut_merchant.http.client, "HTTPSConnection", FakeConnection)
+    query = "limit=100&from=2026-12-14T00%3A00%3A00.000Z&to=2026-12-16T00%3A00%3A00.000Z"
+    response = revolut_merchant._api_request("GET", "/api/orders", query=query)
+
+    assert response == {"orders": []}
+    assert captured["path"] == "/api/orders?" + query
+    _verify_test_signature(
+        private_key,
+        captured["headers"]["Revolut-Api-Signature"],
+        FIXED_TIMESTAMP + "GET" + "/api/orders" + query,
+    )
