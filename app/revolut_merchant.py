@@ -1351,7 +1351,7 @@ def _discover_missing_revolut_refunds(
 
 
 def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None) -> dict:
-    """Poll known refund inbox rows and backfill refunds missed by webhook delivery."""
+    """Reconcile pending refund inbox rows and backfill missed payment/refund webhooks."""
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("refund reconciliation limit must be between 1 and 20")
     checked_at = int(time.time()) if now is None else int(now)
@@ -1413,7 +1413,10 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "scan_requests": 0,
         "listed_orders": 0,
         "refund_candidates": 0,
+        "payment_candidates": 0,
         "discovered": 0,
+        "discovered_refunds": 0,
+        "discovered_payments": 0,
         "backlog": 0,
         "results": [],
     }
@@ -1452,7 +1455,10 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "scan_requests": discovery["scan_requests"],
         "listed_orders": discovery["listed_orders"],
         "refund_candidates": discovery["refund_candidates"],
+        "payment_candidates": discovery["payment_candidates"],
         "discovered": discovery["discovered"],
+        "discovered_refunds": discovery["discovered_refunds"],
+        "discovered_payments": discovery["discovered_payments"],
         "discovery_backlog": discovery["backlog"],
         "results": results,
     }
