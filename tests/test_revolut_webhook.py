@@ -110,6 +110,21 @@ def _enable_webhook_secrets(monkeypatch):
     monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", SECRET)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRET_PREVIOUS", raising=False)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRETS", raising=False)
+    # Existing inbox tests exercise webhook/retry state transitions separately
+    # from the real order-list discovery integration tests below.
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": True,
+            "scan_requests": 0,
+            "listed_orders": 0,
+            "refund_candidates": 0,
+            "discovered": 0,
+            "backlog": 0,
+            "results": [],
+        },
+    )
 
 
 def test_revolut_signature_accepts_valid_exact_raw_payload():
