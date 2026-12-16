@@ -36,7 +36,7 @@ Live payments are disabled unless `REVOLUT_ENVIRONMENT=production` and `REVOLUT_
 
 The webhook endpoint verifies the exact request body bytes against the `Revolut-Request-Timestamp` and `Revolut-Signature` headers. The HMAC-SHA256 message is `v1.{timestamp}.{raw_body}`; the timestamp is Unix milliseconds and must be within 300,000 ms of server time. Multiple `v1` signatures and overlapping secrets are accepted during key rotation.
 
-Only `ORDER_COMPLETED` is eligible for payment processing. `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, and other events do not prove a completed order. For an eligible event, OLA retrieves the order directly from the fixed Merchant API host and checks:
+For a payment order, only `ORDER_COMPLETED` is eligible for payment processing. `ORDER_AUTHORISED` and other non-terminal events do not prove a completed payment. For an eligible event, OLA retrieves the order directly from the fixed Merchant API host and checks:
 
 - provider order ID, order type, `completed` state, and automatic capture mode;
 - exact amount and currency recorded when OLA reserved the order;
@@ -51,6 +51,18 @@ The order progresses through:
 `CREATING → CHECKOUT_CREATED → PAYMENT_PROCESSING → PAID_PENDING_REVIEW`
 
 The payment evidence types are `revolut.checkout_created`, `revolut.payment_confirmed`, and `revolut.payment_pending_review`. They are sealed as privileged server evidence in the OLA evidence chain. A confirmed payment sets `execution_authorized=false`. The existing independent Human Gate still requires a different tenant-scoped `execution_approver`; the worker then re-verifies the payment, checkout evidence, approval, tenant chain, request hash, and current source commit. A payment webhook never dispatches NINA by itself.
+
+### Refunds and payment revalidation
+
+Revolut represents a refund as a separate Merchant order with `type=refund` and `related_order_id` pointing to the original payment order. Refund events are correlated by that immutable provider relationship, never by assuming the refund's optional external reference equals the original OLA order ID. OLA handles `ORDER_COMPLETED`, `ORDER_PAYMENT_DECLINED`, and `ORDER_PAYMENT_FAILED` notifications for refund orders, then retrieves both the refund and original payment from the fixed Merchant API host before changing OLA state.
+
+A refund order must be in a final `completed`, `declined`, or `failed` state. A non-terminal refund remains retryable; OLA does not treat an in-progress refund as a completed refund. A completed refund must be reflected in the original payment's `refunded_amount`. Every refund is recorded in the durable Revolut inbox and as tenant-scoped privileged evidence. Multiple partial refunds are handled against the provider's cumulative `refunded_amount`.
+
+Any positive refunded amount disables further execution. OLA marks the checkout `PARTIALLY_REFUNDED` or `REFUNDED`, clears execution authorization in the stored payment result, and blocks an execution job that is still queued. A failed refund does not invalidate the original payment unless the original order reports a prior successful partial/full refund. If a refund arrives after execution has started or delivery has occurred, OLA records the refund and marks the order for manual reconciliation; it cannot reverse an already-running external action.
+
+The authoritative original payment is re-fetched immediately before Human Gate approval, during the locked approval revalidation, during worker preflight, and again after the worker claims the job immediately before NINA execution. Provider lookup failures fail closed. This narrows the time-of-check/time-of-use window but cannot prevent a refund initiated after the final provider read; live execution therefore still requires operational reconciliation and refund monitoring.
+
+The webhook endpoint caps request bodies at 256 KiB and consumes the stream with a bounded read. HMAC verification, synchronous Merchant API requests, and synchronous SQLAlchemy work are dispatched through Starlette's threadpool so that the ASGI event loop is not blocked.
 
 ## Retry and ambiguous creation outcomes
 
