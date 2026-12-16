@@ -1679,6 +1679,17 @@ def reconcile_revolut_payment_order(
             raise RuntimeError("Revolut provider order does not match the expected OLA checkout")
         ola_order_id = order.id
 
+        # Validate the current original payment before consulting a cached webhook result.
+        # A previous COMPLETED inbox row must never hide a partial/full refund that is
+        # reflected in the provider's cumulative refunded_amount, including refunds
+        # created outside the seven-day order-list backfill window.
+        _validate_authoritative_order(
+            order=order,
+            provider_order_id=normalized_provider_id,
+            ext_ref=order.id,
+            provider_order=provider_order,
+        )
+
     return _process_authoritative_revolut_payment(
         event_type="ORDER_COMPLETED",
         provider_order_id=normalized_provider_id,
