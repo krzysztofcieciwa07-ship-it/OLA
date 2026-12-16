@@ -33,6 +33,7 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 from .revolut_merchant import (
     create_revolut_order, process_revolut_event, validate_revolut_configuration,
+    reconcile_pending_revolut_refunds,
 )
 
 app = FastAPI(title="OLA Execution Gate")
@@ -1158,6 +1159,20 @@ async def revolut_webhook(
         revolut_request_timestamp,
         revolut_signature,
     )
+
+
+@app.post("/internal/revolut/refunds/reconcile")
+def reconcile_revolut_refunds(
+    limit: int = 10,
+    x_ola_worker_token: str | None = Header(default=None),
+):
+    try:
+        verify_worker_token(x_ola_worker_token)
+        return reconcile_pending_revolut_refunds(limit=limit)
+    except PaidOrderExecutionRejected as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/business-invoice-run")
