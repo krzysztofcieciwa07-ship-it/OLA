@@ -268,6 +268,7 @@ def test_worker_once_mode_propagates_failed_batch_exit_code(monkeypatch):
     import scripts.run_paid_order_worker as worker
     monkeypatch.setattr(sys, "argv", ["run_paid_order_worker.py", "--once"])
     monkeypatch.setattr(worker, "prepare_runtime_schema", lambda: None)
+    monkeypatch.setattr(worker, "run_refund_reconciliation_once", lambda: {"retry_required": 0})
     monkeypatch.setattr(worker, "run_once", lambda **kwargs: 1)
     assert worker.main() == 1
 
