@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
@@ -35,6 +36,7 @@ from .revolut_merchant import (
 )
 
 app = FastAPI(title="OLA Execution Gate")
+REVOLUT_WEBHOOK_MAX_BODY_BYTES = 256 * 1024
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
@@ -1125,8 +1127,29 @@ async def revolut_webhook(
     revolut_request_timestamp: str | None = Header(default=None, alias="Revolut-Request-Timestamp"),
     revolut_signature: str | None = Header(default=None, alias="Revolut-Signature"),
 ):
-    body = await request.body()
-    return process_revolut_event(body, revolut_request_timestamp, revolut_signature)
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_length = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid webhook Content-Length") from exc
+        if declared_length < 0 or declared_length > REVOLUT_WEBHOOK_MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Revolut webhook body is too large")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > REVOLUT_WEBHOOK_MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Revolut webhook body is too large")
+        body.extend(chunk)
+
+    # Signature verification, Merchant API I/O and synchronous SQLAlchemy work
+    # run in Starlette's worker threadpool, never on the ASGI event loop.
+    return await run_in_threadpool(
+        process_revolut_event,
+        bytes(body),
+        revolut_request_timestamp,
+        revolut_signature,
+    )
 
 
 @app.post("/business-invoice-run")
