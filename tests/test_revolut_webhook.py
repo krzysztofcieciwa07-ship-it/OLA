@@ -1324,20 +1324,20 @@ def test_revolut_checkout_does_not_regress_paid_state_when_webhook_wins_create_r
     from app import main as main_module
 
     seed = _seed_order(state="CREATING")
-    idempotency_key = "webhook-race-12345"
+    # Keep the tenant and API identity fixture, but let the checkout endpoint
+    # create the reservation so this exercises the created_now=True path.
     with SessionLocal() as db:
-        order = db.get(CheckoutOrder, seed["order_id"])
-        order.idempotency_key_hash = hashlib.sha256(
-            idempotency_key.encode("utf-8")
-        ).hexdigest()
-        order.provider_order_id = None
-        order.checkout_url = None
+        old_order = db.get(CheckoutOrder, seed["order_id"])
+        old_control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        db.delete(old_control)
+        db.delete(old_order)
         db.commit()
 
-    provider_order = _authoritative_order(seed)
     created = {
         "provider_order_id": seed["provider_order_id"],
-        "checkout_url": provider_order["checkout_url"],
+        "checkout_url": "https://checkout.revolut.com/test",
         "amount_minor": 9900,
         "currency": "EUR",
     }
@@ -1352,10 +1352,17 @@ def test_revolut_checkout_does_not_regress_paid_state_when_webhook_wins_create_r
     def create_order(**kwargs):
         # Simulate the signed ORDER_COMPLETED webhook completing while the
         # checkout handler is still returning from the Merchant create request.
+        provider_order = _authoritative_order(seed)
+        provider_order["merchant_order_data"] = {"reference": kwargs["order_id"]}
+        provider_order["metadata"].update({
+            "ola_order_id": kwargs["order_id"],
+            "tenant_id": kwargs["tenant_id"],
+            "request_hash": kwargs["request_hash"],
+        })
         result = revolut_merchant._process_authoritative_revolut_payment(
             event_type="ORDER_COMPLETED",
             provider_order_id=seed["provider_order_id"],
-            ext_ref=seed["order_id"],
+            ext_ref=kwargs["order_id"],
             invalid_ext_ref=False,
             provider_order=provider_order,
         )
@@ -1380,10 +1387,11 @@ def test_revolut_checkout_does_not_regress_paid_state_when_webhook_wins_create_r
     assert body["payment"] == "CONFIRMED"
     assert body["execution_authorized"] is False
     assert "checkout_url" not in body
+    order_id = body["order_id"]
     with SessionLocal() as db:
-        order = db.get(CheckoutOrder, seed["order_id"])
+        order = db.get(CheckoutOrder, order_id)
         control = db.scalar(select(CheckoutOrderControl).where(
-            CheckoutOrderControl.order_id == seed["order_id"]
+            CheckoutOrderControl.order_id == order_id
         ))
         checkout_proofs = db.scalars(select(EvidenceRecord).where(
             EvidenceRecord.tenant_id == seed["tenant_id"],
