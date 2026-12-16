@@ -832,6 +832,14 @@ def revolut_payment_success(order_id: str):
         order = db.get(CheckoutOrder, normalized_order_id)
         if order is None or order.payment_provider != "revolut":
             raise HTTPException(status_code=404, detail="Revolut checkout order not found")
+        if order.status in {"CHECKOUT_CANCELLED", "CHECKOUT_FAILED"}:
+            return {
+                "status": order.status,
+                "payment": "CANCELLED" if order.status == "CHECKOUT_CANCELLED" else "FAILED",
+                "execution": "NOT_STARTED",
+                "execution_authorized": False,
+                "next_gate": "NEW_CHECKOUT_REQUIRED",
+            }
         if order.status == "REFUND_PENDING":
             return {
                 "status": "REFUND_PENDING",
