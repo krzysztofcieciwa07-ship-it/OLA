@@ -1120,12 +1120,33 @@ def _process_revolut_refund_event(
         else:
             raise HTTPException(503, detail="no atomic Revolut refund finalization policy for this database")
 
+        # Match the worker's row-lock order: execution job -> checkout order
+        # -> order control. The worker claims the job before locking the order.
+        # If no job exists yet, do not acquire a newly-created job lock later in
+        # this transaction; a worker will revalidate the locked order and block.
+        execution_job = db.scalar(
+            select(CheckoutExecutionJob)
+            .where(
+                CheckoutExecutionJob.order_id == ola_order_id,
+                CheckoutExecutionJob.tenant_id == tenant_id,
+            )
+            .with_for_update()
+        )
+        job_locked = execution_job is not None
         order = db.scalar(
             select(CheckoutOrder)
             .where(
                 CheckoutOrder.id == ola_order_id,
                 CheckoutOrder.tenant_id == tenant_id,
                 CheckoutOrder.payment_provider == "revolut",
+            )
+            .with_for_update()
+        )
+        control = db.scalar(
+            select(CheckoutOrderControl)
+            .where(
+                CheckoutOrderControl.order_id == ola_order_id,
+                CheckoutOrderControl.tenant_id == tenant_id,
             )
             .with_for_update()
         )
@@ -1186,10 +1207,7 @@ def _process_revolut_refund_event(
                 "next_gate": "REFUND_RECONCILIATION",
             })
             order.payment_result_json = canonical_json(payment_result)
-            control = db.scalar(select(CheckoutOrderControl).where(
-                CheckoutOrderControl.order_id == ola_order_id,
-                CheckoutOrderControl.tenant_id == tenant_id,
-            ))
+            # Control row was locked after the checkout order above.
             if control is not None:
                 control.status = "REFUND_PENDING"
             result["status"] = "REFUND_PENDING"
@@ -1217,27 +1235,18 @@ def _process_revolut_refund_event(
                 "next_gate": "MANUAL_RECONCILIATION",
             })
             order.payment_result_json = canonical_json(payment_result)
-            control = db.scalar(select(CheckoutOrderControl).where(
-                CheckoutOrderControl.order_id == ola_order_id,
-                CheckoutOrderControl.tenant_id == tenant_id,
-            ))
+            # Control row was locked after the checkout order above.
             if control is not None:
                 control.status = payment_status
-            execution_job = db.scalar(select(CheckoutExecutionJob).where(
-                CheckoutExecutionJob.order_id == ola_order_id,
-                CheckoutExecutionJob.tenant_id == tenant_id,
-            ))
-            if execution_job is not None and execution_job.status == "QUEUED":
+            # Reuse the job row locked before the order to preserve worker lock order.
+            if job_locked and execution_job is not None and execution_job.status == "QUEUED":
                 execution_job.status = "BLOCKED"
                 execution_job.error_code = "payment_refunded_before_execution"
                 execution_job.finished_at = int(time.time())
                 result["execution_job_status"] = "BLOCKED"
                 result["next_gate"] = "MANUAL_RECONCILIATION"
         elif order.status == "REFUND_PENDING":
-            execution_job = db.scalar(select(CheckoutExecutionJob).where(
-                CheckoutExecutionJob.order_id == ola_order_id,
-                CheckoutExecutionJob.tenant_id == tenant_id,
-            ))
+            # Reuse the job row locked before the order to preserve worker lock order.
             manual_execution_reconciliation = (
                 execution_job is not None and (
                     execution_job.attempt_count > 0
@@ -1281,10 +1290,7 @@ def _process_revolut_refund_event(
                 ) or "HUMAN_REVIEW"
                 payment_result.pop("refund_pending", None)
                 order.payment_result_json = canonical_json(payment_result)
-            control = db.scalar(select(CheckoutOrderControl).where(
-                CheckoutOrderControl.order_id == ola_order_id,
-                CheckoutOrderControl.tenant_id == tenant_id,
-            ))
+            # Control row was locked after the checkout order above.
             if control is not None:
                 control.status = prior_control_status or prior_order_status
             result["status"] = restored_order_status
