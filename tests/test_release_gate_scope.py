@@ -25,7 +25,17 @@ class PaidOrderPostgresScopeTest(unittest.TestCase):
             "tests/test_database_postgres_support.py",
             "tests/test_postgres_integration.py",
             "requirements.txt",
+            "requirements-contracts.txt",
+            "pyproject.toml",
             ".github/workflows/paid-order-postgres.yml",
+            "migrations/0001_paid_order.sql",
+        )
+        self.assertTrue(requires_paid_order_postgres_contract(changed))
+
+    def test_paid_order_worker_and_refund_code_require_postgres_contract(self):
+        changed = (
+            "scripts/run_paid_order_worker.py",
+            "tests/test_refund_finalization.py",
         )
         self.assertTrue(requires_paid_order_postgres_contract(changed))
 
@@ -35,6 +45,10 @@ class PaidOrderPostgresScopeTest(unittest.TestCase):
                 ("README.md", "docs/operations/DEPLOYMENT.md")
             )
         )
+
+    def test_empty_or_malformed_inventory_fails_closed(self):
+        self.assertTrue(requires_paid_order_postgres_contract(()))
+        self.assertTrue(requires_paid_order_postgres_contract(("",)))
 
 
 if __name__ == "__main__":

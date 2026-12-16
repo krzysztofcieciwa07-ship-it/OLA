@@ -44,12 +44,23 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         for gate in (
             "Evidence Cryptography V4 Contract",
             "Evidence Cryptography V5 Contract",
-            "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",
         ):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
+        self.assertNotIn('"OLA paid-order PostgreSQL contract"', required)
+
+    def test_postgres_gate_is_scope_aware_and_never_treats_unknown_as_pass(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("python scripts/release_gate_scope.py changed-files.txt", workflow)
+        self.assertIn('if postgres_scope == "REQUIRED":', workflow)
+        self.assertIn('"status": "not_applicable"', workflow)
+        self.assertIn('run.get("status") not in {"completed", "not_applicable"}', workflow)
+        self.assertIn('POSTGRES_GATE_SCOPE="REQUIRED"', workflow)
+        self.assertIn("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", workflow)
+        self.assertIn("changed-files.txt", workflow)
+        self.assertIn("postgres-gate-scope.txt", workflow)
 
 
 
@@ -67,7 +78,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('"target_sha": target_sha', content)
         self.assertIn('run.get("head_sha") != target_sha', content)
         self.assertIn("mismatched_source", content)
-        self.assertIn("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
+        self.assertIn("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
 
     def test_release_manifest_never_calls_green_ci_production_verified(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
