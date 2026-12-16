@@ -1033,3 +1033,52 @@ def test_revolut_payment_success_reports_pending_refund_and_blocks_execution(mon
         "execution_authorized": False,
         "next_gate": "REFUND_RECONCILIATION",
     }
+
+
+@pytest.mark.parametrize(
+    ("refund_state", "expected_payment"),
+    [
+        ("REFUND_PENDING", "REFUND_PENDING"),
+        ("PARTIALLY_REFUNDED", "PARTIALLY_REFUNDED"),
+        ("REFUNDED", "REFUNDED"),
+    ],
+)
+def test_revolut_checkout_idempotent_retry_preserves_refund_state(
+    monkeypatch, refund_state, expected_payment
+):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    seed = _seed_order(state=refund_state)
+    idempotency_key = "refund-retry-12345"
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.idempotency_key_hash = hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest()
+        order.payment_result_json = json.dumps({
+            "status": refund_state,
+            "payment": refund_state,
+            "execution_authorized": False,
+        })
+        db.commit()
+
+    monkeypatch.setattr(
+        main_module, "identity_from_key",
+        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+    )
+    monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+
+    response = TestClient(main_module.app).post(
+        "/revolut/checkout",
+        headers={"X-API-Key": "test-key", "Idempotency-Key": idempotency_key},
+        json={"task": seed["task"]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == refund_state
+    assert body["payment"] == expected_payment
+    assert body["execution_authorized"] is False
+    assert body["payment_result"]["execution_authorized"] is False
