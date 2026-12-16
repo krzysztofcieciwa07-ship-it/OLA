@@ -2002,7 +2002,7 @@ def test_revolut_payment_attempt_failure_is_not_terminal_and_remains_retryable(m
             CheckoutOrderControl.order_id == seed["order_id"]
         ))
     assert order.status == "CHECKOUT_CREATED"
-    assert control.status == "CREATING"
+    assert control.status == "CHECKOUT_CREATED"
 
 
 def test_revolut_terminal_payment_event_rejects_mismatched_metadata(monkeypatch):
@@ -2026,3 +2026,68 @@ def test_revolut_terminal_payment_event_rejects_mismatched_metadata(monkeypatch)
     with pytest.raises(HTTPException) as exc:
         revolut_merchant.process_revolut_event(payload, timestamp, signature)
     assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("provider_state", "event_type", "terminal_status"),
+    [
+        ("cancelled", "ORDER_CANCELLED", "CHECKOUT_CANCELLED"),
+        ("failed", "ORDER_FAILED", "CHECKOUT_FAILED"),
+    ],
+)
+def test_revolut_order_discovery_recovers_missing_terminal_payment_webhook(
+    monkeypatch, provider_state, event_type, terminal_status,
+):
+    _enable_webhook_secrets(monkeypatch, stub_discovery=False)
+    now = int(time.time())
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    created_at = time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 900),
+    )
+    summary = {
+        "id": seed["provider_order_id"],
+        "type": "payment",
+        "state": provider_state,
+        "created_at": created_at,
+    }
+    detail = _authoritative_order(seed, state=provider_state)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [summary]},
+    )
+    detail_calls = []
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: detail_calls.append(provider_id) or detail,
+    )
+
+    first = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+    assert first["scan_complete"] is True
+    assert first["terminal_candidates"] == 1
+    assert first["discovered_terminal_payments"] == 1
+    assert first["results"][0]["status"] == terminal_status
+    assert first["results"][0]["provider_event_type"] == event_type
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        terminal_event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{seed['provider_order_id']}:{event_type}"
+        ))
+    assert order.status == terminal_status
+    assert control.status == terminal_status
+    assert terminal_event is not None
+    assert terminal_event.status == "COMPLETED"
+
+    second = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5, max_requests=16,
+    )
+    assert second["discovered_terminal_payments"] == 0
+    assert second["results"] == []
+    assert detail_calls == [seed["provider_order_id"]]
