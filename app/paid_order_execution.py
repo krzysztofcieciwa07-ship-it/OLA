@@ -439,7 +439,9 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         order = db.get(CheckoutOrder, job.order_id)
         if order is not None:
             payment_refund_status = (
-                order.status if order.status in {"REFUNDED", "PARTIALLY_REFUNDED"} else None
+                order.status
+                if order.status in {"REFUNDED", "PARTIALLY_REFUNDED", "REFUND_PENDING"}
+                else None
             )
             if payment_refund_status is None:
                 order.status = final_status
