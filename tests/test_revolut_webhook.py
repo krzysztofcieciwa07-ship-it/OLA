@@ -1080,5 +1080,10 @@ def test_revolut_checkout_idempotent_retry_preserves_refund_state(
     body = response.json()
     assert body["status"] == refund_state
     assert body["payment"] == expected_payment
+    expected_gate = (
+        "REFUND_RECONCILIATION" if refund_state == "REFUND_PENDING"
+        else "MANUAL_RECONCILIATION"
+    )
+    assert body["next_gate"] == expected_gate
     assert body["execution_authorized"] is False
     assert body["payment_result"]["execution_authorized"] is False
