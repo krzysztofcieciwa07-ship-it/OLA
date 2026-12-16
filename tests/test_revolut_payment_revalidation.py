@@ -239,3 +239,74 @@ def test_pending_refund_pauses_queued_execution_and_failed_refund_restores_appro
     assert restored_control.status == "APPROVED_FOR_EXECUTION"
     assert restored_job.status == "QUEUED"
     assert restored_job.attempt_count == 0
+
+
+
+def test_refund_arriving_during_nina_execution_is_preserved_and_failed_refund_does_not_erase_run(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    current = {
+        "refund": {
+            "id": str(uuid.uuid4()),
+            "type": "refund",
+            "state": "processing",
+            "related_order_id": seed["provider_order_id"],
+            "amount": 500,
+            "currency": "EUR",
+        },
+        "original": _authoritative(seed, refunded_amount=0),
+    }
+
+    def retrieve(provider_id):
+        return current["refund"] if provider_id == current["refund"]["id"] else current["original"]
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    approved = _approve(seed)
+    assert approved.status_code == 200, approved.text
+    job_id = approved.json()["execution_job_id"]
+
+    def runner(*args, **kwargs):
+        pending = revolut_merchant._process_revolut_refund_event(
+            event_type="ORDER_COMPLETED",
+            refund_order_id=current["refund"]["id"],
+            refund_order=current["refund"],
+        )
+        assert pending["status"] == "REFUND_PENDING"
+        return {
+            "run_id": "run-refund-race-001",
+            "nina": {"status": "VERIFIED"},
+            "igor": {"status": "VERIFIED"},
+            "provenance": {"status": "VERIFIED"},
+            "replay_verification": {"status": "VERIFIED"},
+            "decision_report": {"report_sha256": "e" * 64},
+            "status": "REVIEW",
+        }
+
+    from app.paid_order_execution import execute_paid_order_job
+    executed = execute_paid_order_job(job_id, runner=runner)
+    assert executed["status"] == "EXECUTED_REVIEW_REQUIRED"
+    with SessionLocal() as db:
+        order_during_refund = db.get(CheckoutOrder, seed["order_id"])
+        job_during_refund = db.get(CheckoutExecutionJob, job_id)
+    assert order_during_refund.status == "REFUND_PENDING"
+    assert job_during_refund.status == "EXECUTED_REVIEW_REQUIRED"
+
+    current["refund"] = {**current["refund"], "state": "failed"}
+    failed = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_PAYMENT_FAILED",
+        refund_order_id=current["refund"]["id"],
+        refund_order=current["refund"],
+    )
+    assert failed["refund_status"] == "FAILED"
+    assert failed["status"] == "EXECUTED_REVIEW_REQUIRED"
+    assert failed["next_gate"] == "MANUAL_RECONCILIATION"
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        job = db.get(CheckoutExecutionJob, job_id)
+    assert order.status == "EXECUTED_REVIEW_REQUIRED"
+    assert job.status == "EXECUTED_REVIEW_REQUIRED"
+    state = json.loads(order.payment_result_json)
+    assert state["payment"] == "CONFIRMED"
+    assert state["next_gate"] == "MANUAL_RECONCILIATION"
+    assert "refund_pending" not in state
+    assert state["ola_run_id"] == "run-refund-race-001"
