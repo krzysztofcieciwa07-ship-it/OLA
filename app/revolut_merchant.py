@@ -1133,62 +1133,27 @@ def _list_revolut_orders_window(
     budget: dict,
     depth: int = 0,
 ) -> list[dict]:
-    """Fetch every order in a time window using cursor pages, then split saturated windows."""
+    """Fetch every order in a time window; split saturated pages instead of dropping older rows."""
     if type(start_ms) is not int or type(end_ms) is not int or start_ms < 0 or end_ms <= start_ms:
         raise ValueError("invalid Revolut order discovery time window")
+    if budget.get("requests", 0) >= budget.get("max_requests", REFUND_DISCOVERY_MAX_REQUESTS):
+        raise RuntimeError("Revolut refund discovery request budget exhausted")
 
-    orders_by_id = {}
-    seen_page_tokens = set()
-    page_token = None
-    page_count = 0
-    saturated_without_cursor = False
+    query = urlencode({
+        "limit": REFUND_DISCOVERY_PAGE_SIZE,
+        "from": _merchant_datetime_from_ms(start_ms),
+        "to": _merchant_datetime_from_ms(end_ms),
+    })
+    budget["requests"] = budget.get("requests", 0) + 1
+    response = _api_request("GET", "/api/orders", query=query)
+    orders = response.get("orders") if isinstance(response, dict) else None
+    if not isinstance(orders, list) or len(orders) > REFUND_DISCOVERY_PAGE_SIZE:
+        raise RuntimeError("Revolut order-list response is incomplete or invalid")
+    if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in orders):
+        raise RuntimeError("Revolut order-list contains an invalid order entry")
 
-    while True:
-        if budget.get("requests", 0) >= budget.get("max_requests", REFUND_DISCOVERY_MAX_REQUESTS):
-            raise RuntimeError("Revolut refund discovery request budget exhausted")
-        query_params = {
-            "limit": REFUND_DISCOVERY_PAGE_SIZE,
-            "from": _merchant_datetime_from_ms(start_ms),
-            "to": _merchant_datetime_from_ms(end_ms),
-        }
-        if page_token is not None:
-            query_params["page_token"] = page_token
-        query = urlencode(query_params)
-        budget["requests"] = budget.get("requests", 0) + 1
-        response = _api_request("GET", "/api/orders", query=query)
-        orders = response.get("orders") if isinstance(response, dict) else None
-        if not isinstance(orders, list) or len(orders) > REFUND_DISCOVERY_PAGE_SIZE:
-            raise RuntimeError("Revolut order-list response is incomplete or invalid")
-        if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in orders):
-            raise RuntimeError("Revolut order-list contains an invalid order entry")
-        for item in orders:
-            orders_by_id[item["id"]] = item
-
-        next_page_token = response.get("next_page_token")
-        if next_page_token is not None:
-            if not isinstance(next_page_token, str) or not next_page_token:
-                raise RuntimeError("Revolut order-list next_page_token is invalid")
-            try:
-                normalized_token = str(uuid.UUID(next_page_token))
-            except (ValueError, TypeError, AttributeError) as exc:
-                raise RuntimeError("Revolut order-list next_page_token is invalid") from exc
-            if normalized_token in seen_page_tokens or normalized_token == page_token:
-                raise RuntimeError("Revolut order-list pagination token repeated")
-            seen_page_tokens.add(normalized_token)
-            page_token = normalized_token
-            page_count += 1
-            if page_count > REFUND_DISCOVERY_PAGE_SIZE:
-                raise RuntimeError("Revolut order-list pagination exceeded the safe page count")
-            continue
-
-        # No cursor means no further page was advertised. A full page can still be
-        # truncated by a provider/schema edge; split the time window to prove coverage.
-        if len(orders) == REFUND_DISCOVERY_PAGE_SIZE:
-            saturated_without_cursor = True
-        break
-
-    if not saturated_without_cursor:
-        return list(orders_by_id.values())
+    if len(orders) < REFUND_DISCOVERY_PAGE_SIZE:
+        return orders
 
     if depth >= 24 or end_ms - start_ms <= REFUND_DISCOVERY_MIN_WINDOW_MS:
         raise RuntimeError("Revolut order-list time window remains saturated at minimum resolution")
@@ -1202,9 +1167,10 @@ def _list_revolut_orders_window(
     right = _list_revolut_orders_window(
         midpoint, end_ms, budget=budget, depth=depth + 1,
     )
+    merged = {}
     for item in left + right:
-        orders_by_id[item["id"]] = item
-    return list(orders_by_id.values())
+        merged[item["id"]] = item
+    return list(merged.values())
 
 
 def _discover_missing_revolut_refunds(
