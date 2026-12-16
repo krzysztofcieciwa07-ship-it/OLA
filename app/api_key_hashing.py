@@ -6,6 +6,7 @@ closed under overload; it is NOT a substitute for edge rate limiting.
 import hashlib
 import os
 import threading
+import time
 
 # Per-worker bound: max two concurrent expensive scrypt operations. Requests
 # beyond this bound fail immediately rather than allocating more scrypt memory.
@@ -31,3 +32,20 @@ def api_key_fingerprint(raw_key: str) -> str:
         ).hex()
     finally:
         _SCRYPT_SLOTS.release()
+
+
+def api_key_lifecycle_state(api_key, *, now=None):
+    """Return ACTIVE, REVOKED, EXPIRED, or INVALID for a persisted API key."""
+    if api_key is None:
+        return "INVALID"
+    if getattr(api_key, "revoked_at", None) is not None:
+        return "REVOKED"
+    expires_at = getattr(api_key, "expires_at", None)
+    if expires_at is None:
+        return "ACTIVE"
+    if isinstance(expires_at, bool) or not isinstance(expires_at, int):
+        return "INVALID"
+    current = int(time.time()) if now is None else now
+    if isinstance(current, bool) or not isinstance(current, int):
+        raise ValueError("now must be an integer UTC Unix timestamp")
+    return "EXPIRED" if expires_at <= current else "ACTIVE"

@@ -8,6 +8,7 @@ import uuid
 
 from sqlalchemy import select
 
+from .api_key_hashing import api_key_lifecycle_state
 from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
@@ -76,11 +77,16 @@ def _execution_context(db, job: CheckoutExecutionJob):
         payment_result = json.loads(order.payment_result_json or "")
     except (ValueError, TypeError):
         raise PaidOrderExecutionRejected(409, "Human Gate or payment evidence is invalid") from None
+    requester = db.get(ApiKey, control.requester_id) if control.requester_id else None
     approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
+            or requester is None or requester.tenant_id != job.tenant_id
+            or requester.role not in {"tenant", "execution_approver", "report_reviewer"}
+            or api_key_lifecycle_state(requester) != "ACTIVE"
             or approver is None or approver.tenant_id != job.tenant_id
             or approver.role != "execution_approver"
+            or api_key_lifecycle_state(approver) != "ACTIVE"
             or approval_payload.get("approver_role") != "execution_approver"
             or not isinstance(current_source, str) or len(current_source) != 40
             or approval_payload.get("source_commit") != current_source

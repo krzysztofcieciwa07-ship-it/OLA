@@ -1,12 +1,15 @@
 import hashlib
+import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
-from app.api_key_hashing import api_key_fingerprint
+from app.api_key_hashing import api_key_fingerprint, api_key_lifecycle_state
 from app.database import SessionLocal
-from app.main import identity_from_key
+from app.main import app, identity_from_key
 from app.models import ApiKey, Tenant
 
 
@@ -100,3 +103,95 @@ def test_scrypt_slot_released_on_hash_error(monkeypatch):
     with pytest.raises(RuntimeError, match="cryptographic failure"):
         hashing.api_key_fingerprint("candidate")
     assert slots.released is True
+
+
+def _store_key(raw_key, *, role="tenant", revoked_at=None, expires_at=None):
+    tenant_id = str(uuid.uuid4())
+    key_id = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="api-key-lifecycle-test"))
+        db.commit()
+        db.add(ApiKey(
+            id=key_id,
+            tenant_id=tenant_id,
+            key_hash=api_key_fingerprint(raw_key),
+            role=role,
+            revoked_at=revoked_at,
+            expires_at=expires_at,
+        ))
+        db.commit()
+    return tenant_id, key_id
+
+
+def test_cockpit_reader_is_allowed_only_when_explicitly_requested(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "cockpit-reader-" + uuid.uuid4().hex
+    tenant_id, key_id = _store_key(raw_key, role="cockpit_reader")
+
+    with pytest.raises(HTTPException) as exc:
+        identity_from_key(raw_key)
+    assert exc.value.status_code == 403
+    assert identity_from_key(raw_key, allow_cockpit_reader=True) == (tenant_id, key_id)
+
+
+def test_cockpit_reader_can_read_evidence_but_cannot_write_or_run_nina(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "cockpit-reader-http-" + uuid.uuid4().hex
+    _store_key(raw_key, role="cockpit_reader")
+    client = TestClient(app)
+    headers = {"X-API-Key": raw_key}
+
+    assert client.get("/evidence", headers=headers).status_code == 200
+    assert client.get("/evidence/tip", headers=headers).status_code == 200
+    missing_record = client.get("/evidence/" + str(uuid.uuid4()), headers=headers)
+    assert missing_record.status_code == 404
+    assert client.post("/evidence", headers=headers, json={"record_type": "blocked"}).status_code == 403
+    assert client.post("/nina-run", headers=headers, json={"task": "must not run"}).status_code == 403
+
+
+def test_revoked_api_key_is_rejected(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "revoked-key-" + uuid.uuid4().hex
+    _store_key(raw_key, role="cockpit_reader", revoked_at=int(time.time()) - 1)
+
+    with pytest.raises(HTTPException) as exc:
+        identity_from_key(raw_key, allow_cockpit_reader=True)
+    assert exc.value.status_code == 401
+    assert exc.value.detail == "API key revoked"
+
+
+def test_expired_api_key_is_rejected(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "expired-key-" + uuid.uuid4().hex
+    _store_key(raw_key, role="cockpit_reader", expires_at=int(time.time()) - 1)
+
+    with pytest.raises(HTTPException) as exc:
+        identity_from_key(raw_key, allow_cockpit_reader=True)
+    assert exc.value.status_code == 401
+    assert exc.value.detail == "API key expired"
+
+
+def test_active_non_reader_roles_keep_existing_authentication_behavior(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "tenant-key-" + uuid.uuid4().hex
+    tenant_id, key_id = _store_key(raw_key, role="tenant")
+    assert identity_from_key(raw_key) == (tenant_id, key_id)
+
+
+def test_api_key_lifecycle_state_is_fail_closed_for_invalid_expiry():
+    now = 1_800_000_000
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=None), now=now) == "ACTIVE"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=now + 1), now=now) == "ACTIVE"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=now), now=now) == "EXPIRED"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=now, expires_at=now + 1), now=now) == "REVOKED"
+    assert api_key_lifecycle_state(SimpleNamespace(revoked_at=None, expires_at=True), now=now) == "INVALID"
+
+
+def test_unknown_api_key_role_is_rejected_fail_closed(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    raw_key = "unknown-role-" + uuid.uuid4().hex
+    _store_key(raw_key, role="unexpected_admin")
+    with pytest.raises(HTTPException) as exc:
+        identity_from_key(raw_key)
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "API key role is not recognized"

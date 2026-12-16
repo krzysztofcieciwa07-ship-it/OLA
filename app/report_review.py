@@ -7,6 +7,7 @@ import uuid
 
 from sqlalchemy import select
 
+from .api_key_hashing import api_key_lifecycle_state
 from .database import SessionLocal, begin_write_transaction
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
@@ -111,7 +112,9 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
             CheckoutOrderControl.tenant_id == tenant_id,
         ).with_for_update())
         reviewer = db.get(ApiKey, reviewer_id)
-        if reviewer is None or reviewer.tenant_id != tenant_id or reviewer.role != "report_reviewer":
+        if (reviewer is None or reviewer.tenant_id != tenant_id
+                or reviewer.role != "report_reviewer"
+                or api_key_lifecycle_state(reviewer) != "ACTIVE"):
             raise PaidReportReviewRejected(403, "a tenant-scoped report_reviewer API identity is required")
         job = db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == order_id,
@@ -265,6 +268,11 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         ).with_for_update())
         if review is None or review.status != "APPROVED" or job is None:
             raise PaidReportReviewRejected(409, "approved report or execution record is unavailable")
+        reviewer = db.get(ApiKey, review.reviewer_id)
+        if (reviewer is None or reviewer.tenant_id != tenant_id
+                or reviewer.role != "report_reviewer"
+                or api_key_lifecycle_state(reviewer) != "ACTIVE"):
+            raise PaidReportReviewRejected(403, "report reviewer identity is no longer active")
         if order is None or order.tenant_id != tenant_id or control.requester_id != requester_id:
             raise PaidReportReviewRejected(403, "report is not bound to the original requester")
         try:
