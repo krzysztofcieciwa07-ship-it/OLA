@@ -1637,3 +1637,51 @@ def test_revolut_order_list_discovery_remembers_unbound_foreign_refund(monkeypat
     )
     assert second["results"] == []
     assert detail_calls == [refund_order_id]
+
+
+@pytest.mark.parametrize("provider_state", ["processing", "authorised"])
+def test_idempotent_revolut_checkout_does_not_reuse_link_while_payment_is_active(
+    monkeypatch, provider_state
+):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    idempotency_key = "payment-active-" + provider_state
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.idempotency_key_hash = hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest()
+        db.commit()
+
+    monkeypatch.setattr(
+        main_module, "identity_from_key",
+        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+    )
+    monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _provider_id: {
+            "id": seed["provider_order_id"],
+            "type": "payment",
+            "state": provider_state,
+        },
+    )
+    monkeypatch.setattr(
+        main_module,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: pytest.fail("active provider state must block before list reconciliation"),
+    )
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+
+    response = TestClient(main_module.app).post(
+        "/revolut/checkout",
+        headers={"X-API-Key": "test-key", "Idempotency-Key": idempotency_key},
+        json={"task": seed["task"]},
+    )
+
+    assert response.status_code == 409, response.text
+    assert "processing or authorised" in response.text
+    assert "checkout_url" not in response.json()
