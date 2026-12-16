@@ -226,6 +226,7 @@ def _validate_revolut_webhook_registration(active_secrets: list[str] | None = No
     expected_url = public_base_url + "/revolut/webhook"
     required_events = {
         "ORDER_COMPLETED",
+        "ORDER_AUTHORISED",
         "ORDER_PAYMENT_DECLINED",
         "ORDER_PAYMENT_FAILED",
         "ORDER_CANCELLED",
@@ -1973,7 +1974,7 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
     if not isinstance(event_type, str) or not isinstance(provider_order_id, str):
         raise HTTPException(status_code=400, detail="Revolut event and order_id are required")
     supported_events = {
-        "ORDER_COMPLETED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED",
+        "ORDER_COMPLETED", "ORDER_AUTHORISED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED",
         "ORDER_CANCELLED", "ORDER_FAILED",
     }
     if event_type not in supported_events:
