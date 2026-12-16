@@ -325,3 +325,147 @@ def test_refund_arriving_during_nina_execution_is_preserved_and_failed_refund_do
     assert state["next_gate"] == "MANUAL_RECONCILIATION"
     assert "refund_pending" not in state
     assert state["ola_run_id"] == "run-refund-race-001"
+
+
+def test_human_gate_rejects_refund_discovered_without_webhook(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: _authoritative(seed, refunded_amount=0),
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": True,
+            "backlog": 0,
+            "results": [{
+                "order_id": seed["order_id"],
+                "provider_order_id": seed["provider_order_id"],
+                "status": "REFUND_PENDING",
+            }],
+        },
+    )
+
+    response = _approve(seed)
+
+    assert response.status_code == 503, response.text
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == seed["order_id"]
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert job is None
+    assert approvals == []
+
+
+def test_worker_preflight_rejects_refund_discovered_without_webhook(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    approved = _approve(seed)
+    assert approved.status_code == 200, approved.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == seed["order_id"]
+        ))
+        job_id = job.id
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: _authoritative(seed, refunded_amount=0),
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": True,
+            "backlog": 0,
+            "results": [{
+                "order_id": seed["order_id"],
+                "provider_order_id": seed["provider_order_id"],
+                "status": "PARTIALLY_REFUNDED",
+            }],
+        },
+    )
+    calls = []
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(
+            job_id,
+            runner=lambda *args, **kwargs: calls.append(True) or {},
+        )
+
+    assert exc.value.code == 409
+    assert exc.value.order_status == "PARTIALLY_REFUNDED"
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, seed["order_id"])
+    # The pre-claim provider discovery blocks before the durable job attempt begins.
+    assert job.status == "QUEUED"
+    assert job.attempt_count == 0
+    assert order.status == "PAID_PENDING_REVIEW"
+
+
+def test_worker_post_claim_rechecks_missed_refunds_before_nina(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    approved = _approve(seed)
+    assert approved.status_code == 200, approved.text
+    with SessionLocal() as db:
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == seed["order_id"]
+        ))
+        job_id = job.id
+
+    discovery_calls = []
+
+    def discover(**kwargs):
+        discovery_calls.append(kwargs)
+        if len(discovery_calls) == 1:
+            return {
+                "scan_complete": True, "backlog": 0, "results": [],
+            }
+        return {
+            "scan_complete": True,
+            "backlog": 0,
+            "results": [{
+                "order_id": seed["order_id"],
+                "provider_order_id": seed["provider_order_id"],
+                "status": "REFUND_PENDING",
+            }],
+        }
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: _authoritative(seed, refunded_amount=0),
+    )
+    monkeypatch.setattr(revolut_merchant, "_discover_missing_revolut_refunds", discover)
+    calls = []
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(
+            job_id,
+            runner=lambda *args, **kwargs: calls.append(True) or {},
+        )
+
+    assert exc.value.code == 503
+    assert exc.value.order_status == "REFUND_PENDING"
+    assert len(discovery_calls) == 2
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert job.status == "BLOCKED"
+    assert job.attempt_count == 1
+    assert order.status == "REFUND_PENDING"
+    assert control.status == "REFUND_PENDING"
