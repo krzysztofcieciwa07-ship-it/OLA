@@ -64,7 +64,7 @@ def run_once(*, now: int | None = None, stale_after_seconds: int = 900) -> int:
 
 
 def run_refund_reconciliation_once() -> dict | None:
-    """Poll durable Revolut refund inbox without weakening paid-order fail-closed checks."""
+    """Reconcile missed payment webhooks and pending refunds without weakening fail-closed checks."""
     try:
         # Bound provider I/O so a slow refund backlog cannot starve the paid-order queue.
         result = reconcile_pending_revolut_refunds(limit=5)
@@ -82,12 +82,13 @@ def run_refund_reconciliation_once() -> dict | None:
     discovery_backlog = result.get("discovery_backlog", 0)
     log = LOG.warning if retry_required or not scan_complete or discovery_backlog else LOG.info
     log(
-        "Revolut refund reconciliation checked=%s pending=%s finalized=%s "
-        "discovered=%s discovery_backlog=%s scan_complete=%s scan_requests=%s retry_required=%s",
+        "Revolut payment/refund reconciliation checked=%s pending=%s finalized=%s "
+        "discovered_payments=%s discovered_refunds=%s discovery_backlog=%s "
+        "scan_complete=%s scan_requests=%s retry_required=%s",
         result.get("checked", 0), result.get("pending", 0),
-        result.get("finalized", 0), result.get("discovered", 0),
-        discovery_backlog, scan_complete, result.get("scan_requests", 0),
-        retry_required,
+        result.get("finalized", 0), result.get("discovered_payments", 0),
+        result.get("discovered_refunds", 0), discovery_backlog,
+        scan_complete, result.get("scan_requests", 0), retry_required,
     )
     return result
 
