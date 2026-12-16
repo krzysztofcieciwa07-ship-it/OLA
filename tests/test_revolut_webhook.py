@@ -1771,3 +1771,51 @@ def test_duplicate_payment_webhook_rejects_cached_success_after_refund(monkeypat
         revolut_merchant.process_revolut_event(payload, timestamp, signature)
 
     assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("provider_state", ["cancelled", "failed"])
+def test_idempotent_revolut_checkout_requires_new_key_for_terminal_provider_order(
+    monkeypatch, provider_state
+):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    idempotency_key = "payment-terminal-" + provider_state
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.idempotency_key_hash = hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest()
+        db.commit()
+
+    monkeypatch.setattr(
+        main_module, "identity_from_key",
+        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+    )
+    monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _provider_id: {
+            "id": seed["provider_order_id"],
+            "type": "payment",
+            "state": provider_state,
+        },
+    )
+    monkeypatch.setattr(
+        main_module,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: pytest.fail("terminal provider state must block before list reconciliation"),
+    )
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+
+    response = TestClient(main_module.app).post(
+        "/revolut/checkout",
+        headers={"X-API-Key": "test-key", "Idempotency-Key": idempotency_key},
+        json={"task": seed["task"]},
+    )
+
+    assert response.status_code == 409, response.text
+    assert "new Idempotency-Key" in response.text
+    assert "checkout_url" not in response.json()
