@@ -1,6 +1,16 @@
 name: OLA CodeQL
 
 on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact source commit to scan
+        required: true
+        type: string
+      pull_request_number:
+        description: Pull request number for exact-SHA alert inspection; zero for push runs
+        required: false
+        type: number
   push:
     branches: [main]
   pull_request:
@@ -28,13 +38,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Assert scan checkout matches immutable source SHA
         shell: bash
         env:
-          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           checked_out="$(git rev-parse HEAD)"
@@ -62,11 +72,11 @@ jobs:
         run: python scripts/check_codeql_sarif.py codeql-results
 
       - name: Inspect GitHub Advanced Security alerts for exact PR source (read-only)
-        if: ${{ matrix.language == 'python' && github.event_name == 'pull_request' }}
+        if: ${{ matrix.language == 'python' && (inputs.pull_request_number || github.event.pull_request.number) }}
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ inputs.pull_request_number || github.event.pull_request.number }}
         run: |
           python - <<'PY'
           import json

@@ -7,12 +7,31 @@ on:
   pull_request:
     branches:
       - main
-  workflow_dispatch:
 
 permissions: {}
 
 jobs:
+  codeql-contract:
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      pull_request_number: ${{ github.event.pull_request.number || 0 }}
+
+  paid-order-postgres-contract:
+    uses: ./.github/workflows/paid-order-postgres.yml
+    permissions:
+      contents: read
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+
   final-production:
+    needs:
+      - paid-order-postgres-contract
+      - codeql-contract
     runs-on: ubuntu-latest
     outputs:
       target_sha: ${{ steps.target.outputs.sha }}
@@ -88,13 +107,11 @@ jobs:
           required_exact = [
               "Evidence Cryptography V4 Contract",
               "Evidence Cryptography V5 Contract",
-              "OLA paid-order PostgreSQL contract",
               "Python package CI",
               "OLA Local Staging Rehearsal",
               "Nina TDD",
               "NINA Parallel DAG Gate",
               "OLA Supply Chain Evidence Gate",
-              "OLA CodeQL",
               "OLA DI-OS Product Gate",
               "OLA 12h Autonomous Evidence Flow",
               "OLA Decision Evidence Gate",
@@ -528,6 +545,7 @@ jobs:
           set -euo pipefail
           gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
           gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type "https://spdx.dev/Document/v2.3" --format json > sbom-attestation-verification.json
           python - <<'PY'
           import hashlib
           import json
@@ -543,9 +561,10 @@ jobs:
 
           source = statements("source-attestation-verification.json")
           image = statements("image-attestation-verification.json")
+          sbom = statements("sbom-attestation-verification.json")
           in_toto = "https://in-toto.io/Statement/v1"
           slsa = "https://slsa.dev/provenance/v1"
-          spdx = "https://spdx.dev/Document"
+          spdx = "https://spdx.dev/Document/v2.3"
 
           def require(items, predicate, label):
               if not any(item.get("_type") == in_toto and item.get("predicateType") == predicate for item in items):
@@ -553,7 +572,7 @@ jobs:
 
           require(source, slsa, "SOURCE_SLSA_PROVENANCE")
           require(image, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
-          require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          require(sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")
           evidence = Path("evidence")
           summary = {
               "schema": "ola-release-attestation-v1",
@@ -582,6 +601,7 @@ jobs:
           path: |
             source-attestation-verification.json
             image-attestation-verification.json
+            sbom-attestation-verification.json
             release-attestation-summary.json
 
   finalize-production-evidence:

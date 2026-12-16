@@ -20,7 +20,12 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                         continue
                     count += 1
                     block = "\n".join(lines[index + 1:index + 9])
-                    self.assertIn("ref: " + SOURCE, block)
+                    expected_ref = (
+                        "ref: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}"
+                        if filename == ".github/workflows/codeql.yml"
+                        else "ref: " + SOURCE
+                    )
+                    self.assertIn(expected_ref, block)
                     self.assertIn("persist-credentials: false", block)
                 self.assertGreater(count, 0)
 
@@ -31,7 +36,12 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         ):
             with self.subTest(workflow=filename):
                 content = (ROOT / filename).read_text(encoding="utf-8")
-                self.assertIn('EXPECTED_SOURCE_SHA: ' + SOURCE, content)
+                expected_sha = (
+                    'EXPECTED_SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}'
+                    if filename == ".github/workflows/codeql.yml"
+                    else 'EXPECTED_SOURCE_SHA: ' + SOURCE
+                )
+                self.assertIn(expected_sha, content)
                 self.assertIn('git rev-parse HEAD', content)
                 self.assertIn('if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then', content)
                 self.assertIn('exit 1', content)
@@ -44,12 +54,43 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         for gate in (
             "Evidence Cryptography V4 Contract",
             "Evidence Cryptography V5 Contract",
-            "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",
         ):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
+
+    def test_codeql_is_a_required_exact_sha_reusable_dependency(self):
+        gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        codeql = (ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
+        start = gate.index("required_exact = [")
+        end = gate.index('with open("required-runs.json"', start)
+        required = gate[start:end]
+        self.assertNotIn('"OLA CodeQL"', required)
+        self.assertIn("  codeql-contract:\n    uses: ./.github/workflows/codeql.yml", gate)
+        self.assertIn("      - codeql-contract", gate)
+        self.assertIn("source_sha: ${{ github.event.pull_request.head.sha || github.sha }}", gate)
+        self.assertIn("pull_request_number: ${{ github.event.pull_request.number || 0 }}", gate)
+        self.assertIn("  workflow_call:", codeql)
+        self.assertIn("ref: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}", codeql)
+        self.assertIn("EXPECTED_SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}", codeql)
+        self.assertIn("security-events: write", gate)
+
+    def test_postgres_contract_is_a_required_exact_sha_reusable_dependency(self):
+        gate = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        postgres = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
+        self.assertIn("  paid-order-postgres-contract:\n    uses: ./.github/workflows/paid-order-postgres.yml", gate)
+        self.assertIn("  final-production:\n    needs:\n      - paid-order-postgres-contract", gate)
+        self.assertIn("source_sha: ${{ github.event.pull_request.head.sha || github.sha }}", gate)
+        self.assertIn("  workflow_call:", postgres)
+        self.assertIn("ref: ${{ inputs.source_sha }}", postgres)
+        self.assertIn("EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}", postgres)
+        self.assertIn('git rev-parse HEAD', postgres)
+        self.assertIn('if [ "$actual" != "$EXPECTED_SOURCE_SHA" ]; then', postgres)
+        self.assertNotIn("cache: pip", postgres)
+        self.assertNotIn("\n  workflow_dispatch:", gate)
+        self.assertIn("    if: >-\n      github.event_name == 'pull_request' ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main')", postgres)
+        self.assertNotIn("cache-mode:", postgres)
 
 
 

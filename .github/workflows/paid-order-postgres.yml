@@ -1,29 +1,24 @@
 name: OLA paid-order PostgreSQL contract
 
+# Reusable exact-SHA PostgreSQL contract invoked as a required dependency
+# by final-production-gate.yml. This avoids relying on a separate workflow event
+# being scheduled before the aggregate gate's polling window expires.
 on:
-  pull_request:
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
-  push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact source commit to test
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   postgres-contract:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -41,11 +36,11 @@ jobs:
           --health-retries 20
     env:
       OLA_TEST_POSTGRES_URL: postgresql+psycopg://ola_test:ola_test_only@localhost:5432/ola_test
-      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Assert checkout matches exact candidate source SHA
         shell: bash
@@ -59,7 +54,6 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
-          cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Run real PostgreSQL concurrency and append-only tests
