@@ -275,6 +275,8 @@ def _validate_authoritative_order(*, order: CheckoutOrder, provider_order_id: st
                                   minimum_refunded_minor: int = 0) -> None:
     expected_amount = order.provider_amount_minor
     expected_currency = (order.provider_currency or "").upper()
+    if type(expected_amount) is not int or expected_amount <= 0:
+        raise HTTPException(status_code=409, detail="OLA order has no valid provider amount")
     metadata = provider_order.get("metadata")
     merchant_data = provider_order.get("merchant_order_data")
     if not isinstance(metadata, dict) or not isinstance(merchant_data, dict):
