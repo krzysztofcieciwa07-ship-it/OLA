@@ -1893,6 +1893,13 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
                 "error_code": type(exc).__name__[:64],
             })
 
+    # The discovery adapter can be replaced by a test/provider adapter. Keep the
+    # public result schema stable even when an adapter omits optional diagnostics.
+    scan_error_codes = discovery.get("scan_error_codes")
+    if not isinstance(scan_error_codes, list):
+        scan_error_codes = []
+    discovery["scan_error_codes"] = scan_error_codes
+
     retry_required_count = sum(item.get("status") == "RETRY_REQUIRED" for item in results)
     discovery_backlog = discovery["backlog"]
     scan_is_complete = discovery["scan_complete"] is True
@@ -1910,7 +1917,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "scan_complete": discovery["scan_complete"],
         "scan_deferred": discovery["scan_deferred"],
         "scan_requests": discovery["scan_requests"],
-        "scan_error_codes": discovery["scan_error_codes"],
+        "scan_error_codes": scan_error_codes,
         "listed_orders": discovery["listed_orders"],
         "refund_candidates": discovery["refund_candidates"],
         "payment_candidates": discovery["payment_candidates"],

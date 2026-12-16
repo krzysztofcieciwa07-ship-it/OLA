@@ -107,6 +107,15 @@ def _payload(seed: dict, *, event_type: str = "ORDER_COMPLETED", ext_ref: str | 
 
 
 def _enable_webhook_secrets(monkeypatch, *, stub_discovery: bool = True):
+    # This module uses one SQLite database across tests. The production reconciler
+    # is intentionally global per DB, so clear prior test inbox work before each
+    # scenario and let that scenario create only the rows it expects to reconcile.
+    with SessionLocal() as db:
+        db.execute(delete(RevolutEvent).where(
+            RevolutEvent.status.in_(("PENDING", "PROCESSING"))
+        ))
+        db.commit()
+
     monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", SECRET)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRET_PREVIOUS", raising=False)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRETS", raising=False)
@@ -119,6 +128,7 @@ def _enable_webhook_secrets(monkeypatch, *, stub_discovery: bool = True):
                 "scan_complete": True,
                 "scan_deferred": False,
                 "scan_requests": 0,
+                "scan_error_codes": [],
                 "listed_orders": 0,
                 "refund_candidates": 0,
                 "discovered": 0,
@@ -1733,6 +1743,8 @@ def test_revolut_order_discovery_returns_complete_empty_result_without_bound_ord
         "discovered": 0,
         "discovered_refunds": 0,
         "discovered_payments": 0,
+        "discovered_terminal_payments": 0,
+        "terminal_candidates": 0,
         "backlog": 0,
         "results": [],
     }
