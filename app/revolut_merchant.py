@@ -1716,6 +1716,159 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
     }
 
 
+def _process_revolut_terminal_payment_event(
+    *,
+    event_type: str,
+    provider_order_id: str,
+    ext_ref: str | None,
+    invalid_ext_ref: bool,
+    provider_order: dict,
+) -> dict:
+    """Persist final cancellation/expiry states; payment-attempt failures remain retryable."""
+    expected_state = {
+        "ORDER_CANCELLED": "cancelled",
+        "ORDER_FAILED": "failed",
+    }.get(event_type)
+    if expected_state is None:
+        raise ValueError("unsupported terminal Revolut payment event")
+    if (
+        provider_order.get("id") != provider_order_id
+        or provider_order.get("type") != "payment"
+        or provider_order.get("state") != expected_state
+        or provider_order.get("capture_mode") != "automatic"
+        or type(provider_order.get("amount")) is not int
+        or type(provider_order.get("amount")) is bool
+        or type(provider_order.get("refunded_amount", 0)) is not int
+        or provider_order.get("refunded_amount", 0) != 0
+    ):
+        raise HTTPException(409, detail="Revolut terminal order does not match the expected payment state")
+
+    metadata = provider_order.get("metadata")
+    merchant_data = provider_order.get("merchant_order_data")
+    if not isinstance(metadata, dict) or not isinstance(merchant_data, dict):
+        raise HTTPException(409, detail="Revolut terminal order provenance is missing")
+    merchant_reference = merchant_data.get("reference")
+    if ext_ref is None and not invalid_ext_ref and isinstance(merchant_reference, str):
+        try:
+            ext_ref = str(uuid.UUID(merchant_reference))
+        except (ValueError, TypeError, AttributeError):
+            ext_ref = None
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, ext_ref) if ext_ref else None
+        if order is None or order.payment_provider != "revolut":
+            order = db.scalar(select(CheckoutOrder).where(
+                CheckoutOrder.payment_provider == "revolut",
+                CheckoutOrder.provider_order_id == provider_order_id,
+            ))
+        if order is None or order.payment_provider != "revolut":
+            return {"status": "IGNORED", "event_type": event_type}
+        if invalid_ext_ref or (ext_ref is not None and ext_ref != order.id):
+            raise HTTPException(409, detail="Revolut terminal event external reference does not match the OLA order")
+        if (
+            provider_order.get("amount") != order.provider_amount_minor
+            or str(provider_order.get("currency", "")).upper() != (order.provider_currency or "").upper()
+            or merchant_reference != order.id
+            or metadata.get("ola_order_id") != order.id
+            or metadata.get("tenant_id") != order.tenant_id
+            or metadata.get("request_hash") != order.request_hash
+            or metadata.get("offer") != "ola-execution-audit"
+            or metadata.get("product") != "OLA Execution Audit"
+        ):
+            raise HTTPException(409, detail="Revolut terminal order provenance does not match the OLA checkout")
+        if order.provider_order_id not in (None, provider_order_id):
+            raise HTTPException(409, detail="Revolut order is bound to another provider order")
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order.id,
+            CheckoutOrderControl.tenant_id == order.tenant_id,
+        ))
+        if control is None or not isinstance(control.requester_id, str) or not control.requester_id:
+            raise HTTPException(409, detail="Revolut terminal order requester identity is unproven")
+
+        event_key = f"revolut:{provider_order_id}:{event_type}"
+        existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+        if existing is not None and existing.status == "COMPLETED" and existing.result_json:
+            try:
+                return json.loads(existing.result_json)
+            except (ValueError, TypeError):
+                raise HTTPException(503, detail="durable Revolut terminal event result is invalid") from None
+        if order.status not in {"CREATING", "CHECKOUT_CREATED", "PAYMENT_PROCESSING"}:
+            raise HTTPException(409, detail="OLA order is not eligible for a terminal Revolut payment event")
+        tenant_id = order.tenant_id
+        ola_order_id = order.id
+        if existing is None:
+            db.add(RevolutEvent(
+                id=str(uuid.uuid4()),
+                event_key=event_key,
+                provider_order_id=provider_order_id,
+                event_type=event_type,
+                status="PROCESSING",
+            ))
+        else:
+            existing.status = "PROCESSING"
+            existing.event_type = event_type
+        order.provider_order_id = provider_order_id
+        order.payment_event_id = event_key
+        db.commit()
+
+    terminal_status = "CHECKOUT_CANCELLED" if expected_state == "cancelled" else "CHECKOUT_FAILED"
+    evidence = append_evidence_atomic(
+        tenant_id,
+        "revolut.payment_terminal",
+        {
+            "ola_order_id": ola_order_id,
+            "tenant_id": tenant_id,
+            "provider": "revolut",
+            "provider_order_id": provider_order_id,
+            "event_key": event_key,
+            "event_type": event_type,
+            "provider_state": expected_state.upper(),
+            "amount_minor": provider_order.get("amount"),
+            "currency": str(provider_order.get("currency", "")).upper(),
+            "execution_authorized": False,
+            "next_gate": "NEW_CHECKOUT_REQUIRED",
+        },
+        deduplicate=True,
+    )
+    result = {
+        "status": terminal_status,
+        "provider": "revolut",
+        "event_id": event_key,
+        "provider_event_type": event_type,
+        "provider_order_id": provider_order_id,
+        "order_id": ola_order_id,
+        "payment": "CANCELLED" if expected_state == "cancelled" else "FAILED",
+        "execution_authorized": False,
+        "payment_evidence_id": evidence["id"],
+        "next_gate": "NEW_CHECKOUT_REQUIRED",
+    }
+    with SessionLocal() as db:
+        event_row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+        order = db.get(CheckoutOrder, ola_order_id)
+        if event_row is None or order is None or order.provider_order_id != provider_order_id:
+            raise HTTPException(503, detail="durable Revolut terminal event recovery state is unavailable")
+        order.status = terminal_status
+        order.payment_result_json = canonical_json(result)
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == ola_order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ))
+        if control is not None:
+            control.status = terminal_status
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == ola_order_id,
+            CheckoutExecutionJob.tenant_id == tenant_id,
+        ))
+        if job is not None and job.status == "QUEUED":
+            job.status = "BLOCKED"
+            job.error_code = "payment_order_terminal_before_execution"
+            job.finished_at = int(time.time())
+        event_row.status = "COMPLETED"
+        event_row.result_json = canonical_json(result)
+        db.commit()
+    return result
+
+
 def process_revolut_event(payload: bytes, timestamp_header: str | None,
                           signature_header: str | None) -> dict:
     if not verify_revolut_signature(payload, timestamp_header, signature_header):
@@ -1730,7 +1883,10 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
     provider_order_id = event.get("order_id")
     if not isinstance(event_type, str) or not isinstance(provider_order_id, str):
         raise HTTPException(status_code=400, detail="Revolut event and order_id are required")
-    supported_events = {"ORDER_COMPLETED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED"}
+    supported_events = {
+        "ORDER_COMPLETED", "ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED",
+        "ORDER_CANCELLED", "ORDER_FAILED",
+    }
     if event_type not in supported_events:
         return {"status": "IGNORED", "event_type": event_type}
     try:
@@ -1757,6 +1913,14 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
             event_type=event_type,
             refund_order_id=provider_order_id,
             refund_order=provider_order,
+        )
+    if event_type in {"ORDER_CANCELLED", "ORDER_FAILED"}:
+        return _process_revolut_terminal_payment_event(
+            event_type=event_type,
+            provider_order_id=provider_order_id,
+            ext_ref=ext_ref,
+            invalid_ext_ref=invalid_ext_ref,
+            provider_order=provider_order,
         )
     return _process_authoritative_revolut_payment(
         event_type=event_type,
