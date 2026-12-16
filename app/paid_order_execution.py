@@ -181,7 +181,10 @@ def _revalidate_revolut_before_runner(
             order = db.get(CheckoutOrder, order_id)
             if order is None or order.payment_provider != "revolut":
                 return
-            assert_revolut_payment_current(order)
+            assert_revolut_payment_current(
+                order,
+                discover_missing_refunds=True,
+            )
     except RevolutPaymentStateError as exc:
         target_status = exc.terminal_status or "BLOCKED"
         with SessionLocal() as db:
@@ -249,6 +252,32 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
     run_now = int(time.time()) if now is None else int(now)
     execute = runner or run_nina_task
     claim_token = str(uuid.uuid4())
+
+    # Backfill a missed refund webhook before taking the execution-outbox/order locks.
+    # This may persist a refund state and therefore must run outside the claim transaction.
+    try:
+        with SessionLocal() as db:
+            job_snapshot = db.get(CheckoutExecutionJob, job_id)
+            if (
+                job_snapshot is not None
+                and job_snapshot.status == "QUEUED"
+                and job_snapshot.attempt_count == 0
+            ):
+                order_snapshot = db.get(CheckoutOrder, job_snapshot.order_id)
+            else:
+                order_snapshot = None
+        if order_snapshot is not None and order_snapshot.payment_provider == "revolut":
+            assert_revolut_payment_current(
+                order_snapshot,
+                discover_missing_refunds=True,
+            )
+    except RevolutPaymentStateError as exc:
+        raise PaidOrderExecutionRejected(
+            exc.code,
+            "Revolut payment or refund status is not eligible for execution",
+            order_status=exc.terminal_status,
+        ) from exc
+
     with SessionLocal() as db:
         if db.bind.dialect.name == "sqlite":
             begin_write_transaction(db)
