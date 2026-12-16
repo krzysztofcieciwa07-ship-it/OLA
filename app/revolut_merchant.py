@@ -1126,6 +1126,13 @@ def _merchant_datetime_to_seconds(value: object) -> int:
     return int(parsed.timestamp())
 
 
+def _mark_order_list_scan_incomplete(budget: dict, error_code: str) -> None:
+    budget["scan_complete"] = False
+    errors = budget.setdefault("scan_error_codes", [])
+    if error_code not in errors:
+        errors.append(error_code[:64])
+
+
 def _list_revolut_orders_window(
     start_ms: int,
     end_ms: int,
@@ -1133,11 +1140,14 @@ def _list_revolut_orders_window(
     budget: dict,
     depth: int = 0,
 ) -> list[dict]:
-    """Fetch every order in a time window; split saturated pages instead of dropping older rows."""
+    """Fetch recent orders with a bounded query budget; preserve partial verified windows."""
+    budget.setdefault("scan_complete", True)
+    budget.setdefault("scan_error_codes", [])
     if type(start_ms) is not int or type(end_ms) is not int or start_ms < 0 or end_ms <= start_ms:
         raise ValueError("invalid Revolut order discovery time window")
     if budget.get("requests", 0) >= budget.get("max_requests", REFUND_DISCOVERY_MAX_REQUESTS):
-        raise RuntimeError("Revolut refund discovery request budget exhausted")
+        _mark_order_list_scan_incomplete(budget, "REQUEST_BUDGET_EXHAUSTED")
+        return []
 
     query = urlencode({
         "limit": REFUND_DISCOVERY_PAGE_SIZE,
@@ -1145,32 +1155,44 @@ def _list_revolut_orders_window(
         "to": _merchant_datetime_from_ms(end_ms),
     })
     budget["requests"] = budget.get("requests", 0) + 1
-    response = _api_request("GET", "/api/orders", query=query)
+    try:
+        response = _api_request("GET", "/api/orders", query=query)
+    except Exception as exc:
+        _mark_order_list_scan_incomplete(budget, type(exc).__name__)
+        return []
+
     orders = response.get("orders") if isinstance(response, dict) else None
     if not isinstance(orders, list) or len(orders) > REFUND_DISCOVERY_PAGE_SIZE:
-        raise RuntimeError("Revolut order-list response is incomplete or invalid")
+        _mark_order_list_scan_incomplete(budget, "INVALID_ORDER_LIST_RESPONSE")
+        return []
     if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in orders):
-        raise RuntimeError("Revolut order-list contains an invalid order entry")
+        _mark_order_list_scan_incomplete(budget, "INVALID_ORDER_LIST_ENTRY")
+        return []
 
     if len(orders) < REFUND_DISCOVERY_PAGE_SIZE:
         return orders
 
-    if depth >= 24 or end_ms - start_ms <= REFUND_DISCOVERY_MIN_WINDOW_MS:
-        raise RuntimeError("Revolut order-list time window remains saturated at minimum resolution")
+    if depth >= 24 or end_ms - start_ms < (2 * REFUND_DISCOVERY_MIN_WINDOW_MS - 1):
+        # The full page is useful evidence, but the interval may contain further
+        # records. Preserve the observed entries and refuse to claim full coverage.
+        _mark_order_list_scan_incomplete(budget, "SATURATED_MINIMUM_TIME_WINDOW")
+        return orders
 
     midpoint = start_ms + (end_ms - start_ms) // 2
     if midpoint <= start_ms or midpoint >= end_ms:
-        raise RuntimeError("Revolut order-list time window cannot be split safely")
-    # Overlap by one millisecond so exclusive/inclusive provider bounds cannot
-    # create a hole at the split point. Duplicate IDs are merged below.
-    left = _list_revolut_orders_window(
-        start_ms, midpoint + 1, budget=budget, depth=depth + 1,
-    )
+        _mark_order_list_scan_incomplete(budget, "UNSPLITTABLE_TIME_WINDOW")
+        return orders
+
+    # Process the recent half first. A bounded scan on a high-volume merchant must
+    # not spend its entire budget on the oldest part of the lookback window.
     right = _list_revolut_orders_window(
         midpoint, end_ms, budget=budget, depth=depth + 1,
     )
+    left = _list_revolut_orders_window(
+        start_ms, midpoint + 1, budget=budget, depth=depth + 1,
+    )
     merged = {}
-    for item in left + right:
+    for item in right + left:
         merged[item["id"]] = item
     return list(merged.values())
 
@@ -1220,7 +1242,7 @@ def _discover_missing_revolut_refunds(
 
     end_ms = now * 1000
     start_ms = max(0, now - REFUND_DISCOVERY_LOOKBACK_SECONDS) * 1000
-    budget = {"requests": 0, "max_requests": max_requests}
+    budget = {"requests": 0, "max_requests": max_requests, "scan_complete": True, "scan_error_codes": []}
     orders = _list_revolut_orders_window(start_ms, end_ms, budget=budget)
 
     refund_candidates = {}
@@ -1344,7 +1366,8 @@ def _discover_missing_revolut_refunds(
 
     discovered = discovered_refunds + discovered_payments
     return {
-        "scan_complete": True,
+        "scan_complete": budget["scan_complete"],
+        "scan_error_codes": budget["scan_error_codes"],
         "scan_requests": budget["requests"],
         "listed_orders": len(orders),
         "refund_candidates": len(refund_candidates),
