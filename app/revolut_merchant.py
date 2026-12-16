@@ -463,6 +463,30 @@ def assert_revolut_payment_current(
                     "a Revolut refund is still processing; payment is temporarily ineligible",
                     "REFUND_PENDING",
                 )
+
+    if (
+        discover_missing_refunds
+        and getattr(order, "status", None) in {"CHECKOUT_CREATED", "PAYMENT_PROCESSING"}
+        and provider_order.get("type") == "payment"
+        and provider_order.get("state") == "completed"
+    ):
+        # Recover an old completed payment by exact provider ID even when it is
+        # outside the seven-day order-list backfill window. This happens only at
+        # the unlocked preflight boundary, never inside the Human Gate transaction.
+        try:
+            _process_authoritative_revolut_payment(
+                event_type="ORDER_COMPLETED",
+                provider_order_id=provider_order_id,
+                ext_ref=order.id,
+                invalid_ext_ref=False,
+                provider_order=provider_order,
+            )
+        except HTTPException as exc:
+            raise RevolutPaymentStateError(
+                exc.status_code if 400 <= exc.status_code < 600 else 409,
+                "completed Revolut payment could not be safely reconciled",
+            ) from exc
+
     if discover_missing_refunds:
         try:
             discovery = _discover_missing_revolut_refunds(
