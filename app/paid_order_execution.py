@@ -14,12 +14,14 @@ from .igor_evidence_verifier import trusted_record, verify_chain
 from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
+from .revolut_merchant import RevolutPaymentStateError, assert_revolut_payment_current
 
 
 class PaidOrderExecutionRejected(ValueError):
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str, order_status: str | None = None):
         super().__init__(message)
         self.code = code
+        self.order_status = order_status
 
 
 def verify_worker_token(token: str | None) -> None:
@@ -49,6 +51,11 @@ def _execution_context(db, job: CheckoutExecutionJob):
         CheckoutOrderControl.order_id == job.order_id,
         CheckoutOrderControl.tenant_id == job.tenant_id,
     ).with_for_update())
+    if order is not None and order.status in {"REFUNDED", "PARTIALLY_REFUNDED"}:
+        raise PaidOrderExecutionRejected(
+            409, "Revolut payment has been refunded; execution is blocked",
+            order_status=order.status,
+        )
     if (order is None or order.tenant_id != job.tenant_id or control is None
             or control.status != "APPROVED_FOR_EXECUTION"
             or not control.approval_record_hash
@@ -117,6 +124,16 @@ def _execution_context(db, job: CheckoutExecutionJob):
             or approval_payload.get("provider_order_id", provider_order_id) != provider_order_id):
         raise PaidOrderExecutionRejected(409, "Human Gate approval is not bound to this paid order")
 
+    if provider == "revolut":
+        try:
+            assert_revolut_payment_current(order)
+        except RevolutPaymentStateError as exc:
+            raise PaidOrderExecutionRejected(
+                exc.code,
+                "authoritative Revolut payment is not eligible for execution",
+                order_status=exc.terminal_status,
+            ) from exc
+
     checkout_id = approval_payload.get("checkout_evidence_id")
     payment_id = approval_payload.get("payment_evidence_id")
     checkout_rows = [row for row in evidence if row["id"] == checkout_id]
@@ -147,6 +164,71 @@ def _execution_context(db, job: CheckoutExecutionJob):
     if hashlib.sha256(job.task.encode("utf-8")).hexdigest() != order.request_hash:
         raise PaidOrderExecutionRejected(409, "execution task does not match the paid order scope")
     return order, control, evidence
+
+
+def _revalidate_revolut_before_runner(
+    *, tenant_id: str, order_id: str, job_id: str, claim_token: str,
+) -> None:
+    """Perform a second provider read after the durable claim and just before NINA starts."""
+    try:
+        with SessionLocal() as db:
+            order = db.get(CheckoutOrder, order_id)
+            if order is None or order.payment_provider != "revolut":
+                return
+            assert_revolut_payment_current(order)
+    except RevolutPaymentStateError as exc:
+        target_status = exc.terminal_status or "BLOCKED"
+        with SessionLocal() as db:
+            begin_write_transaction(db, tenant_id=tenant_id)
+            job = db.scalar(
+                select(CheckoutExecutionJob)
+                .where(CheckoutExecutionJob.id == job_id)
+                .with_for_update()
+            )
+            if job is not None and job.status == "RUNNING" and job.claim_token == claim_token:
+                job.status = "BLOCKED"
+                job.error_code = "provider_payment_revalidation_failed"
+                job.finished_at = int(time.time())
+                order = db.scalar(
+                    select(CheckoutOrder)
+                    .where(CheckoutOrder.id == order_id)
+                    .with_for_update()
+                )
+                if order is not None:
+                    order.status = target_status
+                    try:
+                        payment_state = json.loads(order.payment_result_json or "{}")
+                    except (ValueError, TypeError):
+                        payment_state = {}
+                    if not isinstance(payment_state, dict):
+                        payment_state = {}
+                    payment_state.update({
+                        "status": target_status,
+                        "execution": "BLOCKED",
+                        "execution_authorized": False,
+                    })
+                    if target_status in {"REFUNDED", "PARTIALLY_REFUNDED"}:
+                        payment_state["payment"] = target_status
+                    order.payment_result_json = canonical_json(payment_state)
+                control = db.scalar(select(CheckoutOrderControl).where(
+                    CheckoutOrderControl.order_id == order_id,
+                    CheckoutOrderControl.tenant_id == tenant_id,
+                ).with_for_update())
+                if control is not None:
+                    control.status = target_status
+                _append_locked(db, tenant_id, "revenue.execution_blocked", {
+                    "order_id": order_id,
+                    "execution_job_id": job_id,
+                    "reason_code": "provider_payment_revalidation_failed",
+                    "provider": "revolut",
+                    "provider_status": target_status,
+                    "execution_authorized": False,
+                })
+                db.commit()
+        raise PaidOrderExecutionRejected(
+            exc.code, "Revolut payment status changed or could not be verified before execution",
+            order_status=target_status,
+        ) from exc
 
 
 def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
@@ -207,16 +289,27 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             .where(CheckoutOrder.id == job.order_id)
             .with_for_update()
         )
+                target_status = exc.order_status or "BLOCKED"
                 if order is not None:
-                    order.status = "BLOCKED"
+                    order.status = target_status
                     try:
                         payment_state = json.loads(order.payment_result_json or "{}")
                     except (ValueError, TypeError):
                         payment_state = {}
-                    if isinstance(payment_state, dict):
-                        payment_state["status"] = "BLOCKED"
-                        payment_state["execution"] = "BLOCKED"
-                        order.payment_result_json = json.dumps(payment_state, sort_keys=True)
+                    if not isinstance(payment_state, dict):
+                        payment_state = {}
+                    payment_state["status"] = target_status
+                    payment_state["execution"] = "BLOCKED"
+                    payment_state["execution_authorized"] = False
+                    if target_status in {"REFUNDED", "PARTIALLY_REFUNDED"}:
+                        payment_state["payment"] = target_status
+                    order.payment_result_json = canonical_json(payment_state)
+                control = db.scalar(select(CheckoutOrderControl).where(
+                    CheckoutOrderControl.order_id == job.order_id,
+                    CheckoutOrderControl.tenant_id == job.tenant_id,
+                ).with_for_update())
+                if control is not None:
+                    control.status = target_status
                 _append_locked(db, job.tenant_id, "revenue.execution_blocked", {
                     "order_id": job.order_id,
                     "execution_job_id": job.id,
@@ -245,6 +338,9 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         task = job.task
         order_id = job.order_id
 
+    _revalidate_revolut_before_runner(
+        tenant_id=tenant_id, order_id=order_id, job_id=job_id, claim_token=claim_token,
+    )
     execution_context = {"order_id": order_id, "execution_job_id": job_id}
     try:
         result = execute(
@@ -336,17 +432,26 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         })
         order = db.get(CheckoutOrder, job.order_id)
         if order is not None:
-            order.status = final_status
+            payment_refund_status = (
+                order.status if order.status in {"REFUNDED", "PARTIALLY_REFUNDED"} else None
+            )
+            if payment_refund_status is None:
+                order.status = final_status
             try:
                 payment = json.loads(order.payment_result_json or "{}")
             except (ValueError, TypeError):
                 payment = {}
             if isinstance(payment, dict):
                 payment.update({
-                    "status": final_status, "execution_job_id": job_id,
+                    "status": payment_refund_status or final_status,
+                    "execution_job_id": job_id,
                     "execution": "COMPLETED" if result is not None else "FAILED",
+                    "execution_status": final_status if payment_refund_status else None,
                     "ola_run_id": public_result.get("run_id"),
                 })
-                order.payment_result_json = json.dumps(payment, sort_keys=True)
+                if payment_refund_status:
+                    payment["payment"] = payment_refund_status
+                    payment["execution_authorized"] = False
+                order.payment_result_json = canonical_json(payment)
         db.commit()
     return public_result
