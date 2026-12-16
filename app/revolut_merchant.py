@@ -759,8 +759,39 @@ def _process_revolut_refund_event(
                 result["execution_job_status"] = "BLOCKED"
                 result["next_gate"] = "MANUAL_RECONCILIATION"
         elif order.status == "REFUND_PENDING":
-            order.status = prior_order_status
-            if "previous_payment_result_json" in pending_snapshot:
+            execution_job = db.scalar(select(CheckoutExecutionJob).where(
+                CheckoutExecutionJob.order_id == ola_order_id,
+                CheckoutExecutionJob.tenant_id == tenant_id,
+            ))
+            manual_execution_reconciliation = (
+                execution_job is not None and (
+                    execution_job.attempt_count > 0
+                    or execution_job.status in {"RUNNING", "BLOCKED", "EXECUTED_REVIEW_REQUIRED", "EXECUTED_BLOCKED", "FAILED"}
+                )
+            )
+            restored_order_status = (
+                execution_job.status
+                if execution_job is not None and execution_job.status in {"EXECUTED_REVIEW_REQUIRED", "EXECUTED_BLOCKED"}
+                else prior_order_status
+            )
+            order.status = restored_order_status
+            if manual_execution_reconciliation:
+                try:
+                    current_payment = json.loads(order.payment_result_json or "{}")
+                except (ValueError, TypeError):
+                    current_payment = {}
+                if not isinstance(current_payment, dict):
+                    current_payment = {}
+                current_payment.pop("refund_pending", None)
+                current_payment.update({
+                    "status": restored_order_status,
+                    "payment": "CONFIRMED",
+                    "execution_authorized": False,
+                    "next_gate": "MANUAL_RECONCILIATION",
+                    "execution": "BLOCKED" if execution_job.status == "BLOCKED" else current_payment.get("execution"),
+                })
+                order.payment_result_json = canonical_json(current_payment)
+            elif "previous_payment_result_json" in pending_snapshot:
                 order.payment_result_json = pending_snapshot["previous_payment_result_json"]
             else:
                 payment_result["status"] = pending_snapshot.get(
@@ -781,7 +812,10 @@ def _process_revolut_refund_event(
             ))
             if control is not None:
                 control.status = prior_control_status or prior_order_status
-            result["next_gate"] = "RESTORED_AFTER_FAILED_REFUND"
+            result["next_gate"] = (
+                "MANUAL_RECONCILIATION"
+                if manual_execution_reconciliation else "RESTORED_AFTER_FAILED_REFUND"
+            )
         event_row.event_type = event_type
         event_row.status = "COMPLETED"
         event_row.result_json = canonical_json(result)
