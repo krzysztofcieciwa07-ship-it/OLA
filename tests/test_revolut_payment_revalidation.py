@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.database import SessionLocal, append_evidence_atomic
-from app.models import CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+from app.models import CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord, RevolutEvent
 from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
 from app import revolut_merchant
 
