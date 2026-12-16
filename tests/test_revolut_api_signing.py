@@ -106,6 +106,8 @@ def _configure_revolut_webhook_registration(monkeypatch, **overrides):
             "ORDER_COMPLETED",
             "ORDER_PAYMENT_DECLINED",
             "ORDER_PAYMENT_FAILED",
+            "ORDER_CANCELLED",
+            "ORDER_FAILED",
         ],
         "signing_secret": "sandbox-webhook-secret",
     }
