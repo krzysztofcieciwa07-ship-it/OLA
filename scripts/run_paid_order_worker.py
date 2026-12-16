@@ -78,11 +78,16 @@ def run_refund_reconciliation_once() -> dict | None:
         return None
 
     retry_required = result.get("retry_required", 0)
-    log = LOG.warning if retry_required else LOG.info
+    scan_complete = result.get("scan_complete", True)
+    discovery_backlog = result.get("discovery_backlog", 0)
+    log = LOG.warning if retry_required or not scan_complete or discovery_backlog else LOG.info
     log(
-        "Revolut refund reconciliation checked=%s pending=%s finalized=%s retry_required=%s",
+        "Revolut refund reconciliation checked=%s pending=%s finalized=%s "
+        "discovered=%s discovery_backlog=%s scan_complete=%s scan_requests=%s retry_required=%s",
         result.get("checked", 0), result.get("pending", 0),
-        result.get("finalized", 0), retry_required,
+        result.get("finalized", 0), result.get("discovered", 0),
+        discovery_backlog, scan_complete, result.get("scan_requests", 0),
+        retry_required,
     )
     return result
 
@@ -121,7 +126,12 @@ def main() -> int:
     if args.once:
         refund_result = run_refund_reconciliation_once()
         batch_exit_code = run_once(stale_after_seconds=args.stale_after_seconds)
-        if refund_result is None or refund_result.get("retry_required", 0) > 0:
+        if (
+            refund_result is None
+            or refund_result.get("retry_required", 0) > 0
+            or refund_result.get("scan_complete", True) is not True
+            or refund_result.get("discovery_backlog", 0) > 0
+        ):
             return 1
         return batch_exit_code
 
