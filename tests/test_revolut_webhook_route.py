@@ -33,3 +33,38 @@ def test_revolut_webhook_rejects_oversized_content_length_before_reading_body():
         headers={"Content-Length": str(main.REVOLUT_WEBHOOK_MAX_BODY_BYTES + 1)},
     )
     assert response.status_code == 413
+
+
+
+def test_internal_refund_reconciliation_requires_worker_token_and_calls_reconciler(monkeypatch):
+    token = "refund-reconcile-worker-" + ("w" * 40)
+    monkeypatch.setenv("OLA_EXECUTION_WORKER_TOKEN", token)
+    calls = []
+    monkeypatch.setattr(
+        main,
+        "reconcile_pending_revolut_refunds",
+        lambda *, limit: calls.append(limit) or {"status": "COMPLETED", "checked": 0},
+    )
+    client = TestClient(main.app)
+
+    denied = client.post("/internal/revolut/refunds/reconcile?limit=5")
+    assert denied.status_code == 401
+
+    accepted = client.post(
+        "/internal/revolut/refunds/reconcile?limit=5",
+        headers={"X-OLA-Worker-Token": token},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json() == {"status": "COMPLETED", "checked": 0}
+    assert calls == [5]
+
+
+def test_internal_refund_reconciliation_rejects_invalid_limit(monkeypatch):
+    token = "refund-reconcile-worker-" + ("w" * 40)
+    monkeypatch.setenv("OLA_EXECUTION_WORKER_TOKEN", token)
+    client = TestClient(main.app)
+    response = client.post(
+        "/internal/revolut/refunds/reconcile?limit=21",
+        headers={"X-OLA-Worker-Token": token},
+    )
+    assert response.status_code == 400
