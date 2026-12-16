@@ -233,6 +233,7 @@ def _validate_revolut_webhook_registration(active_secrets: list[str] | None = No
         "ORDER_PAYMENT_DECLINED",
         "ORDER_PAYMENT_FAILED",
         "ORDER_CANCELLED",
+        "ORDER_FAILED",
     }
     events = registration.get("events")
     if (
