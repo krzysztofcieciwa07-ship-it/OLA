@@ -75,6 +75,9 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash, lock
     control = db.scalar(control_query)
     if control is None or not control.requester_id:
         raise PaidOrderApprovalRejected(409, "order requester identity is not proven; manual reconciliation required")
+    requester = db.get(ApiKey, control.requester_id)
+    if requester is None or requester.tenant_id != tenant_id or requester.role != "tenant":
+        raise PaidOrderApprovalRejected(403, "checkout requester must be a tenant API identity")
     if control.requester_id == approver_id:
         raise PaidOrderApprovalRejected(403, "checkout requester cannot approve their own order")
     if order.status != "PAID_PENDING_REVIEW" or control.status != "PAID_PENDING_REVIEW":
