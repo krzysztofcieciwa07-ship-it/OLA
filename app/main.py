@@ -44,7 +44,7 @@ AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
 prepare_runtime_schema()
 
 
-def identity_from_key(raw_key):
+def identity_from_key(raw_key, *, required_role: str | None = None):
     if not raw_key:
         raise HTTPException(status_code=401, detail="missing API key")
     try:
@@ -57,6 +57,11 @@ def identity_from_key(raw_key):
         key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")
+        if required_role is not None and key.role != required_role:
+            raise HTTPException(
+                status_code=403,
+                detail=f"API key role {required_role!r} is required for this operation",
+            )
         return key.tenant_id, key.id
 
 
@@ -239,7 +244,7 @@ def create_checkout_session(
     x_api_key: str | None = Header(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    tenant_id, requester_id = identity_from_key(x_api_key)
+    tenant_id, requester_id = identity_from_key(x_api_key, required_role="tenant")
     task = body.get("task")
     if not isinstance(task, str) or not task.strip():
         raise HTTPException(status_code=400, detail="task is required")
@@ -489,7 +494,7 @@ def create_revolut_checkout_session(
     x_api_key: str | None = Header(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    tenant_id, requester_id = identity_from_key(x_api_key)
+    tenant_id, requester_id = identity_from_key(x_api_key, required_role="tenant")
     task = body.get("task")
     if not isinstance(task, str) or not task.strip():
         raise HTTPException(status_code=400, detail="task is required")
