@@ -96,16 +96,77 @@ def test_revolut_checkout_configuration_fails_closed_without_webhook_secret(monk
         revolut_merchant.validate_revolut_configuration()
 
 
-def test_revolut_checkout_configuration_accepts_webhook_secret(monkeypatch):
+def _configure_revolut_webhook_registration(monkeypatch, **overrides):
+    webhook_id = "123e4567-e89b-12d3-a456-426614174000"
+    expected_url = "https://ola.example/revolut/webhook"
+    registration = {
+        "id": webhook_id,
+        "url": expected_url,
+        "events": [
+            "ORDER_COMPLETED",
+            "ORDER_PAYMENT_DECLINED",
+            "ORDER_PAYMENT_FAILED",
+        ],
+        "signing_secret": "sandbox-webhook-secret",
+    }
+    registration.update(overrides)
+    monkeypatch.setenv("REVOLUT_WEBHOOK_ID", webhook_id)
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+    monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", "sandbox-webhook-secret")
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path: registration if (
+            method == "GET" and path == f"/api/webhooks/{webhook_id}"
+        ) else pytest.fail(f"unexpected Revolut API request: {method} {path}"),
+    )
+    return registration
+
+
+def test_revolut_checkout_configuration_accepts_verified_webhook_registration(monkeypatch):
     monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
     monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
     monkeypatch.setenv("REVOLUT_API_SIGNING_REQUIRED", "false")
     monkeypatch.delenv("REVOLUT_API_SIGNING_PRIVATE_KEY_PEM", raising=False)
+    monkeypatch.setenv("OLA_REVOLUT_AMOUNT_MINOR", "9900")
+    monkeypatch.setenv("OLA_REVOLUT_CURRENCY", "EUR")
+    _configure_revolut_webhook_registration(monkeypatch)
+
+    assert revolut_merchant.validate_revolut_configuration() == (9900, "EUR")
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"url": "https://attacker.example/revolut/webhook"}, "URL or required event"),
+        ({"events": ["ORDER_COMPLETED"]}, "URL or required event"),
+        ({"signing_secret": "different-secret"}, "does not match"),
+    ],
+)
+def test_revolut_checkout_rejects_mismatched_registered_webhook(monkeypatch, overrides, error):
+    monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
+    monkeypatch.setenv("REVOLUT_API_SIGNING_REQUIRED", "false")
+    monkeypatch.setenv("OLA_REVOLUT_AMOUNT_MINOR", "9900")
+    monkeypatch.setenv("OLA_REVOLUT_CURRENCY", "EUR")
+    _configure_revolut_webhook_registration(monkeypatch, **overrides)
+
+    with pytest.raises(RuntimeError, match=error):
+        revolut_merchant.validate_revolut_configuration()
+
+
+def test_revolut_checkout_rejects_missing_webhook_registration_id(monkeypatch):
+    monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
+    monkeypatch.setenv("REVOLUT_API_SIGNING_REQUIRED", "false")
     monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", "sandbox-webhook-secret")
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+    monkeypatch.delenv("REVOLUT_WEBHOOK_ID", raising=False)
     monkeypatch.setenv("OLA_REVOLUT_AMOUNT_MINOR", "9900")
     monkeypatch.setenv("OLA_REVOLUT_CURRENCY", "EUR")
 
-    assert revolut_merchant.validate_revolut_configuration() == (9900, "EUR")
+    with pytest.raises(RuntimeError, match="REVOLUT_WEBHOOK_ID"):
+        revolut_merchant.validate_revolut_configuration()
 
 
 def test_revolut_signing_policy_is_explicit_in_production(monkeypatch):
