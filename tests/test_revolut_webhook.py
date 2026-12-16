@@ -1116,6 +1116,10 @@ def test_revolut_order_list_discovery_splits_saturated_time_windows(monkeypatch)
         assert method == "GET"
         assert path == "/api/orders"
         params = parse_qs(query)
+        assert json.loads(params["state"][0]) == [
+            "pending", "processing", "authorised", "completed",
+            "declined", "cancelled", "failed",
+        ]
         start = datetime.fromisoformat(params["from"][0].replace("Z", "+00:00"))
         end = datetime.fromisoformat(params["to"][0].replace("Z", "+00:00"))
         width_ms = int((end - start).total_seconds() * 1000)
