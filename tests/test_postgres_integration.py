@@ -567,6 +567,7 @@ def test_postgres_concurrent_revolut_refund_finalizers_serialize_payment_state(p
 
     with database.SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="PostgreSQL Revolut refund concurrency"))
+        db.flush()
         db.add(ApiKey(
             id=requester_id,
             tenant_id=tenant_id,
@@ -632,30 +633,30 @@ def test_postgres_concurrent_revolut_refund_finalizers_serialize_payment_state(p
     lock_guard = threading.Lock()
     lock_calls = {"count": 0}
     original_append = revolut_merchant.append_evidence_atomic
-    original_begin = revolut_merchant.begin_write_transaction
+    original_lock_tenant = revolut_merchant.lock_tenant_evidence_chain
 
     def synchronized_append(*args, **kwargs):
         if len(args) > 1 and args[1] == "revolut.refund_failed":
             evidence_barrier.wait(timeout=15)
         return original_append(*args, **kwargs)
 
-    def observed_begin(db, *, tenant_id=None):
+    def observed_tenant_lock(db, tenant_id):
         with lock_guard:
             lock_calls["count"] += 1
             index = lock_calls["count"]
         if index == 1:
-            original_begin(db, tenant_id=tenant_id)
+            original_lock_tenant(db, tenant_id)
             first_lock_acquired.set()
-            assert second_lock_attempting.wait(timeout=15), "second refund finalizer never attempted the lock"
+            assert second_lock_attempting.wait(timeout=15), "second refund finalizer never attempted the tenant lock"
             return
         if index == 2:
-            assert first_lock_acquired.wait(timeout=15), "first refund finalizer did not acquire the lock"
+            assert first_lock_acquired.wait(timeout=15), "first refund finalizer did not acquire the tenant lock"
             second_lock_attempting.set()
-            return original_begin(db, tenant_id=tenant_id)
-        return original_begin(db, tenant_id=tenant_id)
+            return original_lock_tenant(db, tenant_id)
+        return original_lock_tenant(db, tenant_id)
 
     monkeypatch.setattr(revolut_merchant, "append_evidence_atomic", synchronized_append)
-    monkeypatch.setattr(revolut_merchant, "begin_write_transaction", observed_begin)
+    monkeypatch.setattr(revolut_merchant, "lock_tenant_evidence_chain", observed_tenant_lock)
 
     def finalize(refund_id):
         return revolut_merchant._process_revolut_refund_event(
