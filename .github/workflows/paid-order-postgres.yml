@@ -2,22 +2,8 @@ name: OLA paid-order PostgreSQL contract
 
 on:
   pull_request:
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
   push:
     branches: [main]
-    paths:
-      - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
-      - "requirements.txt"
-      - ".github/workflows/paid-order-postgres.yml"
 
 permissions:
   contents: read
@@ -25,6 +11,7 @@ permissions:
 jobs:
   postgres-contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
@@ -63,4 +50,8 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Run real PostgreSQL concurrency and append-only tests
-        run: python -m pytest -q -o addopts='' tests/test_database_postgres_support.py tests/test_postgres_integration.py
+        run: >-
+          python -m pytest -q -o addopts=''
+          -o faulthandler_timeout=300
+          tests/test_database_postgres_support.py
+          tests/test_postgres_integration.py

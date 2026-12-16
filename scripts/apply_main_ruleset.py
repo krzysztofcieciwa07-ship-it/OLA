@@ -14,10 +14,10 @@ REPO = "krzysztofcieciwa07-ship-it/OLA"
 NAME = "ola-production-main-guard-v1"
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 
-# These exact check-run contexts were refreshed from canonical main SHA
-# 951116a2b96f16e74b192b7d508fd19c64e338f8 on 2026-12-03.
-# Matrix job contexts include their workflow/job path prefixes; GitHub requires
-# exact names and does not infer them from workflow display names.
+# Exact required contexts are pinned to GitHub Actions' check-run names.
+# Keep the dedicated release-attestation and finalize-production-evidence jobs
+# required separately from final-production: a successful image build alone
+# is not a successful final production-evidence run.
 CHECKS = (
     "CodeQL / actions",
     "CodeQL / python",
@@ -28,7 +28,11 @@ CHECKS = (
     "evidence-graph",
     "evidence-graph-ubuntu26-compat",
     "final-production",
+    "release-attestation",
+    "finalize-production-evidence",
     "gitleaks",
+    "human-gate-approval",
+    "human-gate-policy-tests",
     "real_ollama_flow / nina-igor-ollama-full-flow",
     "ollama-real-runtime",
     "real_ollama_flow / pr2-focused-tests",
@@ -74,7 +78,7 @@ def policy():
                 "parameters": {
                     "allowed_merge_methods": ["merge", "squash"],
                     "dismiss_stale_reviews_on_push": True,
-                    "require_code_owner_review": False,
+                    "require_code_owner_review": True,
                     "require_last_push_approval": True,
                     "required_approving_review_count": 1,
                     "required_review_thread_resolution": True,
@@ -115,13 +119,14 @@ def validate_check_runs(payload, expected_sha):
             missing.append(context)
             continue
 
-        # GitHub can return more than one run with the same context. Inspect
-        # the newest run, not an older success that hides a newer failure.
+        # GitHub can return several runs with the same context. Select by
+        # start/create time first: an in-progress attempt has no completed_at,
+        # so sorting by completed_at could let an older success hide it.
         newest = max(
             matching,
             key=lambda item: (
-                item.get("completed_at") or "",
-                item.get("started_at") or "",
+                item.get("started_at") or item.get("created_at") or "",
+                item.get("run_attempt") or 0,
                 item.get("id") or 0,
             ),
         )
@@ -208,12 +213,21 @@ def verify_ruleset(detail, effective_rules, expected_sha):
     if not stored_checks.get("strict_required_status_checks_policy"):
         raise RuntimeError("strict required status checks are not enabled")
 
-    review = stored["pull_request"].get("parameters", {})
-    if (review.get("required_approving_review_count") != 1
-            or not review.get("dismiss_stale_reviews_on_push")
-            or not review.get("require_last_push_approval")
-            or not review.get("required_review_thread_resolution")):
-        raise RuntimeError("independent review requirements differ from the reviewed policy")
+    expected_review = {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": True,
+        "require_code_owner_review": True,
+        "require_last_push_approval": True,
+        "required_review_thread_resolution": True,
+    }
+    for source_name, parameters in (
+        ("stored", stored["pull_request"].get("parameters", {})),
+        ("effective", effective["pull_request"].get("parameters", {})),
+    ):
+        if any(parameters.get(name) != expected for name, expected in expected_review.items()):
+            raise RuntimeError(
+                f"{source_name} CODEOWNER and independent review requirements differ from the reviewed policy"
+            )
 
     if detail.get("target") != "branch":
         raise RuntimeError("ruleset target is not branch")

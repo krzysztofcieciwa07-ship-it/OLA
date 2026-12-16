@@ -38,7 +38,7 @@ TRUSTED_PRODUCER = "ola_runtime"
 PUBLIC_PRODUCER = "tenant_api"
 PRIVILEGED_PREFIXES = (
     "workflow.", "task.", "human.", "agent.", "provenance.", "decision.",
-    "execution.", "verification.", "stripe.", "revenue.",
+    "execution.", "verification.", "stripe.", "revenue.", "afe.",
 )
 
 
@@ -148,6 +148,13 @@ def _legacy_metadata(payload, record):
 
 def is_privileged_type(record_type):
     return isinstance(record_type, str) and record_type.startswith(PRIVILEGED_PREFIXES)
+
+
+def _trusted_record_type(record_type):
+    """Separate trusted-record semantics from the broader AFE write namespace."""
+    if isinstance(record_type, str) and record_type.startswith("afe."):
+        return record_type == "afe.vantage_decision"
+    return is_privileged_type(record_type)
 
 
 def _legacy_digest(record, payload, version, producer, environ):
@@ -396,7 +403,7 @@ def trusted_record(record):
                 type(version) is int and version == 5
                 and bound_type == record.get("record_type")
                 and producer == TRUSTED_PRODUCER
-                and is_privileged_type(record.get("record_type"))
+                and _trusted_record_type(record.get("record_type"))
             )
         if V4_META_KEY in payload:
             if V2_META_KEY in payload:
@@ -409,13 +416,13 @@ def trusted_record(record):
                 type(version) is int and version == 4
                 and bound_type == record.get("record_type")
                 and producer == TRUSTED_PRODUCER
-                and is_privileged_type(record.get("record_type"))
+                and _trusted_record_type(record.get("record_type"))
             )
         version, producer = _legacy_metadata(payload, record)
         return (
             version in (2, 3)
             and producer == TRUSTED_PRODUCER
-            and is_privileged_type(record.get("record_type"))
+            and _trusted_record_type(record.get("record_type"))
         )
     except (IndependentEvidenceError, TypeError, KeyError, ValueError):
         return False
