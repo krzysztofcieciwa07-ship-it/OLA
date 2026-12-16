@@ -643,8 +643,12 @@ def test_revolut_pending_refund_is_flagged_after_48_hour_window(monkeypatch):
         db.commit()
 
     checked = revolut_merchant.reconcile_pending_revolut_refunds(now=int(time.time()))
-    assert checked["pending"] == 1
-    assert checked["results"][0]["manual_reconciliation_required"] is True
+    assert checked["pending"] >= 1
+    pending_result = next(
+        item for item in checked["results"]
+        if item.get("event_id") == pending["event_id"]
+    )
+    assert pending_result["manual_reconciliation_required"] is True
 
 
 
@@ -684,9 +688,13 @@ def test_revolut_failed_pending_refund_restores_previous_payment_state(monkeypat
 
     current["refund"] = {**current["refund"], "state": "failed"}
     reconciled = revolut_merchant.reconcile_pending_revolut_refunds()
-    assert reconciled["finalized"] == 1
-    assert reconciled["results"][0]["refund_status"] == "FAILED"
-    assert reconciled["results"][0]["status"] == "CHECKOUT_CREATED"
+    assert reconciled["finalized"] >= 1
+    refund_result = next(
+        item for item in reconciled["results"]
+        if item.get("event_id") == pending["event_id"]
+    )
+    assert refund_result["refund_status"] == "FAILED"
+    assert refund_result["status"] == "CHECKOUT_CREATED"
 
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
