@@ -1116,7 +1116,7 @@ def test_revolut_checkout_idempotent_retry_preserves_refund_state(
 
     monkeypatch.setattr(
         main_module, "identity_from_key",
-        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+        lambda _api_key, **kwargs: (seed["tenant_id"], seed["requester_id"]),
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
@@ -1319,6 +1319,83 @@ def test_revolut_order_list_discovery_fails_closed_when_minimum_window_is_satura
     assert "SATURATED_MINIMUM_TIME_WINDOW" in budget["scan_error_codes"]
 
 
+def test_revolut_checkout_does_not_regress_paid_state_when_webhook_wins_create_race(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    seed = _seed_order(state="CREATING")
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.provider_order_id = None
+        order.checkout_url = None
+        db.commit()
+
+    provider_order = _authoritative_order(seed)
+    created = {
+        "provider_order_id": seed["provider_order_id"],
+        "checkout_url": provider_order["checkout_url"],
+        "amount_minor": 9900,
+        "currency": "EUR",
+    }
+
+    monkeypatch.setattr(
+        main_module,
+        "identity_from_key",
+        lambda _api_key, **kwargs: (seed["tenant_id"], seed["requester_id"]),
+    )
+    monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
+
+    def create_order(**kwargs):
+        # Simulate the signed ORDER_COMPLETED webhook completing while the
+        # checkout handler is still returning from the Merchant create request.
+        result = revolut_merchant._process_authoritative_revolut_payment(
+            event_type="ORDER_COMPLETED",
+            provider_order_id=seed["provider_order_id"],
+            ext_ref=seed["order_id"],
+            invalid_ext_ref=False,
+            provider_order=provider_order,
+        )
+        assert result["status"] == "PAID_PENDING_REVIEW"
+        return created
+
+    monkeypatch.setattr(main_module, "create_revolut_order", create_order)
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+
+    response = TestClient(main_module.app).post(
+        "/revolut/checkout",
+        headers={
+            "X-API-Key": "test-key",
+            "Idempotency-Key": "webhook-race-12345",
+        },
+        json={"task": seed["task"]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "PAID_PENDING_REVIEW"
+    assert body["payment"] == "CONFIRMED"
+    assert body["execution_authorized"] is False
+    assert "checkout_url" not in body
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        checkout_proofs = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.checkout_created",
+        )).all()
+        payment_proofs = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_confirmed",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert control.status == "PAID_PENDING_REVIEW"
+    assert len(checkout_proofs) == 1
+    assert len(payment_proofs) == 1
+    assert checkout_proofs[0].seq < payment_proofs[0].seq
+
+
 def test_revolut_order_list_discovery_backfills_completed_payment_without_webhook(monkeypatch):
     now = int(time.time())
     seed = _seed_order(state="CHECKOUT_CREATED")
@@ -1436,7 +1513,7 @@ def test_idempotent_revolut_checkout_reconciles_paid_order_before_returning_link
     payment_detail = _authoritative_order(seed)
     monkeypatch.setattr(
         main_module, "identity_from_key",
-        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+        lambda _api_key, **kwargs: (seed["tenant_id"], seed["requester_id"]),
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setattr(
@@ -1485,7 +1562,7 @@ def test_idempotent_revolut_checkout_fails_closed_when_payment_scan_is_incomplet
 
     monkeypatch.setattr(
         main_module, "identity_from_key",
-        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+        lambda _api_key, **kwargs: (seed["tenant_id"], seed["requester_id"]),
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setattr(
@@ -1696,7 +1773,7 @@ def test_idempotent_revolut_checkout_does_not_reuse_link_while_payment_is_active
 
     monkeypatch.setattr(
         main_module, "identity_from_key",
-        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+        lambda _api_key, **kwargs: (seed["tenant_id"], seed["requester_id"]),
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setattr(
@@ -1830,7 +1907,7 @@ def test_idempotent_revolut_checkout_requires_new_key_for_terminal_provider_orde
 
     monkeypatch.setattr(
         main_module, "identity_from_key",
-        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+        lambda _api_key, **kwargs: (seed["tenant_id"], seed["requester_id"]),
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setattr(
