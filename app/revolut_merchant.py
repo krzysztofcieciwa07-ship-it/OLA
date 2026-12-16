@@ -13,7 +13,8 @@ import re
 import time
 import uuid
 import http.client
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
+from datetime import datetime, timezone
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -126,12 +127,28 @@ def validate_revolut_configuration() -> tuple[int, str]:
     return revolut_offer_config()
 
 
-def _api_request(method: str, path: str, payload: dict | None = None) -> dict:
+def _api_request(
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    *,
+    query: str = "",
+) -> dict:
     environment, host = _environment()
     key = _merchant_api_key()
     method = method.upper()
-    if method not in {"GET", "POST"} or not path.startswith("/api/") or "?" in path or "#" in path:
+    if (
+        method not in {"GET", "POST"}
+        or not path.startswith("/api/")
+        or "?" in path
+        or "#" in path
+        or not isinstance(query, str)
+        or "?" in query
+        or "#" in query
+        or (query and method != "GET")
+    ):
         raise ValueError("invalid fixed Revolut Merchant API request")
+    request_path = path + ("?" + query if query else "")
     body = None if payload is None else json.dumps(
         payload, separators=(",", ":"), ensure_ascii=False
     ).encode("utf-8")
@@ -147,11 +164,11 @@ def _api_request(method: str, path: str, payload: dict | None = None) -> dict:
         timestamp = str(int(time.time() * 1000))
         headers["Revolut-Api-Timestamp"] = timestamp
         headers["Revolut-Api-Signature"] = build_revolut_api_signature(
-            timestamp, method, path, "", body, pem
+            timestamp, method, path, query, body, pem
         )
     connection = http.client.HTTPSConnection(host, timeout=20)
     try:
-        connection.request(method, path, body=body, headers=headers)
+        connection.request(method, request_path, body=body, headers=headers)
         response = connection.getresponse()
         raw = response.read()
         if response.status < 200 or response.status >= 300:
