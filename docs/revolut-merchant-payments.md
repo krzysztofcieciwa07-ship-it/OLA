@@ -55,7 +55,7 @@ The order progresses through:
 - Payment confirmation: `CREATING → CHECKOUT_CREATED → PAYMENT_PROCESSING → PAID_PENDING_REVIEW`
 - Terminal provider outcome: `CREATING | CHECKOUT_CREATED | PAYMENT_PROCESSING → CHECKOUT_CANCELLED | CHECKOUT_FAILED`
 
-The payment evidence types are `revolut.checkout_created`, `revolut.payment_confirmed`, and `revolut.payment_pending_review`. They are sealed as privileged server evidence in the OLA evidence chain. A confirmed payment sets `execution_authorized=false`. The existing independent Human Gate still requires a different tenant-scoped `execution_approver`; the worker then re-verifies the payment, checkout evidence, approval, tenant chain, request hash, and current source commit. A payment webhook never dispatches NINA by itself.
+The payment evidence types are `revolut.checkout_created`, `revolut.payment_confirmed`, `revolut.payment_pending_review`, and `revolut.payment_terminal` (for provider-cancelled/failed orders). They are sealed as privileged server evidence in the OLA evidence chain. A confirmed payment sets `execution_authorized=false`. The existing independent Human Gate still requires a different tenant-scoped `execution_approver`; the worker then re-verifies the payment, checkout evidence, approval, tenant chain, request hash, and current source commit. A payment webhook never dispatches NINA by itself.
 
 ### Refunds and payment revalidation
 
