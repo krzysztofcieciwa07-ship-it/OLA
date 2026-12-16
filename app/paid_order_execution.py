@@ -57,6 +57,11 @@ def _execution_context(db, job: CheckoutExecutionJob):
             409, "Revolut payment has been refunded; execution is blocked",
             order_status=order.status,
         )
+    if order is not None and order.status == "REFUND_PENDING":
+        raise PaidOrderExecutionRejected(
+            503, "Revolut refund is still processing; execution remains queued",
+            order_status="REFUND_PENDING",
+        )
     if (order is None or order.tenant_id != job.tenant_id or control is None
             or control.status != "APPROVED_FOR_EXECUTION"
             or not control.approval_record_hash
