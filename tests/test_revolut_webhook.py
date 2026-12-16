@@ -1252,3 +1252,19 @@ def test_revolut_order_list_discovery_uses_provider_created_at_for_overdue_pendi
     assert stored["first_seen_at"] == now - 49 * 3600
     assert stored["manual_reconciliation_required"] is True
 
+
+
+def test_revolut_order_list_discovery_fails_closed_when_minimum_window_is_saturated(monkeypatch):
+    from app.revolut_merchant import _list_revolut_orders_window
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda *args, **kwargs: {"orders": [{"id": str(uuid.uuid4())} for _ in range(100)]},
+    )
+    budget = {"requests": 0, "max_requests": 16}
+
+    with pytest.raises(RuntimeError, match="minimum resolution"):
+        _list_revolut_orders_window(1_000, 2_000, budget=budget)
+
+    assert budget["requests"] == 1
