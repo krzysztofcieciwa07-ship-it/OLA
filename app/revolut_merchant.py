@@ -1704,9 +1704,11 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "listed_orders": 0,
         "refund_candidates": 0,
         "payment_candidates": 0,
+        "terminal_candidates": 0,
         "discovered": 0,
         "discovered_refunds": 0,
         "discovered_payments": 0,
+        "discovered_terminal_payments": 0,
         "backlog": 0,
         "results": [],
     }
@@ -1764,6 +1766,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         "discovered": discovery["discovered"],
         "discovered_refunds": discovery["discovered_refunds"],
         "discovered_payments": discovery["discovered_payments"],
+        "discovered_terminal_payments": discovery.get("discovered_terminal_payments", 0),
         "discovery_backlog": discovery_backlog,
         "results": results,
     }
