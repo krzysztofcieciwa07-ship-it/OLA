@@ -114,8 +114,11 @@ def main() -> int:
         args.poll_seconds, args.stale_after_seconds, args.refund_reconcile_interval_seconds,
     )
     if args.once:
-        run_refund_reconciliation_once()
-        return run_once(stale_after_seconds=args.stale_after_seconds)
+        refund_result = run_refund_reconciliation_once()
+        batch_exit_code = run_once(stale_after_seconds=args.stale_after_seconds)
+        if refund_result is None or refund_result.get("retry_required", 0) > 0:
+            return 1
+        return batch_exit_code
 
     last_refund_reconcile = None
     while True:
