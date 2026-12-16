@@ -501,6 +501,93 @@ def test_revolut_completed_refund_updates_original_order_and_is_idempotent(
     assert proof["execution_authorized"] is False
 
 
+def test_duplicate_refund_finalizer_does_not_overwrite_newer_locked_result(monkeypatch):
+    from app.models import CheckoutOrderControl
+
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    refund_order_id = str(uuid.uuid4())
+    event_key = f"revolut:{refund_order_id}:REFUND_FINAL"
+    refund_order = {
+        "id": refund_order_id,
+        "type": "refund",
+        "state": "completed",
+        "related_order_id": seed["provider_order_id"],
+        "amount": 500,
+        "currency": "EUR",
+    }
+    # This worker performs its provider read before another duplicate delivery wins
+    # the final DB transaction. Its provider snapshot is deliberately older.
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _provider_id: _authoritative_order(seed, refunded_amount=500),
+    )
+    cached_result = {
+        "status": "REFUNDED",
+        "provider": "revolut",
+        "event_id": event_key,
+        "refund_order_id": refund_order_id,
+        "provider_order_id": seed["provider_order_id"],
+        "order_id": seed["order_id"],
+        "refund_status": "COMPLETED",
+        "refund_amount_minor": 500,
+        "refunded_amount_minor": 9900,
+        "payment": "REFUNDED",
+        "execution_authorized": False,
+        "next_gate": "MANUAL_RECONCILIATION",
+    }
+    original_begin = revolut_merchant.begin_write_transaction
+    raced = {"done": False}
+
+    def simulate_other_finalizer(db, *, tenant_id=None):
+        if not raced["done"]:
+            raced["done"] = True
+            with SessionLocal() as concurrent_db:
+                event_row = concurrent_db.scalar(select(RevolutEvent).where(
+                    RevolutEvent.event_key == event_key
+                ))
+                order = concurrent_db.get(CheckoutOrder, seed["order_id"])
+                control = concurrent_db.scalar(select(CheckoutOrderControl).where(
+                    CheckoutOrderControl.order_id == seed["order_id"]
+                ))
+                assert event_row is not None and order is not None
+                event_row.status = "COMPLETED"
+                event_row.result_json = json.dumps(cached_result, sort_keys=True)
+                order.status = "REFUNDED"
+                order.payment_result_json = json.dumps(cached_result, sort_keys=True)
+                if control is not None:
+                    control.status = "REFUNDED"
+                concurrent_db.commit()
+        return original_begin(db, tenant_id=tenant_id)
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "begin_write_transaction",
+        simulate_other_finalizer,
+    )
+    result = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_COMPLETED",
+        refund_order_id=refund_order_id,
+        refund_order=refund_order,
+    )
+
+    assert raced["done"] is True
+    assert result == cached_result
+    with SessionLocal() as db:
+        event_row = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == event_key
+        ))
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert event_row.status == "COMPLETED"
+    assert json.loads(event_row.result_json) == cached_result
+    assert order.status == "REFUNDED"
+    assert control.status == "REFUNDED"
+
+
 def test_revolut_failed_refund_does_not_mark_original_payment_refunded(monkeypatch):
     _enable_webhook_secrets(monkeypatch)
     seed = _seed_order()

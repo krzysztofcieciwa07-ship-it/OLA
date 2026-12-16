@@ -1130,6 +1130,21 @@ def _process_revolut_refund_event(
         )
         if event_row is None or order is None:
             raise HTTPException(503, detail="durable Revolut refund recovery state is unavailable")
+        # A duplicate webhook may have passed the earlier inbox read while another
+        # worker completed this same refund. Re-check the locked row before applying
+        # a provider snapshot that may now be stale.
+        if event_row.status == "COMPLETED":
+            if not event_row.result_json:
+                raise HTTPException(503, detail="completed Revolut refund event has no durable result")
+            try:
+                completed_result = json.loads(event_row.result_json)
+            except (ValueError, TypeError):
+                raise HTTPException(503, detail="completed Revolut refund result is invalid") from None
+            if not isinstance(completed_result, dict):
+                raise HTTPException(503, detail="completed Revolut refund result is invalid")
+            return completed_result
+        if event_row.status not in {"PENDING", "PROCESSING"}:
+            raise HTTPException(409, detail="Revolut refund inbox item is not in a finalizable state")
         if order.provider_order_id not in (None, related_order_id):
             raise HTTPException(409, detail="OLA order changed provider binding during refund processing")
         order.provider_order_id = related_order_id
