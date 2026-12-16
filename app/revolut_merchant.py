@@ -644,6 +644,17 @@ def _process_revolut_refund_event(
             prior_payment_state = {}
         if not isinstance(prior_payment_state, dict):
             prior_payment_state = {}
+        previous_refunded_amount_minor = previous_snapshot_value(
+            "previous_refunded_amount_minor",
+            original_order.get("refunded_amount", 0),
+        )
+        if (
+            type(previous_refunded_amount_minor) is not int
+            or previous_refunded_amount_minor < 0
+            or type(order.provider_amount_minor) is not int
+            or previous_refunded_amount_minor > order.provider_amount_minor
+        ):
+            raise HTTPException(503, detail="Revolut refund baseline is invalid")
         processing_snapshot = {
             "status": "REFUND_PROCESSING",
             "provider": "revolut",
@@ -652,6 +663,9 @@ def _process_revolut_refund_event(
             "provider_order_id": related_order_id,
             "order_id": order.id,
             "first_seen_at": previous_snapshot_value("first_seen_at", int(time.time())),
+            "refund_state": str(refund_order.get("state", "")).upper(),
+            "refund_amount_minor": amount,
+            "previous_refunded_amount_minor": previous_refunded_amount_minor,
             "previous_order_status": prior_order_status,
             "previous_control_status": prior_control_status,
             "previous_job_status": prior_job_status,
@@ -710,7 +724,49 @@ def _process_revolut_refund_event(
         refunded_amount = original_order.get("refunded_amount", 0)
         if type(refunded_amount) is not int or not 0 <= refunded_amount <= original_amount:
             raise HTTPException(503, detail="Revolut original payment has an invalid refunded_amount")
-        refund_reflection_pending = refund_state == "completed" and refunded_amount < amount
+
+        # The original payment reports a cumulative refund total, not a per-refund
+        # amount. A previous partial refund must not make a new smaller refund look
+        # reflected. Reuse the common pre-refund baseline and add all known sibling
+        # refund orders that have reached a final completed state.
+        completed_sibling_refunds_minor = 0
+        for sibling in sibling_rows:
+            try:
+                sibling_payload = json.loads(sibling.result_json or "{}")
+            except (ValueError, TypeError):
+                continue
+            if (
+                not isinstance(sibling_payload, dict)
+                or sibling_payload.get("provider_order_id") != related_order_id
+                or sibling_payload.get("order_id") != order.id
+            ):
+                continue
+            sibling_completed = (
+                sibling_payload.get("refund_status") == "COMPLETED"
+                if sibling.status == "COMPLETED"
+                else str(sibling_payload.get("refund_state", "")).upper() == "COMPLETED"
+            )
+            if sibling_completed:
+                sibling_amount = sibling_payload.get("refund_amount_minor")
+                if type(sibling_amount) is not int or sibling_amount <= 0:
+                    raise HTTPException(503, detail="Revolut sibling refund amount is invalid")
+                completed_sibling_refunds_minor += sibling_amount
+
+        expected_refunded_amount_minor = (
+            previous_refunded_amount_minor
+            + completed_sibling_refunds_minor
+            + (amount if refund_state == "completed" else 0)
+        )
+        if expected_refunded_amount_minor > original_amount:
+            raise HTTPException(503, detail="Known Revolut refunds exceed the original payment amount")
+        refund_reflection_pending = (
+            refund_state in {"completed", "declined", "failed"}
+            and refunded_amount != (
+                previous_refunded_amount_minor
+                + completed_sibling_refunds_minor
+                + (amount if refund_state == "completed" else 0)
+            )
+        )
         if refund_state not in {"completed", "declined", "failed"} or refund_reflection_pending:
             # Persist a durable pending inbox item. A scheduled reconciliation
             # worker continues polling it; webhook delivery retries are not our scheduler.
@@ -742,9 +798,12 @@ def _process_revolut_refund_event(
                     "refund_amount_minor": amount,
                     "refunded_amount_minor": refunded_amount,
                     "provider_reflection_pending": refund_reflection_pending,
+                    "expected_refunded_amount_minor": expected_refunded_amount_minor,
                     "currency": currency,
                     "first_seen_at": first_seen_at_value,
                     "last_checked_at": now,
+                    "previous_refunded_amount_minor": previous_refunded_amount_minor,
+                    "expected_refunded_amount_minor": None,
                     "previous_order_status": previous_snapshot_value("previous_order_status", order.status),
                     "previous_control_status": previous_snapshot_value(
                         "previous_control_status", control.status if control is not None else None
@@ -929,6 +988,8 @@ def _process_revolut_refund_event(
         "refund_state": refund_state.upper(),
         "refund_amount_minor": amount,
         "refunded_amount_minor": refunded_amount,
+        "previous_refunded_amount_minor": previous_refunded_amount_minor,
+        "expected_refunded_amount_minor": expected_refunded_amount_minor,
         "original_amount_minor": original_amount,
         "currency": currency,
         "payment_status": payment_status or "CONFIRMED",
@@ -952,6 +1013,8 @@ def _process_revolut_refund_event(
         "refund_status": "COMPLETED" if successful else "FAILED",
         "refund_amount_minor": amount,
         "refunded_amount_minor": refunded_amount,
+        "previous_refunded_amount_minor": previous_refunded_amount_minor,
+        "expected_refunded_amount_minor": expected_refunded_amount_minor,
         "original_amount_minor": original_amount,
         "currency": currency,
         "payment": payment_status or "CONFIRMED",
@@ -1116,6 +1179,38 @@ def _process_revolut_refund_event(
                 "MANUAL_RECONCILIATION"
                 if manual_execution_reconciliation else "RESTORED_AFTER_FAILED_REFUND"
             )
+        if not has_other_pending_refund:
+            # Sibling events can already be terminal at Revolut but kept locally
+            # in REFUND_PENDING while another refund was still in flight. Once the
+            # group is reconciled, refresh those durable cached results as well.
+            sibling_final_rows = db.scalars(
+                select(RevolutEvent)
+                .where(
+                    RevolutEvent.status == "COMPLETED",
+                    RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+                    RevolutEvent.event_key != event_key,
+                )
+            ).all()
+            for sibling_final in sibling_final_rows:
+                try:
+                    sibling_result = json.loads(sibling_final.result_json or "{}")
+                except (ValueError, TypeError):
+                    continue
+                if (
+                    not isinstance(sibling_result, dict)
+                    or sibling_result.get("provider_order_id") != related_order_id
+                    or sibling_result.get("order_id") != ola_order_id
+                    or sibling_result.get("status") != "REFUND_PENDING"
+                ):
+                    continue
+                sibling_result["status"] = result["status"]
+                sibling_result["payment"] = result["payment"]
+                sibling_result["next_gate"] = result["next_gate"]
+                if result.get("execution_job_status") is not None:
+                    sibling_result["execution_job_status"] = result["execution_job_status"]
+                sibling_result["group_reconciled_by_refund_order_id"] = refund_order_id
+                sibling_final.result_json = canonical_json(sibling_result)
+
         event_row.event_type = event_type
         event_row.status = "COMPLETED"
         event_row.result_json = canonical_json(result)
