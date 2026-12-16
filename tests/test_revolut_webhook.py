@@ -585,7 +585,9 @@ def test_revolut_pending_refund_is_persisted_and_reconciled_to_final_state(monke
         inbox = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == pending["event_id"]))
         order = db.get(CheckoutOrder, seed["order_id"])
     assert inbox.status == "PENDING"
-    assert order.status == "CHECKOUT_CREATED"
+    assert order.status == "REFUND_PENDING"
+    assert order.payment_result_json is not None
+    assert json.loads(order.payment_result_json)["execution_authorized"] is False
 
     current["refund"] = {
         **current["refund"],
@@ -642,3 +644,54 @@ def test_revolut_pending_refund_is_flagged_after_48_hour_window(monkeypatch):
     checked = revolut_merchant.reconcile_pending_revolut_refunds(now=int(time.time()))
     assert checked["pending"] == 1
     assert checked["results"][0]["manual_reconciliation_required"] is True
+
+
+
+def test_revolut_failed_pending_refund_restores_previous_payment_state(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order()
+    refund_order_id = str(uuid.uuid4())
+    current = {
+        "refund": {
+            "id": refund_order_id,
+            "type": "refund",
+            "state": "processing",
+            "related_order_id": seed["provider_order_id"],
+            "amount": 500,
+            "currency": "EUR",
+        },
+        "original": _authoritative_order(seed),
+    }
+
+    def retrieve(order_id):
+        return current["refund"] if order_id == refund_order_id else current["original"]
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    payload = _refund_payload(refund_order_id)
+    timestamp, signature = _signed(payload)
+    pending = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    assert pending["status"] == "REFUND_PENDING"
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        previous_payment_json = order.payment_result_json
+        assert order.status == "REFUND_PENDING"
+        assert control.status == "REFUND_PENDING"
+
+    current["refund"] = {**current["refund"], "state": "failed"}
+    reconciled = revolut_merchant.reconcile_pending_revolut_refunds()
+    assert reconciled["finalized"] == 1
+    assert reconciled["results"][0]["refund_status"] == "FAILED"
+    assert reconciled["results"][0]["status"] == "CHECKOUT_CREATED"
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert order.status == "CHECKOUT_CREATED"
+    assert control.status == "CHECKOUT_CREATED"
+    assert order.payment_result_json == previous_payment_json
