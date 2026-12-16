@@ -118,6 +118,8 @@ def validate_revolut_configuration() -> tuple[int, str]:
     signing_required, signing_pem = _api_signing_settings(environment)
     if signing_required:
         _load_revolut_signing_key(signing_pem)
+    if not _webhook_secrets():
+        raise RuntimeError("REVOLUT_WEBHOOK_SECRET must be configured before accepting a checkout")
     return revolut_offer_config()
 
 
