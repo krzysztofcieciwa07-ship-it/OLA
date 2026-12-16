@@ -601,6 +601,8 @@ def create_revolut_checkout_session(
                 stored_payment = json.loads(order.payment_result_json)
             except (ValueError, TypeError):
                 raise HTTPException(status_code=503, detail="durable Revolut payment result is invalid") from None
+            if not isinstance(stored_payment, dict):
+                raise HTTPException(status_code=503, detail="durable Revolut payment result must be an object")
             refund_state = order.status in {"REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"}
             payment_state = order.status if refund_state else "CONFIRMED"
             next_gate = (
