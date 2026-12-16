@@ -15,7 +15,11 @@ from .igor_evidence_verifier import trusted_record, verify_chain
 from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
-from .revolut_merchant import RevolutPaymentStateError, assert_revolut_payment_current
+from .revolut_merchant import (
+    RevolutPaymentStateError,
+    assert_revolut_payment_current,
+    assert_no_pending_revolut_refund_inbox,
+)
 
 
 class PaidOrderExecutionRejected(ValueError):
@@ -132,12 +136,12 @@ def _execution_context(db, job: CheckoutExecutionJob):
 
     if provider == "revolut":
         try:
-            assert_revolut_payment_current(order)
+            assert_no_pending_revolut_refund_inbox(db, order)
         except RevolutPaymentStateError as exc:
             raise PaidOrderExecutionRejected(
                 exc.code,
-                "authoritative Revolut payment is not eligible for execution",
-                order_status=exc.terminal_status,
+                "a pending or invalid Revolut refund blocks paid-order execution",
+                order_status=exc.terminal_status or "REFUND_PENDING",
             ) from exc
 
     checkout_id = approval_payload.get("checkout_evidence_id")
