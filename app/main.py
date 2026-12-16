@@ -630,8 +630,87 @@ def create_revolut_checkout_session(
         else:
             raise HTTPException(status_code=409, detail="Revolut checkout order is already being processed or is not reusable")
 
+    # A previous checkout link may already have been paid while its webhook was lost.
+    # Reconcile this exact order before ever returning a reusable payment URL.
+    if reused_order is not None:
+        try:
+            discovery = _discover_missing_revolut_refunds(
+                now=int(time.time()),
+                limit=5,
+                only_provider_order_id=reused_order["provider_order_id"],
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Revolut checkout state could not be verified; payment link reuse is blocked",
+            ) from exc
+        if (
+            discovery.get("scan_complete") is not True
+            or discovery.get("backlog", 0) > 0
+            or any(item.get("status") == "RETRY_REQUIRED" for item in discovery.get("results", []))
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="Revolut checkout reconciliation is incomplete; payment link reuse is blocked",
+            )
+
+        with SessionLocal() as db:
+            refreshed_order = db.get(CheckoutOrder, reused_order["order_id"])
+            if refreshed_order is None or refreshed_order.payment_provider != "revolut":
+                raise HTTPException(status_code=503, detail="Revolut checkout reservation is unavailable")
+            if refreshed_order.status != "CHECKOUT_CREATED":
+                if refreshed_order.status in {
+                    "PAID_PENDING_REVIEW", "COMPLETED", "EXECUTED_REVIEW_REQUIRED",
+                    "EXECUTED_BLOCKED", "FAILED", "INTERRUPTED", "BLOCKED",
+                    "REPORT_APPROVED", "REPORT_DELIVERED",
+                    "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED",
+                }:
+                    if not refreshed_order.payment_result_json:
+                        raise HTTPException(status_code=503, detail="durable Revolut payment result is unavailable")
+                    try:
+                        stored_payment = json.loads(refreshed_order.payment_result_json)
+                    except (ValueError, TypeError):
+                        raise HTTPException(status_code=503, detail="durable Revolut payment result is invalid") from None
+                    if not isinstance(stored_payment, dict):
+                        raise HTTPException(status_code=503, detail="durable Revolut payment result must be an object")
+                    refund_state = refreshed_order.status in {
+                        "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED",
+                    }
+                    next_gate = (
+                        "REFUND_RECONCILIATION" if refreshed_order.status == "REFUND_PENDING"
+                        else "MANUAL_RECONCILIATION" if refund_state
+                        else stored_payment.get("next_gate")
+                    )
+                    existing_payment_state = {
+                        "status": refreshed_order.status,
+                        "provider": "revolut",
+                        "order_id": refreshed_order.id,
+                        "provider_order_id": refreshed_order.provider_order_id,
+                        "payment": refreshed_order.status if refund_state else "CONFIRMED",
+                        "payment_result": stored_payment,
+                        "execution_authorized": False if refund_state else stored_payment.get("execution_authorized", False),
+                        "next_gate": next_gate,
+                    }
+                    reused_order = None
+                else:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Revolut checkout state is being processed; payment link reuse is blocked",
+                    )
+            else:
+                reused_order = {
+                    "order_id": refreshed_order.id,
+                    "provider_order_id": refreshed_order.provider_order_id,
+                    "checkout_url": refreshed_order.checkout_url,
+                    "amount_minor": refreshed_order.provider_amount_minor,
+                    "currency": refreshed_order.provider_currency,
+                }
+
     if existing_payment_state is not None:
         return existing_payment_state
+
+    if reused_order is None and order_id is None:
+        raise HTTPException(status_code=503, detail="Revolut checkout state is unavailable")
 
     if reused_order is None:
         redirect_url = public_base_url + "/revolut/payment-success?order_id=" + order_id
