@@ -1469,3 +1469,36 @@ def test_idempotent_revolut_checkout_fails_closed_when_payment_scan_is_incomplet
     assert response.status_code == 503
     assert "payment link reuse is blocked" in response.text
     assert "checkout_url" not in response.json()
+
+
+def test_revolut_order_discovery_returns_complete_empty_result_without_bound_orders(monkeypatch):
+    seed = _seed_order(state="CREATING")
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.provider_order_id = None
+        order.checkout_url = None
+        db.commit()
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda *args, **kwargs: pytest.fail("order list must not be queried without bound OLA orders"),
+    )
+
+    discovery = revolut_merchant._discover_missing_revolut_refunds(
+        now=int(time.time()), limit=5,
+    )
+
+    assert discovery == {
+        "scan_complete": True,
+        "scan_error_codes": [],
+        "scan_requests": 0,
+        "listed_orders": 0,
+        "refund_candidates": 0,
+        "payment_candidates": 0,
+        "discovered": 0,
+        "discovered_refunds": 0,
+        "discovered_payments": 0,
+        "backlog": 0,
+        "results": [],
+    }
