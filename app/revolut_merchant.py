@@ -1722,6 +1722,29 @@ def _process_authoritative_revolut_payment(
                 ext_ref = None
 
     event_key = f"revolut:{provider_order_id}:ORDER_COMPLETED"
+
+    # Validate today's provider state before returning any cached payment result.
+    # A webhook retry can arrive after an older payment proof has been cached but
+    # after Revolut has already reflected a later partial/full refund.
+    with SessionLocal() as db:
+        current_order = None
+        if ext_ref is not None:
+            current_order = db.get(CheckoutOrder, ext_ref)
+        if current_order is None or current_order.payment_provider != "revolut":
+            current_order = db.scalar(select(CheckoutOrder).where(
+                CheckoutOrder.payment_provider == "revolut",
+                CheckoutOrder.provider_order_id == provider_order_id,
+            ))
+        if current_order is not None and current_order.payment_provider == "revolut":
+            if invalid_ext_ref or (ext_ref is not None and ext_ref != current_order.id):
+                raise HTTPException(status_code=409, detail="Revolut external reference does not match the OLA order")
+            _validate_authoritative_order(
+                order=current_order,
+                provider_order_id=provider_order_id,
+                ext_ref=current_order.id,
+                provider_order=provider_order,
+            )
+
     with SessionLocal() as db:
         existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
         if existing is not None and existing.status == "COMPLETED" and existing.result_json:
