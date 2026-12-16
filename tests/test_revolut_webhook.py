@@ -1732,3 +1732,42 @@ def test_revolut_reused_checkout_rejects_cached_payment_after_old_partial_refund
         )
 
     assert exc.value.status_code == 409
+
+
+def test_duplicate_payment_webhook_rejects_cached_success_after_refund(monkeypatch):
+    _enable_webhook_secrets(monkeypatch, stub_discovery=False)
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    event_key = f"revolut:{seed['provider_order_id']}:ORDER_COMPLETED"
+    cached_paid_result = {
+        "status": "PAID_PENDING_REVIEW",
+        "provider": "revolut",
+        "event_id": event_key,
+        "provider_order_id": seed["provider_order_id"],
+        "order_id": seed["order_id"],
+        "payment": "CONFIRMED",
+        "execution_authorized": False,
+    }
+    with SessionLocal() as db:
+        db.add(RevolutEvent(
+            id=str(uuid.uuid4()),
+            event_key=event_key,
+            provider_order_id=seed["provider_order_id"],
+            event_type="ORDER_COMPLETED",
+            status="COMPLETED",
+            result_json=json.dumps(cached_paid_result, sort_keys=True),
+        ))
+        db.commit()
+
+    current_provider_order = _authoritative_order(seed, refunded_amount=500)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_order_id: current_provider_order,
+    )
+    payload = _payload(seed)
+
+    timestamp, signature = _signed(payload)
+    with pytest.raises(HTTPException) as exc:
+        revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert exc.value.status_code == 409
