@@ -1362,3 +1362,100 @@ def test_revolut_order_list_discovery_skips_already_confirmed_payment(monkeypatc
             EvidenceRecord.record_type == "revolut.payment_confirmed",
         )).all()
     assert len(proofs) == 1
+
+
+def test_idempotent_revolut_checkout_reconciles_paid_order_before_returning_link(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    now = int(time.time())
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    idempotency_key = "payment-retry-12345"
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.idempotency_key_hash = hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest()
+        db.commit()
+
+    payment_summary = {
+        "id": seed["provider_order_id"],
+        "type": "payment",
+        "state": "completed",
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 300)),
+    }
+    payment_detail = _authoritative_order(seed)
+    monkeypatch.setattr(
+        main_module, "identity_from_key",
+        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+    )
+    monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [payment_summary]},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: payment_detail if provider_id == seed["provider_order_id"] else pytest.fail(
+            f"unexpected provider order lookup: {provider_id}"
+        ),
+    )
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+
+    response = TestClient(main_module.app).post(
+        "/revolut/checkout",
+        headers={"X-API-Key": "test-key", "Idempotency-Key": idempotency_key},
+        json={"task": seed["task"]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "PAID_PENDING_REVIEW"
+    assert body["payment"] == "CONFIRMED"
+    assert body["execution_authorized"] is False
+    assert "checkout_url" not in body
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+    assert order.status == "PAID_PENDING_REVIEW"
+
+
+def test_idempotent_revolut_checkout_fails_closed_when_payment_scan_is_incomplete(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    idempotency_key = "payment-scan-retry-123"
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        order.idempotency_key_hash = hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest()
+        db.commit()
+
+    monkeypatch.setattr(
+        main_module, "identity_from_key",
+        lambda _api_key: (seed["tenant_id"], seed["requester_id"]),
+    )
+    monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
+    monkeypatch.setattr(
+        main_module,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": False,
+            "backlog": 0,
+            "results": [],
+        },
+    )
+    monkeypatch.setenv("OLA_PUBLIC_BASE_URL", "https://ola.example")
+
+    response = TestClient(main_module.app).post(
+        "/revolut/checkout",
+        headers={"X-API-Key": "test-key", "Idempotency-Key": idempotency_key},
+        json={"task": seed["task"]},
+    )
+
+    assert response.status_code == 503
+    assert "payment link reuse is blocked" in response.text
+    assert "checkout_url" not in response.json()
