@@ -1819,3 +1819,109 @@ def test_idempotent_revolut_checkout_requires_new_key_for_terminal_provider_orde
     assert response.status_code == 409, response.text
     assert "new Idempotency-Key" in response.text
     assert "checkout_url" not in response.json()
+
+
+def test_multiple_completed_partial_refunds_require_cumulative_reflection(monkeypatch):
+    _enable_webhook_secrets(monkeypatch)
+    with SessionLocal() as db:
+        db.execute(delete(RevolutEvent).where(
+            RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+            RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+        ))
+        db.commit()
+
+    seed = _seed_order(state="PAID_PENDING_REVIEW")
+    refund_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    refund_amounts = [400, 300]
+    current = {
+        "refunds": {
+            refund_id: {
+                "id": refund_id,
+                "type": "refund",
+                "state": "processing",
+                "related_order_id": seed["provider_order_id"],
+                "amount": amount,
+                "currency": "EUR",
+            }
+            for refund_id, amount in zip(refund_ids, refund_amounts)
+        },
+        "original": _authoritative_order(seed, refunded_amount=0),
+    }
+
+    def retrieve(order_id):
+        if order_id in current["refunds"]:
+            return current["refunds"][order_id]
+        if order_id == seed["provider_order_id"]:
+            return current["original"]
+        pytest.fail(f"unexpected Revolut order lookup: {order_id}")
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+
+    pending_results = {}
+    for refund_id in refund_ids:
+        pending_results[refund_id] = revolut_merchant._process_revolut_refund_event(
+            event_type="ORDER_COMPLETED",
+            refund_order_id=refund_id,
+            refund_order=current["refunds"][refund_id],
+        )
+        assert pending_results[refund_id]["status"] == "REFUND_PENDING"
+
+    # The first partial refund is reflected, but the second completed refund is not.
+    current["refunds"][refund_ids[0]] = {
+        **current["refunds"][refund_ids[0]], "state": "completed",
+    }
+    current["original"] = _authoritative_order(seed, refunded_amount=400)
+    first_final = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_COMPLETED",
+        refund_order_id=refund_ids[0],
+        refund_order=current["refunds"][refund_ids[0]],
+    )
+    assert first_final["refund_status"] == "COMPLETED"
+    assert first_final["status"] == "REFUND_PENDING"
+
+    # The second refund's amount (300) is smaller than the already-reflected 400.
+    # It must not be mistaken for a reflected refund until the cumulative total is 700.
+    current["refunds"][refund_ids[1]] = {
+        **current["refunds"][refund_ids[1]], "state": "completed",
+    }
+    second_still_pending = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_COMPLETED",
+        refund_order_id=refund_ids[1],
+        refund_order=current["refunds"][refund_ids[1]],
+    )
+    assert second_still_pending["status"] == "REFUND_PENDING"
+    with SessionLocal() as db:
+        second_event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_ids[1]}:REFUND_FINAL"
+        ))
+        stored_pending = json.loads(second_event.result_json)
+    assert second_event.status == "PENDING"
+    assert stored_pending["previous_refunded_amount_minor"] == 0
+    assert stored_pending["expected_refunded_amount_minor"] == 700
+
+    current["original"] = _authoritative_order(seed, refunded_amount=700)
+    second_final = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_COMPLETED",
+        refund_order_id=refund_ids[1],
+        refund_order=current["refunds"][refund_ids[1]],
+    )
+    assert second_final["refund_status"] == "COMPLETED"
+    assert second_final["status"] == "PARTIALLY_REFUNDED"
+
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        first_event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_ids[0]}:REFUND_FINAL"
+        ))
+        second_event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{refund_ids[1]}:REFUND_FINAL"
+        ))
+    assert order.status == "PARTIALLY_REFUNDED"
+    assert control.status == "PARTIALLY_REFUNDED"
+    assert first_event.status == "COMPLETED"
+    assert second_event.status == "COMPLETED"
+    assert json.loads(first_event.result_json)["status"] == "PARTIALLY_REFUNDED"
+    assert json.loads(second_event.result_json)["status"] == "PARTIALLY_REFUNDED"
