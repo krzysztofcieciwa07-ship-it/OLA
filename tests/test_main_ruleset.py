@@ -1,4 +1,5 @@
 """Regression contract for the GitHub main protection handoff."""
+import copy
 import importlib.util
 from pathlib import Path
 
@@ -29,6 +30,12 @@ def test_policy_requires_exact_verified_check_contexts_from_actions_app():
     rules = {rule["type"]: rule for rule in module.policy()["rules"]}
     review = rules["pull_request"]["parameters"]
     assert review["required_approving_review_count"] == 1
+    assert review["require_code_owner_review"] is True
+    assert "human-gate-approval" in module.CHECKS
+    assert "human-gate-policy-tests" in module.CHECKS
+    assert "final-production" in module.CHECKS
+    assert "release-attestation" in module.CHECKS
+    assert "finalize-production-evidence" in module.CHECKS
     assert review["dismiss_stale_reviews_on_push"]
     assert review["require_last_push_approval"]
     assert review["required_review_thread_resolution"]
@@ -56,6 +63,26 @@ def _check(context, sha, conclusion="success", app_id=None):
         "completed_at": "2026-11-05T06:00:00Z",
         "id": 1,
     }
+
+
+
+def test_governance_enforcement_is_checked_on_main_push_and_required_for_prs():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "human-gate-approval.yml"
+    ).read_text(encoding="utf-8")
+    triggers = workflow.split("permissions:", 1)[0]
+    assert "  pull_request:" in triggers
+    assert "  push:" in triggers
+    assert "    branches: [main]" in triggers
+    assert "context.eventName === \"push\"" in workflow
+    assert "HUMAN_GATE_GOVERNANCE_TOKEN=VERIFIED_FOR_COLLABORATOR_PERMISSION_READ" in workflow
+    assert "HUMAN_GATE_GOVERNANCE_COLLABORATOR_READ_UNAVAILABLE" in workflow
+    job = workflow.split("jobs:", 1)[1]
+    assert "    name: human-gate-approval" in job
+
 
 
 def test_check_preflight_accepts_all_required_contexts_on_exact_sha():
@@ -111,3 +138,53 @@ def test_policy_uses_exact_current_main_matrix_job_context_names():
     assert "real_ollama_flow / pr2-focused-tests" in module.CHECKS
     assert "nina-igor-ollama-full-flow" not in module.CHECKS
     assert "pr2-focused-tests" not in module.CHECKS
+
+
+def test_verify_ruleset_rejects_missing_stored_or_effective_codeowner_review():
+    policy = module.policy()
+    sha = "a" * 40
+    detail = {
+        "id": 123,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": copy.deepcopy(policy["conditions"]),
+        "rules": copy.deepcopy(policy["rules"]),
+    }
+    effective = copy.deepcopy(policy["rules"])
+    assert module.verify_ruleset(detail, effective, sha)["status"] == "VERIFIED"
+
+    stored_without_codeowner = copy.deepcopy(detail)
+    stored_review = next(
+        item for item in stored_without_codeowner["rules"]
+        if item["type"] == "pull_request"
+    )
+    stored_review["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="CODEOWNER"):
+        module.verify_ruleset(stored_without_codeowner, effective, sha)
+
+    effective_without_codeowner = copy.deepcopy(effective)
+    effective_review = next(
+        item for item in effective_without_codeowner
+        if item["type"] == "pull_request"
+    )
+    effective_review["parameters"]["require_code_owner_review"] = False
+    with pytest.raises(RuntimeError, match="CODEOWNER"):
+        module.verify_ruleset(detail, effective_without_codeowner, sha)
+
+
+def test_check_preflight_rejects_newer_in_progress_duplicate_even_if_old_success_exists():
+    sha = "a" * 40
+    payload = [_check(name, sha) for name in module.CHECKS]
+    newer = _check(module.CHECKS[0], sha)
+    newer.update({
+        "status": "in_progress",
+        "conclusion": None,
+        "completed_at": None,
+        "started_at": "2026-11-05T06:02:00Z",
+        "id": 999,
+    })
+    payload.append(newer)
+
+    with pytest.raises(RuntimeError, match="blocked"):
+        module.validate_check_runs({"check_runs": payload}, sha)

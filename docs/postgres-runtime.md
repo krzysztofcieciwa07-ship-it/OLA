@@ -29,10 +29,13 @@ new explicit migration.
 
 The API and worker must use `OLA_DATABASE_URL` with a separate runtime role.
 Grant only the required DML privileges. In particular, `evidence_records`
-should grant `SELECT, INSERT` to the runtime role, not `UPDATE`, `DELETE` or `TRUNCATE`.
-The application verifies required tables and trigger presence on startup and
-fails closed if they are missing. The migration role must not be used as the
-runtime credential.
+and `human_gate_approval_nonce_ledger` may grant `SELECT, INSERT`; 
+`human_gate_memberships` and `ola_evidence_chain_modes` are `SELECT`-only.
+The runtime role must not have `UPDATE`, `DELETE`, `TRUNCATE`,
+`REFERENCES` or `TRIGGER` on these protected tables, and must not have
+`CREATE` on the application schema. PostgreSQL readiness verifies effective
+privileges, including inherited role membership. The migration role must not
+be used as the runtime credential.
 
 Example minimum grants for the current payment/evidence tables (adapt the
 role name and include other OLA tables when deploying the complete API):
@@ -42,9 +45,15 @@ GRANT USAGE ON SCHEMA public TO ola_runtime;
 GRANT SELECT, INSERT ON tenants TO ola_runtime;
 GRANT SELECT ON api_keys TO ola_runtime;
 GRANT SELECT, INSERT ON evidence_records TO ola_runtime;
+GRANT SELECT ON ola_evidence_chain_modes, human_gate_memberships TO ola_runtime;
+GRANT SELECT, INSERT ON human_gate_approval_nonce_ledger TO ola_runtime;
 GRANT SELECT, INSERT, UPDATE ON stripe_events, checkout_orders,
     checkout_order_controls, checkout_execution_jobs TO ola_runtime;
 GRANT SELECT ON ola_schema_migrations TO ola_runtime;
+
+-- Do not grant UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER on evidence_records,
+-- ola_evidence_chain_modes, human_gate_memberships or the nonce ledger.
+-- Do not grant CREATE on the application schema to ola_runtime.
 ```
 
 ## Transaction policy
@@ -65,8 +74,8 @@ GRANT SELECT ON ola_schema_migrations TO ola_runtime;
 `tests/test_postgres_integration.py` uses a real isolated PostgreSQL schema and
 checks least-privilege runtime access, concurrent evidence appends, sequence
 continuity, hash-chain validity, rejection of evidence UPDATE/DELETE by the
-append-only triggers, and startup rejection when UPDATE/DELETE/TRUNCATE are
-granted to the runtime role. GitHub Actions runs that test against a PostgreSQL
+append-only triggers, and startup rejection when UPDATE/DELETE/TRUNCATE,
+REFERENCES or TRIGGER privileges (or schema CREATE) are granted to the runtime role. GitHub Actions runs that test against a PostgreSQL
 service. A local SQLite test run is not a substitute for this PostgreSQL job.
 
 This change does not by itself prove production failover, connection-pool

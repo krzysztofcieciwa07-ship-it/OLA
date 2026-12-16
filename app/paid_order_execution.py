@@ -8,12 +8,13 @@ import uuid
 
 from sqlalchemy import select
 
-from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain
+from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain, lock_tenant_human_gate_memberships, set_human_gate_tenant_scope
+from .approval_nonce_ledger import ApprovalNonceLedgerUnavailable, ApprovalNonceReplayError, PostgresApprovalNonceLedger
+from .signed_approval_runtime import SignedApprovalRuntimeRejected, verify_paid_order_signed_approval
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
-from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
-from .human_gate import HumanGateUnavailable, require_human_gate_v1
 
 
 class PaidOrderExecutionRejected(ValueError):
@@ -76,18 +77,18 @@ def _execution_context(db, job: CheckoutExecutionJob):
         payment_result = json.loads(order.payment_result_json or "")
     except (ValueError, TypeError):
         raise PaidOrderExecutionRejected(409, "Human Gate or payment evidence is invalid") from None
-    approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
+    signed_approver_id = control.signed_approval_principal_id
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
-            or approver is None or approver.tenant_id != job.tenant_id
-            or approver.role != "execution_approver"
+            or not isinstance(signed_approver_id, str) or not signed_approver_id
+            or control.approver_id is not None
             or approval_payload.get("approver_role") != "execution_approver"
             or not isinstance(current_source, str) or len(current_source) != 40
             or approval_payload.get("source_commit") != current_source
             or approval_payload.get("order_id") != job.order_id
             or approval_payload.get("tenant_id") != job.tenant_id
             or approval_payload.get("requester_id") != control.requester_id
-            or approval_payload.get("approver_id") != control.approver_id
+            or approval_payload.get("approver_id") != signed_approver_id
             or approval_payload.get("approver_id") == approval_payload.get("requester_id")
             or approval_payload.get("request_hash") != order.request_hash
             or approval_payload.get("decision") != "APPROVED_FOR_EXECUTION"
@@ -132,16 +133,25 @@ def _execution_context(db, job: CheckoutExecutionJob):
         raise PaidOrderExecutionRejected(409, "checkout or payment evidence does not match the approved order")
     if hashlib.sha256(job.task.encode("utf-8")).hexdigest() != order.request_hash:
         raise PaidOrderExecutionRejected(409, "execution task does not match the paid order scope")
-    return order, control, evidence
+    try:
+        signed_payload, envelope_digest = verify_paid_order_signed_approval(
+            db,
+            envelope_json=control.signed_approval_envelope_json,
+            order=order,
+            control=control,
+            job=job,
+            evidence_rows=evidence,
+            approval_evidence_payload=approval_payload,
+            current_source_commit=current_source,
+        )
+    except SignedApprovalRuntimeRejected as exc:
+        raise PaidOrderExecutionRejected(409, str(exc)) from None
+    return order, control, evidence, signed_payload, envelope_digest
 
 
 def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
                             stale_after_seconds: int = 900) -> dict:
     """Claim and run one approved order once. Stale RUNNING jobs are never auto-replayed."""
-    try:
-        require_human_gate_v1()
-    except HumanGateUnavailable as exc:
-        raise PaidOrderExecutionRejected(503, str(exc)) from exc
     from .nina_execution import run_nina_task
 
     run_now = int(time.time()) if now is None else int(now)
@@ -164,6 +174,8 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         if job is None:
             raise PaidOrderExecutionRejected(404, "execution job not found")
         lock_tenant_evidence_chain(db, job.tenant_id)
+        # Serialize the final membership read with DB-owner grant/revocation writes.
+        lock_tenant_human_gate_memberships(db, job.tenant_id)
         if job.status in {"EXECUTED_REVIEW_REQUIRED", "EXECUTED_BLOCKED"} and job.result_json:
             return json.loads(job.result_json)
         if job.status == "RUNNING":
@@ -182,7 +194,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
         if job.status != "QUEUED" or job.attempt_count != 0:
             raise PaidOrderExecutionRejected(409, "execution job is terminal or already attempted")
         try:
-            order, control, _ = _execution_context(db, job)
+            order, control, _, signed_payload, envelope_digest = _execution_context(db, job)
         except PaidOrderExecutionRejected as exc:
             if exc.code == 409:
                 job.status = "BLOCKED"
@@ -211,6 +223,40 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
                 })
                 db.commit()
             raise
+
+        # The human approval nonce and durable execution claim share this
+        # transaction. A worker cannot call NINA before both commit.
+        try:
+            PostgresApprovalNonceLedger().consume(
+                db,
+                tenant_id=job.tenant_id,
+                approval_id=signed_payload["approval_id"],
+                nonce=signed_payload["nonce"],
+                operation_id=signed_payload["operation_id"],
+                action=signed_payload["request"]["action"],
+                resource_type=signed_payload["request"]["resource_type"],
+                resource_id=signed_payload["request"]["resource_id"],
+                envelope_sha256=envelope_digest,
+                consumed_at=run_now,
+            )
+        except ApprovalNonceReplayError:
+            job.status = "BLOCKED"
+            job.error_code = "signed_approval_nonce_replayed"
+            job.finished_at = run_now
+            _append_locked(db, job.tenant_id, "revenue.execution_blocked", {
+                "order_id": job.order_id,
+                "execution_job_id": job.id,
+                "approval_record_hash": job.approval_record_hash,
+                "reason_code": "signed_approval_nonce_replayed",
+            })
+            db.commit()
+            raise PaidOrderExecutionRejected(409, "signed Human Gate approval or nonce was already consumed") from None
+        except ApprovalNonceLedgerUnavailable:
+            db.rollback()
+            raise PaidOrderExecutionRejected(
+                503, "durable Human Gate approval nonce ledger is unavailable; execution is blocked"
+            ) from None
+
         job.status = "RUNNING"
         job.attempt_count = 1
         job.started_at = run_now
@@ -221,7 +267,7 @@ def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
             "approval_record_hash": job.approval_record_hash,
             "request_hash": order.request_hash,
             "requester_id": control.requester_id,
-            "approver_id": control.approver_id,
+            "approver_id": control.signed_approval_principal_id,
             "attempt": 1,
             "source_commit": runtime_source_commit(),
         })

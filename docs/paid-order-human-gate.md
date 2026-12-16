@@ -52,3 +52,52 @@ SQLite uses `BEGIN IMMEDIATE`; PostgreSQL uses transaction-scoped tenant advisor
 An authenticated tenant operator obtains the current evidence-chain tip from `GET /evidence/tip` using `X-API-Key`. This endpoint returns only `{tip_hash, record_count}`. Detailed evidence retrieval continues to require tenant authentication.
 
 This status redirect is not a customer report-delivery mechanism. Reports remain internal and `customer_delivery=NOT_DELIVERED` until a separately authenticated reviewer and a protected delivery channel are implemented and verified.
+
+
+## Signed Human Gate v1 — implementation candidate (2026-12-05)
+
+**State: IMPLEMENTATION CANDIDATE / EXACT-SHA CI PENDING / PRODUCTION NOT AUTHORIZED.**
+
+The current integration candidate adds a separate signed-approval path. The legacy API-key-only approval path remains fail-closed and is not an alternate authorization route.
+
+### Approval boundary
+
+1. The operator obtains a fresh OIDC step-up ID token from the configured identity provider. The backend verifies issuer, audience, signature, `auth_time`, `acr`, `amr`, session binding and tenant mapping.
+2. OLA resolves the OIDC issuer/subject fingerprint against its tenant-scoped `human_gate_memberships` registry. The reviewer must be active, hold `execution_approver`, have the current membership version, and differ from the requester.
+3. The challenge binds the exact order/task digest, payment evidence, requester/reviewer, tenant, evidence-chain tip, source commit, policy version, expiry and nonce.
+- The OIDC reviewer principal is persisted in `checkout_order_controls.signed_approval_principal_id`, a nullable field with no API-key foreign key. The legacy `approver_id` field remains separate; the signed worker never requires the human reviewer to have an `ApiKey` record. The requester remains bound to the technical credential that created the paid order.
+
+4. The challenge's canonical signing input is passed to an external approved Ed25519 signer. OLA receives the signed envelope and verifies it using configured public keys only. OLA must never hold the signer's private key.
+5. The envelope is stored with the order control and correlated to approval evidence. The worker re-checks membership, version, signature, digest, source, policy, evidence tip and expiry under tenant locks.
+6. The worker consumes the nonce in the same PostgreSQL transaction as the durable job claim. Duplicate/replayed nonce must fail closed; an ambiguous worker outcome is reconciled, not silently retried.
+
+### Operator workbench
+
+- `GET /human-gate` serves the same-origin review workbench.
+- The workbench displays the challenge packet and canonical signing input, then accepts an envelope returned by the external signer.
+- The OIDC token is held only in page memory and is cleared on page exit. No token, private key or signing secret is written to browser storage.
+- The workbench does not create signatures and does not execute the order. The API only accepts the signed envelope; the durable worker remains the execution boundary.
+
+### Required operator configuration before staging
+
+- Configure OIDC issuer, audience/client, JWKS endpoint allowlist, and step-up policy requiring the expected `acr`/`amr` with a fresh `auth_time`.
+  - `OLA_APPROVAL_OIDC_ISSUER`, `OLA_APPROVAL_OIDC_AUDIENCE`, `OLA_APPROVAL_OIDC_JWKS_URL`, `OLA_APPROVAL_OIDC_JWKS_HOST_ALLOWLIST` (comma-separated exact HTTPS hosts), and optional `OLA_APPROVAL_OIDC_TENANT_CLAIM` (default `ola_tenant_id`).
+  - `OLA_APPROVAL_REQUIRED_ACR` and `OLA_APPROVAL_REQUIRED_AMR` (comma-separated AMR values) define the required step-up level. When the OIDC token contains multiple `aud` values, `azp` is mandatory and must equal `OLA_APPROVAL_OIDC_AUDIENCE`; any present `azp` must match that client.
+  - `OLA_APPROVAL_POLICY_VERSION` and `OLA_APPROVAL_POLICY_SHA256` bind the approved policy document; SHA-256 must be 64 lowercase hex characters.
+
+- Set `OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON` to a JSON object mapping up to 16 key IDs (`[A-Za-z0-9._:-]`, 1–128 chars) to canonical unpadded Base64url Ed25519 public keys (exactly 32 decoded bytes). Keep private keys only in an independently controlled KMS/HSM or offline signer; the backend accepts public keys only. Set `OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON` to a second JSON object with the exact same key IDs mapped to canonical OLA `HumanGateMembership.id` UUIDs. Each public key ID must map to exactly one reviewer principal; duplicate public-key bytes under different key IDs are rejected. Duplicate JSON object keys in either registry are rejected rather than silently overwritten. Use separately controlled reviewer-specific keys (including KMS/HSM IAM policies) and do not share/alias one signing key across principals.
+- Provision `OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_B64` (canonical unpadded Base64url, at least 32 decoded bytes) and `OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_ID` through the secret manager; never commit either value.
+- Apply the schema using the approved migration role in disposable staging. Grant the runtime role SELECT-only on `human_gate_memberships` and `ola_evidence_chain_modes`; grant SELECT/INSERT-only on `human_gate_approval_nonce_ledger` and `evidence_records`. Do not grant UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER on these protected tables, ownership, schema CREATE, or RLS bypass. PostgreSQL statement-level triggers also reject owner-level `TRUNCATE` against the Human Gate ledgers. The runtime verifier checks these effective grants, inherited ownership/BYPASSRLS memberships, and dangerous role attributes (`SUPERUSER`, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, `REPLICATION`).
+- Provision the active tenant membership out-of-band with a versioned `execution_approver` role. Membership mutation must use the same tenant advisory lock as worker verification. Every UPDATE must strictly increase `membership_version`; principal identity fields are immutable, and physical DELETE is prohibited. Revoke with `active=false`, `revoked_at` set and a version increment; reactivation requires another increment, so old signed approvals never become valid again.
+- **Requester principal-ID mapping is intentionally strict:** for each paid-order requester, the `human_gate_memberships.id` UUID must equal the existing requester's `api_keys.id` UUID. The paid order stores that technical principal in `checkout_order_controls.requester_id`; both signed approval challenge and acceptance load the membership by that ID and require the matching tenant API-key row. Provision the requester membership with the existing API-key UUID, the exact OIDC issuer/subject fingerprint and role `requester`. A separately generated membership UUID will fail closed with 403; do not create a second API key to work around it. Execution approvers and report reviewers use their own distinct membership UUIDs, must have roles `execution_approver` / `report_reviewer`, and do not need API-key rows. The Ed25519 key-principal registry maps each signing key to that reviewer membership UUID.
+- The repository approval-policy workflow requires the `HUMAN_GATE_GOVERNANCE_TOKEN` environment secret in the protected `human-gate-governance` environment. Use a fine-grained token restricted to this repository with `Administration: read` only; do not use a personal broad-scope token. The workflow fails closed when the secret is missing, never falls back to `GITHUB_TOKEN`, checks out only the trusted base SHA, and does not execute PR-head code. The token is passed only to the pinned `actions/github-script` step and its value is never logged.
+
+### Required acceptance evidence
+
+- Exact-SHA Python and PostgreSQL 17 CI on the integrated candidate.
+- Negative tests for expired/weak OIDC step-up, missing/wrong audience, wrong issuer/tenant/session, inactive or revoked membership, changed membership version, requester self-approval, modified payload/digest/tip/source/policy, invalid key/signature, expired approval, nonce replay, concurrent worker claim and oversized HTTP body.
+- Disposable staging rehearsal with the external signer and a complete `run.start → run.end` lifecycle, independent evidence verification and recovery/reconciliation record.
+- Independent authorized CODEOWNER review and enforced `main` ruleset before merge.
+- No production migration, grant, payment or customer execution until a separately approved release gate.
+
+The code in the integration PR is not proof that OIDC, signer keys, database grants, staging or production have been configured. Missing configuration remains BLOCKED, never implicitly PASS.
