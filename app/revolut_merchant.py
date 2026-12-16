@@ -861,7 +861,6 @@ def _process_revolut_refund_event(
                     "first_seen_at": first_seen_at_value,
                     "last_checked_at": now,
                     "previous_refunded_amount_minor": previous_refunded_amount_minor,
-                    "expected_refunded_amount_minor": None,
                     "previous_order_status": previous_snapshot_value("previous_order_status", order.status),
                     "previous_control_status": previous_snapshot_value(
                         "previous_control_status", control.status if control is not None else None
