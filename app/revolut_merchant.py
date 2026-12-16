@@ -477,7 +477,11 @@ def _process_revolut_refund_event(
                 raise HTTPException(409, detail="Revolut refund metadata does not match the OLA payment")
 
         refund_state = str(refund_order.get("state", "")).lower()
-        if refund_state not in {"completed", "declined", "failed"}:
+        refunded_amount = original_order.get("refunded_amount", 0)
+        if type(refunded_amount) is not int or not 0 <= refunded_amount <= original_amount:
+            raise HTTPException(503, detail="Revolut original payment has an invalid refunded_amount")
+        refund_reflection_pending = refund_state == "completed" and refunded_amount < amount
+        if refund_state not in {"completed", "declined", "failed"} or refund_reflection_pending:
             # Persist a durable pending inbox item. A scheduled reconciliation
             # worker continues polling it; webhook delivery retries are not our scheduler.
             with SessionLocal() as db:
@@ -502,6 +506,8 @@ def _process_revolut_refund_event(
                     "order_id": order.id,
                     "refund_state": refund_state.upper() or "UNKNOWN",
                     "refund_amount_minor": amount,
+                    "refunded_amount_minor": refunded_amount,
+                    "provider_reflection_pending": refund_reflection_pending,
                     "currency": currency,
                     "first_seen_at": first_seen_at,
                     "last_checked_at": now,
@@ -603,11 +609,6 @@ def _process_revolut_refund_event(
                 return json.loads(pending.result_json)
             return pending_result
         successful = refund_state == "completed"
-        refunded_amount = original_order.get("refunded_amount", 0)
-        if type(refunded_amount) is not int or not 0 <= refunded_amount <= original_amount:
-            raise HTTPException(503, detail="Revolut original payment has an invalid refunded_amount")
-        if successful and refunded_amount < amount:
-            raise HTTPException(503, detail="Revolut refund completion is not yet reflected on the original payment")
 
         payment_status = (
             "REFUNDED" if refunded_amount >= original_amount and refunded_amount > 0
