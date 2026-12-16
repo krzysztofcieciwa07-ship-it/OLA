@@ -1816,7 +1816,7 @@ def _process_revolut_terminal_payment_event(
     invalid_ext_ref: bool,
     provider_order: dict,
 ) -> dict:
-    """Persist final cancellation/expiry states; payment-attempt failures remain retryable."""
+    """Persist authoritative final cancellation/failure states; failed attempts remain retryable."""
     expected_state = {
         "ORDER_CANCELLED": "cancelled",
         "ORDER_FAILED": "failed",
