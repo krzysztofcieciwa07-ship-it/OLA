@@ -1136,18 +1136,26 @@ def test_revolut_order_list_discovery_splits_saturated_time_windows(monkeypatch)
     assert len(calls) == 7
 
 
-def test_revolut_order_list_discovery_fails_closed_when_request_budget_exhausts(monkeypatch):
+def test_revolut_order_list_discovery_preserves_recent_results_when_budget_exhausts(monkeypatch):
     from app.revolut_merchant import _list_revolut_orders_window
 
-    monkeypatch.setattr(
-        revolut_merchant,
-        "_api_request",
-        lambda *args, **kwargs: {"orders": [{"id": str(uuid.uuid4())} for _ in range(100)]},
-    )
-    budget = {"requests": 0, "max_requests": 1}
+    calls = []
 
-    with pytest.raises(RuntimeError, match="request budget exhausted"):
-        _list_revolut_orders_window(1_000, 40_000, budget=budget)
+    def fake_api_request(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return {"orders": [{"id": str(uuid.uuid4())} for _ in range(100)]}
+        return {"orders": [{"id": str(uuid.uuid4()), "state": "completed"}]}
+
+    monkeypatch.setattr(revolut_merchant, "_api_request", fake_api_request)
+    budget = {"requests": 0, "max_requests": 2}
+
+    orders = _list_revolut_orders_window(1_000, 40_000, budget=budget)
+
+    assert len(orders) == 1
+    assert len(calls) == 2
+    assert budget["scan_complete"] is False
+    assert "REQUEST_BUDGET_EXHAUSTED" in budget["scan_error_codes"]
 
 
 def test_revolut_order_list_discovery_backfills_refund_without_webhook(monkeypatch):
@@ -1264,10 +1272,12 @@ def test_revolut_order_list_discovery_fails_closed_when_minimum_window_is_satura
     )
     budget = {"requests": 0, "max_requests": 16}
 
-    with pytest.raises(RuntimeError, match="minimum resolution"):
-        _list_revolut_orders_window(1_000, 2_000, budget=budget)
+    orders = _list_revolut_orders_window(1_000, 2_000, budget=budget)
 
+    assert len(orders) == 100
     assert budget["requests"] == 1
+    assert budget["scan_complete"] is False
+    assert "SATURATED_MINIMUM_TIME_WINDOW" in budget["scan_error_codes"]
 
 
 def test_revolut_order_list_discovery_backfills_completed_payment_without_webhook(monkeypatch):
