@@ -814,6 +814,8 @@ def _process_revolut_refund_event(
             if control is not None:
                 control.status = "REFUND_PENDING"
             result["status"] = "REFUND_PENDING"
+            result["payment"] = "REFUND_PENDING"
+            result["execution_authorized"] = False
             result["next_gate"] = "REFUND_RECONCILIATION"
         elif payment_status:
             order.status = payment_status
