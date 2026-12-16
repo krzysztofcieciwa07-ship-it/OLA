@@ -21,6 +21,7 @@ from sqlalchemy import or_, select
 from app.database import SessionLocal, prepare_runtime_schema
 from app.models import CheckoutExecutionJob
 from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
+from app.revolut_merchant import reconcile_pending_revolut_refunds
 
 LOG = logging.getLogger("ola.paid-order-worker")
 
@@ -61,21 +62,70 @@ def run_once(*, now: int | None = None, stale_after_seconds: int = 900) -> int:
     return exit_code
 
 
+def run_refund_reconciliation_once() -> dict | None:
+    """Poll durable Revolut refund inbox without weakening paid-order fail-closed checks."""
+    try:
+        result = reconcile_pending_revolut_refunds(limit=20)
+    except Exception as exc:
+        # Keep the worker alive; every Revolut order is independently revalidated
+        # before approval/execution, so a failed poll cannot authorize execution.
+        LOG.error(
+            "Revolut refund reconciliation failed; code=%s; execution remains fail-closed",
+            type(exc).__name__,
+        )
+        return None
+
+    LOG.info(
+        "Revolut refund reconciliation checked=%s pending=%s finalized=%s retry_required=%s",
+        result.get("checked", 0), result.get("pending", 0),
+        result.get("finalized", 0), result.get("retry_required", 0),
+    )
+    return result
+
+
+def refund_reconciliation_due(
+    last_run_monotonic: float | None,
+    now_monotonic: float,
+    interval_seconds: int,
+) -> bool:
+    """Return true on worker start and after the configured monotonic interval."""
+    return last_run_monotonic is None or now_monotonic - last_run_monotonic >= interval_seconds
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="process the current batch and exit")
     parser.add_argument("--poll-seconds", type=float, default=float(os.getenv("OLA_EXECUTION_WORKER_POLL_SECONDS", "5")))
     parser.add_argument("--stale-after-seconds", type=int, default=int(os.getenv("OLA_EXECUTION_WORKER_STALE_SECONDS", "900")))
+    parser.add_argument(
+        "--refund-reconcile-interval-seconds",
+        type=int,
+        default=int(os.getenv("OLA_REVOLUT_REFUND_RECONCILE_INTERVAL_SECONDS", "600")),
+        help="poll pending Revolut refunds every N seconds (minimum 60)",
+    )
     args = parser.parse_args()
-    if args.poll_seconds < 1 or args.stale_after_seconds < 60:
-        parser.error("poll interval must be >=1s and stale timeout >=60s")
+    if args.poll_seconds < 1 or args.stale_after_seconds < 60 or args.refund_reconcile_interval_seconds < 60:
+        parser.error("poll interval must be >=1s; stale timeout and refund reconciliation interval must be >=60s")
 
     logging.basicConfig(level=os.getenv("OLA_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
     prepare_runtime_schema()
-    LOG.info("paid-order worker started; poll=%ss stale_after=%ss", args.poll_seconds, args.stale_after_seconds)
+    LOG.info(
+        "paid-order worker started; poll=%ss stale_after=%ss refund_reconcile_interval=%ss",
+        args.poll_seconds, args.stale_after_seconds, args.refund_reconcile_interval_seconds,
+    )
     if args.once:
+        run_refund_reconciliation_once()
         return run_once(stale_after_seconds=args.stale_after_seconds)
+
+    last_refund_reconcile = None
     while True:
+        now_monotonic = time.monotonic()
+        if refund_reconciliation_due(
+            last_refund_reconcile, now_monotonic, args.refund_reconcile_interval_seconds,
+        ):
+            run_refund_reconciliation_once()
+            # Measure from completion, so slow provider requests never shorten the next interval.
+            last_refund_reconcile = time.monotonic()
         run_once(stale_after_seconds=args.stale_after_seconds)
         time.sleep(args.poll_seconds)
 
