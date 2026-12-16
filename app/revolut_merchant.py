@@ -354,7 +354,8 @@ def assert_revolut_payment_current(order: CheckoutOrder) -> dict:
 
     with SessionLocal() as db:
         pending_events = db.scalars(select(RevolutEvent).where(
-            RevolutEvent.status == "PENDING"
+            RevolutEvent.status == "PENDING",
+            RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
         )).all()
         for pending_event in pending_events:
             try:
@@ -518,6 +519,7 @@ def _process_revolut_refund_event(
                     "previous_job_status": pending_snapshot.get(
                         "previous_job_status", job.status if job is not None else "NOT_CREATED"
                     ),
+                    "previous_payment_result_json": pending_snapshot.get("previous_payment_result_json"),
                     "previous_payment_status": pending_snapshot.get("previous_payment_status"),
                     "previous_payment_value": pending_snapshot.get("previous_payment_value"),
                     "previous_execution_authorized": pending_snapshot.get("previous_execution_authorized", False),
