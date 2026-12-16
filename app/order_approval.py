@@ -48,6 +48,16 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
     if order is None or order.tenant_id != tenant_id:
         raise PaidOrderApprovalRejected(404, "paid order not found")
 
+    provider = getattr(order, "payment_provider", "stripe") or "stripe"
+    if provider not in {"stripe", "revolut"}:
+        raise PaidOrderApprovalRejected(409, "unsupported payment provider for this order")
+    provider_order_id = order.provider_order_id if provider == "revolut" else order.stripe_session_id
+    checkout_record_type = f"{provider}.checkout_created"
+    payment_record_type = f"{provider}.payment_confirmed"
+    checkout_reference_field = "provider_order_id" if provider == "revolut" else "checkout_session_id"
+    payment_reference_field = "revolut_order_id" if provider == "revolut" else "checkout_session_id"
+    payment_event_field = "revolut_event_key" if provider == "revolut" else "stripe_event_id"
+
     approver = db.get(ApiKey, approver_id)
     if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
         raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
@@ -72,7 +82,8 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
         or payment.get("status") != "PAID_PENDING_REVIEW"
         or payment.get("payment") != "CONFIRMED"
         or payment.get("execution_authorized") is not False
-        or payment.get("checkout_session_id") != order.stripe_session_id
+        or payment.get("provider", "stripe") != provider
+        or (payment.get("provider_order_id") if provider == "revolut" else payment.get("checkout_session_id")) != provider_order_id
         or payment.get("order_id") != order_id
         or not isinstance(payment.get("event_id"), str)
         or not payment.get("event_id")
@@ -92,7 +103,7 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
 
     checkout_matches = []
     for record in records:
-        if record["record_type"] != "stripe.checkout_created":
+        if record["record_type"] != checkout_record_type:
             continue
         try:
             checkout_payload = json.loads(record["payload_json"])
@@ -107,7 +118,7 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
         not trusted_record(checkout_proof)
         or checkout_payload.get("tenant_id") != tenant_id
         or checkout_payload.get("requester_id") != control.requester_id
-        or checkout_payload.get("checkout_session_id") != order.stripe_session_id
+        or checkout_payload.get(checkout_reference_field) != provider_order_id
         or checkout_payload.get("request_hash") != order.request_hash
     ):
         raise PaidOrderApprovalRejected(409, "trusted checkout provenance does not match this order")
@@ -118,7 +129,7 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
     proof = matches[0]
     if checkout_proof["seq"] >= proof["seq"]:
         raise PaidOrderApprovalRejected(409, "checkout provenance must precede payment confirmation")
-    if proof["record_type"] != "stripe.payment_confirmed" or not trusted_record(proof):
+    if proof["record_type"] != payment_record_type or not trusted_record(proof):
         raise PaidOrderApprovalRejected(409, "payment evidence is not trusted server evidence")
     try:
         proof_payload = json.loads(proof["payload_json"])
@@ -132,8 +143,8 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
     if (
         not isinstance(proof_payload, dict)
         or proof_payload.get("ola_order_id") != order_id
-        or proof_payload.get("checkout_session_id") != order.stripe_session_id
-        or proof_payload.get("stripe_event_id") != payment.get("event_id")
+        or proof_payload.get(payment_reference_field) != provider_order_id
+        or proof_payload.get(payment_event_field) != payment.get("event_id")
         or private_task_hash != order.request_hash
         or control.payment_evidence_id != evidence_id
     ):
@@ -184,6 +195,8 @@ def approve_paid_order(*, tenant_id: str, approver_id: str, order_id: str,
             db, tenant_id=tenant_id, order_id=order_id,
             approver_id=approver_id, tip_hash=tip_hash,
         )
+        provider = getattr(order, "payment_provider", "stripe") or "stripe"
+        provider_order_id = order.provider_order_id if provider == "revolut" else order.stripe_session_id
         approved_at = int(time.time())
         approval_payload = {
             "event": "human.revenue_execution_approval",
@@ -193,8 +206,11 @@ def approve_paid_order(*, tenant_id: str, approver_id: str, order_id: str,
             "approver_id": approver_id,
             "approver_role": "execution_approver",
             "reason": reason.strip(),
-            "checkout_session_id": order.stripe_session_id,
-            "stripe_event_id": payment["event_id"],
+            "payment_provider": provider,
+            "provider_order_id": provider_order_id,
+            "provider_event_id": payment["event_id"],
+            "checkout_session_id": order.stripe_session_id if provider == "stripe" else None,
+            "stripe_event_id": payment["event_id"] if provider == "stripe" else None,
             "checkout_evidence_id": checkout_proof["id"],
             "checkout_evidence_hash": checkout_proof["record_hash"],
             "payment_evidence_id": proof["id"],

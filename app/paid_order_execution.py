@@ -76,6 +76,17 @@ def _execution_context(db, job: CheckoutExecutionJob):
         payment_result = json.loads(order.payment_result_json or "")
     except (ValueError, TypeError):
         raise PaidOrderExecutionRejected(409, "Human Gate or payment evidence is invalid") from None
+    provider = getattr(order, "payment_provider", "stripe") or "stripe"
+    if provider not in {"stripe", "revolut"}:
+        raise PaidOrderExecutionRejected(409, "unsupported payment provider for this order")
+    provider_order_id = order.provider_order_id if provider == "revolut" else order.stripe_session_id
+    provider_event_field = "provider_event_id" if provider == "revolut" else "stripe_event_id"
+    checkout_reference_field = "provider_order_id" if provider == "revolut" else "checkout_session_id"
+    payment_reference_field = "revolut_order_id" if provider == "revolut" else "checkout_session_id"
+    payment_event_field = "revolut_event_key" if provider == "revolut" else "stripe_event_id"
+    checkout_record_type = f"{provider}.checkout_created"
+    payment_record_type = f"{provider}.payment_confirmed"
+
     approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
@@ -98,9 +109,12 @@ def _execution_context(db, job: CheckoutExecutionJob):
             or payment_result.get("status") != "PAID_PENDING_REVIEW"
             or payment_result.get("payment") != "CONFIRMED"
             or payment_result.get("order_id") != order.id
-            or payment_result.get("checkout_session_id") != order.stripe_session_id
+            or payment_result.get("provider", "stripe") != provider
+            or (payment_result.get("provider_order_id") if provider == "revolut" else payment_result.get("checkout_session_id")) != provider_order_id
             or payment_result.get("payment_evidence_id") != control.payment_evidence_id
-            or payment_result.get("event_id") != approval_payload.get("stripe_event_id")):
+            or payment_result.get("event_id") != approval_payload.get(provider_event_field)
+            or approval_payload.get("payment_provider", "stripe") != provider
+            or approval_payload.get("provider_order_id", provider_order_id) != provider_order_id):
         raise PaidOrderExecutionRejected(409, "Human Gate approval is not bound to this paid order")
 
     checkout_id = approval_payload.get("checkout_evidence_id")
@@ -108,8 +122,8 @@ def _execution_context(db, job: CheckoutExecutionJob):
     checkout_rows = [row for row in evidence if row["id"] == checkout_id]
     payment_rows = [row for row in evidence if row["id"] == payment_id]
     if (len(checkout_rows) != 1 or len(payment_rows) != 1
-            or checkout_rows[0]["record_type"] != "stripe.checkout_created"
-            or payment_rows[0]["record_type"] != "stripe.payment_confirmed"
+            or checkout_rows[0]["record_type"] != checkout_record_type
+            or payment_rows[0]["record_type"] != payment_record_type
             or not trusted_record(checkout_rows[0]) or not trusted_record(payment_rows[0])
             or checkout_rows[0]["record_hash"] != approval_payload.get("checkout_evidence_hash")
             or payment_rows[0]["record_hash"] != approval_payload.get("payment_evidence_hash")):
@@ -122,11 +136,11 @@ def _execution_context(db, job: CheckoutExecutionJob):
     if (checkout_payload.get("ola_order_id") != order.id
             or checkout_payload.get("tenant_id") != job.tenant_id
             or checkout_payload.get("requester_id") != control.requester_id
-            or checkout_payload.get("checkout_session_id") != order.stripe_session_id
+            or checkout_payload.get(checkout_reference_field) != provider_order_id
             or checkout_payload.get("request_hash") != order.request_hash
             or payment_payload.get("ola_order_id") != order.id
-            or payment_payload.get("checkout_session_id") != order.stripe_session_id
-            or payment_payload.get("stripe_event_id") != approval_payload.get("stripe_event_id")
+            or payment_payload.get(payment_reference_field) != provider_order_id
+            or payment_payload.get(payment_event_field) != approval_payload.get(provider_event_field)
             or payment_payload.get("execution_authorized") is not False
             or payment_payload.get("request_hash") != order.request_hash):
         raise PaidOrderExecutionRejected(409, "checkout or payment evidence does not match the approved order")

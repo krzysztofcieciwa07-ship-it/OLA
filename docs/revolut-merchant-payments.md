@@ -1,0 +1,81 @@
+# Revolut Merchant API payments — controlled checkout contract
+
+## Status
+
+This integration is implemented on the isolated branch `feat/revolut-merchant-payments-v1` for review and verification. It is not enabled on `main`, has not been merged or deployed, and is not approved for live customer payments. A successful mocked test or branch CI run does not prove a real Merchant API transaction.
+
+The integration uses the **Revolut Merchant API**. It does not use the Revolut Business API or infer payment status from account transactions.
+
+## Routes
+
+- `POST /revolut/checkout` — reserves a tenant-bound OLA order and creates one hosted Merchant API checkout order.
+- `GET /revolut/payment-success?order_id=...` — returns coarse OLA status only. The browser redirect is not payment evidence.
+- `POST /revolut/webhook` — receives a signed Merchant API webhook and is the only asynchronous route that can move an order into `PAID_PENDING_REVIEW`.
+
+The checkout request requires `X-API-Key`, `Idempotency-Key` (8–128 permitted characters), and JSON containing a non-empty `task`. The amount is not supplied by the browser. The server snapshots the configured amount and currency into the OLA order before calling Revolut.
+
+## Merchant API configuration
+
+Set all secrets through a deployment secret manager or local secret store. Do not commit credentials or signing keys.
+
+- `REVOLUT_ENVIRONMENT=sandbox` — default and intended for initial verification.
+- `REVOLUT_MERCHANT_API_KEY` — Merchant API key for the selected environment.
+- `REVOLUT_WEBHOOK_SECRET` — webhook signing secret configured for the OLA webhook endpoint.
+- `REVOLUT_WEBHOOK_SECRET_PREVIOUS` or `REVOLUT_WEBHOOK_SECRETS` — optional overlapping secrets during webhook secret rotation.
+- `OLA_REVOLUT_AMOUNT_MINOR` — positive integer in the currency's smallest unit; no default price is assumed.
+- `OLA_REVOLUT_CURRENCY=EUR` — three-letter ISO currency code.
+- `OLA_PUBLIC_BASE_URL` — public HTTPS origin used for the Revolut return URL.
+- `REVOLUT_API_SIGNING_REQUIRED=true|false` — in production this must be explicit and must match the setting of the exact API key used.
+- `REVOLUT_API_SIGNING_PRIVATE_KEY_PEM` — Ed25519 private key supplied by the secret manager only when the Merchant API key has signing enabled.
+
+When request signing is enabled, outgoing API requests include `Revolut-Api-Timestamp` and `Revolut-Api-Signature`. The signed message is timestamp + uppercase HTTP method + `/api` path + query string + minified JSON body, with no separators. The signature is Ed25519 and Base64-encoded. Do not send signing headers with an API key that has no signing keys. The implementation uses API version `2026-10-06`.
+
+Live payments are disabled unless `REVOLUT_ENVIRONMENT=production` and `REVOLUT_LIVE_PAYMENTS_ENABLED=true`. These settings are a code-level guard, not approval to go live. Production requires a separately reviewed key, signing mode, webhook registration, merchant configuration, price approval, reconciliation procedure, and deployment authorization.
+
+## Webhook verification and payment state
+
+The webhook endpoint verifies the exact request body bytes against the `Revolut-Request-Timestamp` and `Revolut-Signature` headers. The HMAC-SHA256 message is `v1.{timestamp}.{raw_body}`; the timestamp is Unix milliseconds and must be within 300,000 ms of server time. Multiple `v1` signatures and overlapping secrets are accepted during key rotation.
+
+Only `ORDER_COMPLETED` is eligible for payment processing. `ORDER_AUTHORISED`, `ORDER_PAYMENT_DECLINED`, and other events do not prove a completed order. For an eligible event, OLA retrieves the order directly from the fixed Merchant API host and checks:
+
+- provider order ID, order type, `completed` state, and automatic capture mode;
+- exact amount and currency recorded when OLA reserved the order;
+- no outstanding or refunded amount;
+- the OLA order reference in `merchant_order_data.reference` and the webhook external reference, when provided;
+- OLA order ID, tenant ID, request hash, offer, and product metadata.
+
+The event key is derived from the provider order ID and terminal event type because the Merchant webhook payload does not supply a separate event identifier. A durable unique inbox row and the order state prevent repeated deliveries from recording a second payment. The order and its payment proof are tenant-bound. A failed authoritative lookup returns a retryable failure; an invalid or mismatched order is rejected.
+
+The order progresses through:
+
+`CREATING → CHECKOUT_CREATED → PAYMENT_PROCESSING → PAID_PENDING_REVIEW`
+
+The payment evidence types are `revolut.checkout_created`, `revolut.payment_confirmed`, and `revolut.payment_pending_review`. They are sealed as privileged server evidence in the OLA evidence chain. A confirmed payment sets `execution_authorized=false`. The existing independent Human Gate still requires a different tenant-scoped `execution_approver`; the worker then re-verifies the payment, checkout evidence, approval, tenant chain, request hash, and current source commit. A payment webhook never dispatches NINA by itself.
+
+## Retry and ambiguous creation outcomes
+
+The Merchant API create-order call is not treated as idempotent. OLA reserves the local order first. If the provider call times out or returns an ambiguous result before the provider order ID is durably associated with the OLA order, the same idempotency key is blocked in `CREATING` and requires manual reconciliation. OLA does not issue another provider create call just because the HTTP response was lost. This is intentionally conservative and may require an operator to locate the provider order and reconcile the OLA reservation.
+
+Webhook retries are safe after a durable event record exists. If a webhook fails after one evidence append, a retry deduplicates the same sealed evidence and completes the event. A later execution or report state is not rolled back by a duplicate webhook.
+
+## Database migration
+
+SQLite adds the new columns and unique index through the existing startup migration path. PostgreSQL must be migrated explicitly with the privileged migration credential:
+
+```bash
+python scripts/migrate_postgres.py
+```
+
+Set `OLA_DATABASE_MIGRATION_URL` only in the migration environment. The API and worker use the least-privileged runtime role and verify the schema; they do not create or alter PostgreSQL tables at runtime. The migration adds the `revolut_events` inbox table, provider-neutral order fields, the unique provider order index, and migration marker `ola_revolut_merchant_v1`.
+
+## Required verification before any production decision
+
+1. Run `python -m compileall -q app scripts tests` and the complete `python -m pytest -q` suite on the exact candidate SHA.
+2. Run the real PostgreSQL integration workflow against that exact SHA, including migration and runtime-role checks.
+3. Configure a Revolut Sandbox Merchant account, test the exact selected API-key signing mode, register the signed webhook endpoint, and complete a real Sandbox checkout end to end.
+4. Verify webhook signature acceptance/rejection, duplicate and out-of-order delivery, amount/currency/order/tenant/hash mismatches, provider API failure and retry, and manual reconciliation after an ambiguous create response.
+5. Exercise the complete payment → distinct Human Gate approver → single-attempt worker → independent IGOR verification chain without bypassing the existing controls.
+6. Verify current source and release attestations, deployment configuration, TLS, backups, logs/alerts, refund/reconciliation handling, privacy and retention policy, and independent approvals.
+7. Only then consider a separately authorized production release. Branch tests, generated code, a Sandbox payment, and a passing webhook test do not independently establish production readiness.
+
+No live customer payment, production deployment, or production GO is claimed by this document.

@@ -44,9 +44,22 @@ class StripeEvent(Base):
     task = Column(Text, nullable=True)
     result_json = Column(Text, nullable=True)
 
+class RevolutEvent(Base):
+    """Durable inbox record for Merchant API events (which have no event ID)."""
+    __tablename__ = "revolut_events"
+    id = Column(String(36), primary_key=True)
+    event_key = Column(String(255), nullable=False, unique=True, index=True)
+    provider_order_id = Column(String(255), nullable=False, index=True)
+    event_type = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False)
+    result_json = Column(Text, nullable=True)
+    created_at = Column(Integer, nullable=False, default=lambda: int(time.time()))
+
+
+
 
 class CheckoutOrder(Base):
-    """Durable, tenant-scoped intent to create one Stripe Checkout Session."""
+    """Durable, tenant-scoped intent to create one provider checkout order."""
     __tablename__ = "checkout_orders"
     id = Column(String(36), primary_key=True)
     tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
@@ -55,6 +68,10 @@ class CheckoutOrder(Base):
     task = Column(Text, nullable=True)
     status = Column(String(32), nullable=False)
     created_at = Column(Integer, nullable=False, default=lambda: int(time.time()))
+    payment_provider = Column(String(24), nullable=False, default="stripe")
+    provider_order_id = Column(String(255), nullable=True, unique=True, index=True)
+    provider_amount_minor = Column(Integer, nullable=True)
+    provider_currency = Column(String(3), nullable=True)
     stripe_session_id = Column(String(255), nullable=True, unique=True, index=True)
     checkout_url = Column(Text, nullable=True)
     payment_event_id = Column(String(255), nullable=True, unique=True)

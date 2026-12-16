@@ -1,12 +1,12 @@
-# Paid order Human Gate and execution dispatch — sandbox contract
+# Paid order Human Gate and execution dispatch — provider-neutral contract
 
 ## Scope and boundary
 
-This flow applies only to Stripe **test-mode** checkout. It includes an order-bound Human Gate, a durable outbox, and a single-attempt worker that runs the existing NINA → IGOR path with a fixed `safe_expression` capability. SQLite remains the local default; PostgreSQL support for the evidence chain, Human Gate, and outbox uses transaction-scoped advisory locks and row locks. This code path still requires a successful real-PostgreSQL CI run before production use. It does **not** enable Stripe LIVE, production execution, public customer data intake, report delivery, or Ed25519/external attestation.
+This flow supports Stripe test-mode checkout and the isolated Revolut Merchant API adapter. The Revolut adapter is branch-only until its exact candidate checks pass; no live payment is enabled by this document. It includes an order-bound Human Gate, a durable outbox, and a single-attempt worker that runs the existing NINA → IGOR path with a fixed `safe_expression` capability. SQLite remains the local default; PostgreSQL support for the evidence chain, Human Gate, and outbox uses transaction-scoped advisory locks and row locks. This code path still requires a successful real-PostgreSQL CI run before production use. It does **not** enable Stripe LIVE, production execution, public customer data intake, report delivery, or Ed25519/external attestation.
 
 ## State progression
 
-- Checkout/payment: `CREATING → CHECKOUT_CREATED → PAYMENT_PROCESSING → PAID_PENDING_REVIEW`
+- Checkout/payment: `CREATING → CHECKOUT_CREATED → PAYMENT_PROCESSING → PAID_PENDING_REVIEW` (provider-specific checkout and payment proof records are validated by the same Human Gate).
 - Human Gate: `PAID_PENDING_REVIEW → APPROVED_FOR_EXECUTION`
 - Execution outbox: `QUEUED → RUNNING → EXECUTED_REVIEW_REQUIRED | EXECUTED_BLOCKED | FAILED | INTERRUPTED | BLOCKED`
 
@@ -42,7 +42,7 @@ The internal HTTP adapter `POST /internal/checkout-execution/{job_id}/run` addit
 
 ## Verification boundary
 
-SQLite uses `BEGIN IMMEDIATE`; PostgreSQL uses transaction-scoped tenant advisory locks and row-level locks. Real PostgreSQL behavior is covered by `tests/test_postgres_integration.py` and `.github/workflows/paid-order-postgres.yml`; this environment did not have a PostgreSQL server, so that integration test was not run locally. Evidence is SHA-256 hash-chained by the OLA runtime, not an external signature. API-key separation is not SSO/MFA. Public TLS/DNS, production source/image attestation, offsite backup/restore, SLO/latency/load behaviour, customer data retention, final report release and secure delivery, Stripe LIVE, and production deployment are still unverified and remain blocked.
+SQLite uses `BEGIN IMMEDIATE`; PostgreSQL uses transaction-scoped tenant advisory locks and row-level locks. Real PostgreSQL behavior is covered by `tests/test_postgres_integration.py` and `.github/workflows/paid-order-postgres.yml`; this environment did not have a PostgreSQL server, so that integration test was not run locally. Evidence is SHA-256 hash-chained by the OLA runtime, not an external signature. API-key separation is not SSO/MFA. Public TLS/DNS, production source/image attestation, offsite backup/restore, SLO/latency/load behaviour, customer data retention, final report release and secure delivery, Stripe LIVE, Revolut live Merchant configuration, and production deployment are still unverified and remain blocked.
 
 
 ## Public payment redirect privacy boundary

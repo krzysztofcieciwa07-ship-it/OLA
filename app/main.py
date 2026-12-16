@@ -30,6 +30,9 @@ from .stripe_webhook import process_checkout_event
 from .order_approval import approve_paid_order, PaidOrderApprovalRejected
 from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
+from .revolut_merchant import (
+    create_revolut_order, process_revolut_event, validate_revolut_configuration,
+)
 
 app = FastAPI(title="OLA Execution Gate")
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
@@ -305,6 +308,8 @@ def create_checkout_session(
             CheckoutOrderControl.order_id == order.id,
             CheckoutOrderControl.tenant_id == tenant_id,
         ))
+        if order.payment_provider != "stripe":
+            raise HTTPException(status_code=409, detail="Idempotency-Key is already bound to another payment provider")
         if control is None or not control.requester_id:
             raise HTTPException(
                 status_code=409,
@@ -473,6 +478,239 @@ def create_checkout_session(
         "session_id": session_id,
         "checkout_url": checkout_url,
     }
+
+@app.post("/revolut/checkout")
+def create_revolut_checkout_session(
+    body: dict,
+    x_api_key: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    tenant_id, requester_id = identity_from_key(x_api_key)
+    task = body.get("task")
+    if not isinstance(task, str) or not task.strip():
+        raise HTTPException(status_code=400, detail="task is required")
+    task = task.strip()
+    if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
+        raise HTTPException(status_code=400, detail="a valid Idempotency-Key header is required")
+
+    try:
+        amount_minor, currency = validate_revolut_configuration()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Revolut checkout configuration is unavailable") from exc
+
+    public_base_url = os.getenv("OLA_PUBLIC_BASE_URL", "").rstrip("/")
+    try:
+        parsed_base_url = urlsplit(public_base_url)
+        parsed_port = parsed_base_url.port
+    except ValueError:
+        raise HTTPException(status_code=503, detail="a valid HTTPS OLA_PUBLIC_BASE_URL is required") from None
+    if (
+        not public_base_url
+        or parsed_base_url.scheme != "https"
+        or not parsed_base_url.netloc
+        or parsed_base_url.username
+        or parsed_base_url.password
+        or parsed_base_url.path not in {"", "/"}
+        or parsed_base_url.query
+        or parsed_base_url.fragment
+        or (parsed_port is not None and not 1 <= parsed_port <= 65535)
+    ):
+        raise HTTPException(status_code=503, detail="a valid HTTPS OLA_PUBLIC_BASE_URL is required")
+
+    key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    request_hash = hashlib.sha256(task.encode("utf-8")).hexdigest()
+    order_id = None
+    created_now = False
+    reused_order = None
+    existing_payment_state = None
+    with SessionLocal() as db:
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.tenant_id == tenant_id,
+            CheckoutOrder.idempotency_key_hash == key_hash,
+        ))
+        if order is None:
+            order = CheckoutOrder(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                idempotency_key_hash=key_hash,
+                request_hash=request_hash,
+                task=task,
+                status="CREATING",
+                payment_provider="revolut",
+                provider_amount_minor=amount_minor,
+                provider_currency=currency,
+            )
+            db.add(order)
+            try:
+                db.flush()
+                db.add(CheckoutOrderControl(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    tenant_id=tenant_id,
+                    requester_id=requester_id,
+                    status="CREATING",
+                ))
+                db.commit()
+                created_now = True
+            except IntegrityError:
+                db.rollback()
+                order = db.scalar(select(CheckoutOrder).where(
+                    CheckoutOrder.tenant_id == tenant_id,
+                    CheckoutOrder.idempotency_key_hash == key_hash,
+                ))
+                if order is None:
+                    raise HTTPException(status_code=503, detail="checkout order could not be reserved") from None
+
+        if order.payment_provider != "revolut":
+            raise HTTPException(status_code=409, detail="Idempotency-Key is already bound to another payment provider")
+        if order.provider_amount_minor != amount_minor or (order.provider_currency or "").upper() != currency:
+            raise HTTPException(status_code=409, detail="Revolut offer price changed; manual reconciliation is required")
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order.id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ))
+        if control is None or not control.requester_id:
+            raise HTTPException(status_code=409, detail="checkout order requester identity is not proven")
+        if control.requester_id != requester_id:
+            raise HTTPException(status_code=403, detail="checkout order belongs to another API-key identity")
+        if order.request_hash != request_hash:
+            raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different task")
+        if not isinstance(order.task, str) or hashlib.sha256(order.task.encode("utf-8")).hexdigest() != order.request_hash:
+            raise HTTPException(status_code=409, detail="private checkout task does not match its request hash")
+
+        if order.status == "CHECKOUT_CREATED" and order.provider_order_id and order.checkout_url:
+            reused_order = {
+                "order_id": order.id,
+                "provider_order_id": order.provider_order_id,
+                "checkout_url": order.checkout_url,
+                "amount_minor": order.provider_amount_minor,
+                "currency": order.provider_currency,
+            }
+        elif order.status in {
+            "PAID_PENDING_REVIEW", "COMPLETED", "EXECUTED_REVIEW_REQUIRED",
+            "EXECUTED_BLOCKED", "FAILED", "INTERRUPTED", "BLOCKED",
+            "REPORT_APPROVED", "REPORT_DELIVERED",
+        }:
+            if not order.payment_result_json:
+                raise HTTPException(status_code=503, detail="durable Revolut payment result is unavailable")
+            try:
+                stored_payment = json.loads(order.payment_result_json)
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=503, detail="durable Revolut payment result is invalid") from None
+            existing_payment_state = {
+                "status": order.status,
+                "provider": "revolut",
+                "order_id": order.id,
+                "provider_order_id": order.provider_order_id,
+                "payment": "CONFIRMED",
+                "payment_result": stored_payment,
+            }
+        elif order.status == "CREATING" and created_now:
+            order_id = order.id
+        elif order.status == "CREATING":
+            raise HTTPException(
+                status_code=409,
+                detail="Revolut order creation outcome is ambiguous; automatic retry is blocked and manual reconciliation is required",
+            )
+        else:
+            raise HTTPException(status_code=409, detail="Revolut checkout order is already being processed or is not reusable")
+
+    if existing_payment_state is not None:
+        return existing_payment_state
+
+    if reused_order is None:
+        redirect_url = public_base_url + "/revolut/payment-success?order_id=" + order_id
+        try:
+            created = create_revolut_order(
+                order_id=order_id,
+                tenant_id=tenant_id,
+                request_hash=request_hash,
+                redirect_url=redirect_url,
+            )
+        except Exception as exc:
+            # Merchant order creation has no create-order idempotency contract.
+            # Leave CREATING and require reconciliation rather than risk a second charge/order.
+            raise HTTPException(status_code=502, detail="Revolut checkout creation failed or is ambiguous; manual reconciliation is required") from exc
+        with SessionLocal() as db:
+            order = db.get(CheckoutOrder, order_id)
+            if order is None or order.payment_provider != "revolut":
+                raise HTTPException(status_code=503, detail="Revolut checkout reservation is unavailable")
+            if order.provider_order_id not in (None, created["provider_order_id"]):
+                raise HTTPException(status_code=409, detail="OLA order is already bound to another Revolut order")
+            order.provider_order_id = created["provider_order_id"]
+            order.checkout_url = created["checkout_url"]
+            order.provider_amount_minor = created["amount_minor"]
+            order.provider_currency = created["currency"]
+            order.status = "CHECKOUT_CREATED"
+            control = db.scalar(select(CheckoutOrderControl).where(
+                CheckoutOrderControl.order_id == order_id,
+                CheckoutOrderControl.tenant_id == tenant_id,
+            ))
+            if control is not None and control.status == "CREATING":
+                control.status = "CHECKOUT_CREATED"
+            db.commit()
+        reused_order = {
+            "order_id": order_id,
+            "provider_order_id": created["provider_order_id"],
+            "checkout_url": created["checkout_url"],
+            "amount_minor": created["amount_minor"],
+            "currency": created["currency"],
+        }
+
+    append_record(tenant_id, "revolut.checkout_created", {
+        "ola_order_id": reused_order["order_id"],
+        "tenant_id": tenant_id,
+        "requester_id": requester_id,
+        "provider_order_id": reused_order["provider_order_id"],
+        "request_hash": request_hash,
+        "amount_minor": reused_order["amount_minor"],
+        "currency": reused_order["currency"],
+    }, deduplicate=True)
+    append_record(tenant_id, "revenue.checkout_created", {
+        "provider": "revolut",
+        "order_id": reused_order["order_id"],
+        "provider_order_id": reused_order["provider_order_id"],
+        "request_hash": request_hash,
+        "amount_minor": reused_order["amount_minor"],
+        "currency": reused_order["currency"],
+    }, deduplicate=True)
+    return {
+        "status": "READY_FOR_PAYMENT",
+        "provider": "revolut",
+        "order_id": reused_order["order_id"],
+        "provider_order_id": reused_order["provider_order_id"],
+        "checkout_url": reused_order["checkout_url"],
+        "amount_minor": reused_order["amount_minor"],
+        "currency": reused_order["currency"],
+    }
+
+
+@app.get("/revolut/payment-success")
+def revolut_payment_success(order_id: str):
+    try:
+        normalized_order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail="invalid OLA order ID") from exc
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, normalized_order_id)
+        if order is None or order.payment_provider != "revolut":
+            raise HTTPException(status_code=404, detail="Revolut checkout order not found")
+        if order.status in {
+            "PAID_PENDING_REVIEW", "COMPLETED", "EXECUTED_REVIEW_REQUIRED",
+            "EXECUTED_BLOCKED", "REPORT_APPROVED", "REPORT_DELIVERED",
+        }:
+            return {
+                "status": order.status,
+                "payment": "CONFIRMED",
+                "next_gate": "HUMAN_REVIEW" if order.status == "PAID_PENDING_REVIEW" else "OLA_WORKFLOW",
+                "execution_authorized": False if order.status == "PAID_PENDING_REVIEW" else None,
+            }
+        return {
+            "status": "PAYMENT_STATUS_PENDING",
+            "payment": "NOT_YET_CONFIRMED_BY_OLA",
+            "next_gate": "WAIT_FOR_SIGNED_REVOLUT_WEBHOOK",
+        }
+
 
 @app.get("/payment-success")
 def payment_success(session_id: str):
@@ -879,6 +1117,16 @@ async def stripe_webhook(request: Request, stripe_signature: str | None = Header
         raise HTTPException(status_code=400, detail="missing Stripe signature")
     body = await request.body()
     return process_checkout_event(body, stripe_signature)
+
+
+@app.post("/revolut/webhook")
+async def revolut_webhook(
+    request: Request,
+    revolut_request_timestamp: str | None = Header(default=None, alias="Revolut-Request-Timestamp"),
+    revolut_signature: str | None = Header(default=None, alias="Revolut-Signature"),
+):
+    body = await request.body()
+    return process_revolut_event(body, revolut_request_timestamp, revolut_signature)
 
 
 @app.post("/business-invoice-run")
