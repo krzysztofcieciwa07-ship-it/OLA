@@ -560,11 +560,11 @@ def _process_revolut_refund_event(
                         payment_state = {}
                     if not isinstance(payment_state, dict):
                         payment_state = {}
-                    if "previous_payment_status" not in pending_result:
+                    if "previous_payment_status" not in pending_snapshot:
                         pending_result["previous_payment_status"] = payment_state.get("status")
                         pending_result["previous_payment_value"] = payment_state.get("payment")
                         pending_result["previous_execution_authorized"] = payment_state.get("execution_authorized", False)
-                        pending_result["previous_next_gate"] = payment_state.get("next_gate")
+                        pending_result["previous_next_gate"] = payment_state.get("next_gate") or "HUMAN_REVIEW"
                     live_order.status = "REFUND_PENDING"
                     if live_control is not None:
                         live_control.status = "REFUND_PENDING"
