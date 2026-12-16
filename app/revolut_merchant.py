@@ -224,9 +224,8 @@ def _validate_revolut_webhook_registration(active_secrets: list[str] | None = No
         raise RuntimeError("Revolut returned an invalid webhook registration")
 
     expected_url = public_base_url + "/revolut/webhook"
-    # These are the documented Merchant webhook subscriptions used by this integration.
-    # ORDER_FAILED is retained as a defensive/internal normalized terminal outcome,
-    # but is not required from the provider's webhook registration.
+    # Require the documented payment, cancellation, and expiry lifecycle events.
+    # ORDER_PAYMENT_FAILED/DECLINED are retryable attempts; ORDER_FAILED is terminal expiry.
     required_events = {
         "ORDER_COMPLETED",
         "ORDER_AUTHORISED",
@@ -258,8 +257,37 @@ def _validate_revolut_webhook_registration(active_secrets: list[str] | None = No
     }
 
 
+def _validate_revolut_checkout_url(checkout_url: object, *, environment: str) -> str:
+    """Accept only the documented hosted-checkout origin for the selected environment."""
+    expected_host = {
+        "sandbox": "sandbox-checkout.revolut.com",
+        "production": "checkout.revolut.com",
+    }.get(environment)
+    if expected_host is None or not isinstance(checkout_url, str) or not checkout_url:
+        raise RuntimeError("Revolut returned an invalid checkout URL")
+    try:
+        parsed = urlsplit(checkout_url)
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("Revolut returned an invalid checkout URL") from exc
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname is None
+        or parsed.hostname.lower() != expected_host
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or not parsed.path.startswith("/payment-link/")
+        or not parsed.path[len("/payment-link/"):]
+        or parsed.fragment
+    ):
+        raise RuntimeError("Revolut checkout URL does not match the selected environment")
+    return checkout_url
+
+
 def create_revolut_order(*, order_id: str, tenant_id: str, request_hash: str,
                          redirect_url: str) -> dict:
+    environment, _ = _environment()
     amount, currency = revolut_offer_config()
     if not isinstance(redirect_url, str) or not redirect_url.startswith("https://"):
         raise ValueError("Revolut checkout redirect must use HTTPS")
@@ -280,7 +308,7 @@ def create_revolut_order(*, order_id: str, tenant_id: str, request_hash: str,
     }
     result = _api_request("POST", "/api/orders", payload)
     provider_order_id = result.get("id")
-    checkout_url = result.get("checkout_url")
+    checkout_url = _validate_revolut_checkout_url(result.get("checkout_url"), environment=environment)
     if not isinstance(provider_order_id, str):
         raise RuntimeError("Revolut did not return an order ID")
     try:
@@ -295,8 +323,6 @@ def create_revolut_order(*, order_id: str, tenant_id: str, request_hash: str,
         or result.get("capture_mode") != "automatic"
         or result.get("amount") != amount
         or str(result.get("currency", "")).upper() != currency
-        or not isinstance(checkout_url, str)
-        or not checkout_url.startswith("https://")
         or not isinstance(merchant_data, dict)
         or merchant_data.get("reference") != order_id
     ):
