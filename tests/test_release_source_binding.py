@@ -167,6 +167,14 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('test "$(cat runtime-image-revision.txt)" = "$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn('OLA_BUILD_EXPECTED_SHA="$EXPECTED_SOURCE_SHA"', workflow)
         self.assertIn("source_commit: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+    def test_release_gate_verifies_spdx_23_predicate_separately(self):
+        content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn('--predicate-type "https://spdx.dev/Document/v2.3"', content)
+        self.assertIn('sbom = statements("sbom-attestation-verification.json")', content)
+        self.assertIn('spdx = "https://spdx.dev/Document/v2.3"', content)
+        self.assertIn('require(sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")', content)
+        self.assertNotIn('require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")', content)
+
     def test_pull_request_manifest_never_claims_attestation(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.final-production.result == 'success'", content)
