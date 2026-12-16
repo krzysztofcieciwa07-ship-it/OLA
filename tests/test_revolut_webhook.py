@@ -1450,6 +1450,15 @@ def test_idempotent_revolut_checkout_fails_closed_when_payment_scan_is_incomplet
     )
     monkeypatch.setattr(main_module, "validate_revolut_configuration", lambda: (9900, "EUR"))
     monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: {
+            "id": seed["provider_order_id"],
+            "type": "payment",
+            "state": "pending",
+        },
+    )
+    monkeypatch.setattr(
         main_module,
         "_discover_missing_revolut_refunds",
         lambda **kwargs: {
