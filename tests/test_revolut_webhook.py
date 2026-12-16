@@ -2214,3 +2214,45 @@ def test_revolut_terminal_event_for_unrelated_merchant_order_is_ignored(monkeypa
             RevolutEvent.event_key == f"revolut:{provider_order_id}:ORDER_CANCELLED"
         ))
     assert event is None
+
+
+@pytest.mark.parametrize(
+    ("event_type", "provider_state", "terminal_status"),
+    [
+        ("ORDER_CANCELLED", "cancelled", "CHECKOUT_CANCELLED"),
+        ("ORDER_FAILED", "failed", "CHECKOUT_FAILED"),
+    ],
+)
+def test_revolut_terminal_payment_webhook_redelivery_is_idempotent(
+    monkeypatch, event_type, provider_state, terminal_status
+):
+    from app.models import RevolutEvent
+
+    _enable_webhook_secrets(monkeypatch)
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    provider_order = _authoritative_order(seed, state=provider_state)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda _provider_id: provider_order,
+    )
+
+    payload = _payload(seed, event_type=event_type)
+    timestamp, signature = _signed(payload)
+    first = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+    second = revolut_merchant.process_revolut_event(payload, timestamp, signature)
+
+    assert first["status"] == terminal_status
+    assert second == first
+    with SessionLocal() as db:
+        events = db.scalars(select(RevolutEvent).where(
+            RevolutEvent.provider_order_id == seed["provider_order_id"],
+            RevolutEvent.event_type == event_type,
+        )).all()
+        proofs = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_terminal",
+        )).all()
+    assert len(events) == 1
+    assert events[0].status == "COMPLETED"
+    assert len(proofs) == 1
