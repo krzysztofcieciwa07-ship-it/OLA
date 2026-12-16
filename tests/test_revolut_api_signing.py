@@ -126,6 +126,38 @@ def _configure_revolut_webhook_registration(monkeypatch, **overrides):
     return registration
 
 
+@pytest.mark.parametrize(
+    ("environment", "checkout_url"),
+    [
+        ("sandbox", "https://sandbox-checkout.revolut.com/payment-link/test-token"),
+        ("production", "https://checkout.revolut.com/payment-link/test-token"),
+    ],
+)
+def test_revolut_checkout_url_accepts_only_environment_host(environment, checkout_url):
+    assert revolut_merchant._validate_revolut_checkout_url(
+        checkout_url, environment=environment,
+    ) == checkout_url
+
+
+@pytest.mark.parametrize(
+    ("environment", "checkout_url"),
+    [
+        ("sandbox", "https://checkout.revolut.com/payment-link/test-token"),
+        ("production", "https://sandbox-checkout.revolut.com/payment-link/test-token"),
+        ("sandbox", "https://checkout.revolut.com.evil.example/payment-link/token"),
+        ("sandbox", "https://user@ sandbox-checkout.revolut.com/payment-link/token"),
+        ("sandbox", "http://sandbox-checkout.revolut.com/payment-link/token"),
+        ("sandbox", "https://sandbox-checkout.revolut.com:444/payment-link/token"),
+        ("sandbox", "https://sandbox-checkout.revolut.com.evil.example/payment-link/token"),
+    ],
+)
+def test_revolut_checkout_url_rejects_foreign_or_malformed_host(environment, checkout_url):
+    with pytest.raises(RuntimeError, match="checkout URL"):
+        revolut_merchant._validate_revolut_checkout_url(
+            checkout_url, environment=environment,
+        )
+
+
 def test_revolut_checkout_configuration_accepts_verified_webhook_registration(monkeypatch):
     monkeypatch.setenv("REVOLUT_ENVIRONMENT", "sandbox")
     monkeypatch.setenv("REVOLUT_MERCHANT_API_KEY", "merchant-api-key")
