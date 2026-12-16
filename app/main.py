@@ -33,7 +33,8 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 from .revolut_merchant import (
     create_revolut_order, process_revolut_event, validate_revolut_configuration,
-    reconcile_pending_revolut_refunds, _discover_missing_revolut_refunds,
+    reconcile_pending_revolut_refunds, reconcile_revolut_payment_order,
+    _discover_missing_revolut_refunds,
 )
 
 app = FastAPI(title="OLA Execution Gate")
@@ -633,6 +634,29 @@ def create_revolut_checkout_session(
     # A previous checkout link may already have been paid while its webhook was lost.
     # Reconcile this exact order before ever returning a reusable payment URL.
     if reused_order is not None:
+        # Read the exact provider order before any list scan or checkout-link reuse.
+        # This catches a completed payment even when it is older than the backfill window.
+        try:
+            provider_state = reconcile_revolut_payment_order(
+                reused_order["provider_order_id"],
+                expected_ola_order_id=reused_order["order_id"],
+            )
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Revolut reports a completed/refunded or unverifiable order; checkout link reuse is blocked for manual reconciliation",
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Revolut order state is unavailable; checkout link reuse is blocked",
+            ) from exc
+        if provider_state.get("status") not in {"PAYMENT_NOT_COMPLETED", "PAID_PENDING_REVIEW"}:
+            raise HTTPException(
+                status_code=503,
+                detail="Revolut order state is not safe for checkout link reuse",
+            )
+
         try:
             discovery = _discover_missing_revolut_refunds(
                 now=int(time.time()),
