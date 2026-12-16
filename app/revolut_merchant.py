@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .database import (
@@ -1180,22 +1180,22 @@ def _discover_missing_revolut_refunds(
     max_requests: int = REFUND_DISCOVERY_MAX_REQUESTS,
     only_provider_order_id: str | None = None,
 ) -> dict:
-    """Discover refunds whose webhook never created a durable inbox row."""
+    """Discover completed payments and refunds whose webhook never created a durable inbox row."""
     if type(limit) is not int or not 1 <= limit <= 20:
-        raise ValueError("refund discovery limit must be between 1 and 20")
+        raise ValueError("payment/refund discovery limit must be between 1 and 20")
     if type(max_requests) is not int or not 1 <= max_requests <= 64:
         raise ValueError("refund discovery request budget must be between 1 and 64")
 
     with SessionLocal() as db:
         known_rows = db.execute(select(
-            CheckoutOrder.provider_order_id, CheckoutOrder.id
+            CheckoutOrder.provider_order_id, CheckoutOrder.id, CheckoutOrder.status
         ).where(
             CheckoutOrder.payment_provider == "revolut",
             CheckoutOrder.provider_order_id.is_not(None),
         )).all()
         known_orders = {
-            provider_order_id: order_id
-            for provider_order_id, order_id in known_rows
+            provider_order_id: {"order_id": order_id, "status": status}
+            for provider_order_id, order_id, status in known_rows
             if isinstance(provider_order_id, str)
         }
         if only_provider_order_id is not None:
@@ -1208,7 +1208,10 @@ def _discover_missing_revolut_refunds(
                 "scan_requests": 0,
                 "listed_orders": 0,
                 "refund_candidates": 0,
+                "payment_candidates": 0,
                 "discovered": 0,
+                "discovered_refunds": 0,
+                "discovered_payments": 0,
                 "backlog": 0,
                 "results": [],
             }
@@ -1217,69 +1220,131 @@ def _discover_missing_revolut_refunds(
     start_ms = max(0, now - REFUND_DISCOVERY_LOOKBACK_SECONDS) * 1000
     budget = {"requests": 0, "max_requests": max_requests}
     orders = _list_revolut_orders_window(start_ms, end_ms, budget=budget)
-    candidates = {}
+
+    refund_candidates = {}
+    payment_candidates = {}
     for item in orders:
-        if item.get("type") != "refund":
-            continue
-        refund_order_id = item.get("id")
-        related_order_id = item.get("related_order_id")
+        if not isinstance(item, dict):
+            raise RuntimeError("Revolut order-list contains an invalid entry")
+        provider_order_id = item.get("id")
+        if not isinstance(provider_order_id, str):
+            raise RuntimeError("Revolut order-list contains an order without an ID")
         try:
-            refund_order_id = str(uuid.UUID(refund_order_id))
-            related_order_id = str(uuid.UUID(related_order_id))
-        except (ValueError, TypeError, AttributeError):
-            raise RuntimeError("Revolut order-list contains a refund with invalid correlation")
-        if related_order_id not in known_orders:
-            continue
-        created_at = _merchant_datetime_to_seconds(item.get("created_at"))
-        candidates[refund_order_id] = {
-            "related_order_id": related_order_id,
-            "created_at": created_at,
-        }
+            provider_order_id = str(uuid.UUID(provider_order_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise RuntimeError("Revolut order-list contains an invalid order ID") from exc
+
+        order_type = item.get("type")
+        if order_type == "refund":
+            related_order_id = item.get("related_order_id")
+            try:
+                related_order_id = str(uuid.UUID(related_order_id))
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise RuntimeError("Revolut order-list contains a refund with invalid correlation") from exc
+            if related_order_id not in known_orders:
+                continue
+            created_at = _merchant_datetime_to_seconds(item.get("created_at"))
+            refund_candidates[provider_order_id] = {
+                "related_order_id": related_order_id,
+                "created_at": created_at,
+            }
+        elif (
+            order_type == "payment"
+            and item.get("state") == "completed"
+            and provider_order_id in known_orders
+            and known_orders[provider_order_id]["status"] in {"CHECKOUT_CREATED", "PAYMENT_PROCESSING"}
+        ):
+            created_at = _merchant_datetime_to_seconds(item.get("created_at"))
+            payment_candidates[provider_order_id] = {
+                "ola_order_id": known_orders[provider_order_id]["order_id"],
+                "created_at": created_at,
+            }
 
     with SessionLocal() as db:
-        existing_keys = set(db.scalars(select(RevolutEvent.event_key).where(
+        known_refund_keys = set(db.scalars(select(RevolutEvent.event_key).where(
             RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
             RevolutEvent.created_at >= now - REFUND_DISCOVERY_LOOKBACK_SECONDS - 60,
         )).all())
+        completed_payment_keys = set(db.scalars(select(RevolutEvent.event_key).where(
+            RevolutEvent.status == "COMPLETED",
+            RevolutEvent.event_key.like("revolut:%:ORDER_COMPLETED"),
+        )).all())
 
-    missing = [
-        (refund_order_id, details)
-        for refund_order_id, details in candidates.items()
-        if f"revolut:{refund_order_id}:REFUND_FINAL" not in existing_keys
-    ]
-    missing.sort(key=lambda item: (item[1]["created_at"], item[0]))
+    missing = []
+    for refund_order_id, details in refund_candidates.items():
+        if f"revolut:{refund_order_id}:REFUND_FINAL" not in known_refund_keys:
+            missing.append({
+                "kind": "refund",
+                "provider_order_id": refund_order_id,
+                "related_order_id": details["related_order_id"],
+                "created_at": details["created_at"],
+            })
+    for provider_order_id, details in payment_candidates.items():
+        if f"revolut:{provider_order_id}:ORDER_COMPLETED" not in completed_payment_keys:
+            missing.append({
+                "kind": "payment",
+                "provider_order_id": provider_order_id,
+                "ola_order_id": details["ola_order_id"],
+                "created_at": details["created_at"],
+            })
+    missing.sort(key=lambda item: (item["created_at"], item["provider_order_id"]))
 
     results = []
-    for refund_order_id, details in missing[:limit]:
+    discovered_refunds = 0
+    discovered_payments = 0
+    for candidate in missing[:limit]:
+        provider_order_id = candidate["provider_order_id"]
         try:
-            refund_order = retrieve_revolut_order(refund_order_id)
+            provider_order = retrieve_revolut_order(provider_order_id)
             if (
-                not isinstance(refund_order, dict)
-                or refund_order.get("id") != refund_order_id
-                or refund_order.get("type") != "refund"
-                or refund_order.get("related_order_id") != details["related_order_id"]
+                not isinstance(provider_order, dict)
+                or provider_order.get("id") != provider_order_id
+                or provider_order.get("type") != candidate["kind"]
             ):
-                raise RuntimeError("Revolut refund detail does not match order-list correlation")
-            results.append(_process_revolut_refund_event(
-                event_type="ORDER_LIST_RECONCILIATION",
-                refund_order_id=refund_order_id,
-                refund_order=refund_order,
-                first_seen_at=details["created_at"],
-            ))
+                raise RuntimeError("Revolut order detail does not match order-list candidate")
+
+            if candidate["kind"] == "refund":
+                if provider_order.get("related_order_id") != candidate["related_order_id"]:
+                    raise RuntimeError("Revolut refund detail does not match order-list correlation")
+                result = _process_revolut_refund_event(
+                    event_type="ORDER_LIST_RECONCILIATION",
+                    refund_order_id=provider_order_id,
+                    refund_order=provider_order,
+                    first_seen_at=candidate["created_at"],
+                )
+                discovered_refunds += 1
+            else:
+                if provider_order.get("state") != "completed":
+                    raise RuntimeError("Revolut payment changed state during order-list reconciliation")
+                result = _process_authoritative_revolut_payment(
+                    event_type="ORDER_COMPLETED",
+                    provider_order_id=provider_order_id,
+                    ext_ref=candidate["ola_order_id"],
+                    invalid_ext_ref=False,
+                    provider_order=provider_order,
+                )
+                result["reconciliation_source"] = "ORDER_LIST_RECONCILIATION"
+                discovered_payments += 1
+            results.append(result)
         except Exception as exc:
             results.append({
                 "status": "RETRY_REQUIRED",
-                "refund_order_id": refund_order_id,
+                "provider_order_id": provider_order_id,
                 "error_code": type(exc).__name__[:64],
                 "source": "ORDER_LIST_RECONCILIATION",
+                "order_type": candidate["kind"],
             })
 
+    discovered = discovered_refunds + discovered_payments
     return {
         "scan_complete": True,
         "scan_requests": budget["requests"],
         "listed_orders": len(orders),
-        "refund_candidates": len(candidates),
-        "discovered": len(results),
+        "refund_candidates": len(refund_candidates),
+        "payment_candidates": len(payment_candidates),
+        "discovered": discovered,
+        "discovered_refunds": discovered_refunds,
+        "discovered_payments": discovered_payments,
         "backlog": max(0, len(missing) - len(results)),
         "results": results,
     }
