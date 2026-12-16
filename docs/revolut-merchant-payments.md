@@ -20,14 +20,17 @@ Set all secrets through a deployment secret manager or local secret store. Do no
 
 - `REVOLUT_ENVIRONMENT=sandbox` — default and intended for initial verification.
 - `REVOLUT_MERCHANT_API_KEY` — Merchant API key for the selected environment.
-- `REVOLUT_WEBHOOK_SECRET` — webhook signing secret configured for the OLA webhook endpoint.
+- `REVOLUT_WEBHOOK_ID` — UUID returned when the Merchant API webhook was registered.
+- `REVOLUT_WEBHOOK_SECRET` — current webhook signing secret returned by Revolut for that exact webhook ID.
 - `REVOLUT_WEBHOOK_SECRET_PREVIOUS` or `REVOLUT_WEBHOOK_SECRETS` — optional overlapping secrets during webhook secret rotation.
-A checkout reservation is rejected unless at least one webhook signing secret is configured; do not accept a customer payment that OLA cannot authenticate when Revolut calls back.
+A checkout reservation is rejected unless the webhook ID and at least one signing secret are configured. Before reserving an order, OLA performs `GET /api/webhooks/{REVOLUT_WEBHOOK_ID}` and verifies the exact `OLA_PUBLIC_BASE_URL/revolut/webhook` target, the `ORDER_COMPLETED`, `ORDER_PAYMENT_DECLINED`, and `ORDER_PAYMENT_FAILED` subscriptions, and that Revolut's returned `signing_secret` matches one configured active/overlap secret. The Merchant API key therefore needs Orders write/read and Webhooks read permission. OLA does not create webhook registrations automatically: this avoids duplicate registrations and accidental secret replacement.
 - `OLA_REVOLUT_AMOUNT_MINOR` — positive integer in the currency's smallest unit; no default price is assumed.
 - `OLA_REVOLUT_CURRENCY=EUR` — three-letter ISO currency code.
 - `OLA_PUBLIC_BASE_URL` — public HTTPS origin used for the Revolut return URL.
 - `REVOLUT_API_SIGNING_REQUIRED=true|false` — in production this must be explicit and must match the setting of the exact API key used.
 - `REVOLUT_API_SIGNING_PRIVATE_KEY_PEM` — Ed25519 private key supplied by the secret manager only when the Merchant API key has signing enabled.
+
+`OLA_PUBLIC_BASE_URL` must be the exact public HTTPS origin registered in Revolut; the webhook target is its `/revolut/webhook` path. During deployment, also apply Revolut's current environment-specific webhook IP allowlist at the ingress layer as defence in depth; HMAC verification remains mandatory.
 
 When request signing is enabled, outgoing API requests include `Revolut-Api-Timestamp` and `Revolut-Api-Signature`. The signed message is timestamp + uppercase HTTP method + `/api` path + query string + minified JSON body, with no separators. The signature is Ed25519 and Base64-encoded. Do not send signing headers with an API key that has no signing keys. The implementation uses API version `2026-10-06`.
 
