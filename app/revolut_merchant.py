@@ -1810,6 +1810,7 @@ def _process_revolut_terminal_payment_event(
         except (ValueError, TypeError, AttributeError):
             ext_ref = None
 
+    # Read and validate tenant binding before entering the serialized write transaction.
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, ext_ref) if ext_ref else None
         if order is None or order.payment_provider != "revolut":
@@ -1840,18 +1841,35 @@ def _process_revolut_terminal_payment_event(
         ))
         if control is None or not isinstance(control.requester_id, str) or not control.requester_id:
             raise HTTPException(409, detail="Revolut terminal order requester identity is unproven")
+        tenant_id = order.tenant_id
+        ola_order_id = order.id
 
-        event_key = f"revolut:{provider_order_id}:{event_type}"
-        existing = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+    event_key = f"revolut:{provider_order_id}:{event_type}"
+    with SessionLocal() as db:
+        begin_write_transaction(db, tenant_id=tenant_id)
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.id == ola_order_id,
+            CheckoutOrder.tenant_id == tenant_id,
+            CheckoutOrder.payment_provider == "revolut",
+        ).with_for_update())
+        if order is None:
+            raise HTTPException(503, detail="Revolut terminal event order binding disappeared")
+        existing = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == event_key
+        ).with_for_update())
         if existing is not None and existing.status == "COMPLETED" and existing.result_json:
             try:
                 return json.loads(existing.result_json)
             except (ValueError, TypeError):
                 raise HTTPException(503, detail="durable Revolut terminal event result is invalid") from None
-        if order.status not in {"CREATING", "CHECKOUT_CREATED", "PAYMENT_PROCESSING"}:
+        if (
+            order.status not in {"CREATING", "CHECKOUT_CREATED", "PAYMENT_PROCESSING"}
+            or (
+                order.status == "PAYMENT_PROCESSING"
+                and order.payment_event_id not in (None, event_key)
+            )
+        ):
             raise HTTPException(409, detail="OLA order is not eligible for a terminal Revolut payment event")
-        tenant_id = order.tenant_id
-        ola_order_id = order.id
         if existing is None:
             db.add(RevolutEvent(
                 id=str(uuid.uuid4()),
