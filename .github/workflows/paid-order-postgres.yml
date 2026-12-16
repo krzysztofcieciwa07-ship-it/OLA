@@ -5,6 +5,7 @@ on:
     paths:
       - "app/**"
       - "scripts/migrate_postgres.py"
+      - "scripts/preflight_postgres_evidence_v5.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
       - "requirements.txt"
@@ -14,6 +15,7 @@ on:
     paths:
       - "app/**"
       - "scripts/migrate_postgres.py"
+      - "scripts/preflight_postgres_evidence_v5.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
       - "requirements.txt"
