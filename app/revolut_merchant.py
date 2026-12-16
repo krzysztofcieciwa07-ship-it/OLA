@@ -1382,9 +1382,11 @@ def _discover_missing_revolut_refunds(
                 "listed_orders": 0,
                 "refund_candidates": 0,
                 "payment_candidates": 0,
+                "terminal_candidates": 0,
                 "discovered": 0,
                 "discovered_refunds": 0,
                 "discovered_payments": 0,
+                "discovered_terminal_payments": 0,
                 "backlog": 0,
                 "results": [],
             }
@@ -1396,6 +1398,7 @@ def _discover_missing_revolut_refunds(
 
     refund_candidates = {}
     payment_candidates = {}
+    terminal_candidates = {}
     for item in orders:
         if not isinstance(item, dict):
             raise RuntimeError("Revolut order-list contains an invalid entry")
@@ -1427,15 +1430,28 @@ def _discover_missing_revolut_refunds(
             }
         elif (
             order_type == "payment"
-            and item.get("state") == "completed"
             and provider_order_id in known_orders
-            and known_orders[provider_order_id]["status"] in {"CHECKOUT_CREATED", "PAYMENT_PROCESSING"}
-        ):
-            created_at = _merchant_datetime_to_seconds(item.get("created_at"))
-            payment_candidates[provider_order_id] = {
-                "ola_order_id": known_orders[provider_order_id]["order_id"],
-                "created_at": created_at,
+            and known_orders[provider_order_id]["status"] in {
+                "CREATING", "CHECKOUT_CREATED", "PAYMENT_PROCESSING",
             }
+        ):
+            provider_state = item.get("state")
+            if provider_state == "completed":
+                created_at = _merchant_datetime_to_seconds(item.get("created_at"))
+                payment_candidates[provider_order_id] = {
+                    "ola_order_id": known_orders[provider_order_id]["order_id"],
+                    "created_at": created_at,
+                }
+            elif provider_state in {"cancelled", "failed"}:
+                created_at = _merchant_datetime_to_seconds(item.get("created_at"))
+                terminal_candidates[provider_order_id] = {
+                    "ola_order_id": known_orders[provider_order_id]["order_id"],
+                    "created_at": created_at,
+                    "event_type": (
+                        "ORDER_CANCELLED" if provider_state == "cancelled" else "ORDER_FAILED"
+                    ),
+                    "provider_state": provider_state,
+                }
 
     with SessionLocal() as db:
         known_refund_keys = set(db.scalars(select(RevolutEvent.event_key).where(
@@ -1446,6 +1462,13 @@ def _discover_missing_revolut_refunds(
             RevolutEvent.status == "COMPLETED",
             RevolutEvent.event_key.like("revolut:%:ORDER_COMPLETED"),
         )).all())
+        completed_terminal_keys = set(db.scalars(select(RevolutEvent.event_key).where(
+            RevolutEvent.status == "COMPLETED",
+            RevolutEvent.event_key.like("revolut:%:ORDER_CANCELLED"),
+        ).union_all(select(RevolutEvent.event_key).where(
+            RevolutEvent.status == "COMPLETED",
+            RevolutEvent.event_key.like("revolut:%:ORDER_FAILED"),
+        ))).all())
 
     missing = []
     for refund_order_id, details in refund_candidates.items():
@@ -1464,24 +1487,37 @@ def _discover_missing_revolut_refunds(
                 "ola_order_id": details["ola_order_id"],
                 "created_at": details["created_at"],
             })
-    # At equal provider timestamps, reconcile the originating payment before its refund.
+    for provider_order_id, details in terminal_candidates.items():
+        event_key = f"revolut:{provider_order_id}:{details['event_type']}"
+        if event_key not in completed_terminal_keys:
+            missing.append({
+                "kind": "terminal",
+                "provider_order_id": provider_order_id,
+                "ola_order_id": details["ola_order_id"],
+                "event_type": details["event_type"],
+                "provider_state": details["provider_state"],
+                "created_at": details["created_at"],
+            })
+    # At equal provider timestamps, reconcile payment and terminal outcomes before refunds.
     missing.sort(key=lambda item: (
         item["created_at"],
-        0 if item["kind"] == "payment" else 1,
+        0 if item["kind"] in {"payment", "terminal"} else 1,
         item["provider_order_id"],
     ))
 
     results = []
     discovered_refunds = 0
     discovered_payments = 0
+    discovered_terminal_payments = 0
     for candidate in missing[:limit]:
         provider_order_id = candidate["provider_order_id"]
         try:
             provider_order = retrieve_revolut_order(provider_order_id)
+            expected_provider_type = "refund" if candidate["kind"] == "refund" else "payment"
             if (
                 not isinstance(provider_order, dict)
                 or provider_order.get("id") != provider_order_id
-                or provider_order.get("type") != candidate["kind"]
+                or provider_order.get("type") != expected_provider_type
             ):
                 raise RuntimeError("Revolut order detail does not match order-list candidate")
 
@@ -1547,7 +1583,7 @@ def _discover_missing_revolut_refunds(
                     first_seen_at=candidate["created_at"],
                 )
                 discovered_refunds += 1
-            else:
+            elif candidate["kind"] == "payment":
                 if provider_order.get("state") != "completed":
                     raise RuntimeError("Revolut payment changed state during order-list reconciliation")
                 result = _process_authoritative_revolut_payment(
@@ -1559,6 +1595,19 @@ def _discover_missing_revolut_refunds(
                 )
                 result["reconciliation_source"] = "ORDER_LIST_RECONCILIATION"
                 discovered_payments += 1
+            else:
+                event_type = candidate["event_type"]
+                if provider_order.get("state") != candidate["provider_state"]:
+                    raise RuntimeError("Revolut terminal payment changed state during order-list reconciliation")
+                result = _process_revolut_terminal_payment_event(
+                    event_type=event_type,
+                    provider_order_id=provider_order_id,
+                    ext_ref=candidate["ola_order_id"],
+                    invalid_ext_ref=False,
+                    provider_order=provider_order,
+                )
+                result["reconciliation_source"] = "ORDER_LIST_RECONCILIATION"
+                discovered_terminal_payments += 1
             results.append(result)
         except Exception as exc:
             results.append({
@@ -1569,7 +1618,7 @@ def _discover_missing_revolut_refunds(
                 "order_type": candidate["kind"],
             })
 
-    discovered = discovered_refunds + discovered_payments
+    discovered = discovered_refunds + discovered_payments + discovered_terminal_payments
     return {
         "scan_complete": budget["scan_complete"],
         "scan_error_codes": budget["scan_error_codes"],
@@ -1577,9 +1626,11 @@ def _discover_missing_revolut_refunds(
         "listed_orders": len(orders),
         "refund_candidates": len(refund_candidates),
         "payment_candidates": len(payment_candidates),
+        "terminal_candidates": len(terminal_candidates),
         "discovered": discovered,
         "discovered_refunds": discovered_refunds,
         "discovered_payments": discovered_payments,
+        "discovered_terminal_payments": discovered_terminal_payments,
         "backlog": max(0, len(missing) - len(results)),
         "results": results,
     }
