@@ -13,7 +13,7 @@ This repository is the canonical OLA runtime source. A successful test or CI wor
 - **Evidence integrity** — append-only SQLite records with per-tenant sequence numbers and a SHA-256 hash chain.
 - **Replay and decision reports** — reconstruction and verification of recorded execution events.
 - **Human Gate** — second-identity review paths bound to the evidence-chain tip; approval is not deployment authorization.
-- **Business workflows** — controlled invoice processing and Stripe Checkout/webhook handling.
+- **Business workflows** — controlled invoice processing and separate Stripe and Revolut Merchant Checkout/webhook adapters.
 - **Operational verification** — Docker health checks, automated tests, and GitHub Actions security, runtime, and provenance gates.
 
 ## Technology stack
@@ -23,7 +23,7 @@ This repository is the canonical OLA runtime source. A successful test or CI wor
 - **Persistence:** SQLAlchemy with SQLite for the current application database.
 - **Runtime packaging:** Docker on Debian 13 slim, running as an unprivileged user.
 - **Testing:** pytest and HTTPX.
-- **Payments:** Stripe Checkout and signed webhook integration.
+- **Payments:** Stripe Checkout plus an isolated Revolut Merchant API adapter with signed webhooks and optional Ed25519 API request signing.
 - **CI/CD and assurance:** GitHub Actions, CodeQL, runtime tests, and provenance/evidence workflows.
 
 The repository does not currently declare PostgreSQL, Supabase, NumPy, or OpenTelemetry as runtime dependencies. Do not infer those technologies from the broader product roadmap.
@@ -32,7 +32,7 @@ The repository does not currently declare PostgreSQL, Supabase, NumPy, or OpenTe
 
 The current source tree contains:
 
-- `app/` — FastAPI application, tenant/API-key handling, agent runtime, NINA orchestration, IGOR verification, execution safety gate, Human Gate decision model, evidence persistence, replay, and Stripe checkout/webhook integration.
+- `app/` — FastAPI application, tenant/API-key handling, agent runtime, NINA orchestration, IGOR verification, execution safety gate, Human Gate decision model, evidence persistence, replay, and payment-provider adapters.
 - `evidence_graph.py` — a separate SQLite-backed Evidence Graph projection module. The package metadata currently describes this module; it is not a complete description of the whole FastAPI application.
 - `tests/` — unit and integration tests for runtime, evidence, agent controls, replay, payment handling, and related contracts.
 - `scripts/` — runtime, provenance, stress, continuity, and evidence verification helpers.
@@ -63,8 +63,11 @@ The inspected application source defines these HTTP routes:
 | GET | `/health` | Basic process health response used by the container health check. |
 | POST | `/chat` | Tenant-authenticated chat surface. |
 | POST | `/checkout` | Creates a Stripe Checkout Session when configured. |
-| GET | `/payment-success` | Retrieves and checks a Checkout Session and its matching webhook execution. |
+| GET | `/payment-success` | Retrieves and checks a Stripe Checkout Session and its matching webhook execution. |
 | POST | `/stripe/webhook` | Verifies the Stripe signature and processes the checkout event. |
+| POST | `/revolut/checkout` | Creates a tenant-bound Revolut Merchant order when configured. |
+| GET | `/revolut/payment-success` | Returns coarse OLA status; the browser redirect is not payment evidence. |
+| POST | `/revolut/webhook` | Verifies the Revolut signature, re-fetches the Merchant order, and records completed payment evidence. |
 | POST | `/evidence` | Appends tenant-submitted evidence, while rejecting reserved internal evidence types. |
 | GET | `/evidence/{record_id}` | Reads one evidence record within the authenticated tenant boundary. |
 | POST | `/audit` | Runs the currently supported controlled fault-and-recovery audit scenario. |
@@ -159,6 +162,16 @@ The signed webhook accepts only sandbox events. It retrieves the session from St
 
 No live Stripe payment or production checkout is implied by these code paths or their mocked tests. Product pricing and commercial approval remain separate decisions.
 
+## Revolut Merchant API configuration
+
+The isolated Revolut Merchant API adapter is available on the feature branch `feat/revolut-merchant-payments-v1`; it is not part of `main` and is not approved for live customer payments. See [docs/revolut-merchant-payments.md](docs/revolut-merchant-payments.md) for the full endpoint, secret, signing, migration, recovery, and verification contract.
+
+The adapter requires a configured amount in minor currency units (`OLA_REVOLUT_AMOUNT_MINOR`) and currency (`OLA_REVOLUT_CURRENCY`); the browser cannot choose the price. It uses `REVOLUT_MERCHANT_API_KEY`, `REVOLUT_WEBHOOK_SECRET`, `REVOLUT_ENVIRONMENT=sandbox|production`, and `OLA_PUBLIC_BASE_URL` (HTTPS). Webhook key rotation supports `REVOLUT_WEBHOOK_SECRET_PREVIOUS` or `REVOLUT_WEBHOOK_SECRETS`.
+
+If the Merchant API key has signing enabled, configure `REVOLUT_API_SIGNING_REQUIRED=true` and `REVOLUT_API_SIGNING_PRIVATE_KEY_PEM`. If it does not have signing enabled, explicitly configure `REVOLUT_API_SIGNING_REQUIRED=false` and do not provide a signing key. Production requires an explicit signing-mode declaration. Live payments additionally require `REVOLUT_ENVIRONMENT=production` and `REVOLUT_LIVE_PAYMENTS_ENABLED=true`; these are guards, not release authorization.
+
+Only a signed `ORDER_COMPLETED` notification followed by a successful authoritative Merchant API order lookup can move an OLA order to `PAID_PENDING_REVIEW`. The amount, currency, automatic capture, external reference, tenant, request hash, and offer/product bindings are checked. `ORDER_AUTHORISED` is not accepted as a completed payment. The payment proof remains separate from the independent Human Gate and single-attempt NINA worker. A timeout during order creation is treated as ambiguous and blocked for manual reconciliation rather than silently creating another order.
+
 ## Verification and release status
 
 Use the GitHub Actions workflows and the scripts in `scripts/` as evidence sources, but inspect each run against the exact commit SHA being evaluated. A workflow file existing in the repository is not evidence that it passed.
@@ -170,7 +183,7 @@ Before any production claim, independently verify at minimum:
 3. container build and runtime health;
 4. evidence-chain integrity and replay/tamper checks;
 5. provenance and release artifact attestations;
-6. real Stripe checkout, signed webhook, confirmed payment, execution, and customer deliverable evidence;
+6. real checkout for the selected provider, signed webhook, confirmed provider order, execution, and customer deliverable evidence;
 7. the required human approval and production authorization.
 
 Until all required evidence is present, describe production readiness as `UNKNOWN`, `PARTIAL`, or `BLOCKED` as appropriate — never infer `VERIFIED` from documentation or workflow definitions.

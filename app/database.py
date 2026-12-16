@@ -503,9 +503,14 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         },
         "ola_evidence_chain_modes": {"tenant_id", "last_seq", "v5_activated"},
         "stripe_events": {"id", "event_id", "status", "run_id", "task", "result_json"},
+        "revolut_events": {
+            "id", "event_key", "provider_order_id", "event_type", "status",
+            "result_json", "created_at",
+        },
         "checkout_orders": {
             "id", "tenant_id", "idempotency_key_hash", "request_hash", "task", "status",
-            "created_at", "stripe_session_id", "checkout_url", "payment_event_id",
+            "created_at", "payment_provider", "provider_order_id", "provider_amount_minor",
+            "provider_currency", "stripe_session_id", "checkout_url", "payment_event_id",
             "payment_result_json",
         },
         "checkout_order_controls": {
@@ -567,8 +572,10 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         "api_keys": {("key_hash",)},
         "evidence_records": {("tenant_id", "seq")},
         "stripe_events": {("event_id",)},
+        "revolut_events": {("event_key",)},
         "checkout_orders": {
             ("tenant_id", "idempotency_key_hash"),
+            ("provider_order_id",),
             ("stripe_session_id",),
             ("payment_event_id",),
         },
@@ -593,6 +600,9 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
         applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_paid_order_report_review_v3"}).first()
+        revolut_schema_applied = conn.execute(text(
+            "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
+        ), {"version": "ola_revolut_merchant_v1"}).first()
         v5_guard_applied = conn.execute(text(
             "SELECT 1 FROM ola_schema_migrations WHERE version = :version"
         ), {"version": "ola_evidence_v5_monotonic_writer_v1"}).first()
@@ -622,7 +632,7 @@ def verify_postgres_schema(bind, *, enforce_runtime_privileges=True):
             """)).one()
         else:
             evidence_privileges = (False, False, False, False, False, False, False, False, False)
-    if applied is None or v5_guard_applied is None:
+    if applied is None or revolut_schema_applied is None or v5_guard_applied is None:
         raise RuntimeError("PostgreSQL schema migration version is missing")
     if enforce_runtime_privileges and any(evidence_privileges[:3]):
         raise RuntimeError("PostgreSQL runtime role must not have UPDATE, DELETE or TRUNCATE on evidence_records")
@@ -699,6 +709,15 @@ def _migrate_sqlite_private_order_tasks(bind):
     with bind.begin() as conn:
         if "task" not in order_columns:
             conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN task TEXT")
+        if "payment_provider" not in order_columns:
+            conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN payment_provider VARCHAR(24) NOT NULL DEFAULT 'stripe'")
+        if "provider_order_id" not in order_columns:
+            conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN provider_order_id VARCHAR(255)")
+        if "provider_amount_minor" not in order_columns:
+            conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN provider_amount_minor INTEGER")
+        if "provider_currency" not in order_columns:
+            conn.exec_driver_sql("ALTER TABLE checkout_orders ADD COLUMN provider_currency VARCHAR(3)")
+        conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_checkout_orders_provider_order_id ON checkout_orders (provider_order_id)")
         if "role" not in api_key_columns:
             conn.exec_driver_sql("ALTER TABLE api_keys ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'tenant'")
         conn.exec_driver_sql("""
@@ -746,6 +765,11 @@ def migrate_postgres_schema(target_engine):
         """))
         Base.metadata.create_all(bind=conn)
         conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS task TEXT"))
+        conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS payment_provider VARCHAR(24) NOT NULL DEFAULT 'stripe'"))
+        conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(255)"))
+        conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS provider_amount_minor INTEGER"))
+        conn.execute(text("ALTER TABLE checkout_orders ADD COLUMN IF NOT EXISTS provider_currency VARCHAR(3)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_checkout_orders_provider_order_id ON checkout_orders (provider_order_id)"))
         conn.execute(text("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'tenant'"))
         conn.execute(text("""
             UPDATE checkout_orders AS orders
@@ -787,6 +811,14 @@ def migrate_postgres_schema(target_engine):
         """), {
             "version": "ola_evidence_v5_monotonic_writer_v1",
             "description": "Install database-enforced per-tenant monotonic V5 evidence writer mode",
+        })
+        conn.execute(text("""
+            INSERT INTO ola_schema_migrations(version, description)
+            VALUES (:version, :description)
+            ON CONFLICT (version) DO NOTHING
+        """), {
+            "version": "ola_revolut_merchant_v1",
+            "description": "Add provider-neutral checkout references and durable Revolut Merchant webhook inbox",
         })
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
 
