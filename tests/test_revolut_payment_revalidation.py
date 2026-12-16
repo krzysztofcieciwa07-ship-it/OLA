@@ -470,3 +470,75 @@ def test_worker_post_claim_rechecks_missed_refunds_before_nina(monkeypatch):
     assert job.attempt_count == 1
     assert order.status == "REFUND_PENDING"
     assert control.status == "REFUND_PENDING"
+
+
+def test_human_gate_fails_closed_when_refund_discovery_is_incomplete(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: _authoritative(seed, refunded_amount=0),
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": False,
+            "backlog": 0,
+            "results": [],
+        },
+    )
+
+    response = _approve(seed)
+
+    assert response.status_code == 503, response.text
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        job = db.scalar(select(CheckoutExecutionJob).where(
+            CheckoutExecutionJob.order_id == seed["order_id"]
+        ))
+        approvals = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "human.revenue_execution_approval",
+        )).all()
+    assert order.status == "PAID_PENDING_REVIEW"
+    assert job is None
+    assert approvals == []
+
+
+def test_worker_fails_closed_when_refund_discovery_is_incomplete(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    approved = _approve(seed)
+    assert approved.status_code == 200, approved.text
+    job_id = approved.json()["execution_job_id"]
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: _authoritative(seed, refunded_amount=0),
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_discover_missing_revolut_refunds",
+        lambda **kwargs: {
+            "scan_complete": False,
+            "backlog": 0,
+            "results": [],
+        },
+    )
+    calls = []
+
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(
+            job_id,
+            runner=lambda *args, **kwargs: calls.append(True) or {},
+        )
+
+    assert exc.value.code == 503
+    assert exc.value.order_status == "REFUND_PENDING"
+    assert calls == []
+    with SessionLocal() as db:
+        job = db.get(CheckoutExecutionJob, job_id)
+        order = db.get(CheckoutOrder, seed["order_id"])
+    assert job.status == "QUEUED"
+    assert job.attempt_count == 0
+    assert order.status == "PAID_PENDING_REVIEW"
