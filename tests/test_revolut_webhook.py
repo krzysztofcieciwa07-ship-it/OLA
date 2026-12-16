@@ -1324,8 +1324,12 @@ def test_revolut_checkout_does_not_regress_paid_state_when_webhook_wins_create_r
     from app import main as main_module
 
     seed = _seed_order(state="CREATING")
+    idempotency_key = "webhook-race-12345"
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
+        order.idempotency_key_hash = hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest()
         order.provider_order_id = None
         order.checkout_url = None
         db.commit()
