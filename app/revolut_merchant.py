@@ -561,6 +561,7 @@ def _process_revolut_refund_event(
                     if not isinstance(payment_state, dict):
                         payment_state = {}
                     if "previous_payment_status" not in pending_snapshot:
+                        pending_result["previous_payment_result_json"] = live_order.payment_result_json
                         pending_result["previous_payment_status"] = payment_state.get("status")
                         pending_result["previous_payment_value"] = payment_state.get("payment")
                         pending_result["previous_execution_authorized"] = payment_state.get("execution_authorized", False)
@@ -722,6 +723,7 @@ def _process_revolut_refund_event(
             payment_result = {}
         if payment_status:
             order.status = payment_status
+            payment_result.pop("refund_pending", None)
             payment_result.update({
                 "status": payment_status,
                 "provider": "revolut",
@@ -758,18 +760,22 @@ def _process_revolut_refund_event(
                 result["next_gate"] = "MANUAL_RECONCILIATION"
         elif order.status == "REFUND_PENDING":
             order.status = prior_order_status
-            payment_result["status"] = pending_snapshot.get(
-                "previous_payment_status", prior_order_status
-            )
-            payment_result["payment"] = pending_snapshot.get("previous_payment_value", "CONFIRMED")
-            payment_result["execution_authorized"] = pending_snapshot.get(
-                "previous_execution_authorized", False
-            )
-            payment_result["next_gate"] = pending_snapshot.get(
-                "previous_next_gate", "HUMAN_REVIEW"
-            )
-            payment_result.pop("refund_pending", None)
-            order.payment_result_json = canonical_json(payment_result)
+            previous_payment_json = pending_snapshot.get("previous_payment_result_json")
+            if isinstance(previous_payment_json, str):
+                order.payment_result_json = previous_payment_json
+            else:
+                payment_result["status"] = pending_snapshot.get(
+                    "previous_payment_status"
+                ) or prior_order_status
+                payment_result["payment"] = pending_snapshot.get("previous_payment_value") or "CONFIRMED"
+                payment_result["execution_authorized"] = pending_snapshot.get(
+                    "previous_execution_authorized", False
+                )
+                payment_result["next_gate"] = pending_snapshot.get(
+                    "previous_next_gate"
+                ) or "HUMAN_REVIEW"
+                payment_result.pop("refund_pending", None)
+                order.payment_result_json = canonical_json(payment_result)
             control = db.scalar(select(CheckoutOrderControl).where(
                 CheckoutOrderControl.order_id == ola_order_id,
                 CheckoutOrderControl.tenant_id == tenant_id,
