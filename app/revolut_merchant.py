@@ -354,7 +354,7 @@ def assert_revolut_payment_current(order: CheckoutOrder) -> dict:
 
     with SessionLocal() as db:
         pending_events = db.scalars(select(RevolutEvent).where(
-            RevolutEvent.status == "PENDING",
+            RevolutEvent.status.in_(("PENDING", "PROCESSING")),
             RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
         )).all()
         for pending_event in pending_events:
@@ -438,7 +438,40 @@ def _process_revolut_refund_event(
                 pending_snapshot = {}
         if not isinstance(pending_snapshot, dict):
             pending_snapshot = {}
-        prior_order_status = pending_snapshot.get("previous_order_status", order.status)
+        # A payment may have more than one partial refund in flight. All refund
+        # inbox entries for the same OLA order must share the original pre-refund
+        # snapshot, never snapshot REFUND_PENDING as the baseline.
+        sibling_pending_snapshot = {}
+        sibling_rows = db.scalars(
+            select(RevolutEvent)
+            .where(
+                RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+                RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+                RevolutEvent.event_key != event_key,
+            )
+            .order_by(RevolutEvent.created_at.asc())
+        ).all()
+        for sibling in sibling_rows:
+            try:
+                sibling_payload = json.loads(sibling.result_json or "{}")
+            except (ValueError, TypeError):
+                continue
+            if (
+                isinstance(sibling_payload, dict)
+                and sibling_payload.get("provider_order_id") == related_order_id
+                and sibling_payload.get("order_id") == order.id
+            ):
+                sibling_pending_snapshot = sibling_payload
+                break
+
+        def previous_snapshot_value(name, fallback=None):
+            if name in pending_snapshot:
+                return pending_snapshot[name]
+            if name in sibling_pending_snapshot:
+                return sibling_pending_snapshot[name]
+            return fallback
+
+        prior_order_status = previous_snapshot_value("previous_order_status", order.status)
         prior_control_status = pending_snapshot.get(
             "previous_control_status", control.status if control is not None else None
         )
@@ -512,19 +545,21 @@ def _process_revolut_refund_event(
                     "currency": currency,
                     "first_seen_at": first_seen_at,
                     "last_checked_at": now,
-                    "previous_order_status": pending_snapshot.get("previous_order_status", order.status),
-                    "previous_control_status": pending_snapshot.get(
+                    "previous_order_status": previous_snapshot_value("previous_order_status", order.status),
+                    "previous_control_status": previous_snapshot_value(
                         "previous_control_status", control.status if control is not None else None
                     ),
-                    "previous_job_status": pending_snapshot.get(
+                    "previous_job_status": previous_snapshot_value(
                         "previous_job_status", job.status if job is not None else "NOT_CREATED"
                     ),
-                    "previous_payment_result_json": pending_snapshot.get("previous_payment_result_json"),
-                    "previous_payment_status": pending_snapshot.get("previous_payment_status"),
-                    "previous_payment_value": pending_snapshot.get("previous_payment_value"),
-                    "previous_execution_authorized": pending_snapshot.get("previous_execution_authorized", False),
-                    "previous_next_gate": pending_snapshot.get("previous_next_gate"),
-                    "execution_in_progress": job is not None and job.status == "RUNNING",
+                    "previous_payment_result_json": previous_snapshot_value("previous_payment_result_json"),
+                    "previous_payment_status": previous_snapshot_value("previous_payment_status"),
+                    "previous_payment_value": previous_snapshot_value("previous_payment_value"),
+                    "previous_execution_authorized": previous_snapshot_value("previous_execution_authorized", False),
+                    "previous_next_gate": previous_snapshot_value("previous_next_gate"),
+                    "execution_in_progress": previous_snapshot_value(
+                        "execution_in_progress", job is not None and job.status == "RUNNING"
+                    ),
                     "manual_reconciliation_required": now - first_seen_at >= 172800,
                 }
                 if pending is None:
@@ -560,15 +595,25 @@ def _process_revolut_refund_event(
                     if live_control is not None and live_control.status != "REFUND_PENDING":
                         pending_result["previous_control_status"] = live_control.status
                     if live_job is not None:
-                        pending_result["previous_job_status"] = live_job.status
-                        pending_result["execution_in_progress"] = live_job.status == "RUNNING"
+                        if (
+                            "previous_job_status" not in pending_snapshot
+                            and "previous_job_status" not in sibling_pending_snapshot
+                        ):
+                            pending_result["previous_job_status"] = live_job.status
+                        pending_result["execution_in_progress"] = (
+                            pending_result.get("execution_in_progress", False)
+                            or live_job.status == "RUNNING"
+                        )
                     try:
                         payment_state = json.loads(live_order.payment_result_json or "{}")
                     except (ValueError, TypeError):
                         payment_state = {}
                     if not isinstance(payment_state, dict):
                         payment_state = {}
-                    if "previous_payment_status" not in pending_snapshot:
+                    if (
+                        "previous_payment_status" not in pending_snapshot
+                        and "previous_payment_status" not in sibling_pending_snapshot
+                    ):
                         pending_result["previous_payment_result_json"] = live_order.payment_result_json
                         pending_result["previous_payment_status"] = payment_state.get("status")
                         pending_result["previous_payment_value"] = payment_state.get("payment")
@@ -728,7 +773,49 @@ def _process_revolut_refund_event(
             payment_result = {}
         if not isinstance(payment_result, dict):
             payment_result = {}
-        if payment_status:
+
+        # Do not release the order while another refund for the same payment
+        # is still pending or was interrupted during finalization.
+        sibling_rows = db.scalars(
+            select(RevolutEvent)
+            .where(
+                RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+                RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+                RevolutEvent.event_key != event_key,
+            )
+        ).all()
+        has_other_pending_refund = False
+        for sibling in sibling_rows:
+            try:
+                sibling_payload = json.loads(sibling.result_json or "{}")
+            except (ValueError, TypeError):
+                continue
+            if (
+                isinstance(sibling_payload, dict)
+                and sibling_payload.get("provider_order_id") == related_order_id
+                and sibling_payload.get("order_id") == ola_order_id
+            ):
+                has_other_pending_refund = True
+                break
+
+        if has_other_pending_refund:
+            order.status = "REFUND_PENDING"
+            payment_result.update({
+                "status": "REFUND_PENDING",
+                "payment": "REFUND_PENDING",
+                "execution_authorized": False,
+                "next_gate": "REFUND_RECONCILIATION",
+            })
+            order.payment_result_json = canonical_json(payment_result)
+            control = db.scalar(select(CheckoutOrderControl).where(
+                CheckoutOrderControl.order_id == ola_order_id,
+                CheckoutOrderControl.tenant_id == tenant_id,
+            ))
+            if control is not None:
+                control.status = "REFUND_PENDING"
+            result["status"] = "REFUND_PENDING"
+            result["next_gate"] = "REFUND_RECONCILIATION"
+        elif payment_status:
             order.status = payment_status
             payment_result.pop("refund_pending", None)
             payment_result.update({
@@ -840,7 +927,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         pending_rows = db.scalars(
             select(RevolutEvent)
             .where(
-                RevolutEvent.status == "PENDING",
+                RevolutEvent.status.in_(("PENDING", "PROCESSING")),
                 RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
             )
             .order_by(RevolutEvent.created_at.asc())
@@ -866,7 +953,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
         except Exception as exc:
             with SessionLocal() as db:
                 row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
-                if row is not None and row.status == "PENDING":
+                if row is not None and row.status in {"PENDING", "PROCESSING"}:
                     try:
                         stored = json.loads(row.result_json or "{}")
                     except (ValueError, TypeError):
