@@ -1251,3 +1251,55 @@ def test_revolut_order_list_discovery_uses_provider_created_at_for_overdue_pendi
     stored = json.loads(event.result_json)
     assert stored["first_seen_at"] == now - 49 * 3600
     assert stored["manual_reconciliation_required"] is True
+
+
+def test_revolut_order_list_discovery_follows_next_page_token(monkeypatch):
+    from urllib.parse import parse_qs
+    from app.revolut_merchant import _list_revolut_orders_window
+
+    token = str(uuid.uuid4())
+    requests = []
+
+    def fake_api_request(method, path, payload=None, *, query=""):
+        assert method == "GET"
+        assert path == "/api/orders"
+        params = parse_qs(query)
+        requests.append(params)
+        if len(requests) == 1:
+            assert "page_token" not in params
+            return {
+                "orders": [{"id": str(uuid.uuid4())} for _ in range(100)],
+                "next_page_token": token,
+            }
+        assert params["page_token"] == [token]
+        return {"orders": [{"id": str(uuid.uuid4())}], "next_page_token": None}
+
+    monkeypatch.setattr(revolut_merchant, "_api_request", fake_api_request)
+    budget = {"requests": 0, "max_requests": 16}
+    orders = _list_revolut_orders_window(1_000, 61_000, budget=budget)
+
+    assert len(orders) == 101
+    assert budget["requests"] == 2
+    assert len(requests) == 2
+
+
+def test_revolut_order_list_discovery_rejects_repeated_page_token(monkeypatch):
+    from app.revolut_merchant import _list_revolut_orders_window
+
+    token = str(uuid.uuid4())
+    calls = []
+
+    def fake_api_request(*args, **kwargs):
+        calls.append(1)
+        return {
+            "orders": [],
+            "next_page_token": token,
+        }
+
+    monkeypatch.setattr(revolut_merchant, "_api_request", fake_api_request)
+    budget = {"requests": 0, "max_requests": 16}
+
+    with pytest.raises(RuntimeError, match="pagination token repeated"):
+        _list_revolut_orders_window(1_000, 61_000, budget=budget)
+
+    assert len(calls) == 2
