@@ -2091,3 +2091,93 @@ def test_revolut_order_discovery_recovers_missing_terminal_payment_webhook(
     assert second["discovered_terminal_payments"] == 0
     assert second["results"] == []
     assert detail_calls == [seed["provider_order_id"]]
+
+
+@pytest.mark.parametrize(
+    ("provider_state", "terminal_status", "event_type"),
+    [
+        ("cancelled", "CHECKOUT_CANCELLED", "ORDER_CANCELLED"),
+        ("failed", "CHECKOUT_FAILED", "ORDER_FAILED"),
+    ],
+)
+def test_revolut_order_list_discovery_backfills_terminal_payment_without_webhook(
+    monkeypatch, provider_state, terminal_status, event_type
+):
+    now = int(time.time())
+    seed = _seed_order(state="CHECKOUT_CREATED")
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 300))
+    summary = {
+        "id": seed["provider_order_id"],
+        "type": "payment",
+        "state": provider_state,
+        "created_at": created_at,
+    }
+    detail = _authoritative_order(seed, state=provider_state)
+
+    monkeypatch.setattr(
+        revolut_merchant,
+        "_api_request",
+        lambda method, path, payload=None, *, query="": {"orders": [summary]},
+    )
+    monkeypatch.setattr(
+        revolut_merchant,
+        "retrieve_revolut_order",
+        lambda provider_id: detail if provider_id == seed["provider_order_id"] else pytest.fail(
+            f"unexpected provider order lookup: {provider_id}"
+        ),
+    )
+
+    discovery = revolut_merchant._discover_missing_revolut_refunds(
+        now=now, limit=5,
+    )
+
+    assert discovery["scan_complete"] is True
+    assert discovery["terminal_candidates"] == 1
+    assert discovery["discovered_terminal_payments"] == 1
+    result = discovery["results"][0]
+    assert result["status"] == terminal_status
+    with SessionLocal() as db:
+        order = db.get(CheckoutOrder, seed["order_id"])
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        event = db.scalar(select(RevolutEvent).where(
+            RevolutEvent.event_key == f"revolut:{seed['provider_order_id']}:{event_type}"
+        ))
+        proofs = db.scalars(select(EvidenceRecord).where(
+            EvidenceRecord.tenant_id == seed["tenant_id"],
+            EvidenceRecord.record_type == "revolut.payment_terminal",
+        )).all()
+    assert order.status == terminal_status
+    assert control.status == terminal_status
+    assert event is not None and event.status == "COMPLETED"
+    assert len(proofs) == 1
+
+
+@pytest.mark.parametrize(
+    ("checkout_status", "expected_payment"),
+    [
+        ("CHECKOUT_CANCELLED", "CANCELLED"),
+        ("CHECKOUT_FAILED", "FAILED"),
+    ],
+)
+def test_revolut_payment_success_reports_terminal_checkout_state(
+    monkeypatch, checkout_status, expected_payment
+):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    seed = _seed_order(state=checkout_status)
+    response = TestClient(app).get(
+        "/revolut/payment-success",
+        params={"order_id": seed["order_id"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": checkout_status,
+        "payment": expected_payment,
+        "execution": "NOT_STARTED",
+        "execution_authorized": False,
+        "next_gate": "NEW_CHECKOUT_REQUIRED",
+    }
