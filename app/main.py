@@ -1260,6 +1260,7 @@ async def revolut_webhook(
     )
 
 
+@app.post("/internal/revolut/reconcile")
 @app.post("/internal/revolut/refunds/reconcile")
 def reconcile_revolut_refunds(
     limit: int = 10,
