@@ -13,6 +13,7 @@ from .igor_evidence_verifier import verify_chain, trusted_record
 from .models import ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
+from .revolut_merchant import RevolutPaymentStateError, assert_revolut_payment_current
 
 
 class PaidOrderApprovalRejected(ValueError):
@@ -149,6 +150,14 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
         or control.payment_evidence_id != evidence_id
     ):
         raise PaidOrderApprovalRejected(409, "payment evidence is bound to a different order or session")
+
+    if provider == "revolut":
+        try:
+            assert_revolut_payment_current(order)
+        except RevolutPaymentStateError as exc:
+            raise PaidOrderApprovalRejected(
+                exc.code, "authoritative Revolut payment is not eligible for Human Gate approval"
+            ) from exc
 
     existing_approval = []
     for record in records:
