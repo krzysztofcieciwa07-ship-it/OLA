@@ -106,25 +106,26 @@ def _payload(seed: dict, *, event_type: str = "ORDER_COMPLETED", ext_ref: str | 
     return json.dumps(event, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
-def _enable_webhook_secrets(monkeypatch):
+def _enable_webhook_secrets(monkeypatch, *, stub_discovery: bool = True):
     monkeypatch.setenv("REVOLUT_WEBHOOK_SECRET", SECRET)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRET_PREVIOUS", raising=False)
     monkeypatch.delenv("REVOLUT_WEBHOOK_SECRETS", raising=False)
-    # Existing inbox tests exercise webhook/retry state transitions separately
-    # from the real order-list discovery integration tests below.
-    monkeypatch.setattr(
-        revolut_merchant,
-        "_discover_missing_revolut_refunds",
-        lambda **kwargs: {
-            "scan_complete": True,
-            "scan_requests": 0,
-            "listed_orders": 0,
-            "refund_candidates": 0,
-            "discovered": 0,
-            "backlog": 0,
-            "results": [],
-        },
-    )
+    if stub_discovery:
+        # Inbox state tests stay independent of the order-list discovery integration.
+        monkeypatch.setattr(
+            revolut_merchant,
+            "_discover_missing_revolut_refunds",
+            lambda **kwargs: {
+                "scan_complete": True,
+                "scan_deferred": False,
+                "scan_requests": 0,
+                "listed_orders": 0,
+                "refund_candidates": 0,
+                "discovered": 0,
+                "backlog": 0,
+                "results": [],
+            },
+        )
 
 
 def test_revolut_signature_accepts_valid_exact_raw_payload():
@@ -1150,7 +1151,7 @@ def test_revolut_order_list_discovery_fails_closed_when_request_budget_exhausts(
 
 
 def test_revolut_order_list_discovery_backfills_refund_without_webhook(monkeypatch):
-    _enable_webhook_secrets(monkeypatch)
+    _enable_webhook_secrets(monkeypatch, stub_discovery=False)
     now = int(time.time())
     seed = _seed_order(state="PAID_PENDING_REVIEW")
     refund_order_id = str(uuid.uuid4())
@@ -1206,7 +1207,7 @@ def test_revolut_order_list_discovery_backfills_refund_without_webhook(monkeypat
 
 
 def test_revolut_order_list_discovery_uses_provider_created_at_for_overdue_pending_refund(monkeypatch):
-    _enable_webhook_secrets(monkeypatch)
+    _enable_webhook_secrets(monkeypatch, stub_discovery=False)
     now = int(time.time())
     seed = _seed_order(state="PAID_PENDING_REVIEW")
     refund_order_id = str(uuid.uuid4())
