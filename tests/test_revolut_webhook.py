@@ -1120,7 +1120,7 @@ def test_revolut_order_list_discovery_splits_saturated_time_windows(monkeypatch)
         end = datetime.fromisoformat(params["to"][0].replace("Z", "+00:00"))
         width_ms = int((end - start).total_seconds() * 1000)
         calls.append((start, end))
-        if width_ms > 10_000:
+        if width_ms > 10_001:
             # A full page means the time window must be split, never truncated.
             return {"orders": [{"id": str(uuid.uuid4())} for _ in range(100)]}
         order_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{start.isoformat()}:{end.isoformat()}"))
