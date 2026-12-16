@@ -10,10 +10,14 @@ from sqlalchemy import select
 from .database import SessionLocal, begin_write_transaction
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
-from .models import ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+from .models import ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord, RevolutEvent
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
-from .revolut_merchant import RevolutPaymentStateError, assert_revolut_payment_current
+from .revolut_merchant import (
+    RevolutPaymentStateError,
+    assert_revolut_payment_current,
+    assert_no_pending_revolut_refund_inbox,
+)
 
 
 class PaidOrderApprovalRejected(ValueError):
@@ -40,12 +44,11 @@ def _records_for_tenant(db, tenant_id: str):
     return rows, records
 
 
-def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
-    order = db.scalar(
-        select(CheckoutOrder)
-        .where(CheckoutOrder.id == order_id)
-        .with_for_update()
-    )
+def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash, lock_rows=False):
+    order_query = select(CheckoutOrder).where(CheckoutOrder.id == order_id)
+    if lock_rows:
+        order_query = order_query.with_for_update()
+    order = db.scalar(order_query)
     if order is None or order.tenant_id != tenant_id:
         raise PaidOrderApprovalRejected(404, "paid order not found")
 
@@ -63,10 +66,13 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
     if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
         raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
 
-    control = db.scalar(select(CheckoutOrderControl).where(
+    control_query = select(CheckoutOrderControl).where(
         CheckoutOrderControl.order_id == order_id,
         CheckoutOrderControl.tenant_id == tenant_id,
-    ).with_for_update())
+    )
+    if lock_rows:
+        control_query = control_query.with_for_update()
+    control = db.scalar(control_query)
     if control is None or not control.requester_id:
         raise PaidOrderApprovalRejected(409, "order requester identity is not proven; manual reconciliation required")
     if control.requester_id == approver_id:
@@ -153,10 +159,10 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash):
 
     if provider == "revolut":
         try:
-            assert_revolut_payment_current(order)
+            assert_no_pending_revolut_refund_inbox(db, order)
         except RevolutPaymentStateError as exc:
             raise PaidOrderApprovalRejected(
-                exc.code, "authoritative Revolut payment is not eligible for Human Gate approval"
+                exc.code, "a pending or invalid Revolut refund blocks Human Gate approval"
             ) from exc
 
     existing_approval = []
@@ -214,11 +220,27 @@ def approve_paid_order(*, tenant_id: str, approver_id: str, order_id: str,
             approver_id=approver_id, tip_hash=tip_hash,
         )
 
+    # Re-check the provider immediately before the short locked Human Gate transaction.
+    # This includes bounded refund discovery and must never run while DB locks are held.
+    with SessionLocal() as db:
+        latest_order = db.get(CheckoutOrder, order_id)
+    if latest_order is not None and getattr(latest_order, "payment_provider", None) == "revolut":
+        try:
+            assert_revolut_payment_current(
+                latest_order,
+                discover_missing_refunds=True,
+            )
+        except RevolutPaymentStateError as exc:
+            raise PaidOrderApprovalRejected(
+                exc.code,
+                "Revolut payment or refund status changed before Human Gate approval",
+            ) from exc
+
     with SessionLocal() as db:
         begin_write_transaction(db, tenant_id=tenant_id)
         order, control, payment, checkout_proof, proof, proof_task, rows, records = _validate_paid_order(
             db, tenant_id=tenant_id, order_id=order_id,
-            approver_id=approver_id, tip_hash=tip_hash,
+            approver_id=approver_id, tip_hash=tip_hash, lock_rows=True,
         )
         provider = getattr(order, "payment_provider", "stripe") or "stripe"
         provider_order_id = order.provider_order_id if provider == "revolut" else order.stripe_session_id
