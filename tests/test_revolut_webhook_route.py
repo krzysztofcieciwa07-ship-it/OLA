@@ -68,3 +68,29 @@ def test_internal_refund_reconciliation_rejects_invalid_limit(monkeypatch):
         headers={"X-OLA-Worker-Token": token},
     )
     assert response.status_code == 400
+
+
+def test_canonical_revolut_reconcile_route_is_registered_and_protected(monkeypatch):
+    routes = {route.path for route in main.app.routes}
+    assert "/internal/revolut/reconcile" in routes
+
+    token = "revolut-reconcile-worker-" + ("w" * 40)
+    monkeypatch.setenv("OLA_EXECUTION_WORKER_TOKEN", token)
+    calls = []
+    monkeypatch.setattr(
+        main,
+        "reconcile_pending_revolut_refunds",
+        lambda *, limit: calls.append(limit) or {"status": "COMPLETED", "checked": 0},
+    )
+    client = TestClient(main.app)
+
+    denied = client.post("/internal/revolut/reconcile?limit=3")
+    assert denied.status_code == 401
+
+    accepted = client.post(
+        "/internal/revolut/reconcile?limit=3",
+        headers={"X-OLA-Worker-Token": token},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json() == {"status": "COMPLETED", "checked": 0}
+    assert calls == [3]
