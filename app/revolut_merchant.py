@@ -1435,6 +1435,61 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
             refund_order_id=provider_order_id,
             refund_order=provider_order,
         )
+    return _process_authoritative_revolut_payment(
+        event_type=event_type,
+        provider_order_id=provider_order_id,
+        ext_ref=ext_ref,
+        invalid_ext_ref=invalid_ext_ref,
+        provider_order=provider_order,
+    )
+
+
+def reconcile_revolut_payment_order(
+    provider_order_id: str,
+    *,
+    expected_ola_order_id: str | None = None,
+) -> dict:
+    """Reconcile a bound OLA payment from a fresh Merchant API order read, without a webhook."""
+    try:
+        normalized_provider_id = str(uuid.UUID(provider_order_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("invalid Revolut order ID") from exc
+    provider_order = retrieve_revolut_order(normalized_provider_id)
+    if not isinstance(provider_order, dict):
+        raise RuntimeError("Revolut returned an invalid order during payment reconciliation")
+    if provider_order.get("type") != "payment":
+        return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
+    if provider_order.get("state") != "completed":
+        return {"status": "PAYMENT_NOT_COMPLETED", "provider_order_id": normalized_provider_id}
+
+    with SessionLocal() as db:
+        order = db.scalar(select(CheckoutOrder).where(
+            CheckoutOrder.payment_provider == "revolut",
+            CheckoutOrder.provider_order_id == normalized_provider_id,
+        ))
+        if order is None:
+            return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
+        if expected_ola_order_id is not None and order.id != expected_ola_order_id:
+            raise RuntimeError("Revolut provider order does not match the expected OLA checkout")
+        ola_order_id = order.id
+
+    return _process_authoritative_revolut_payment(
+        event_type="ORDER_COMPLETED",
+        provider_order_id=normalized_provider_id,
+        ext_ref=ola_order_id,
+        invalid_ext_ref=False,
+        provider_order=provider_order,
+    )
+
+
+def _process_authoritative_revolut_payment(
+    *,
+    event_type: str,
+    provider_order_id: str,
+    ext_ref: str | None,
+    invalid_ext_ref: bool,
+    provider_order: dict,
+) -> dict:
     if event_type != "ORDER_COMPLETED":
         return {"status": "IGNORED", "event_type": event_type}
     if provider_order.get("state") != "completed":
