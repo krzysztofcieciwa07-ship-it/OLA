@@ -171,3 +171,71 @@ def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch
     state = json.loads(order.payment_result_json)
     assert state["payment"] == "PARTIALLY_REFUNDED"
     assert state["execution_authorized"] is False
+
+
+
+def test_pending_refund_pauses_queued_execution_and_failed_refund_restores_approval(monkeypatch):
+    seed = _seed_revolut_paid_order(monkeypatch)
+    current = {
+        "refund": {
+            "id": str(uuid.uuid4()),
+            "type": "refund",
+            "state": "processing",
+            "related_order_id": seed["provider_order_id"],
+            "amount": 500,
+            "currency": "EUR",
+        },
+        "original": _authoritative(seed, refunded_amount=0),
+    }
+
+    def retrieve(provider_id):
+        return current["refund"] if provider_id == current["refund"]["id"] else current["original"]
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
+    approved = _approve(seed)
+    assert approved.status_code == 200, approved.text
+    job_id = approved.json()["execution_job_id"]
+    refund_order_id = current["refund"]["id"]
+
+    pending = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_COMPLETED",
+        refund_order_id=refund_order_id,
+        refund_order=current["refund"],
+    )
+    assert pending["status"] == "REFUND_PENDING"
+    runner_calls = []
+    with pytest.raises(PaidOrderExecutionRejected) as exc:
+        execute_paid_order_job(
+            job_id,
+            runner=lambda *args, **kwargs: runner_calls.append((args, kwargs)) or {},
+        )
+    assert exc.value.code == 503
+    assert runner_calls == []
+    with SessionLocal() as db:
+        paused = db.get(CheckoutExecutionJob, job_id)
+        paused_order = db.get(CheckoutOrder, seed["order_id"])
+        paused_control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+    assert paused.status == "QUEUED"
+    assert paused.attempt_count == 0
+    assert paused_order.status == "REFUND_PENDING"
+    assert paused_control.status == "REFUND_PENDING"
+
+    current["refund"] = {**current["refund"], "state": "failed"}
+    failed = revolut_merchant._process_revolut_refund_event(
+        event_type="ORDER_PAYMENT_FAILED",
+        refund_order_id=refund_order_id,
+        refund_order=current["refund"],
+    )
+    assert failed["refund_status"] == "FAILED"
+    with SessionLocal() as db:
+        restored = db.get(CheckoutOrder, seed["order_id"])
+        restored_control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == seed["order_id"]
+        ))
+        restored_job = db.get(CheckoutExecutionJob, job_id)
+    assert restored.status == "PAID_PENDING_REVIEW"
+    assert restored_control.status == "APPROVED_FOR_EXECUTION"
+    assert restored_job.status == "QUEUED"
+    assert restored_job.attempt_count == 0
