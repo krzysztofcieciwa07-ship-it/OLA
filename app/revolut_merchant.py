@@ -1386,6 +1386,9 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("refund reconciliation limit must be between 1 and 20")
     checked_at = int(time.time()) if now is None else int(now)
+    # Reserve part of each bounded pass for new/missed webhook discovery so a
+    # large pending inbox cannot starve completed payments or newly created refunds.
+    inbox_limit = min(limit, max(1, limit // 2))
     with SessionLocal() as db:
         pending_rows = db.scalars(
             select(RevolutEvent)
@@ -1394,7 +1397,7 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
                 RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
             )
             .order_by(RevolutEvent.created_at.asc())
-            .limit(limit)
+            .limit(inbox_limit)
         ).all()
         candidates = [
             (row.provider_order_id, row.event_type, row.event_key)
