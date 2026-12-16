@@ -149,6 +149,27 @@ def _approve(ctx, *, key=None, tip_hash=None, reason="Reviewed payment and order
     )
 
 
+def test_paid_checkout_creation_requires_tenant_role(monkeypatch):
+    ctx = _seed_paid_order(monkeypatch)
+    client = TestClient(app)
+    for route, key in (
+        ("/checkout", ctx["approver_key"]),
+        ("/checkout", ctx["reviewer_key"]),
+        ("/revolut/checkout", ctx["approver_key"]),
+        ("/revolut/checkout", ctx["reviewer_key"]),
+    ):
+        response = client.post(
+            route,
+            headers={
+                "x-api-key": key,
+                "Idempotency-Key": f"role-check-{uuid.uuid4().hex}",
+            },
+            json={"task": "Synthetic requester-role authorization test."},
+        )
+        assert response.status_code == 403, (route, response.text)
+        assert "role 'tenant' is required" in response.text
+
+
 def test_paid_order_approval_requires_second_identity_and_binds_payment_and_tip(monkeypatch):
     ctx = _seed_paid_order(monkeypatch)
     response = _approve(ctx)
