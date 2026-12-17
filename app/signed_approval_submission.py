@@ -791,15 +791,8 @@ def accept_signed_paid_order_approval(
     ):
         raise SignedApprovalSubmissionRejected(409, "signed approval evidence tip is stale")
 
-    provider = getattr(order, "payment_provider", "stripe") or "stripe"
-    if provider not in {"stripe", "revolut"}:
-        raise SignedApprovalSubmissionRejected(409, "unsupported payment provider for signed approval")
-    provider_order_id = order.provider_order_id if provider == "revolut" else order.stripe_session_id
-    provider_event_id = payment.get("event_id")
-    checkout_record_type = f"{provider}.checkout_created"
-    payment_record_type = f"{provider}.payment_confirmed"
-    checkout_refs = [ref for ref in references if ref["record_type"] == checkout_record_type]
-    payment_refs = [ref for ref in references if ref["record_type"] == payment_record_type]
+    checkout_refs = [ref for ref in references if ref["record_type"] == "stripe.checkout_created"]
+    payment_refs = [ref for ref in references if ref["record_type"] == "stripe.payment_confirmed"]
     if (
         len(checkout_refs) != 1
         or len(payment_refs) != 1
@@ -819,12 +812,8 @@ def accept_signed_paid_order_approval(
         "approver_id": resolved_reviewer.principal_id,
         "approver_role": "execution_approver",
         "reason": payload["reason"],
-        "payment_provider": provider,
-        "provider_order_id": provider_order_id,
-        "provider_event_id": provider_event_id if provider == "revolut" else None,
-        "revolut_event_key": provider_event_id if provider == "revolut" else None,
-        "checkout_session_id": order.stripe_session_id if provider == "stripe" else None,
-        "stripe_event_id": provider_event_id if provider == "stripe" else None,
+        "checkout_session_id": order.stripe_session_id,
+        "stripe_event_id": payment["event_id"],
         "checkout_evidence_id": checkout_proof["id"],
         "checkout_evidence_hash": checkout_proof["record_hash"],
         "payment_evidence_id": payment_proof["id"],
