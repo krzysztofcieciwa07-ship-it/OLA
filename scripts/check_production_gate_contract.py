@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the G01-G19 release-gate contract, never issue production approval."""
+"""Validate G01-G19 declarations; never equate declarations with verified evidence."""
 import json
 import os
 import re
@@ -21,11 +21,12 @@ def validate(data, expected_sha):
             errors.append("gate entry is not an object")
             continue
         gate = entry.get("gate_id")
+        if not isinstance(gate, str) or gate not in GATES:
+            errors.append(f"unknown gate {gate!r}")
+            continue
         if gate in seen:
             errors.append(f"duplicate gate {gate}")
         seen.add(gate)
-        if gate not in GATES:
-            errors.append(f"unknown gate {gate}")
         missing = REQUIRED - entry.keys()
         if missing:
             errors.append(f"{gate}: missing {sorted(missing)}")
@@ -52,7 +53,7 @@ def main():
         raise SystemExit("TARGET_SOURCE_SHA must be a full lowercase 40-char commit SHA")
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("release-gates.json")
     if not path.is_file():
-        print("GATE_CONTRACT=BLOCKED: no signed release-gates.json supplied")
+        print("GATE_CONTRACT=BLOCKED: release-gates.json missing")
         return 1
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -60,17 +61,14 @@ def main():
         print(f"GATE_CONTRACT=FAIL: {exc}")
         return 1
     errors = validate(data, sha)
-    statuses = {g.get("gate_id"): g.get("status") for g in data["gates"] if isinstance(g, dict)}
-    report = {"candidate_sha": sha, "contract_valid": not errors, "gate_statuses": statuses, "errors": errors, "production_go": False}
+    statuses = {g["gate_id"]: g.get("status") for g in data["gates"] if isinstance(g, dict) and isinstance(g.get("gate_id"), str) and g["gate_id"] in GATES}
+    report = {"candidate_sha": sha, "contract_valid": not errors, "gate_statuses": statuses, "errors": errors, "evidence_independently_verified": False, "production_go": False}
     Path("gate-contract-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if errors:
         print("GATE_CONTRACT=FAIL: " + "; ".join(errors))
         return 1
-    if any(statuses.get(g) != "PASS" for g in GATES):
-        print("GATE_CONTRACT=BLOCKED: not all gates PASS")
-        return 1
-    print("GATE_CONTRACT=STRUCTURALLY_COMPLETE; production approval requires independent verification")
-    return 0
+    print("GATE_CONTRACT=BLOCKED: declarations are structurally valid but evidence provenance and approval are not independently verified")
+    return 1
 
 
 if __name__ == "__main__":
