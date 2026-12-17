@@ -1102,6 +1102,7 @@ def test_postgres_human_gate_membership_rls_and_immutable_guards(postgres_db):
 
 
 def test_postgres_human_gate_nonce_is_tenant_scoped_one_use_and_atomic(postgres_db):
+    from sqlalchemy import text
     from concurrent.futures import ThreadPoolExecutor
     from app.approval_nonce_ledger import (
         ApprovalNonceReplayError,
