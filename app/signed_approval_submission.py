@@ -1487,6 +1487,10 @@ def accept_signed_paid_order_report_approval(
     if {reference["id"] for reference in evidence_refs} != expected_ids:
         raise SignedApprovalSubmissionRejected(409, "signed report approval does not cite the exact execution and report evidence")
 
+    # Use one timestamp for both the immutable nonce ledger and report review
+    # row. Separate time reads could cross a second boundary and make the
+    # delivery verifier reject an otherwise valid approval.
+    reviewed_at = int(_utc_now().timestamp())
     nonce_row = PostgresApprovalNonceLedger().consume(
         db,
         tenant_id=tenant_id,
@@ -1497,10 +1501,8 @@ def accept_signed_paid_order_report_approval(
         resource_type="customer_report",
         resource_id=order_id,
         envelope_sha256=signed_envelope_sha256(envelope),
-        consumed_at=int(_utc_now().timestamp()),
+        consumed_at=reviewed_at,
     )
-
-    reviewed_at = int(_utc_now().timestamp())
     review = CheckoutReportReview(
         id=str(uuid.uuid4()),
         order_id=order_id,
