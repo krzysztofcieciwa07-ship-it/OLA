@@ -14,7 +14,10 @@ from app.main import app
 from app.models import ApiKey, CheckoutOrder, CheckoutOrderControl, Tenant, EvidenceRecord, CheckoutExecutionJob
 
 
-def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scope"):
+def _approve_signed(
+    ctx, monkeypatch, *, reason="Reviewed payment and order scope",
+    allow_sqlite_nonce_for_test=True,
+):
     """Build a test-only Signed Approval v1 record directly at the trusted test boundary."""
     import base64
     import json
@@ -29,6 +32,14 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
     from app.approval_contract_v1 import (
         oidc_subject_fingerprint, signing_input, validate_approval_semantics,
     )
+    from app.approval_nonce_ledger import PostgresApprovalNonceLedger
+    from app.database import engine
+    if allow_sqlite_nonce_for_test and engine.dialect.name == "sqlite":
+        # Explicit test adapter. Production signed execution is PostgreSQL-only.
+        monkeypatch.setattr(
+            PostgresApprovalNonceLedger, "consume",
+            lambda self, db, **kwargs: "test-only-sqlite-nonce-adapter",
+        )
     from app.database import SessionLocal, begin_write_transaction
     from app.evidence_writer import append_evidence_v4_locked
     from app.models import (

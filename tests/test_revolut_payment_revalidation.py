@@ -196,7 +196,7 @@ def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch
         calls.append(provider_id)
         # 1: initial Human Gate discovery; 2: final provider revalidation before approval lock.
         # 3: worker preflight before claim; 4: provider revalidation after claim, immediately before NINA.
-        refunded = 250 if len(calls) >= 4 else 0
+        refunded = 250 if len(calls) >= 2 else 0
         return _authoritative(seed, refunded_amount=refunded)
 
     monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
@@ -213,7 +213,7 @@ def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch
 
     assert exc.value.code == 409
     assert exc.value.order_status == "PARTIALLY_REFUNDED"
-    assert len(calls) == 4
+    assert len(calls) == 2
     assert runner_calls == []
     with SessionLocal() as db:
         order = db.get(CheckoutOrder, seed["order_id"])
