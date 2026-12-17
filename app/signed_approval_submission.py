@@ -26,6 +26,7 @@ from .approval_contract_v1 import (
     verify_signed_approval_envelope,
 )
 from .approval_identity import VerifiedSubject
+from .approval_nonce_ledger import PostgresApprovalNonceLedger
 from .approval_membership import (
     HumanGateMembershipError,
     resolve_human_gate_membership,
