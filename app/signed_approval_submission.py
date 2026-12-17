@@ -1440,7 +1440,6 @@ def accept_signed_paid_order_report_approval(
         locked_reviewer.principal_id != reviewer.principal_id
         or locked_reviewer.membership_version != reviewer.membership_version
         or locked_reviewer.role != reviewer.role
-        or locked_reviewer.active is not True
     ):
         raise SignedApprovalSubmissionRejected(403, "report reviewer membership changed before persistence")
 
