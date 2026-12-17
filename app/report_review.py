@@ -4,14 +4,17 @@ import json
 import re
 import time
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from .database import SessionLocal, begin_write_transaction
+from .database import SessionLocal, begin_write_transaction, lock_tenant_human_gate_memberships
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
+from .approval_contract_v1 import approval_is_current, validate_approval_semantics, verify_signed_approval_envelope
+from .signed_approval_runtime import _current_membership, _trusted_public_keys, _trusted_key_principals, signed_envelope_sha256
 from .models import (
     CheckoutExecutionJob,
     CheckoutOrder,
@@ -64,7 +67,9 @@ def _verified_report_digest(report):
     return computed if supplied == computed else None
 
 
-def _trusted_review_evidence(records, review, order_id):
+
+def _trusted_review_evidence(db, records, review, order_id):
+    """Verify the stored Ed25519 report approval and current OLA memberships."""
     matches = [row for row in records if row["id"] == review.approval_evidence_id]
     if len(matches) != 1:
         return False
@@ -72,16 +77,116 @@ def _trusted_review_evidence(records, review, order_id):
     if row["record_type"] != "human.customer_report_approval" or not trusted_record(row):
         return False
     try:
-        payload = json.loads(row["payload_json"])
-    except (ValueError, TypeError):
+        event = json.loads(row["payload_json"])
+        envelope = event.get("signed_approval_envelope")
+        if not isinstance(event, dict) or not isinstance(envelope, dict):
+            return False
+        payload = envelope["payload"]
+        reviewer = payload["reviewer"]
+        author = payload["author"]
+        prior = payload["prior_approvers"]
+        if not isinstance(prior, list) or len(prior) != 1:
+            return False
+        execution_approver = prior[0]
+
+        public_keys = _trusted_public_keys()
+        key_principals = _trusted_key_principals(public_keys)
+        verify_signed_approval_envelope(envelope, public_keys)
+        if key_principals.get(envelope["signature"]["key_id"]) != reviewer["principal_id"]:
+            return False
+
+        issued_at = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
+        validate_approval_semantics(payload, now=issued_at)
+        if not approval_is_current(payload, now=issued_at):
+            return False
+
+        tenant_id = review.tenant_id
+        if (
+            payload["tenant_id"] != tenant_id
+            or payload["request"]["action"] != "APPROVE_CUSTOMER_REPORT"
+            or payload["request"]["resource_type"] != "customer_report"
+            or payload["request"]["resource_id"] != order_id
+            or payload["request"]["sha256"] != review.report_sha256
+            or payload["effect"]["action"] != "RELEASE_REPORT_TO_ORIGINAL_REQUESTER"
+            or payload["effect"]["target_id"] != order_id
+            or payload["effect"]["target_sha256"] != review.report_sha256
+            or payload["decision"] != "ALLOW"
+            or payload["effect_authorized"] is not True
+            or author["role"] != "requester"
+            or reviewer["role"] != "report_reviewer"
+            or execution_approver["role"] != "execution_approver"
+            or reviewer["principal_id"] != review.reviewer_id
+            or event.get("reviewer_id") != review.reviewer_id
+            or event.get("report_sha256") != review.report_sha256
+            or event.get("reviewed_tip_hash") != review.reviewed_tip_hash
+            or event.get("decision") != "REPORT_APPROVED"
+            or event.get("approval_id") != payload["approval_id"]
+            or event.get("operation_id") != payload["operation_id"]
+            or event.get("nonce") != payload["nonce"]
+            or event.get("signed_approval_envelope_sha256") != signed_envelope_sha256(envelope)
+            or event.get("reviewed_at") != review.reviewed_at
+        ):
+            return False
+
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ))
+        if (
+            control is None
+            or author["principal_id"] != control.requester_id
+            or execution_approver["principal_id"] != control.signed_approval_principal_id
+            or event.get("requester_id") != control.requester_id
+            or event.get("execution_approver_id") != control.signed_approval_principal_id
+        ):
+            return False
+
+        by_id = {item["id"]: item for item in records}
+        references = payload["evidence"]["records"]
+        if not references or references[-1]["record_hash"] != payload["evidence"]["tip_hash"]:
+            return False
+        for reference in references:
+            stored = by_id.get(reference["id"])
+            if (
+                stored is None
+                or stored["seq"] != reference["sequence"]
+                or stored["record_type"] != reference["record_type"]
+                or stored["record_hash"] != reference["record_hash"]
+            ):
+                return False
+        approval_id = event.get("execution_approval_evidence_id")
+        completion_id = event.get("execution_completed_evidence_id")
+        if (
+            not isinstance(approval_id, str)
+            or not isinstance(completion_id, str)
+            or approval_id not in by_id
+            or completion_id not in by_id
+            or by_id[approval_id]["record_type"] != "human.revenue_execution_approval"
+            or by_id[completion_id]["record_type"] != "revenue.execution_completed"
+            or event.get("execution_approval_evidence_hash") != by_id[approval_id]["record_hash"]
+            or event.get("execution_completed_evidence_hash") != by_id[completion_id]["record_hash"]
+            or {item["id"] for item in references} != {
+                approval_id, completion_id, references[-1]["id"],
+            }
+        ):
+            return False
+
+        _current_membership(
+            db, author, expected_tenant=tenant_id,
+            expected_role="requester", label="report approval author",
+        )
+        _current_membership(
+            db, execution_approver, expected_tenant=tenant_id,
+            expected_role="execution_approver", label="prior execution approver",
+        )
+        _current_membership(
+            db, reviewer, expected_tenant=tenant_id,
+            expected_role="report_reviewer", label="report reviewer",
+        )
+        return True
+    except Exception:
         return False
-    return (
-        isinstance(payload, dict)
-        and payload.get("order_id") == order_id
-        and payload.get("reviewer_id") == review.reviewer_id
-        and payload.get("report_sha256") == review.report_sha256
-        and payload.get("decision") == "REPORT_APPROVED"
-    )
+
 
 def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str,
                               tip_hash: str, report_sha256: str, reason: str) -> dict:
@@ -228,10 +333,6 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
 
 
 def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: str) -> dict:
-    try:
-        require_human_gate_v1()
-    except HumanGateUnavailable as exc:
-        raise PaidReportReviewRejected(503, str(exc)) from exc
     with SessionLocal() as db:
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
@@ -252,8 +353,13 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
             raise PaidReportReviewRejected(409, "customer report has not been independently approved")
 
         begin_write_transaction(db, tenant_id=tenant_id)
+        lock_tenant_human_gate_memberships(db, tenant_id)
         order = db.scalar(select(CheckoutOrder).where(
             CheckoutOrder.id == order_id, CheckoutOrder.tenant_id == tenant_id,
+        ).with_for_update())
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
         ).with_for_update())
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == order_id,
@@ -265,7 +371,7 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         ).with_for_update())
         if review is None or review.status != "APPROVED" or job is None:
             raise PaidReportReviewRejected(409, "approved report or execution record is unavailable")
-        if order is None or order.tenant_id != tenant_id or control.requester_id != requester_id:
+        if order is None or order.tenant_id != tenant_id or control is None or control.requester_id != requester_id:
             raise PaidReportReviewRejected(403, "report is not bound to the original requester")
         try:
             job_result = json.loads(job.result_json or "")
@@ -283,7 +389,7 @@ def deliver_paid_order_report(*, tenant_id: str, requester_id: str, order_id: st
         chain_ok, chain_reason = verify_chain(records)
         if not chain_ok:
             raise PaidReportReviewRejected(409, f"tenant evidence chain is invalid: {chain_reason}")
-        if not _trusted_review_evidence(records, review, order_id):
+        if not _trusted_review_evidence(db, records, review, order_id):
             raise PaidReportReviewRejected(409, "trusted report approval evidence is missing or mismatched")
 
         if review.delivery_evidence_id:
