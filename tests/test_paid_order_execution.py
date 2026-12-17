@@ -415,7 +415,7 @@ def test_worker_fails_closed_when_sqlite_nonce_ledger_is_unavailable(monkeypatch
     from test_paid_order_approval import _seed_paid_order, _approve_signed
 
     ctx = _seed_paid_order(monkeypatch)
-    approved = _approve_signed(ctx, monkeypatch)
+    approved = _approve_signed(ctx, monkeypatch, allow_sqlite_nonce_for_test=False)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(
