@@ -1116,6 +1116,17 @@ def test_postgres_human_gate_nonce_is_tenant_scoped_one_use_and_atomic(postgres_
     ledger = PostgresApprovalNonceLedger()
     tenant_id = str(uuid.uuid4())
     other_tenant_id = str(uuid.uuid4())
+    # Both tenant IDs must exist because the nonce ledger has a real FK
+    # to tenants; the test uses two independent RLS scopes.
+    with migration_engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO tenants (id, name) VALUES (:tenant_id, :name)"),
+            [
+                {"tenant_id": tenant_id, "name": "Human Gate nonce tenant"},
+                {"tenant_id": other_tenant_id, "name": "Other Human Gate tenant"},
+            ],
+        )
+
     shared = {
         "tenant_id": tenant_id,
         "approval_id": str(uuid.uuid4()),
