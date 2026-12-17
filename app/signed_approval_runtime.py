@@ -298,19 +298,24 @@ def verify_paid_order_signed_approval(
             raise SignedApprovalRuntimeRejected("signed approval evidence reference is missing or changed")
     if not references or references[-1]["record_hash"] != payload["evidence"]["tip_hash"]:
         raise SignedApprovalRuntimeRejected("signed approval evidence tip does not match its final reference")
-    checkout_refs = [row for row in references if row["record_type"] == "stripe.checkout_created"]
-    payment_refs = [row for row in references if row["record_type"] == "stripe.payment_confirmed"]
+    provider = getattr(order, "payment_provider", "stripe") or "stripe"
+    if provider not in {"stripe", "revolut"}:
+        raise SignedApprovalRuntimeRejected("unsupported payment provider in signed approval")
+    checkout_record_type = f"{provider}.checkout_created"
+    payment_record_type = f"{provider}.payment_confirmed"
+    checkout_refs = [row for row in references if row["record_type"] == checkout_record_type]
+    payment_refs = [row for row in references if row["record_type"] == payment_record_type]
     if len(checkout_refs) != 1 or len(payment_refs) != 1:
         raise SignedApprovalRuntimeRejected("signed approval must bind exactly one trusted checkout and payment record")
     if checkout_refs[0]["sequence"] >= payment_refs[0]["sequence"]:
         raise SignedApprovalRuntimeRejected("signed approval checkout evidence must precede payment evidence")
     if not any(
-        row["record_type"] == "stripe.checkout_created" and row["id"] == checkout_refs[0]["id"]
+        row["record_type"] == checkout_record_type and row["id"] == checkout_refs[0]["id"]
         for row in evidence_rows
     ):
         raise SignedApprovalRuntimeRejected("trusted checkout evidence is unavailable")
     if not any(
-        row["record_type"] == "stripe.payment_confirmed" and row["id"] == payment_refs[0]["id"]
+        row["record_type"] == payment_record_type and row["id"] == payment_refs[0]["id"]
         for row in evidence_rows
     ):
         raise SignedApprovalRuntimeRejected("trusted payment evidence is unavailable")
@@ -341,6 +346,14 @@ def verify_paid_order_signed_approval(
         or approval_evidence_payload.get("requester_id") != author["principal_id"]
         or approval_evidence_payload.get("approver_id") != reviewer["principal_id"]
         or approval_evidence_payload.get("source_commit") != current_source_commit
+        or approval_evidence_payload.get("payment_provider", "stripe") != provider
+        or approval_evidence_payload.get("provider_order_id") != (
+            order.provider_order_id if provider == "revolut" else order.stripe_session_id
+        )
+        or approval_evidence_payload.get("provider_event_id") != (
+            approval_evidence_payload.get("revolut_event_key")
+            if provider == "revolut" else approval_evidence_payload.get("stripe_event_id")
+        )
         or control.approved_tip_hash != payload["evidence"]["tip_hash"]
     ):
         raise SignedApprovalRuntimeRejected("signed approval evidence references do not match the approved checkout/payment chain")
