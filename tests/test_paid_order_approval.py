@@ -261,6 +261,7 @@ def _approve_signed(
     return httpx.Response(200, json={
         "status": "APPROVED_FOR_EXECUTION",
         "order_id": ctx["order_id"],
+        "execution_job_id": job_id,
         "execution": "QUEUED",
     })
 
