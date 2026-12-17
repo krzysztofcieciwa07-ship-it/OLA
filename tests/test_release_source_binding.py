@@ -51,6 +51,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                 self.assertIn('"' + gate + '"', required)
         self.assertNotIn('"OLA paid-order PostgreSQL contract"', required)
 
+    def test_revolut_webhook_discovery_stub_matches_production_response_contract(self):
+        content = (ROOT / "tests/test_revolut_webhook.py").read_text(encoding="utf-8")
+        for field in (
+            '"scan_error_codes": []',
+            '"refund_candidates": 0',
+            '"payment_candidates": 0',
+            '"terminal_candidates": 0',
+            '"discovered_refunds": 0',
+            '"discovered_payments": 0',
+            '"discovered_terminal_payments": 0',
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, content)
+
     def test_postgres_contract_producer_triggers_match_payment_scope_classifier(self):
         workflow = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
         for path_pattern in (
