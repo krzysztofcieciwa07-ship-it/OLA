@@ -51,6 +51,20 @@ class ReleaseSourceBindingTest(unittest.TestCase):
                 self.assertIn('"' + gate + '"', required)
         self.assertNotIn('"OLA paid-order PostgreSQL contract"', required)
 
+    def test_postgres_contract_producer_triggers_match_payment_scope_classifier(self):
+        workflow = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
+        for path_pattern in (
+            '      - "app/**"',
+            '      - "scripts/run_paid_order_worker.py"',
+            '      - "tests/*revolut*"',
+            '      - "tests/*payment*"',
+            '      - "tests/*refund*"',
+            '      - "tests/*checkout*"',
+            '      - "tests/test_postgres_integration.py"',
+        ):
+            with self.subTest(path_pattern=path_pattern):
+                self.assertEqual(workflow.count(path_pattern), 2)
+
     def test_postgres_gate_is_scope_aware_and_fails_closed_for_unknowns(self):
         workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
         self.assertIn("python scripts/release_gate_scope.py changed-files.txt", workflow)
@@ -90,7 +104,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('"target_sha": target_sha', content)
         self.assertIn('run.get("head_sha") != target_sha', content)
         self.assertIn("mismatched_source", content)
-        self.assertIn("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
+        self.assertIn("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
 
     def test_release_manifest_never_calls_green_ci_production_verified(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")

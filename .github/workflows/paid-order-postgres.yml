@@ -7,6 +7,11 @@ on:
       - "scripts/migrate_postgres.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
+      - "tests/*revolut*"
+      - "tests/*payment*"
+      - "tests/*refund*"
+      - "tests/*checkout*"
+      - "scripts/run_paid_order_worker.py"
       - "requirements.txt"
       - ".github/workflows/paid-order-postgres.yml"
   push:
@@ -16,6 +21,11 @@ on:
       - "scripts/migrate_postgres.py"
       - "tests/test_database_postgres_support.py"
       - "tests/test_postgres_integration.py"
+      - "tests/*revolut*"
+      - "tests/*payment*"
+      - "tests/*refund*"
+      - "tests/*checkout*"
+      - "scripts/run_paid_order_worker.py"
       - "requirements.txt"
       - ".github/workflows/paid-order-postgres.yml"
 
