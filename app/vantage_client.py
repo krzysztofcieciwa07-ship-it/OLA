@@ -144,13 +144,19 @@ def request_verified_vantage_decision(*, tenant_id, operation_id, action, task_t
         "X-OLA-Signature": mac,
     }
     try:
+        response_chunks = []
+        response_size = 0
         with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
-            response = client.post(url, content=raw, headers=headers)
-            if response.status_code != 200:
-                raise VantagePolicyError("Vantage policy refused or unavailable")
-            if len(response.content) > 16384:
-                raise VantagePolicyError("Vantage response exceeded size bound")
-            envelope = response.json()
+            with client.stream("POST", url, content=raw, headers=headers) as response:
+                if response.status_code != 200:
+                    raise VantagePolicyError("Vantage policy refused or unavailable")
+                for chunk in response.iter_bytes():
+                    response_size += len(chunk)
+                    if response_size > 16384:
+                        raise VantagePolicyError("Vantage response exceeded size bound")
+                    response_chunks.append(chunk)
+        response_body = b"".join(response_chunks)
+        envelope = json.loads(response_body)
     except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
         raise VantagePolicyError("Vantage network or payload verification failed") from exc
 
