@@ -163,10 +163,15 @@ def test_revolut_signature_rejects_body_whitespace_change():
 @pytest.mark.parametrize("offset_ms", [-300_001, 300_001, -900_000, 900_000])
 def test_revolut_signature_rejects_stale_or_future_timestamp(offset_ms):
     payload = b'{"event":"ORDER_COMPLETED"}'
-    timestamp = str(int(time.time() * 1000) + offset_ms)
+    reference_now_ms = int(time.time() * 1000)
+    timestamp = str(reference_now_ms + offset_ms)
     _, signature = _signed(payload, timestamp)
     assert not revolut_merchant.verify_revolut_signature(
-        payload, timestamp, signature, secrets=[SECRET]
+        payload,
+        timestamp,
+        signature,
+        secrets=[SECRET],
+        now_ms=reference_now_ms,
     )
 
 
