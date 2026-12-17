@@ -1,4 +1,5 @@
 """Real PostgreSQL tests. Set OLA_TEST_POSTGRES_URL to enable them."""
+import hashlib
 import json
 import os
 import threading
@@ -567,6 +568,7 @@ def test_postgres_concurrent_revolut_refund_finalizers_serialize_payment_state(p
 
     with database.SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="PostgreSQL Revolut refund concurrency"))
+        db.flush()
         db.add(ApiKey(
             id=requester_id,
             tenant_id=tenant_id,
@@ -632,30 +634,30 @@ def test_postgres_concurrent_revolut_refund_finalizers_serialize_payment_state(p
     lock_guard = threading.Lock()
     lock_calls = {"count": 0}
     original_append = revolut_merchant.append_evidence_atomic
-    original_begin = revolut_merchant.begin_write_transaction
+    original_lock_tenant = revolut_merchant.lock_tenant_evidence_chain
 
     def synchronized_append(*args, **kwargs):
         if len(args) > 1 and args[1] == "revolut.refund_failed":
             evidence_barrier.wait(timeout=15)
         return original_append(*args, **kwargs)
 
-    def observed_begin(db, *, tenant_id=None):
+    def observed_tenant_lock(db, tenant_id):
         with lock_guard:
             lock_calls["count"] += 1
             index = lock_calls["count"]
         if index == 1:
-            original_begin(db, tenant_id=tenant_id)
+            original_lock_tenant(db, tenant_id)
             first_lock_acquired.set()
-            assert second_lock_attempting.wait(timeout=15), "second refund finalizer never attempted the lock"
+            assert second_lock_attempting.wait(timeout=15), "second refund finalizer never attempted the tenant lock"
             return
         if index == 2:
-            assert first_lock_acquired.wait(timeout=15), "first refund finalizer did not acquire the lock"
+            assert first_lock_acquired.wait(timeout=15), "first refund finalizer did not acquire the tenant lock"
             second_lock_attempting.set()
-            return original_begin(db, tenant_id=tenant_id)
-        return original_begin(db, tenant_id=tenant_id)
+            return original_lock_tenant(db, tenant_id)
+        return original_lock_tenant(db, tenant_id)
 
     monkeypatch.setattr(revolut_merchant, "append_evidence_atomic", synchronized_append)
-    monkeypatch.setattr(revolut_merchant, "begin_write_transaction", observed_begin)
+    monkeypatch.setattr(revolut_merchant, "lock_tenant_evidence_chain", observed_tenant_lock)
 
     def finalize(refund_id):
         return revolut_merchant._process_revolut_refund_event(
@@ -785,3 +787,225 @@ def test_postgres_concurrent_v5_locked_writes_are_serialized(postgres_db, monkey
         "prev_hash": row.prev_hash, "record_hash": row.record_hash,
     } for row in rows]
     assert verify_chain(records) == (True, "ok")
+
+
+def test_postgres_concurrent_completed_revolut_refunds_converge_after_restart(postgres_db, monkeypatch):
+    """Two completed sibling refunds converge to one consistent payment state."""
+    database, _runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    from app import revolut_merchant
+    from app.models import ApiKey, CheckoutOrder, CheckoutOrderControl, RevolutEvent, Tenant
+
+    monkeypatch.setattr(revolut_merchant, "SessionLocal", database.SessionLocal)
+
+    tenant_id = str(uuid.uuid4())
+    requester_id = str(uuid.uuid4())
+    order_id = str(uuid.uuid4())
+    provider_order_id = str(uuid.uuid4())
+    refund_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    original_amount = 9900
+    refund_amount = 500
+    original_payment_result = {
+        "status": "PAID_PENDING_REVIEW",
+        "provider": "revolut",
+        "provider_order_id": provider_order_id,
+        "order_id": order_id,
+        "payment": "CONFIRMED",
+        "execution_authorized": False,
+        "next_gate": "HUMAN_REVIEW",
+    }
+    refund_pending_payment = {
+        **original_payment_result,
+        "status": "REFUND_PENDING",
+        "payment": "REFUND_PENDING",
+        "next_gate": "REFUND_RECONCILIATION",
+        "refund_pending": {"state": "COMPLETED"},
+    }
+
+    with database.SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="PostgreSQL Revolut completed refund concurrency"))
+        db.flush()
+        db.add(ApiKey(
+            id=requester_id,
+            tenant_id=tenant_id,
+            key_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+            role="tenant",
+        ))
+        db.add(CheckoutOrder(
+            id=order_id,
+            tenant_id=tenant_id,
+            idempotency_key_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+            request_hash=hashlib.sha256(b"completed sibling refund concurrency").hexdigest(),
+            task="PostgreSQL completed sibling refund concurrency",
+            status="REFUND_PENDING",
+            payment_provider="revolut",
+            provider_order_id=provider_order_id,
+            provider_amount_minor=original_amount,
+            provider_currency="EUR",
+            payment_event_id=f"revolut:{provider_order_id}:ORDER_COMPLETED",
+            payment_result_json=json.dumps(refund_pending_payment),
+        ))
+        db.add(CheckoutOrderControl(
+            id=str(uuid.uuid4()),
+            order_id=order_id,
+            tenant_id=tenant_id,
+            requester_id=requester_id,
+            status="REFUND_PENDING",
+        ))
+        for refund_id in refund_ids:
+            event_key = f"revolut:{refund_id}:REFUND_FINAL"
+            snapshot = {
+                "status": "REFUND_PENDING",
+                "provider": "revolut",
+                "event_id": event_key,
+                "refund_order_id": refund_id,
+                "provider_order_id": provider_order_id,
+                "order_id": order_id,
+                "refund_state": "COMPLETED",
+                "refund_amount_minor": refund_amount,
+                "refunded_amount_minor": 2 * refund_amount,
+                "previous_refunded_amount_minor": 0,
+                "previous_order_status": "PAID_PENDING_REVIEW",
+                "previous_control_status": "PAID_PENDING_REVIEW",
+                "previous_job_status": "NOT_CREATED",
+                "previous_payment_result_json": json.dumps(original_payment_result),
+                "previous_payment_status": "PAID_PENDING_REVIEW",
+                "previous_payment_value": "CONFIRMED",
+                "previous_execution_authorized": False,
+                "previous_next_gate": "HUMAN_REVIEW",
+                "execution_in_progress": False,
+                "first_seen_at": 1765900000,
+            }
+            db.add(RevolutEvent(
+                id=str(uuid.uuid4()),
+                event_key=event_key,
+                provider_order_id=refund_id,
+                event_type="ORDER_PAYMENT_REFUNDED",
+                status="PROCESSING",
+                result_json=json.dumps(snapshot),
+            ))
+        db.commit()
+
+    def authoritative_original(order_id_from_provider):
+        assert order_id_from_provider == provider_order_id
+        return {
+            "id": provider_order_id,
+            "type": "payment",
+            "state": "completed",
+            "capture_mode": "automatic",
+            "amount": original_amount,
+            "currency": "EUR",
+            "outstanding_amount": 0,
+            "refunded_amount": 2 * refund_amount,
+            "merchant_order_data": {"reference": order_id},
+            "metadata": {
+                "ola_order_id": order_id,
+                "tenant_id": tenant_id,
+                "request_hash": hashlib.sha256(
+                    b"completed sibling refund concurrency"
+                ).hexdigest(),
+                "offer": "ola-execution-audit",
+                "product": "OLA Execution Audit",
+            },
+        }
+
+    monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", authoritative_original)
+
+    evidence_barrier = threading.Barrier(2)
+    first_lock_acquired = threading.Event()
+    second_lock_attempting = threading.Event()
+    lock_guard = threading.Lock()
+    lock_calls = {"count": 0}
+    original_append = revolut_merchant.append_evidence_atomic
+    original_lock_tenant = revolut_merchant.lock_tenant_evidence_chain
+
+    def synchronized_append(*args, **kwargs):
+        if len(args) > 1 and args[1] == "revolut.refund_completed":
+            evidence_barrier.wait(timeout=15)
+        return original_append(*args, **kwargs)
+
+    def observed_tenant_lock(db, locked_tenant_id):
+        assert locked_tenant_id == tenant_id
+        with lock_guard:
+            lock_calls["count"] += 1
+            index = lock_calls["count"]
+        if index == 1:
+            original_lock_tenant(db, locked_tenant_id)
+            first_lock_acquired.set()
+            assert second_lock_attempting.wait(timeout=15), (
+                "second completed refund finalizer never attempted the tenant lock"
+            )
+            return
+        if index == 2:
+            assert first_lock_acquired.wait(timeout=15), (
+                "first completed refund finalizer did not acquire the tenant lock"
+            )
+            second_lock_attempting.set()
+            return original_lock_tenant(db, locked_tenant_id)
+        return original_lock_tenant(db, locked_tenant_id)
+
+    monkeypatch.setattr(revolut_merchant, "append_evidence_atomic", synchronized_append)
+    monkeypatch.setattr(revolut_merchant, "lock_tenant_evidence_chain", observed_tenant_lock)
+
+    def finalize(refund_id):
+        return revolut_merchant._process_revolut_refund_event(
+            event_type="ORDER_PAYMENT_REFUNDED",
+            refund_order_id=refund_id,
+            refund_order={
+                "id": refund_id,
+                "type": "refund",
+                "state": "completed",
+                "related_order_id": provider_order_id,
+                "amount": refund_amount,
+                "currency": "EUR",
+            },
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(finalize, refund_ids))
+
+    assert lock_calls["count"] == 2
+    assert all(result["refund_status"] == "COMPLETED" for result in results)
+
+    # Read-after-commit using fresh sessions proves the durable state survives
+    # a worker restart and no completed inbox item remains a reconciliation fence.
+    with database.SessionLocal() as db:
+        order = db.get(CheckoutOrder, order_id)
+        control = db.scalar(select(CheckoutOrderControl).where(
+            CheckoutOrderControl.order_id == order_id,
+            CheckoutOrderControl.tenant_id == tenant_id,
+        ))
+        events = db.scalars(select(RevolutEvent).where(
+            RevolutEvent.event_key.in_([
+                f"revolut:{refund_id}:REFUND_FINAL" for refund_id in refund_ids
+            ])
+        ).order_by(RevolutEvent.event_key.asc())).all()
+        active = db.scalars(select(RevolutEvent).where(
+            RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+            RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+        )).all()
+
+    assert order.status == "PARTIALLY_REFUNDED"
+    assert control.status == "PARTIALLY_REFUNDED"
+    assert len(events) == 2
+    assert all(event.status == "COMPLETED" for event in events)
+    assert all(
+        json.loads(event.result_json or "{}").get("status") == "PARTIALLY_REFUNDED"
+        and json.loads(event.result_json or "{}").get("refund_status") == "COMPLETED"
+        for event in events
+    )
+    assert not any(
+        json.loads(event.result_json or "{}").get("order_id") == order_id
+        for event in active
+    )
+    persisted_payment = json.loads(order.payment_result_json or "{}")
+    assert persisted_payment["status"] == "PARTIALLY_REFUNDED"
+    assert persisted_payment["payment"] == "PARTIALLY_REFUNDED"
+    assert persisted_payment["execution_authorized"] is False
+    assert persisted_payment["next_gate"] == "MANUAL_RECONCILIATION"
+
+    # Duplicate delivery after restart returns the stored terminal result exactly.
+    for refund_id in refund_ids:
+        repeated = finalize(refund_id)
+        assert repeated["status"] == "PARTIALLY_REFUNDED"
+        assert repeated["refund_status"] == "COMPLETED"
+
