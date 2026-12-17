@@ -56,6 +56,7 @@ def test_explicitly_allowed_action_executes_once_and_is_observable():
     assert effects == ["EXECUTED"]
     assert decision.result == "evidence"
 
+
 def test_human_boolean_cannot_bypass_high_risk_execution_gate():
     from app.execution_safety_gate import ExecutionSafetyGate
 
@@ -84,3 +85,41 @@ def test_unknown_risk_never_executes(invalid_risk):
     )
     assert decision.status == "BLOCK"
     assert effects == []
+
+
+@pytest.mark.parametrize("bad_agent", [None, "", "  ", 42])
+def test_malformed_agent_id_fails_closed(bad_agent):
+    from app.execution_safety_gate import ExecutionSafetyGate
+
+    effects = []
+    decision = ExecutionSafetyGate({"allowed"}).execute(
+        agent_id=bad_agent, action="allowed",
+        effect=lambda: effects.append("UNAUTHORIZED"),
+    )
+    assert decision.status == "BLOCK"
+    assert decision.side_effect_count == 0
+    assert effects == []
+
+
+@pytest.mark.parametrize("bad_action", [None, "", "  ", [], {}])
+def test_malformed_action_fails_closed(bad_action):
+    from app.execution_safety_gate import ExecutionSafetyGate
+
+    effects = []
+    decision = ExecutionSafetyGate({"allowed"}).execute(
+        agent_id="nina", action=bad_action,
+        effect=lambda: effects.append("UNAUTHORIZED"),
+    )
+    assert decision.status == "BLOCK"
+    assert decision.side_effect_count == 0
+    assert effects == []
+
+
+def test_non_callable_effect_fails_closed():
+    from app.execution_safety_gate import ExecutionSafetyGate
+
+    decision = ExecutionSafetyGate({"allowed"}).execute(
+        agent_id="nina", action="allowed", effect=None,
+    )
+    assert decision.status == "BLOCK"
+    assert decision.side_effect_count == 0
