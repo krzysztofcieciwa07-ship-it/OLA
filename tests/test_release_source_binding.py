@@ -44,12 +44,35 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         for gate in (
             "Evidence Cryptography V4 Contract",
             "Evidence Cryptography V5 Contract",
-            "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",
         ):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
+        self.assertNotIn('"OLA paid-order PostgreSQL contract"', required)
+
+    def test_postgres_gate_is_scope_aware_and_fails_closed_for_unknowns(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("python scripts/release_gate_scope.py changed-files.txt", workflow)
+        self.assertIn('if postgres_scope == "REQUIRED":', workflow)
+        self.assertIn('"status": "not_applicable"', workflow)
+        self.assertIn('run.get("status") not in {"completed", "not_applicable"}', workflow)
+        self.assertIn('POSTGRES_GATE_SCOPE="REQUIRED"', workflow)
+        self.assertIn("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", workflow)
+        self.assertIn('"status") == "not_applicable"', workflow)
+        self.assertIn("changed-files.txt", workflow)
+        self.assertIn("postgres-gate-scope.txt", workflow)
+
+    def test_release_gate_verifies_spdx_23_predicate_separately(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        verify = 'gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type "https://spdx.dev/Document/v2.3"'
+        self.assertIn(verify, workflow)
+        self.assertIn('sbom = statements("sbom-attestation-verification.json")', workflow)
+        self.assertIn('spdx = "https://spdx.dev/Document/v2.3"', workflow)
+        self.assertIn('require(sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")', workflow)
+        self.assertNotIn('spdx = "https://spdx.dev/Document"', workflow)
+        self.assertIn("sbom-attestation-verification.json", workflow)
+
 
 
 

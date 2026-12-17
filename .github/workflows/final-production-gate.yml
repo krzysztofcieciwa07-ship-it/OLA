@@ -57,6 +57,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.sha }}
+          BEFORE_SOURCE_SHA: ${{ github.event.before || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -65,6 +66,40 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in
             pull_request|push) event_filter="&event=${GITHUB_EVENT_NAME}" ;;
           esac
+
+          # Only skip PostgreSQL when an exact-source diff proves the changed
+          # paths are outside application, persistence, payment and DB contracts.
+          # Unavailable diffs, unknown events and manual dispatch remain REQUIRED.
+          POSTGRES_GATE_SCOPE="REQUIRED"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            if [ -z "${GITHUB_BASE_REF:-}" ]; then
+              echo "::error::Pull request base ref is unavailable; cannot classify PostgreSQL gate scope."
+              exit 1
+            fi
+            git diff --name-only "origin/${GITHUB_BASE_REF}...${target_sha}" > changed-files.txt
+            POSTGRES_GATE_SCOPE="$(python scripts/release_gate_scope.py changed-files.txt)"
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            before_sha="${BEFORE_SOURCE_SHA:-}"
+            if [[ "${before_sha}" =~ ^[0-9a-f]{40}$ ]] && [ "${before_sha}" != "0000000000000000000000000000000000000000" ]; then
+              git diff --name-only "${before_sha}" "${target_sha}" > changed-files.txt
+              POSTGRES_GATE_SCOPE="$(python scripts/release_gate_scope.py changed-files.txt)"
+            else
+              echo "POSTGRES_GATE_SCOPE=REQUIRED (push has no trustworthy before SHA)"
+            fi
+          else
+            echo "POSTGRES_GATE_SCOPE=REQUIRED (manual/unknown event)"
+          fi
+          case "${POSTGRES_GATE_SCOPE}" in
+            REQUIRED|NOT_APPLICABLE) ;;
+            *) echo "::error::Unrecognized PostgreSQL gate scope: ${POSTGRES_GATE_SCOPE}"; exit 1 ;;
+          esac
+          printf '%s\\n' "${POSTGRES_GATE_SCOPE}" > postgres-gate-scope.txt
+          export POSTGRES_GATE_SCOPE
+          echo "POSTGRES_GATE_SCOPE=${POSTGRES_GATE_SCOPE}"
+          if [ "${POSTGRES_GATE_SCOPE}" = "NOT_APPLICABLE" ]; then
+            echo "POSTGRES_GATE_SCOPE_REASON=no application, database, migration, payment, refund or relevant test files changed"
+          fi
+
           # Producer DAG gate permits up to 25 min; cover it plus queue latency.
           max_attempts=120
           sleep_seconds=15
@@ -88,7 +123,6 @@ jobs:
           required_exact = [
               "Evidence Cryptography V4 Contract",
               "Evidence Cryptography V5 Contract",
-              "OLA paid-order PostgreSQL contract",
               "Python package CI",
               "OLA Local Staging Rehearsal",
               "Nina TDD",
@@ -129,6 +163,25 @@ jobs:
           exact = newest_by_name(exact_data)
 
           observed_exact = {name: exact.get(name) for name in required_exact}
+          postgres_scope = os.environ.get("POSTGRES_GATE_SCOPE", "REQUIRED")
+          if postgres_scope == "REQUIRED":
+              observed_exact["OLA paid-order PostgreSQL contract"] = exact.get(
+                  "OLA paid-order PostgreSQL contract"
+              )
+          elif postgres_scope == "NOT_APPLICABLE":
+              observed_exact["OLA paid-order PostgreSQL contract"] = {
+                  "id": None,
+                  "status": "not_applicable",
+                  "conclusion": "not_applicable",
+                  "head_sha": target_sha,
+                  "event": os.environ.get("GITHUB_EVENT_NAME"),
+                  "reason": (
+                      "No application, database, migration, payment, refund "
+                      "or relevant test files changed."
+                  ),
+              }
+          else:
+              raise SystemExit("Unrecognized POSTGRES_GATE_SCOPE")
 
           # The 12h workflow is the single PR/main orchestrator. NINA and
           # independent IGOR are reusable jobs nested inside that exact-SHA
@@ -186,7 +239,8 @@ jobs:
           pending = {
               name: run
               for name, run in observed_exact.items()
-              if run is not None and run.get("status") != "completed"
+              if run is not None
+              and run.get("status") not in {"completed", "not_applicable"}
           }
           failed = {
               name: run
@@ -217,7 +271,7 @@ jobs:
               raise SystemExit(2)
           if missing or pending:
               raise SystemExit(10)
-          print("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS")
+          print("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS")
           PY
             then
               gate_rc=0
@@ -407,6 +461,8 @@ jobs:
           name: ola-final-production-input-${{ steps.target.outputs.sha }}
           if-no-files-found: warn
           path: |
+            changed-files.txt
+            postgres-gate-scope.txt
             required-runs.json
             gate-status.json
             source-sha256.txt
@@ -494,6 +550,15 @@ jobs:
           if gate.get("missing") or gate.get("pending") or gate.get("failed"):
               raise SystemExit("Required source gates are not all complete and successful")
           for name, result in gate.get("exact_source_gates", {}).items():
+              if result.get("status") == "not_applicable":
+                  if (
+                      name != "OLA paid-order PostgreSQL contract"
+                      or result.get("conclusion") != "not_applicable"
+                      or result.get("head_sha") != target_sha
+                      or not result.get("reason")
+                  ):
+                      raise SystemExit("Invalid NOT_APPLICABLE gate decision: " + name)
+                  continue
               if result.get("status") != "completed" or result.get("conclusion") != "success":
                   raise SystemExit("Required gate failed: " + name)
           sbom = json.loads((root / "ola-release-image.spdx.json").read_text(encoding="utf-8"))
@@ -528,6 +593,7 @@ jobs:
           set -euo pipefail
           gh attestation verify "evidence/ola-source-${TARGET_SOURCE_SHA}.tar.gz" --repo "$GITHUB_REPOSITORY" --format json > source-attestation-verification.json
           gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --format json > image-attestation-verification.json
+          gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type "https://spdx.dev/Document/v2.3" --format json > sbom-attestation-verification.json
           python - <<'PY'
           import hashlib
           import json
@@ -543,9 +609,10 @@ jobs:
 
           source = statements("source-attestation-verification.json")
           image = statements("image-attestation-verification.json")
+          sbom = statements("sbom-attestation-verification.json")
           in_toto = "https://in-toto.io/Statement/v1"
           slsa = "https://slsa.dev/provenance/v1"
-          spdx = "https://spdx.dev/Document"
+          spdx = "https://spdx.dev/Document/v2.3"
 
           def require(items, predicate, label):
               if not any(item.get("_type") == in_toto and item.get("predicateType") == predicate for item in items):
@@ -553,7 +620,7 @@ jobs:
 
           require(source, slsa, "SOURCE_SLSA_PROVENANCE")
           require(image, slsa, "RELEASE_IMAGE_SLSA_PROVENANCE")
-          require(image, spdx, "RELEASE_IMAGE_SPDX_SBOM")
+          require(sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")
           evidence = Path("evidence")
           summary = {
               "schema": "ola-release-attestation-v1",
@@ -582,6 +649,7 @@ jobs:
           path: |
             source-attestation-verification.json
             image-attestation-verification.json
+            sbom-attestation-verification.json
             release-attestation-summary.json
 
   finalize-production-evidence:
