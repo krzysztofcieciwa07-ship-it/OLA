@@ -11,7 +11,7 @@ from app.models import CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from app.paid_order_execution import execute_paid_order_job, PaidOrderExecutionRejected
 from app import revolut_merchant
 
-from test_paid_order_approval import _seed_paid_order, _approve
+from test_paid_order_approval import _seed_paid_order, _approve, _approve_signed
 
 
 def _seed_revolut_paid_order(monkeypatch):
@@ -200,7 +200,7 @@ def test_execution_revalidates_revolut_again_after_claim_before_nina(monkeypatch
         return _authoritative(seed, refunded_amount=refunded)
 
     monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
-    approved = _approve(seed)
+    approved = _approve_signed(seed, monkeypatch)
     assert approved.status_code == 200, approved.text
     job_id = approved.json()["execution_job_id"]
     runner_calls = []
@@ -254,7 +254,7 @@ def test_pending_refund_pauses_queued_execution_and_failed_refund_restores_appro
         return current["refund"] if provider_id == current["refund"]["id"] else current["original"]
 
     monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
-    approved = _approve(seed)
+    approved = _approve_signed(seed, monkeypatch)
     assert approved.status_code == 200, approved.text
     job_id = approved.json()["execution_job_id"]
     refund_order_id = current["refund"]["id"]
@@ -322,7 +322,7 @@ def test_refund_arriving_during_nina_execution_is_preserved_and_failed_refund_do
         return current["refund"] if provider_id == current["refund"]["id"] else current["original"]
 
     monkeypatch.setattr(revolut_merchant, "retrieve_revolut_order", retrieve)
-    approved = _approve(seed)
+    approved = _approve_signed(seed, monkeypatch)
     assert approved.status_code == 200, approved.text
     job_id = approved.json()["execution_job_id"]
 
@@ -419,7 +419,7 @@ def test_worker_preflight_rejects_refund_discovered_without_webhook(monkeypatch)
         "retrieve_revolut_order",
         lambda provider_id: _authoritative(seed, refunded_amount=0),
     )
-    approved = _approve(seed)
+    approved = _approve_signed(seed, monkeypatch)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(
@@ -472,7 +472,7 @@ def test_worker_post_claim_rechecks_missed_refunds_before_nina(monkeypatch):
         "retrieve_revolut_order",
         lambda provider_id: _authoritative(seed, refunded_amount=0),
     )
-    approved = _approve(seed)
+    approved = _approve_signed(seed, monkeypatch)
     assert approved.status_code == 200, approved.text
     with SessionLocal() as db:
         job = db.scalar(select(CheckoutExecutionJob).where(
@@ -569,7 +569,7 @@ def test_worker_fails_closed_when_refund_discovery_is_incomplete(monkeypatch):
         "retrieve_revolut_order",
         lambda provider_id: _authoritative(seed, refunded_amount=0),
     )
-    approved = _approve(seed)
+    approved = _approve_signed(seed, monkeypatch)
     assert approved.status_code == 200, approved.text
     job_id = approved.json()["execution_job_id"]
     monkeypatch.setattr(
