@@ -1,4 +1,5 @@
 """Real PostgreSQL tests. Set OLA_TEST_POSTGRES_URL to enable them."""
+import hashlib
 import json
 import os
 import threading
