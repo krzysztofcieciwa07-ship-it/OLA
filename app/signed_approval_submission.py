@@ -29,6 +29,7 @@ from .approval_identity import VerifiedSubject
 from .approval_nonce_ledger import PostgresApprovalNonceLedger
 from .approval_membership import (
     HumanGateMembershipError,
+    ResolvedMembership,
     resolve_human_gate_membership,
 )
 from .database import begin_write_transaction, lock_tenant_human_gate_memberships
@@ -1100,9 +1101,14 @@ def _report_context(db, *, tenant_id: str, order_id: str):
     }
 
 
-def _report_actor(membership: HumanGateMembership) -> dict:
+def _report_actor(membership: HumanGateMembership | ResolvedMembership) -> dict:
+    if isinstance(membership, ResolvedMembership):
+        principal_id = membership.principal_id
+    else:
+        principal_id = membership.id
+
     return {
-        "principal_id": membership.id,
+        "principal_id": principal_id,
         "tenant_id": membership.tenant_id,
         "issuer": membership.issuer,
         "subject_fingerprint": membership.subject_fingerprint,
