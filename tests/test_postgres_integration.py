@@ -567,6 +567,7 @@ def test_postgres_concurrent_revolut_refund_finalizers_serialize_payment_state(p
 
     with database.SessionLocal() as db:
         db.add(Tenant(id=tenant_id, name="PostgreSQL Revolut refund concurrency"))
+        db.flush()
         db.add(ApiKey(
             id=requester_id,
             tenant_id=tenant_id,
