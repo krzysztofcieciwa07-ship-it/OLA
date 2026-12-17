@@ -103,15 +103,18 @@ def test_postgres_runtime_schema_only_verifies_and_never_runs_ddl(monkeypatch):
         lambda target: calls.append(("verify", target)),
     )
     monkeypatch.setattr(
+        database, "verify_postgres_human_gate_schema",
+        lambda target: calls.append(("verify_human_gate", target)),
+    )
+    monkeypatch.setattr(
         database.Base.metadata, "create_all",
         lambda **kwargs: (_ for _ in ()).throw(AssertionError("runtime must not run DDL")),
     )
 
     database.prepare_runtime_schema()
 
-    assert len(calls) == 1
-    assert calls[0][0] == "verify"
-    assert isinstance(calls[0][1], FakeEngine)
+    assert [call[0] for call in calls] == ["verify", "verify_human_gate"]
+    assert all(isinstance(call[1], FakeEngine) for call in calls)
 
 
 def test_human_gate_tenant_scope_uses_transaction_local_postgres_setting():

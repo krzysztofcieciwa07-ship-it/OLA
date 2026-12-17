@@ -541,5 +541,5 @@ def test_legacy_api_key_approval_cannot_execute_queued_job(monkeypatch):
     assert job.status == "BLOCKED"
     assert job.attempt_count == 0
     assert order.status == "BLOCKED"
-    assert control.status == "APPROVED_FOR_EXECUTION"
+    assert control.status == "BLOCKED"
     assert [event.record_type for event in events] == ["revenue.execution_blocked"]

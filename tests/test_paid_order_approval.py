@@ -102,8 +102,13 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
         evidence_rows = db.scalars(select(EvidenceRecord).where(
             EvidenceRecord.tenant_id == ctx["tenant_id"]
         ).order_by(EvidenceRecord.seq.asc())).all()
-        checkout = next(row for row in evidence_rows if row.record_type == "stripe.checkout_created")
-        payment = next(row for row in evidence_rows if row.record_type == "stripe.payment_confirmed")
+        provider = getattr(order, "payment_provider", "stripe") or "stripe"
+        provider_order_id = order.provider_order_id if provider == "revolut" else order.stripe_session_id
+        checkout_record_type = f"{provider}.checkout_created"
+        payment_record_type = f"{provider}.payment_confirmed"
+        checkout = next(row for row in evidence_rows if row.record_type == checkout_record_type)
+        payment = next(row for row in evidence_rows if row.record_type == payment_record_type)
+        provider_event_id = order.payment_event_id
         if control.payment_evidence_id != payment.id or payment.record_hash != ctx["tip_hash"]:
             raise AssertionError("test signed approval must bind the current payment evidence tip")
         db.commit()
@@ -200,8 +205,12 @@ def _approve_signed(ctx, monkeypatch, *, reason="Reviewed payment and order scop
                 "approver_id": reviewer_principal_id,
                 "approver_role": "execution_approver",
                 "reason": reason,
-                "checkout_session_id": order.stripe_session_id,
-                "stripe_event_id": order.payment_event_id,
+                "payment_provider": provider,
+                "provider_order_id": provider_order_id,
+                "provider_event_id": provider_event_id,
+                "revolut_event_key": provider_event_id if provider == "revolut" else None,
+                "checkout_session_id": order.stripe_session_id if provider == "stripe" else None,
+                "stripe_event_id": provider_event_id if provider == "stripe" else None,
                 "checkout_evidence_id": checkout.id,
                 "checkout_evidence_hash": checkout.record_hash,
                 "payment_evidence_id": payment.id,
