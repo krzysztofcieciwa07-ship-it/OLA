@@ -55,12 +55,16 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
         for path_pattern in (
             '      - "app/**"',
-            '      - "scripts/run_paid_order_worker.py"',
-            '      - "tests/*revolut*"',
-            '      - "tests/*payment*"',
-            '      - "tests/*refund*"',
-            '      - "tests/*checkout*"',
-            '      - "tests/test_postgres_integration.py"',
+            '      - "scripts/**"',
+            '      - "tests/**"',
+            '      - "migrations/**"',
+            '      - "alembic/**"',
+            '      - "**/*.sql"',
+            '      - "requirements.txt"',
+            '      - "requirements-contracts.txt"',
+            '      - "pyproject.toml"',
+            '      - "poetry.lock"',
+            '      - "uv.lock"',
         ):
             with self.subTest(path_pattern=path_pattern):
                 self.assertEqual(workflow.count(path_pattern), 2)
