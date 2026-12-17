@@ -42,6 +42,18 @@ def postgres_db(monkeypatch):
                 f'GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA "{schema}" TO "{runtime_role}"'
             )
             conn.exec_driver_sql(
+                f'REVOKE ALL PRIVILEGES ON TABLE "{schema}".human_gate_memberships FROM "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
+                f'GRANT SELECT ON TABLE "{schema}".human_gate_memberships TO "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
+                f'REVOKE ALL PRIVILEGES ON TABLE "{schema}".human_gate_approval_nonce_ledger FROM "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
+                f'GRANT SELECT, INSERT ON TABLE "{schema}".human_gate_approval_nonce_ledger TO "{runtime_role}"'
+            )
+            conn.exec_driver_sql(
                 f'REVOKE UPDATE, DELETE ON TABLE "{schema}".evidence_records FROM "{runtime_role}"'
             )
             conn.exec_driver_sql(
@@ -76,6 +88,7 @@ def postgres_db(monkeypatch):
             bind=runtime_engine, autocommit=False, autoflush=False,
         ))
         database.verify_postgres_schema(runtime_engine)
+        database.verify_postgres_human_gate_schema(runtime_engine)
         yield database, runtime_engine, migration_engine, admin_engine, runtime_role, schema
     finally:
         if runtime_engine is not None:
@@ -1008,4 +1021,199 @@ def test_postgres_concurrent_completed_revolut_refunds_converge_after_restart(po
         repeated = finalize(refund_id)
         assert repeated["status"] == "PARTIALLY_REFUNDED"
         assert repeated["refund_status"] == "COMPLETED"
+
+
+def test_postgres_human_gate_membership_rls_and_immutable_guards(postgres_db):
+    from sqlalchemy import text
+    from app.database import set_human_gate_tenant_scope
+    from app.models import HumanGateMembership
+
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    tenant_a = str(uuid.uuid4())
+    tenant_b = str(uuid.uuid4())
+    membership_id = str(uuid.uuid4())
+
+    # Provision one membership out-of-band as the schema owner. Runtime
+    # connections receive SELECT only and must rely on the transaction scope.
+    with migration_engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO tenants (id, name) VALUES (:tenant_id, :name)"),
+            {"tenant_id": tenant_a, "name": "Human Gate tenant A"},
+        )
+        conn.execute(
+            text("""
+                INSERT INTO human_gate_memberships
+                    (id, tenant_id, issuer, subject_fingerprint, fingerprint_key_id,
+                     role, membership_version, active, revoked_at, created_at)
+                VALUES
+                    (:id, :tenant_id, :issuer, :fingerprint, :key_id,
+                     'execution_approver', 1, TRUE, NULL, 1)
+            """),
+            {
+                "id": membership_id,
+                "tenant_id": tenant_a,
+                "issuer": "https://issuer.example.test",
+                "fingerprint": "a" * 64,
+                "key_id": "test-fingerprint-v1",
+            },
+        )
+
+    RuntimeSession = sessionmaker(bind=runtime_engine, autocommit=False, autoflush=False)
+
+    # No transaction-local tenant context means no membership rows are visible.
+    with RuntimeSession() as db:
+        assert db.scalars(select(HumanGateMembership.id)).all() == []
+        db.commit()
+
+    with RuntimeSession() as db:
+        set_human_gate_tenant_scope(db, tenant_a)
+        assert db.scalars(select(HumanGateMembership.id)).all() == [membership_id]
+        db.commit()
+
+    with RuntimeSession() as db:
+        set_human_gate_tenant_scope(db, tenant_b)
+        assert db.scalars(select(HumanGateMembership.id)).all() == []
+        db.commit()
+
+    # Even the schema owner cannot mutate immutable principal identity or
+    # delete a membership; revocation is represented by a monotonic version
+    # and inactive state, never by deleting the audit subject.
+    with pytest.raises(DBAPIError):
+        with migration_engine.begin() as conn:
+            conn.execute(
+                text("""
+                    UPDATE human_gate_memberships
+                    SET membership_version = 1
+                    WHERE id = :membership_id
+                """),
+                {"membership_id": membership_id},
+            )
+
+    with pytest.raises(DBAPIError):
+        with migration_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM human_gate_memberships WHERE id = :membership_id"),
+                {"membership_id": membership_id},
+            )
+
+    with pytest.raises(DBAPIError):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql("TRUNCATE TABLE human_gate_memberships")
+
+
+def test_postgres_human_gate_nonce_is_tenant_scoped_one_use_and_atomic(postgres_db):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.approval_nonce_ledger import (
+        ApprovalNonceReplayError,
+        PostgresApprovalNonceLedger,
+    )
+    from app.database import set_human_gate_tenant_scope
+    from app.models import HumanGateApprovalNonce
+
+    _database, runtime_engine, migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    RuntimeSession = sessionmaker(bind=runtime_engine, autocommit=False, autoflush=False)
+    ledger = PostgresApprovalNonceLedger()
+    tenant_id = str(uuid.uuid4())
+    other_tenant_id = str(uuid.uuid4())
+    shared = {
+        "tenant_id": tenant_id,
+        "approval_id": str(uuid.uuid4()),
+        "nonce": str(uuid.uuid4()),
+        "operation_id": str(uuid.uuid4()),
+        "action": "EXECUTE_PAID_ORDER",
+        "resource_type": "checkout_order",
+        "resource_id": str(uuid.uuid4()),
+        "envelope_sha256": "b" * 64,
+        "consumed_at": 1_798_000_000,
+    }
+
+    # Competing workers must not both consume the same approval. The unique
+    # tenant/approval and tenant/nonce constraints arbitrate this in PostgreSQL.
+    barrier = threading.Barrier(2)
+
+    def consume_once():
+        with RuntimeSession() as db:
+            barrier.wait(timeout=10)
+            try:
+                row_id = ledger.consume(db, **shared)
+                db.commit()
+                return ("consumed", row_id)
+            except ApprovalNonceReplayError:
+                db.rollback()
+                return ("replay", None)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _index: consume_once(), range(2)))
+
+    assert sorted(outcome for outcome, _row_id in outcomes) == ["consumed", "replay"]
+    created_ids = [row_id for outcome, row_id in outcomes if outcome == "consumed"]
+    assert len(created_ids) == 1 and isinstance(created_ids[0], str)
+
+    # RLS is forced for the runtime role: no scope sees no rows; the owning
+    # tenant sees its nonce; another tenant sees nothing.
+    with RuntimeSession() as db:
+        assert db.scalars(select(HumanGateApprovalNonce.id)).all() == []
+        db.commit()
+
+    with RuntimeSession() as db:
+        set_human_gate_tenant_scope(db, tenant_id)
+        rows = db.scalars(
+            select(HumanGateApprovalNonce).where(
+                HumanGateApprovalNonce.approval_id == shared["approval_id"]
+            )
+        ).all()
+        assert len(rows) == 1
+        assert rows[0].tenant_id == tenant_id
+        assert rows[0].nonce == shared["nonce"]
+        db.commit()
+
+    with RuntimeSession() as db:
+        set_human_gate_tenant_scope(db, other_tenant_id)
+        assert db.scalars(select(HumanGateApprovalNonce.id)).all() == []
+        db.commit()
+
+    # A committed nonce cannot be reused, and the ledger does not commit the
+    # caller's transaction itself.
+    with RuntimeSession() as db:
+        with pytest.raises(ApprovalNonceReplayError):
+            ledger.consume(db, **shared)
+        db.rollback()
+
+    rollback_probe = {
+        **shared,
+        "approval_id": str(uuid.uuid4()),
+        "nonce": str(uuid.uuid4()),
+        "operation_id": str(uuid.uuid4()),
+    }
+    with RuntimeSession() as db:
+        ledger.consume(db, **rollback_probe)
+        db.rollback()
+
+    with RuntimeSession() as db:
+        ledger.consume(db, **rollback_probe)
+        db.commit()
+
+    # Database triggers preserve append-only semantics even for the schema
+    # owner, not merely through runtime-role GRANT restrictions.
+    with pytest.raises(DBAPIError):
+        with migration_engine.begin() as conn:
+            conn.execute(
+                text("""
+                    UPDATE human_gate_approval_nonce_ledger
+                    SET consumed_at = consumed_at + 1
+                    WHERE approval_id = :approval_id
+                """),
+                {"approval_id": shared["approval_id"]},
+            )
+
+    with pytest.raises(DBAPIError):
+        with migration_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM human_gate_approval_nonce_ledger WHERE approval_id = :approval_id"),
+                {"approval_id": shared["approval_id"]},
+            )
+
+    with pytest.raises(DBAPIError):
+        with migration_engine.begin() as conn:
+            conn.exec_driver_sql("TRUNCATE TABLE human_gate_approval_nonce_ledger")
 
