@@ -34,6 +34,7 @@ from .database import begin_write_transaction, lock_tenant_human_gate_membership
 from .evidence_writer import append_evidence_v4_locked
 from .models import (
     ApiKey,
+    CheckoutOrder,
     CheckoutExecutionJob,
     CheckoutOrderControl,
     EvidenceRecord,
@@ -913,6 +914,11 @@ def accept_signed_paid_order_approval(
 
 
 
+def _require_postgresql(db, effect_name: str):
+    if db.get_bind().dialect.name != "postgresql":
+        raise SignedApprovalSubmissionRejected(503, f"signed {effect_name} requires PostgreSQL")
+
+
 def _report_context(db, *, tenant_id: str, order_id: str):
     """Load and verify the exact completed order/report and its execution approval."""
     from .igor_evidence_verifier import trusted_record, verify_chain
@@ -1027,6 +1033,7 @@ def _report_context(db, *, tenant_id: str, order_id: str):
         or execution_payload.get("request", {}).get("resource_id") != order_id
         or execution_payload.get("operation_id") != job.id
         or execution_payload.get("request", {}).get("action") != "EXECUTE_PAID_ORDER"
+        or execution_payload.get("request", {}).get("sha256") != order.request_hash
         or execution_payload.get("decision") != "ALLOW"
         or execution_payload.get("effect_authorized") is not True
         or approval_evidence.get("signed_approval_envelope_sha256") != expected_execution_digest
@@ -1113,8 +1120,7 @@ def prepare_signed_paid_order_report_approval_challenge(
     now: datetime | None = None,
 ) -> dict:
     """Prepare a report-specific approval challenge for an external Ed25519 signer."""
-    if db.get_bind().dialect.name != "postgresql":
-        raise SignedApprovalSubmissionRejected(503, "signed report approval requires PostgreSQL")
+    _require_postgresql(db, "report approval challenge")
     if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > _MAX_REASON_CHARS:
         raise SignedApprovalSubmissionRejected(400, "review reason must contain 1 to 1000 characters")
     if not isinstance(verified_subject, VerifiedSubject):
@@ -1301,8 +1307,7 @@ def accept_signed_paid_order_report_approval(
     now: datetime | None = None,
 ) -> dict:
     """Verify a live OIDC report reviewer and atomically accept the one-use report approval."""
-    if db.get_bind().dialect.name != "postgresql":
-        raise SignedApprovalSubmissionRejected(503, "signed report approval intake requires PostgreSQL")
+    _require_postgresql(db, "report approval intake")
     if not isinstance(verified_subject, VerifiedSubject):
         raise SignedApprovalSubmissionRejected(401, "verified OIDC report reviewer identity is required")
     current = now or _utc_now()
@@ -1497,7 +1502,7 @@ def accept_signed_paid_order_report_approval(
 
     reviewed_at = int(_utc_now().timestamp())
     review = CheckoutReportReview(
-        id=reviewer.principal_id,
+        id=str(uuid.uuid4()),
         order_id=order_id,
         tenant_id=tenant_id,
         reviewer_id=reviewer.principal_id,

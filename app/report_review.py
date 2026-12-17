@@ -20,6 +20,7 @@ from .models import (
     CheckoutOrder,
     CheckoutOrderControl,
     CheckoutReportReview,
+    HumanGateApprovalNonce,
     EvidenceRecord,
     ApiKey,
 )
@@ -183,6 +184,19 @@ def _trusted_review_evidence(db, records, review, order_id):
             db, reviewer, expected_tenant=tenant_id,
             expected_role="report_reviewer", label="report reviewer",
         )
+        nonce_row = db.scalar(select(HumanGateApprovalNonce).where(
+            HumanGateApprovalNonce.tenant_id == tenant_id,
+            HumanGateApprovalNonce.approval_id == payload["approval_id"],
+            HumanGateApprovalNonce.nonce == payload["nonce"],
+            HumanGateApprovalNonce.operation_id == payload["operation_id"],
+            HumanGateApprovalNonce.action == "APPROVE_CUSTOMER_REPORT",
+            HumanGateApprovalNonce.resource_type == "customer_report",
+            HumanGateApprovalNonce.resource_id == order_id,
+            HumanGateApprovalNonce.envelope_sha256 == signed_envelope_sha256(envelope),
+            HumanGateApprovalNonce.consumed_at == review.reviewed_at,
+        ))
+        if nonce_row is None:
+            return False
         return True
     except Exception:
         return False
