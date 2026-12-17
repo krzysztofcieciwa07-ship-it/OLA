@@ -11,7 +11,20 @@ permissions:
   contents: read
 
 jobs:
+  gate-contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate SHA
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Test gate validator including negative cases
+        run: python -m unittest discover -s tests -p 'test_production_gate_contract.py' -v
+
   gate-contract:
+    needs: gate-contract-tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
