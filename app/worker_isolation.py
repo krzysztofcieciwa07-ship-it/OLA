@@ -101,6 +101,49 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         if owner_memberships:
             raise RuntimeError("ola_worker_owner must not inherit other role memberships")
 
+        tenant_tables = (
+            "tenants", "api_keys", "checkout_orders", "checkout_order_controls",
+            "checkout_execution_jobs", "checkout_report_reviews", "evidence_records",
+            "ola_evidence_chain_modes", "stripe_events", "revolut_events",
+        )
+        rls_flags = []
+        for table_name in tenant_tables:
+            flags = conn.execute(
+                text("""
+                    SELECT relrowsecurity, relforcerowsecurity
+                    FROM pg_class WHERE oid = ('public.' || :table_name)::regclass
+                """),
+                {"table_name": table_name},
+            ).one()
+            rls_flags.append(bool(flags[0] and flags[1]))
+        if any(rls_flags) and not all(rls_flags):
+            raise RuntimeError("partial tenant RLS state detected; reconcile before worker capability migration")
+        rls_active = all(rls_flags)
+        allowed_worker_tables = {
+            "tenants", "checkout_orders", "checkout_order_controls",
+            "checkout_execution_jobs", "evidence_records", "revolut_events",
+        }
+        for table_name in tenant_tables:
+            if not rls_active:
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                    if conn.execute(
+                        text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
+                        {
+                            "role": worker_role,
+                            "table_name": "public." + table_name,
+                            "privilege": privilege,
+                        },
+                    ).scalar_one():
+                        raise RuntimeError(
+                            f"worker role must have no direct table privileges before FORCE RLS: public.{table_name}"
+                        )
+            elif table_name not in allowed_worker_tables:
+                if conn.execute(
+                    text("SELECT has_table_privilege(:role, :table_name, 'SELECT')"),
+                    {"role": worker_role, "table_name": "public." + table_name},
+                ).scalar_one():
+                    raise RuntimeError(f"worker role has excess access to public.{table_name}")
+
         conn.exec_driver_sql("GRANT ola_worker_owner TO " + migration_role)
         conn.exec_driver_sql("GRANT ola_context_owner TO " + migration_role)
         conn.exec_driver_sql("GRANT ola_auth_owner TO " + migration_role)
