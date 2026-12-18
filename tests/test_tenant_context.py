@@ -128,3 +128,37 @@ def test_apply_tenant_context_fails_closed_when_secret_is_missing():
             FakeSession(), "tenant-a",
             environ={"OLA_TENANT_CONTEXT_SECRET": "", "OLA_TENANT_CONTEXT_KEY_ID": "test-k1"},
         )
+
+
+def test_python_hmac_material_matches_postgres_length_prefix_contract():
+    from app.tenant_context import _validated_material
+
+    payload, secret = _validated_material(
+        tenant_id="tenant-a",
+        transaction_id=123456,
+        session_user="ola_runtime",
+        key_id="test-k1",
+        secret=b"tenant-context-test-secret-0123456789-abcdefghijkl",
+    )
+    assert secret == b"tenant-context-test-secret-0123456789-abcdefghijkl"
+    assert payload == (
+        b"OLA-POSTGRES-TENANT-CONTEXT-V1\\n"
+        b"7:test-k1"
+        b"8:tenant-a"
+        b"6:123456"
+        b"11:ola_runtime"
+    )
+
+
+def test_tenant_isolation_migration_rejects_bad_secret_before_database_access():
+    from types import SimpleNamespace
+    from app.tenant_isolation import migrate_signed_tenant_context
+
+    class FakeBind:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def begin(self):
+            raise AssertionError("invalid secret must be rejected before opening a transaction")
+
+    with pytest.raises(ValueError, match="32 bytes"):
+        migrate_signed_tenant_context(FakeBind(), secret=b"short", key_id="test-k1")
