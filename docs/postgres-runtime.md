@@ -177,3 +177,40 @@ queue function was installed and checked under separate database roles:
   BYPASSRLS but SELECT on the execution queue only.
 - The parent staging branch and production were not changed; no RLS policy
   was enabled.
+
+
+## Tenant-wide FORCE RLS — explicit final migration
+
+The tenant-wide enforcement step is intentionally separate from the signed
+identity foundation. It is not run at application startup. After the signed
+tenant migration and worker capability migration are installed, all event
+inbox rows must be mapped to tenants; the migration fails closed if any
+`stripe_events` or `revolut_events` row remains unowned.
+
+The opt-in command is:
+
+```sh
+export OLA_ENABLE_TENANT_RLS=CONFIRM
+python scripts/migrate_tenant_rls.py
+```
+
+This command checks:
+- runtime and worker roles are LOGIN roles without elevated attributes or
+  membership in migration/SECURITY DEFINER owner roles;
+- the signed verifier, API resolver, worker queue and provider reconciliation
+  functions exist;
+- all tenant references are non-null and resolve to `tenants.id`;
+- the live PostgreSQL HMAC verifier accepts a correctly signed transaction
+  and rejects a tampered signature;
+- every expected table has exactly the intended tenant policy, then enables
+  and forces RLS and verifies the catalog flags.
+
+The enforced tables are `tenants`, `api_keys`, checkout orders/controls/jobs,
+report reviews, evidence records, evidence-chain modes, Stripe inbox and
+Revolut inbox. The global migration ledger remains migration-only. The worker
+login receives only the DML needed for its tenant-scoped job/refund flows after
+RLS is active; its cross-tenant scans remain inside the narrow queue functions.
+
+Do not run this command on the staging parent or production until the
+independent-session audit, cross-tenant negative tests, backup/restore proof,
+worker secret provisioning and independent security review are complete.
