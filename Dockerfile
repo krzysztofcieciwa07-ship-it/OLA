@@ -161,6 +161,7 @@ COPY scripts/apply_main_ruleset.py \
      scripts/check_codeql_sarif.py \
      scripts/migrate_postgres.py \
      scripts/migrate_tenant_context.py \
+     scripts/migrate_tenant_rls.py \
      scripts/project_continuity.py \
      scripts/run_paid_order_worker.py \
      scripts/staging_rehearsal.py \
