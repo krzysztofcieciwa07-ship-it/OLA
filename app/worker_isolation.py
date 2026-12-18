@@ -150,6 +150,7 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_worker AUTHORIZATION ola_worker_owner")
         conn.exec_driver_sql("ALTER SCHEMA ola_worker OWNER TO ola_worker_owner")
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_worker_owner")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO " + worker_role)
         conn.exec_driver_sql("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ola_worker_owner")
         conn.exec_driver_sql(
             "GRANT SELECT ON TABLE public.checkout_execution_jobs TO ola_worker_owner"
@@ -256,7 +257,6 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         ):
             conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + function_signature + " FROM PUBLIC")
             conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + function_signature + " TO " + worker_role)
-            conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + function_signature + " TO " + runtime_role)
 
         # The worker must use signed tenant context and the same narrow identity
         # checks as the API; it must never read API-key secrets directly.
