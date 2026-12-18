@@ -162,3 +162,67 @@ def test_tenant_isolation_migration_rejects_bad_secret_before_database_access():
 
     with pytest.raises(ValueError, match="32 bytes"):
         migrate_signed_tenant_context(FakeBind(), secret=b"short", key_id="test-k1")
+
+
+def test_api_key_role_check_uses_narrow_postgres_function():
+    from types import SimpleNamespace
+    from app.tenant_isolation import api_key_has_role
+
+    calls = []
+
+    class Result:
+        def scalar_one(self):
+            return True
+
+    class FakeSession:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement, params):
+            calls.append((str(statement), params))
+            return Result()
+
+    db = FakeSession()
+    assert api_key_has_role(
+        db, key_id="key-1", tenant_id="tenant-a", role="execution_approver"
+    )
+    assert "ola_auth.api_key_identity_matches" in calls[0][0]
+    assert calls[0][1] == {
+        "key_id": "key-1",
+        "tenant_id": "tenant-a",
+        "role": "execution_approver",
+    }
+
+
+def test_api_key_role_check_fails_closed_for_invalid_identity():
+    from app.tenant_isolation import api_key_has_role
+
+    class FakeSession:
+        def get_bind(self):
+            raise AssertionError("invalid identity must not query the database")
+
+    assert not api_key_has_role(
+        FakeSession(), key_id="", tenant_id="tenant-a", role="tenant"
+    )
+
+
+def test_api_key_role_check_keeps_sqlite_model_lookup():
+    from types import SimpleNamespace
+    from app.tenant_isolation import api_key_has_role
+
+    row = SimpleNamespace(tenant_id="tenant-a", role="report_reviewer")
+
+    class FakeSession:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
+        def get(self, model, key_id):
+            return row if key_id == "key-1" else None
+
+    db = FakeSession()
+    assert api_key_has_role(
+        db, key_id="key-1", tenant_id="tenant-a", role="report_reviewer"
+    )
+    assert not api_key_has_role(
+        db, key_id="key-1", tenant_id="tenant-b", role="report_reviewer"
+    )
