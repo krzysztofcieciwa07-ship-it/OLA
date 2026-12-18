@@ -1,0 +1,222 @@
+"""Least-privilege PostgreSQL queue capabilities for the paid-order worker."""
+import re
+
+from sqlalchemy import text
+
+
+_ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_MIGRATION_VERSION = "ola_worker_queue_capability_v1"
+_TENANT_TABLES = (
+    "tenants",
+    "checkout_orders",
+    "checkout_order_controls",
+    "checkout_execution_jobs",
+    "checkout_report_reviews",
+    "evidence_records",
+    "ola_evidence_chain_modes",
+)
+
+
+def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worker_role="ola_worker_runtime"):
+    """Install a worker-only queue scanner and a narrow job-to-tenant resolver."""
+    if bind.dialect.name != "postgresql":
+        raise RuntimeError("worker queue capability migration requires PostgreSQL")
+    if (
+        not isinstance(runtime_role, str)
+        or not _ROLE_NAME.fullmatch(runtime_role)
+        or not isinstance(worker_role, str)
+        or not _ROLE_NAME.fullmatch(worker_role)
+        or runtime_role == worker_role
+    ):
+        raise ValueError("distinct valid runtime and worker role names are required")
+
+    with bind.begin() as conn:
+        for role_name in (runtime_role, worker_role):
+            role = conn.execute(
+                text(
+                    "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, "
+                    "rolreplication, rolcanlogin FROM pg_roles WHERE rolname = :role"
+                ),
+                {"role": role_name},
+            ).one_or_none()
+            if role is None:
+                raise RuntimeError(f"configured PostgreSQL role {role_name!r} does not exist")
+            if any(role[index] for index in range(5)) or role[5] is not True:
+                raise RuntimeError(f"role {role_name!r} must be LOGIN without elevated attributes")
+
+        migration_info = conn.execute(
+            text(
+                "SELECT current_user, rolsuper, rolcreaterole "
+                "FROM pg_roles WHERE rolname = current_user"
+            )
+        ).one()
+        migration_role = str(migration_info[0])
+        if (
+            not _ROLE_NAME.fullmatch(migration_role)
+            or migration_role in {runtime_role, worker_role, "ola_worker_owner"}
+        ):
+            raise RuntimeError("a distinct dedicated migration role is required")
+        if not migration_info[1] and not migration_info[2]:
+            raise RuntimeError("migration role must have CREATEROLE or SUPERUSER")
+
+        owner = conn.execute(
+            text(
+                "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, "
+                "rolreplication, rolcanlogin FROM pg_roles WHERE rolname = 'ola_worker_owner'"
+            )
+        ).one_or_none()
+        if owner is None:
+            conn.exec_driver_sql(
+                "CREATE ROLE ola_worker_owner NOLOGIN NOSUPERUSER NOCREATEDB "
+                "NOCREATEROLE NOREPLICATION BYPASSRLS"
+            )
+        elif (
+            any(owner[index] for index in (0, 2, 3, 4))
+            or owner[1] is not True
+            or owner[5] is not False
+        ):
+            raise RuntimeError("ola_worker_owner exists with unsafe role attributes")
+
+        memberships = conn.execute(
+            text("""
+                SELECT
+                    pg_has_role(:runtime_role, 'ola_worker_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_worker_owner', 'MEMBER'),
+                    CASE WHEN to_regrole('ola_migrator') IS NULL THEN FALSE
+                         ELSE pg_has_role(:worker_role, 'ola_migrator', 'MEMBER') END
+            """),
+            {"runtime_role": runtime_role, "worker_role": worker_role},
+        ).one()
+        if any(memberships):
+            raise RuntimeError("runtime and worker roles must not inherit owner or migration privileges")
+        owner_memberships = conn.execute(
+            text("""
+                SELECT count(*) FROM pg_auth_members
+                WHERE member = (SELECT oid FROM pg_roles WHERE rolname = 'ola_worker_owner')
+            """)
+        ).scalar_one()
+        if owner_memberships:
+            raise RuntimeError("ola_worker_owner must not inherit other role memberships")
+
+        conn.exec_driver_sql("GRANT ola_worker_owner TO " + migration_role)
+        conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_worker AUTHORIZATION ola_worker_owner")
+        conn.exec_driver_sql("ALTER SCHEMA ola_worker OWNER TO ola_worker_owner")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_worker_owner")
+        conn.exec_driver_sql("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ola_worker_owner")
+        conn.exec_driver_sql(
+            "GRANT SELECT ON TABLE public.checkout_execution_jobs TO ola_worker_owner"
+        )
+
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_worker.resolve_job_tenant(p_job_id TEXT)
+            RETURNS TEXT
+            LANGUAGE SQL
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+                SELECT j.tenant_id::TEXT
+                FROM public.checkout_execution_jobs AS j
+                WHERE p_job_id ~ '^[0-9a-fA-F-]{36}$'
+                  AND j.id::TEXT = p_job_id
+                LIMIT 1
+            $ola$
+        """)
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_worker.pending_job_ids(
+                p_now BIGINT, p_stale_after_seconds INTEGER, p_limit INTEGER
+            )
+            RETURNS TABLE (job_id TEXT)
+            LANGUAGE SQL
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+                SELECT j.id::TEXT
+                FROM public.checkout_execution_jobs AS j
+                WHERE j.status = 'QUEUED'
+                   OR (
+                       j.status = 'RUNNING'
+                       AND (j.started_at <= p_now - GREATEST(60, LEAST(p_stale_after_seconds, 86400))
+                            OR j.started_at IS NULL)
+                   )
+                ORDER BY j.created_at ASC
+                LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 20), 100))
+            $ola$
+        """)
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_worker.resolve_job_tenant(text) OWNER TO ola_worker_owner"
+        )
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_worker.pending_job_ids(bigint, integer, integer) OWNER TO ola_worker_owner"
+        )
+
+        conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_worker FROM PUBLIC")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_worker TO " + runtime_role)
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_worker TO " + worker_role)
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION ola_worker.resolve_job_tenant(text) FROM PUBLIC")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_worker.resolve_job_tenant(text) TO " + runtime_role
+        )
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_worker.resolve_job_tenant(text) TO " + worker_role
+        )
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION ola_worker.pending_job_ids(bigint, integer, integer) FROM PUBLIC")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_worker.pending_job_ids(bigint, integer, integer) TO " + worker_role
+        )
+
+        # The worker must use signed tenant context and the same narrow identity
+        # checks as the API; it must never read API-key secrets directly.
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_private TO " + worker_role)
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO " + worker_role
+        )
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_auth TO " + worker_role)
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_auth.api_key_identity_matches(text, text, text) TO " + worker_role
+        )
+        conn.exec_driver_sql("REVOKE SELECT ON TABLE public.api_keys FROM " + worker_role)
+        if conn.execute(
+            text("SELECT has_table_privilege(:role, 'public.api_keys', 'SELECT')"),
+            {"role": worker_role},
+        ).scalar_one():
+            raise RuntimeError("worker role must not have direct SELECT on api_keys")
+
+        for table_name in (
+            "tenants",
+            "checkout_orders",
+            "checkout_order_controls",
+            "checkout_report_reviews",
+            "evidence_records",
+            "ola_evidence_chain_modes",
+            "stripe_events",
+        ):
+            if conn.execute(
+                text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
+                {"table_name": "public." + table_name},
+            ).scalar_one():
+                raise RuntimeError("ola_worker_owner must not read application tables other than the execution queue")
+
+        conn.exec_driver_sql("REVOKE ola_worker_owner FROM " + migration_role)
+        marker = conn.execute(
+            text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
+        ).scalar_one_or_none()
+        if marker is None:
+            raise RuntimeError("ola_schema_migrations must exist; run base and tenant-context migrations first")
+        conn.execute(
+            text("""
+                INSERT INTO ola_schema_migrations(version, description)
+                VALUES (:version, :description)
+                ON CONFLICT (version) DO UPDATE SET description = EXCLUDED.description
+            """),
+            {
+                "version": _MIGRATION_VERSION,
+                "description": "Install worker-only queue scanner and job tenant resolver; no RLS policies enabled",
+            },
+        )
+
+    return {
+        "migration": _MIGRATION_VERSION,
+        "runtime_role": runtime_role,
+        "worker_role": worker_role,
+        "rls_enabled": False,
+    }
