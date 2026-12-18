@@ -197,6 +197,7 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_auth AUTHORIZATION ola_auth_owner")
         conn.exec_driver_sql("ALTER SCHEMA ola_auth OWNER TO ola_auth_owner")
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_auth_owner")
+        conn.exec_driver_sql("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ola_auth_owner")
         conn.exec_driver_sql("GRANT SELECT ON TABLE public.api_keys TO ola_auth_owner")
         conn.exec_driver_sql("""
             CREATE OR REPLACE FUNCTION ola_auth.resolve_api_key(p_key_hash TEXT)
@@ -228,6 +229,17 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
             "GRANT EXECUTE ON FUNCTION ola_auth.api_key_identity_matches(text, text, text) TO " + runtime_role
         )
         conn.exec_driver_sql("REVOKE SELECT ON TABLE public.api_keys FROM " + runtime_role)
+        effective_api_key_access = conn.execute(
+            text("""
+                SELECT has_table_privilege(:runtime_role, 'public.api_keys', 'SELECT'),
+                       pg_get_userbyid(c.relowner) = :runtime_role
+                FROM pg_class c
+                WHERE c.oid = 'public.api_keys'::regclass
+            """),
+            {"runtime_role": runtime_role},
+        ).one()
+        if effective_api_key_access[0] or effective_api_key_access[1]:
+            raise RuntimeError("runtime role must not have direct SELECT or ownership on api_keys")
         if migration_role not in {"ola_context_owner", "ola_auth_owner"}:
             conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
             conn.exec_driver_sql("REVOKE ola_auth_owner FROM " + migration_role)
