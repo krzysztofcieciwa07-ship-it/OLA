@@ -214,3 +214,35 @@ RLS is active; its cross-tenant scans remain inside the narrow queue functions.
 Do not run this command on the staging parent or production until the
 independent-session audit, cross-tenant negative tests, backup/restore proof,
 worker secret provisioning and independent security review are complete.
+
+
+### Disposable FORCE RLS acceptance evidence (manual SQL equivalent)
+
+On Neon child branch `br-wispy-sun-bamgehdw` only, I applied the equivalent
+tenant policies and verified the PostgreSQL catalogs:
+
+- All 10 tables (`tenants` plus the 9 `tenant_id` tables) report
+  `relrowsecurity=true`, `relforcerowsecurity=true`, and exactly one
+  `ola_tenant_isolation_v1` policy.
+- Catalog check found zero null tenant references and zero orphan tenant
+  references across all 9 tenant-bearing tables.
+- A correctly signed tenant-A transaction sees only tenant A's order and job.
+  A new transaction with no tenant context sees zero orders and jobs.
+- Changing the tenant GUC from A to B while retaining A's signature makes
+  `trusted_tenant_id()` return NULL and the RLS query returns zero rows.
+- Attempted cross-tenant INSERT is rejected by the RLS `WITH CHECK` policy.
+  Cross-tenant UPDATE returns zero rows.
+- Direct runtime SELECT on `api_keys` is denied at the privilege layer;
+  the narrow role resolver still returns true only for the matching signed
+  tenant and API role.
+- The worker role can call the bounded queue scanner and receives job IDs;
+  the API runtime role is denied EXECUTE. Without tenant context, the worker
+  sees zero direct job rows; with signed tenant-A context, it sees only A's
+  job. Job-to-tenant resolution returns the expected tenant.
+- A subsequent transaction showed an empty tenant GUC and zero visible orders,
+  demonstrating transaction-local context did not leak across pool reuse.
+
+This was a manual SQL proof on a disposable child branch, not execution of the
+new Python migration command. The cross-tenant DELETE case and full application
+test suite remain to be verified. No changes were applied to the parent
+staging branch or production, and no Railway service was deployed.
