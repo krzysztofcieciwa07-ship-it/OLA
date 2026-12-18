@@ -627,7 +627,7 @@ def _process_revolut_refund_event(
         raise HTTPException(409, detail="original Revolut payment merchant reference does not match OLA metadata")
 
     with tenant_context_scope(tenant_id):
-            with SessionLocal() as db:
+        with SessionLocal() as db:
             order = db.scalar(select(CheckoutOrder).where(
                 CheckoutOrder.payment_provider == "revolut",
                 CheckoutOrder.provider_order_id == related_order_id,
