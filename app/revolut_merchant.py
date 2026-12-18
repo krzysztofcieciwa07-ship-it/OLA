@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select, update, text
 from sqlalchemy.exc import IntegrityError
 
 from .database import (
@@ -1532,12 +1532,26 @@ def _discover_missing_revolut_refunds(
         raise ValueError("refund discovery request budget must be between 1 and 64")
 
     with SessionLocal() as db:
-        known_rows = db.execute(select(
-            CheckoutOrder.provider_order_id, CheckoutOrder.id, CheckoutOrder.status
-        ).where(
-            CheckoutOrder.payment_provider == "revolut",
-            CheckoutOrder.provider_order_id.is_not(None),
-        )).all()
+        if db.get_bind().dialect.name == "postgresql":
+            known_rows = db.execute(
+                text(
+                    "SELECT provider_order_id, order_id, order_status "
+                    "FROM ola_worker.revolut_order_candidates(:only_provider_order_id, :limit)"
+                ),
+                {
+                    "only_provider_order_id": only_provider_order_id,
+                    "limit": 5000,
+                },
+            ).all()
+        else:
+            known_rows = db.execute(select(
+                CheckoutOrder.provider_order_id,
+                CheckoutOrder.id,
+                CheckoutOrder.status,
+            ).where(
+                CheckoutOrder.payment_provider == "revolut",
+                CheckoutOrder.provider_order_id.is_not(None),
+            )).all()
         all_known_orders = {
             provider_order_id: {"order_id": order_id, "status": status}
             for provider_order_id, order_id, status in known_rows
