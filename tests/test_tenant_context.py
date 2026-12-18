@@ -60,3 +60,71 @@ def test_tenant_context_rejects_invalid_identity_material(values):
 def test_tenant_context_requires_a_32_byte_secret():
     with pytest.raises(ValueError):
         sign_tenant_context(**BASE, secret=b"too-short")
+
+
+def test_current_tenant_context_is_scoped_and_resettable():
+    from app.tenant_context import (
+        current_tenant_id,
+        reset_current_tenant,
+        set_current_tenant,
+    )
+
+    assert current_tenant_id() is None
+    token = set_current_tenant("tenant-authenticated")
+    assert current_tenant_id() == "tenant-authenticated"
+    reset_current_tenant(token)
+    assert current_tenant_id() is None
+
+
+def test_apply_tenant_context_sets_only_transaction_local_signed_values():
+    from app.tenant_context import apply_tenant_context
+
+    statements = []
+
+    class Result:
+        def one(self):
+            return (123456, "ola_runtime")
+
+    class FakeSession:
+        def get_bind(self):
+            from types import SimpleNamespace
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement, params=None):
+            statements.append((str(statement), params))
+            return Result() if "txid_current()" in str(statement) else Result()
+
+    env = {
+        "OLA_TENANT_CONTEXT_SECRET": "test-tenant-context-secret-value-32-bytes",
+        "OLA_TENANT_CONTEXT_KEY_ID": "test-k1",
+    }
+    db = FakeSession()
+    assert apply_tenant_context(db, "tenant-a", environ=env) == "tenant-a"
+    assert len(statements) == 2
+    assert "txid_current()" in statements[0][0]
+    assert "set_config('ola.tenant_id'" in statements[1][0]
+    assert "set_config('ola.tenant_sig'" in statements[1][0]
+    assert statements[1][1]["tenant_id"] == "tenant-a"
+    assert statements[1][1]["transaction_id"] == "123456"
+    assert len(statements[1][1]["signature"]) == 64
+
+
+def test_apply_tenant_context_fails_closed_when_secret_is_missing():
+    from app.tenant_context import apply_tenant_context
+    from types import SimpleNamespace
+
+    class FakeSession:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement, params=None):
+            class Result:
+                def one(self):
+                    return (123456, "ola_runtime")
+            return Result()
+
+    with pytest.raises(ValueError, match="32 bytes"):
+        apply_tenant_context(
+            FakeSession(), "tenant-a",
+            environ={"OLA_TENANT_CONTEXT_SECRET": "", "OLA_TENANT_CONTEXT_KEY_ID": "test-k1"},
+        )
