@@ -13,12 +13,12 @@ from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
 from .models import (
+from .tenant_isolation import api_key_has_role
     CheckoutExecutionJob,
     CheckoutOrder,
     CheckoutOrderControl,
     CheckoutReportReview,
     EvidenceRecord,
-    ApiKey,
 )
 
 
@@ -110,8 +110,9 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
             CheckoutOrderControl.order_id == order_id,
             CheckoutOrderControl.tenant_id == tenant_id,
         ).with_for_update())
-        reviewer = db.get(ApiKey, reviewer_id)
-        if reviewer is None or reviewer.tenant_id != tenant_id or reviewer.role != "report_reviewer":
+        if not api_key_has_role(
+            db, key_id=reviewer_id, tenant_id=tenant_id, role="report_reviewer"
+        ):
             raise PaidReportReviewRejected(403, "a tenant-scoped report_reviewer API identity is required")
         job = db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == order_id,
