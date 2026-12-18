@@ -1,0 +1,290 @@
+"""Explicit tenant-wide PostgreSQL RLS enforcement migration.
+
+This is a separate, opt-in step after signed tenant context, provider inbox
+ownership and worker queue capabilities are installed and independently tested.
+"""
+import re
+
+from sqlalchemy import text
+
+from .tenant_context import sign_tenant_context
+
+
+_ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_MIGRATION_VERSION = "ola_tenant_wide_rls_v1"
+_TENANT_TABLES = (
+    "api_keys",
+    "checkout_execution_jobs",
+    "checkout_order_controls",
+    "checkout_orders",
+    "checkout_report_reviews",
+    "evidence_records",
+    "ola_evidence_chain_modes",
+    "stripe_events",
+    "revolut_events",
+)
+_ALL_TABLES = ("tenants",) + _TENANT_TABLES
+
+
+def _role_is_safe(conn, role_name):
+    row = conn.execute(
+        text("""
+            SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb,
+                   rolreplication, rolcanlogin
+            FROM pg_roles WHERE rolname = :role
+        """),
+        {"role": role_name},
+    ).one_or_none()
+    if row is None:
+        raise RuntimeError(f"required PostgreSQL role {role_name!r} does not exist")
+    if any(row[index] for index in range(5)) or row[5] is not True:
+        raise RuntimeError(f"role {role_name!r} must be LOGIN without elevated PostgreSQL attributes")
+
+
+def _ensure_policy(conn, table_name, tenant_column):
+    policy_name = "ola_tenant_isolation_v1"
+    existing = conn.execute(
+        text("""
+            SELECT policyname, qual, with_check
+            FROM pg_policies
+            WHERE schemaname = 'public' AND tablename = :table_name
+        """),
+        {"table_name": table_name},
+    ).all()
+    if existing:
+        if len(existing) != 1 or existing[0][0] != policy_name:
+            raise RuntimeError(f"unexpected pre-existing RLS policies on public.{table_name}")
+        qual = (existing[0][1] or "").lower()
+        check = (existing[0][2] or "").lower()
+        if (
+            "trusted_tenant_id" not in qual
+            or tenant_column not in qual
+            or "trusted_tenant_id" not in check
+            or tenant_column not in check
+        ):
+            raise RuntimeError(f"existing tenant policy on public.{table_name} is not the expected policy")
+    else:
+        conn.exec_driver_sql(
+            f"CREATE POLICY {policy_name} ON public.{table_name} "
+            f"USING ({tenant_column} = ola_private.trusted_tenant_id()) "
+            f"WITH CHECK ({tenant_column} = ola_private.trusted_tenant_id())"
+        )
+    conn.exec_driver_sql(f"ALTER TABLE public.{table_name} ENABLE ROW LEVEL SECURITY")
+    conn.exec_driver_sql(f"ALTER TABLE public.{table_name} FORCE ROW LEVEL SECURITY")
+
+
+def migrate_tenant_wide_rls(
+    bind,
+    *,
+    secret,
+    key_id,
+    runtime_role="ola_runtime",
+    worker_role="ola_worker_runtime",
+):
+    """Enable and force tenant RLS only after all tenant/system capabilities exist."""
+    if bind.dialect.name != "postgresql":
+        raise RuntimeError("tenant-wide RLS migration requires PostgreSQL")
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    if not isinstance(secret, bytes) or len(secret) < 32:
+        raise ValueError("tenant context secret must contain at least 32 bytes")
+    if not isinstance(key_id, str) or not key_id:
+        raise ValueError("tenant context key id is required")
+    if (
+        not isinstance(runtime_role, str)
+        or not _ROLE_NAME.fullmatch(runtime_role)
+        or not isinstance(worker_role, str)
+        or not _ROLE_NAME.fullmatch(worker_role)
+        or runtime_role == worker_role
+    ):
+        raise ValueError("distinct valid runtime and worker roles are required")
+
+    with bind.begin() as conn:
+        _role_is_safe(conn, runtime_role)
+        _role_is_safe(conn, worker_role)
+        migration_info = conn.execute(
+            text("""
+                SELECT current_user, rolsuper, rolcreaterole
+                FROM pg_roles WHERE rolname = current_user
+            """)
+        ).one()
+        migration_role = str(migration_info[0])
+        if migration_role in {runtime_role, worker_role, "ola_context_owner", "ola_auth_owner", "ola_worker_owner"}:
+            raise RuntimeError("a dedicated migration role is required")
+        if not migration_info[1] and not migration_info[2]:
+            raise RuntimeError("migration role must have CREATEROLE or SUPERUSER")
+
+        required_functions = (
+            "ola_private.trusted_tenant_id()",
+            "ola_auth.resolve_api_key(text)",
+            "ola_auth.api_key_identity_matches(text, text, text)",
+            "ola_worker.resolve_job_tenant(text)",
+            "ola_worker.pending_job_ids(bigint, integer, integer)",
+            "ola_worker.revolut_order_candidates(text, integer)",
+            "ola_worker.pending_revolut_refund_events(integer)",
+        )
+        for signature in required_functions:
+            if conn.execute(
+                text("SELECT to_regprocedure(:signature)"),
+                {"signature": signature},
+            ).scalar_one_or_none() is None:
+                raise RuntimeError(f"required signed tenant capability is missing: {signature}")
+
+        membership_rows = conn.execute(
+            text("""
+                SELECT
+                    pg_has_role(:runtime_role, 'ola_migrator', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_migrator', 'MEMBER'),
+                    pg_has_role(:runtime_role, 'ola_context_owner', 'MEMBER'),
+                    pg_has_role(:runtime_role, 'ola_auth_owner', 'MEMBER'),
+                    pg_has_role(:runtime_role, 'ola_worker_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_context_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_auth_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_worker_owner', 'MEMBER')
+            """),
+            {"runtime_role": runtime_role, "worker_role": worker_role},
+        ).one()
+        if any(membership_rows):
+            raise RuntimeError("runtime and worker roles must not inherit migration or SECURITY DEFINER owner roles")
+
+        for table_name in _ALL_TABLES:
+            table = conn.execute(
+                text("""
+                    SELECT c.relrowsecurity, c.relforcerowsecurity,
+                           pg_get_userbyid(c.relowner) AS owner
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND c.relname = :table_name AND c.relkind = 'r'
+                """),
+                {"table_name": table_name},
+            ).one_or_none()
+            if table is None:
+                raise RuntimeError(f"required tenant table public.{table_name} does not exist")
+            if table[2] in {runtime_role, worker_role}:
+                raise RuntimeError(f"runtime or worker role owns public.{table_name}")
+
+        # Every tenant reference must be present and resolve to an existing tenant.
+        for table_name in _TENANT_TABLES:
+            null_count = conn.execute(
+                text(f"SELECT count(*) FROM public.{table_name} WHERE tenant_id IS NULL")
+            ).scalar_one()
+            orphan_count = conn.execute(
+                text(
+                    f"SELECT count(*) FROM public.{table_name} t "
+                    "LEFT JOIN public.tenants tenant ON tenant.id = t.tenant_id "
+                    "WHERE tenant.id IS NULL"
+                )
+            ).scalar_one()
+            if null_count or orphan_count:
+                raise RuntimeError(
+                    f"public.{table_name} contains {null_count} null and {orphan_count} orphan tenant references"
+                )
+
+        # Prove the installed HMAC verifier works in this exact database/session
+        # before creating policies that depend on it.
+        test_tenant = conn.execute(
+            text("SELECT id FROM public.tenants ORDER BY id LIMIT 1")
+        ).scalar_one_or_none()
+        if not test_tenant:
+            raise RuntimeError("at least one tenant row is required for RLS verifier acceptance")
+        conn.exec_driver_sql("GRANT ola_context_owner TO " + migration_role)
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO " + migration_role
+        )
+        txid, session_user = conn.execute(
+            text("SELECT txid_current(), session_user")
+        ).one()
+        signature = sign_tenant_context(
+            tenant_id=str(test_tenant),
+            transaction_id=int(txid),
+            session_user=str(session_user),
+            key_id=key_id,
+            secret=secret,
+        )
+        conn.execute(
+            text("""
+                SELECT
+                    set_config('ola.tenant_id', :tenant_id, TRUE),
+                    set_config('ola.tenant_txid', :txid, TRUE),
+                    set_config('ola.tenant_key_id', :key_id, TRUE),
+                    set_config('ola.tenant_sig', :signature, TRUE)
+            """),
+            {
+                "tenant_id": str(test_tenant),
+                "txid": str(int(txid)),
+                "key_id": key_id,
+                "signature": signature,
+            },
+        )
+        verified_tenant = conn.execute(
+            text("SELECT ola_private.trusted_tenant_id()")
+        ).scalar_one()
+        if verified_tenant != test_tenant:
+            raise RuntimeError("database HMAC verifier failed its live transaction acceptance check")
+        conn.execute(
+            text("SELECT set_config('ola.tenant_sig', :bad_signature, TRUE)"),
+            {"bad_signature": "0" * 64},
+        )
+        if conn.execute(
+            text("SELECT ola_private.trusted_tenant_id()")
+        ).scalar_one() is not None:
+            raise RuntimeError("database HMAC verifier accepted a tampered signature")
+        conn.execute(
+            text("SELECT set_config('ola.tenant_sig', :signature, TRUE)"),
+            {"signature": signature},
+        )
+
+        for table_name in _TENANT_TABLES:
+            _ensure_policy(conn, table_name, "tenant_id")
+        _ensure_policy(conn, "tenants", "id")
+
+        # Worker DML is granted only after FORCE RLS is active; row visibility is
+        # then constrained by the same signed tenant policy as the API runtime.
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT, UPDATE ON public.checkout_orders, "
+            "public.checkout_order_controls, public.checkout_execution_jobs, "
+            "public.evidence_records, public.revolut_events TO " + worker_role
+        )
+        conn.exec_driver_sql(
+            "GRANT SELECT ON public.tenants TO " + worker_role
+        )
+
+        for table_name in _ALL_TABLES:
+            state = conn.execute(
+                text("""
+                    SELECT relrowsecurity, relforcerowsecurity
+                    FROM pg_class
+                    WHERE oid = ('public.' || :table_name)::regclass
+                """),
+                {"table_name": table_name},
+            ).one()
+            if state[0] is not True or state[1] is not True:
+                raise RuntimeError(f"ENABLE + FORCE RLS verification failed for public.{table_name}")
+
+        conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
+        marker = conn.execute(
+            text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
+        ).scalar_one_or_none()
+        if marker is None:
+            raise RuntimeError("ola_schema_migrations must exist")
+        conn.execute(
+            text("""
+                INSERT INTO ola_schema_migrations(version, description)
+                VALUES (:version, :description)
+                ON CONFLICT (version) DO UPDATE SET description = EXCLUDED.description
+            """),
+            {
+                "version": _MIGRATION_VERSION,
+                "description": (
+                    "Enable FORCE RLS for tenant, API key, checkout, evidence and provider inbox tables "
+                    "using signed transaction-bound tenant identity"
+                ),
+            },
+        )
+
+    return {
+        "migration": _MIGRATION_VERSION,
+        "runtime_role": runtime_role,
+        "worker_role": worker_role,
+        "rls_enabled": True,
+        "tables": list(_ALL_TABLES),
+    }
