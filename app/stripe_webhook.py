@@ -245,6 +245,7 @@ def process_checkout_event(payload: bytes, signature_header: str) -> dict:
             else:
                 db.add(StripeEvent(
                     id=str(uuid.uuid4()),
+                    tenant_id=tenant_id,
                     event_id=event_id,
                     status="PROCESSING",
                     task=None,
