@@ -2250,7 +2250,7 @@ def reconcile_revolut_payment_order(
     if merchant_reference != ola_order_id:
         raise RuntimeError("Revolut merchant reference does not match OLA metadata")
     with tenant_context_scope(tenant_id):
-            provider_state = provider_order.get("state")
+        provider_state = provider_order.get("state")
         if provider_state in {"cancelled", "failed"}:
             with SessionLocal() as db:
                 order = db.scalar(select(CheckoutOrder).where(
