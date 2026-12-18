@@ -13,6 +13,7 @@ from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .tenant_context import set_current_tenant, reset_current_tenant
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -38,6 +39,17 @@ from .revolut_merchant import (
 )
 
 app = FastAPI(title="OLA Execution Gate")
+
+
+@app.middleware("http")
+async def isolate_tenant_context(request: Request, call_next):
+    """Prevent tenant context from leaking across reused request execution contexts."""
+    token = set_current_tenant(None)
+    try:
+        return await call_next(request)
+    finally:
+        reset_current_tenant(token)
+
 REVOLUT_WEBHOOK_MAX_BODY_BYTES = 256 * 1024
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
@@ -62,7 +74,12 @@ def identity_from_key(raw_key, *, required_role: str | None = None):
                 status_code=403,
                 detail=f"API key role {required_role!r} is required for this operation",
             )
-        return key.tenant_id, key.id
+        # The tenant is selected from the verified API-key row, never from
+        # request-controlled tenant input. Session hooks bind it to each
+        # PostgreSQL transaction using an HMAC the RLS verifier can validate.
+        tenant_id, key_id = key.tenant_id, key.id
+        set_current_tenant(tenant_id)
+        return tenant_id, key_id
 
 
 def tenant_from_key(raw_key):
