@@ -174,7 +174,7 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         )
 
         marker = conn.execute(
-            text("SELECT to_regclass('public.ola_schema_migrations')")
+            text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
         ).scalar_one_or_none()
         if marker is None:
             raise RuntimeError("ola_schema_migrations must exist; run the base PostgreSQL migration first")
