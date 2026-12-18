@@ -142,7 +142,7 @@ def test_python_hmac_material_matches_postgres_length_prefix_contract():
     )
     assert secret == b"tenant-context-test-secret-0123456789-abcdefghijkl"
     assert payload == (
-        b"OLA-POSTGRES-TENANT-CONTEXT-V1\\n"
+        b"OLA-POSTGRES-TENANT-CONTEXT-V1\n"
         b"7:test-k1"
         b"8:tenant-a"
         b"6:123456"
