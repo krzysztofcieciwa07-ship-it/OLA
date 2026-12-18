@@ -55,21 +55,37 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
             if any(context_owner[index] for index in range(5)) or context_owner[5] is not False:
                 raise RuntimeError("ola_context_owner exists with unsafe role attributes")
 
+        auth_owner = conn.execute(
+            text("SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin FROM pg_roles WHERE rolname = 'ola_auth_owner'")
+        ).one_or_none()
+        if auth_owner is None:
+            conn.exec_driver_sql(
+                "CREATE ROLE ola_auth_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS"
+            )
+        elif (
+            any(auth_owner[index] for index in (0, 2, 3, 4))
+            or auth_owner[1] is not True
+            or auth_owner[5] is not False
+        ):
+            raise RuntimeError("ola_auth_owner exists with unsafe role attributes")
+
         memberships = conn.execute(
             text("""
                 SELECT pg_has_role(:runtime_role, 'ola_context_owner', 'MEMBER'),
+                       pg_has_role(:runtime_role, 'ola_auth_owner', 'MEMBER'),
                        pg_has_role(:runtime_role, 'ola_migrator', 'MEMBER')
             """),
             {"runtime_role": runtime_role},
         ).one()
-        if memberships[0] or memberships[1]:
-            raise RuntimeError("runtime role must not inherit context-owner or migration privileges")
+        if any(memberships):
+            raise RuntimeError("runtime role must not inherit context-owner, auth-owner or migration privileges")
 
         migration_role = conn.execute(text("SELECT current_user")).scalar_one()
         if not isinstance(migration_role, str) or not _ROLE_NAME.fullmatch(migration_role):
             raise RuntimeError("migration connection role name is invalid")
-        if migration_role != "ola_context_owner":
+        if migration_role not in {"ola_context_owner", "ola_auth_owner"}:
             conn.exec_driver_sql("GRANT ola_context_owner TO " + migration_role)
+            conn.exec_driver_sql("GRANT ola_auth_owner TO " + migration_role)
 
         conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
         extension_schema = conn.execute(text("""
@@ -163,6 +179,63 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_context_owner")
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION public.hmac(bytea, bytea, text) TO ola_context_owner"
+        )
+        conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_auth AUTHORIZATION ola_auth_owner")
+        conn.exec_driver_sql("ALTER SCHEMA ola_auth OWNER TO ola_auth_owner")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_auth_owner")
+        conn.exec_driver_sql("GRANT SELECT ON TABLE public.api_keys TO ola_auth_owner")
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_auth.resolve_api_key(p_key_hash TEXT)
+            RETURNS TABLE (tenant_id TEXT, api_key_id TEXT, api_role TEXT)
+            LANGUAGE SQL
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+                SELECT k.tenant_id::TEXT, k.id::TEXT, k.role::TEXT
+                FROM public.api_keys AS k
+                WHERE p_key_hash ~ '^[0-9a-f]{64}
+        conn.exec_driver_sql("REVOKE ALL ON TABLE ola_private.tenant_context_keys FROM PUBLIC")
+        conn.exec_driver_sql("REVOKE ALL ON TABLE ola_private.tenant_context_keys FROM " + runtime_role)
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_private TO " + runtime_role)
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION ola_private.trusted_tenant_id() FROM PUBLIC")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO " + runtime_role
+        )
+        conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_auth FROM PUBLIC")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_auth TO " + runtime_role)
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION ola_auth.resolve_api_key(text) FROM PUBLIC")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_auth.resolve_api_key(text) TO " + runtime_role
+        )
+        if migration_role not in {"ola_context_owner", "ola_auth_owner"}:
+            conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
+            conn.exec_driver_sql("REVOKE ola_auth_owner FROM " + migration_role)
+
+        marker = conn.execute(
+            text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
+        ).scalar_one_or_none()
+        if marker is None:
+            raise RuntimeError("ola_schema_migrations must exist; run the base PostgreSQL migration first")
+        conn.execute(
+            text("""
+                INSERT INTO ola_schema_migrations(version, description)
+                VALUES (:version, :description)
+                ON CONFLICT (version) DO UPDATE SET description = EXCLUDED.description
+            """),
+            {
+                "version": _MIGRATION_VERSION,
+                "description": "Install signed tenant verifier and narrow API-key resolver; no RLS policies enabled",
+            },
+        )
+
+    return {"migration": _MIGRATION_VERSION, "runtime_role": runtime_role, "rls_enabled": False}
+
+                  AND k.key_hash = p_key_hash
+                LIMIT 1
+            $ola$
+        """)
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_auth.resolve_api_key(text) OWNER TO ola_auth_owner"
         )
         conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_private FROM PUBLIC")
         conn.exec_driver_sql("REVOKE ALL ON TABLE ola_private.tenant_context_keys FROM PUBLIC")
