@@ -18,6 +18,29 @@ _SIGNATURE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_IDENTITY_BYTES = 512
 _DOMAIN = "OLA-POSTGRES-TENANT-CONTEXT-V1"
 
+from contextvars import ContextVar, Token
+
+_CURRENT_TENANT_ID = ContextVar("ola_current_tenant_id", default=None)
+
+
+def set_current_tenant(tenant_id):
+    """Set the authenticated tenant for the current execution context."""
+    if tenant_id is not None and (
+        not isinstance(tenant_id, str) or not tenant_id or len(tenant_id.encode("utf-8")) > _MAX_IDENTITY_BYTES
+    ):
+        raise ValueError("tenant_id must be None or a non-empty bounded string")
+    return _CURRENT_TENANT_ID.set(tenant_id)
+
+
+def reset_current_tenant(token: Token):
+    """Restore the prior tenant context at a request/task boundary."""
+    _CURRENT_TENANT_ID.reset(token)
+
+
+def current_tenant_id():
+    """Return the tenant bound to this execution context, if any."""
+    return _CURRENT_TENANT_ID.get()
+
 
 def _validated_material(*, tenant_id, transaction_id, session_user, key_id, secret):
     if not isinstance(tenant_id, str) or not tenant_id or len(tenant_id.encode("utf-8")) > _MAX_IDENTITY_BYTES:
