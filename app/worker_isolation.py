@@ -84,6 +84,7 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
                     pg_has_role(:worker_role, 'ola_worker_owner', 'MEMBER'),
                     pg_has_role(:worker_role, 'ola_context_owner', 'MEMBER'),
                     pg_has_role(:worker_role, 'ola_auth_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, :runtime_role, 'MEMBER'),
                     CASE WHEN to_regrole('ola_migrator') IS NULL THEN FALSE
                          ELSE pg_has_role(:worker_role, 'ola_migrator', 'MEMBER') END
             """),
@@ -101,6 +102,8 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             raise RuntimeError("ola_worker_owner must not inherit other role memberships")
 
         conn.exec_driver_sql("GRANT ola_worker_owner TO " + migration_role)
+        conn.exec_driver_sql("GRANT ola_context_owner TO " + migration_role)
+        conn.exec_driver_sql("GRANT ola_auth_owner TO " + migration_role)
         conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_worker AUTHORIZATION ola_worker_owner")
         conn.exec_driver_sql("ALTER SCHEMA ola_worker OWNER TO ola_worker_owner")
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_worker_owner")
@@ -198,7 +201,14 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             ).scalar_one():
                 raise RuntimeError("ola_worker_owner must not read application tables other than the execution queue")
 
+        if conn.execute(
+            text("SELECT has_table_privilege(:role, 'public.api_keys', 'SELECT')"),
+            {"role": worker_role},
+        ).scalar_one():
+            raise RuntimeError("worker role must not have direct SELECT on api_keys")
         conn.exec_driver_sql("REVOKE ola_worker_owner FROM " + migration_role)
+        conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
+        conn.exec_driver_sql("REVOKE ola_auth_owner FROM " + migration_role)
         marker = conn.execute(
             text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
         ).scalar_one_or_none()
