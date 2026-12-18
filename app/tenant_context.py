@@ -6,7 +6,6 @@ SECURITY DEFINER verifier installed by the tenant-isolation migration.
 """
 import hashlib
 import hmac
-import json
 import os
 import re
 from contextvars import ContextVar, Token
