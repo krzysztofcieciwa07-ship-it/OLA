@@ -920,6 +920,7 @@ def _process_revolut_refund_event(
                     if pending is None:
                         pending = RevolutEvent(
                             id=str(uuid.uuid4()),
+                            tenant_id=tenant_id,
                             event_key=event_key,
                             provider_order_id=refund_order_id,
                             event_type=event_type,
@@ -1040,6 +1041,7 @@ def _process_revolut_refund_event(
             if existing is None:
                 existing = RevolutEvent(
                     id=str(uuid.uuid4()),
+                    tenant_id=tenant_id,
                     event_key=event_key,
                     provider_order_id=refund_order_id,
                     event_type=event_type,
@@ -1703,33 +1705,9 @@ def _discover_missing_revolut_refunds(
                 if listed_related_order_id is not None and related_order_id != listed_related_order_id:
                     raise RuntimeError("Revolut refund detail does not match order-list correlation")
 
-                # A merchant account can contain non-OLA refunds. Once their full
-                # provider relationship proves they do not belong to any OLA payment,
-                # record an ignored inbox key so they do not starve OLA reconciliation.
+                # A merchant account can contain non-OLA refunds. Do not write
+                # those provider-global events into a tenant-owned inbox.
                 if related_order_id not in all_known_orders:
-                    if only_provider_order_id is None:
-                        with SessionLocal() as db:
-                            event_key = f"revolut:{provider_order_id}:REFUND_FINAL"
-                            existing = db.scalar(select(RevolutEvent).where(
-                                RevolutEvent.event_key == event_key
-                            ))
-                            if existing is None:
-                                db.add(RevolutEvent(
-                                    id=str(uuid.uuid4()),
-                                    event_key=event_key,
-                                    provider_order_id=provider_order_id,
-                                    event_type="ORDER_LIST_RECONCILIATION_IGNORED",
-                                    status="COMPLETED",
-                                    result_json=canonical_json({
-                                        "status": "IGNORED",
-                                        "source": "ORDER_LIST_RECONCILIATION",
-                                        "reason": "REFUND_NOT_BOUND_TO_OLA_ORDER",
-                                    }),
-                                ))
-                                try:
-                                    db.commit()
-                                except IntegrityError:
-                                    db.rollback()
                     results.append({
                         "status": "IGNORED",
                         "provider_order_id": provider_order_id,
@@ -2054,6 +2032,7 @@ def _process_revolut_terminal_payment_event(
         if existing is None:
             db.add(RevolutEvent(
                 id=str(uuid.uuid4()),
+                tenant_id=order.tenant_id,
                 event_key=event_key,
                 provider_order_id=provider_order_id,
                 event_type=event_type,
@@ -2427,6 +2406,7 @@ def _process_authoritative_revolut_payment(
         if existing is None:
             db.add(RevolutEvent(
                 id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
                 event_key=event_key,
                 provider_order_id=provider_order_id,
                 event_type=event_type,
