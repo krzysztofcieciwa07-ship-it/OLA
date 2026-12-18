@@ -3,10 +3,10 @@ import os
 import re
 import uuid
 
-from .tenant_context import current_tenant_id, sign_tenant_context
-
 from sqlalchemy import Boolean, Integer, String, create_engine, event, inspect, select, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
+
+from .tenant_context import current_tenant_id, sign_tenant_context
 
 
 def database_url_from_env(environ=None):
