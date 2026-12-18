@@ -226,3 +226,18 @@ def test_api_key_role_check_keeps_sqlite_model_lookup():
     assert not api_key_has_role(
         db, key_id="key-1", tenant_id="tenant-b", role="report_reviewer"
     )
+
+
+def test_tenant_context_scope_restores_previous_value_after_exception():
+    from app.tenant_context import current_tenant_id, set_current_tenant, tenant_context_scope
+
+    outer = set_current_tenant("tenant-outer")
+    try:
+        with pytest.raises(RuntimeError):
+            with tenant_context_scope("tenant-inner"):
+                assert current_tenant_id() == "tenant-inner"
+                raise RuntimeError("forced exit")
+        assert current_tenant_id() == "tenant-outer"
+    finally:
+        from app.tenant_context import reset_current_tenant
+        reset_current_tenant(outer)
