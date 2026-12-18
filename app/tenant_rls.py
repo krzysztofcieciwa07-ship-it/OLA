@@ -259,10 +259,6 @@ def migrate_tenant_wide_rls(
             text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', 'SELECT')")
         ).scalar_one():
             raise RuntimeError("ola_auth_owner is missing SELECT on api_keys")
-        for table_name in ("tenants", "api_keys", "checkout_orders", "checkout_order_controls",
-                           "checkout_execution_jobs", "checkout_report_reviews",
-                           "evidence_records", "ola_evidence_chain_modes",
-                           "stripe_events", "revolut_events"):
         for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
                            "checkout_execution_jobs", "checkout_report_reviews",
                            "evidence_records", "ola_evidence_chain_modes",
