@@ -12,7 +12,7 @@ class ExecutionDecision:
 
 
 class ExecutionSafetyGate:
-    """Fail-closed execution gate: unknown actions never execute."""
+    """Fail-closed execution gate: unknown or malformed actions never execute."""
 
     def __init__(self, allowed_actions: Optional[set[str]] = None):
         self._allowed_actions: FrozenSet[str] = frozenset(allowed_actions or set())
@@ -26,9 +26,14 @@ class ExecutionSafetyGate:
         risk: str = "LOW",
         human_approved: bool = False,
     ) -> ExecutionDecision:
-        # agent_id is part of the execution contract even though this minimal
-        # gate does not yet maintain an agent registry.
-        _ = agent_id
+        # This is input validation, not authentication or agent authorization.
+        # A trusted registry/approval verifier must be integrated separately.
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            return ExecutionDecision(status="BLOCK")
+        if not isinstance(action, str) or not action.strip():
+            return ExecutionDecision(status="BLOCK")
+        if not callable(effect):
+            return ExecutionDecision(status="BLOCK")
 
         # A caller-controlled boolean is NOT an authenticated, action-bound
         # Human Gate approval. Deny high-risk execution until a trusted
