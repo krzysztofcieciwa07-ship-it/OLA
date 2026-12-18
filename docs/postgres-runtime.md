@@ -115,3 +115,19 @@ Signed provider webhook resolution, worker queue claiming/execution and all
 other system-level cross-tenant paths still need separate, narrow capabilities
 and negative PostgreSQL tests. Do not enable policies or revoke other grants
 until those paths are migrated. Production GO remains BLOCKED.
+
+
+### Provider webhook tenant binding
+
+Stripe and Revolut webhook processing now enters a scoped tenant context only
+after provider signature verification and an authoritative provider API read.
+Stripe requires canonical OLA tenant/order UUID metadata. Revolut payment and
+terminal events require canonical tenant/order metadata plus a matching
+merchant reference; refund handling retrieves the original payment and derives
+the tenant from that authoritative original-order metadata. The scoped context
+is reset in a `finally` block on every return or exception.
+
+This is still not the worker boundary. The outbox scanner currently performs a
+cross-tenant queue read, and the worker/refund-reconciliation process needs a
+separate least-privilege queue capability and verified tenant resolution before
+RLS can be enabled.
