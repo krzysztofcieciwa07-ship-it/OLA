@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import os
 import re
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 
 from sqlalchemy import text
@@ -38,6 +39,16 @@ def reset_current_tenant(token: Token):
 def current_tenant_id():
     """Return the tenant bound to this execution context, if any."""
     return _CURRENT_TENANT_ID.get()
+
+
+@contextmanager
+def tenant_context_scope(tenant_id):
+    """Temporarily bind a trusted tenant and always restore the prior context."""
+    token = set_current_tenant(tenant_id)
+    try:
+        yield
+    finally:
+        reset_current_tenant(token)
 
 
 def _validated_material(*, tenant_id, transaction_id, session_user, key_id, secret):
