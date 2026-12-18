@@ -13,13 +13,13 @@ from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
 from .models import (
-from .tenant_isolation import api_key_has_role
     CheckoutExecutionJob,
     CheckoutOrder,
     CheckoutOrderControl,
     CheckoutReportReview,
     EvidenceRecord,
 )
+from .tenant_isolation import api_key_has_role
 
 
 class PaidReportReviewRejected(ValueError):
