@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 
 from app.database import database_url_from_env
 from app.tenant_isolation import migrate_signed_tenant_context
+from app.worker_isolation import migrate_worker_queue_capabilities
 
 
 def main() -> int:
@@ -35,6 +36,15 @@ def main() -> int:
             key_id=key_id,
             runtime_role=runtime_role,
         )
+        worker_role = os.getenv("OLA_DATABASE_WORKER_ROLE", "").strip()
+        if worker_role:
+            result["worker_capability"] = migrate_worker_queue_capabilities(
+                migration_engine,
+                runtime_role=runtime_role,
+                worker_role=worker_role,
+            )
+        else:
+            result["worker_capability"] = "NOT_INSTALLED"
     finally:
         migration_engine.dispose()
     print(json.dumps({"status": "VERIFIED", **result}, sort_keys=True))
