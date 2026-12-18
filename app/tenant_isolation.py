@@ -320,6 +320,28 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         if effective_api_key_access[0] or effective_api_key_access[1]:
             raise RuntimeError("runtime role must not have direct SELECT or ownership on api_keys")
 
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            if conn.execute(
+                text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', :privilege)"),
+                {"privilege": privilege},
+            ).scalar_one():
+                raise RuntimeError("ola_auth_owner must remain read-only on api_keys")
+        for table_name in (
+            "tenants",
+            "checkout_orders",
+            "checkout_order_controls",
+            "checkout_execution_jobs",
+            "checkout_report_reviews",
+            "evidence_records",
+            "ola_evidence_chain_modes",
+            "stripe_events",
+        ):
+            if conn.execute(
+                text("SELECT has_table_privilege('ola_auth_owner', :table_name, 'SELECT')"),
+                {"table_name": "public." + table_name},
+            ).scalar_one():
+                raise RuntimeError("ola_auth_owner must not read application tables other than api_keys")
+
         conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
         conn.exec_driver_sql("REVOKE ola_auth_owner FROM " + migration_role)
 
