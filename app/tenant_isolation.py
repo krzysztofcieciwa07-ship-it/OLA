@@ -15,6 +15,20 @@ _ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _MIGRATION_VERSION = "ola_signed_tenant_context_v1"
 
 
+def api_key_has_role(db, *, key_id, tenant_id, role):
+    """Check one API identity without granting runtime SELECT on api_keys."""
+    if not all(isinstance(value, str) and value for value in (key_id, tenant_id, role)):
+        return False
+    if db.get_bind().dialect.name == "postgresql":
+        return bool(db.execute(
+            text("SELECT ola_auth.api_key_identity_matches(:key_id, :tenant_id, :role)"),
+            {"key_id": key_id, "tenant_id": tenant_id, "role": role},
+        ).scalar_one())
+    from .models import ApiKey
+    row = db.get(ApiKey, key_id)
+    return bool(row is not None and row.tenant_id == tenant_id and row.role == role)
+
+
 def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_runtime"):
     """Install a restricted HMAC verifier and provision its key under a NOLOGIN owner."""
     if bind.dialect.name != "postgresql":
@@ -207,6 +221,13 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION ola_auth.resolve_api_key(text) TO " + runtime_role
         )
+        conn.exec_driver_sql(
+            "REVOKE ALL ON FUNCTION ola_auth.api_key_identity_matches(text, text, text) FROM PUBLIC"
+        )
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_auth.api_key_identity_matches(text, text, text) TO " + runtime_role
+        )
+        conn.exec_driver_sql("REVOKE SELECT ON TABLE public.api_keys FROM " + runtime_role)
         if migration_role not in {"ola_context_owner", "ola_auth_owner"}:
             conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
             conn.exec_driver_sql("REVOKE ola_auth_owner FROM " + migration_role)
@@ -224,7 +245,7 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
             """),
             {
                 "version": _MIGRATION_VERSION,
-                "description": "Install signed tenant verifier and narrow API-key resolver; no RLS policies enabled",
+                "description": "Install signed tenant verifier, narrow API-key resolver and tenant-bound role check; no RLS policies enabled",
             },
         )
 
@@ -236,6 +257,34 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         """)
         conn.exec_driver_sql(
             "ALTER FUNCTION ola_auth.resolve_api_key(text) OWNER TO ola_auth_owner"
+        )
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_private TO ola_auth_owner")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO ola_auth_owner"
+        )
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_auth.api_key_identity_matches(
+                p_key_id TEXT, p_tenant_id TEXT, p_role TEXT
+            )
+            RETURNS BOOLEAN
+            LANGUAGE SQL
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+                SELECT COALESCE(
+                    p_tenant_id = ola_private.trusted_tenant_id()
+                    AND EXISTS (
+                        SELECT 1 FROM public.api_keys AS k
+                        WHERE k.id::TEXT = p_key_id
+                          AND k.tenant_id::TEXT = p_tenant_id
+                          AND k.role = p_role
+                    ),
+                    FALSE
+                )
+            $ola$
+        """)
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_auth.api_key_identity_matches(text, text, text) OWNER TO ola_auth_owner"
         )
         conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_private FROM PUBLIC")
         conn.exec_driver_sql("REVOKE ALL ON TABLE ola_private.tenant_context_keys FROM PUBLIC")
