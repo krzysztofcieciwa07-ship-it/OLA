@@ -625,6 +625,8 @@ def _process_revolut_refund_event(
         raise HTTPException(409, detail="original Revolut payment has no valid OLA tenant binding") from exc
     if merchant_reference != original_ola_id:
         raise HTTPException(409, detail="original Revolut payment merchant reference does not match OLA metadata")
+    if expected_tenant_id is not None and tenant_id != expected_tenant_id:
+        raise HTTPException(409, detail="Revolut refund inbox tenant does not match original payment provenance")
 
     with tenant_context_scope(tenant_id):
         with SessionLocal() as db:
@@ -1809,22 +1811,35 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
     # large pending inbox cannot starve completed payments or newly created refunds.
     inbox_limit = min(limit, max(1, limit // 2))
     with SessionLocal() as db:
-        pending_rows = db.scalars(
-            select(RevolutEvent)
-            .where(
-                RevolutEvent.status.in_(("PENDING", "PROCESSING")),
-                RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
-            )
-            .order_by(RevolutEvent.created_at.asc())
-            .limit(inbox_limit)
-        ).all()
-        candidates = [
-            (row.provider_order_id, row.event_type, row.event_key)
-            for row in pending_rows
-        ]
+        if db.get_bind().dialect.name == "postgresql":
+            pending_rows = db.execute(
+                text(
+                    "SELECT event_key, provider_order_id, event_type, tenant_id "
+                    "FROM ola_worker.pending_revolut_refund_events(:limit)"
+                ),
+                {"limit": inbox_limit},
+            ).all()
+            candidates = [
+                (row[1], row[2], row[0], row[3])
+                for row in pending_rows
+            ]
+        else:
+            pending_rows = db.scalars(
+                select(RevolutEvent)
+                .where(
+                    RevolutEvent.status.in_(("PENDING", "PROCESSING")),
+                    RevolutEvent.event_key.like("revolut:%:REFUND_FINAL"),
+                )
+                .order_by(RevolutEvent.created_at.asc())
+                .limit(inbox_limit)
+            ).all()
+            candidates = [
+                (row.provider_order_id, row.event_type, row.event_key, row.tenant_id)
+                for row in pending_rows
+            ]
 
     results = []
-    for refund_order_id, event_type, event_key in candidates:
+    for refund_order_id, event_type, event_key, tenant_id in candidates:
         try:
             refund_order = retrieve_revolut_order(refund_order_id)
             if not isinstance(refund_order, dict) or refund_order.get("type") != "refund":
@@ -1833,26 +1848,28 @@ def reconcile_pending_revolut_refunds(*, limit: int = 10, now: int | None = None
                 event_type=event_type,
                 refund_order_id=refund_order_id,
                 refund_order=refund_order,
+                expected_tenant_id=tenant_id,
             )
             results.append(result)
         except Exception as exc:
-            with SessionLocal() as db:
-                row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
-                if row is not None and row.status in {"PENDING", "PROCESSING"}:
-                    try:
-                        stored = json.loads(row.result_json or "{}")
-                    except (ValueError, TypeError):
-                        stored = {}
-                    if not isinstance(stored, dict):
-                        stored = {}
-                    stored["last_checked_at"] = checked_at
-                    first_seen = stored.get("first_seen_at", row.created_at)
-                    stored["manual_reconciliation_required"] = (
-                        type(first_seen) is int and checked_at - first_seen >= 172800
-                    )
-                    stored["last_error_code"] = type(exc).__name__[:64]
-                    row.result_json = canonical_json(stored)
-                    db.commit()
+            with tenant_context_scope(tenant_id):
+                with SessionLocal() as db:
+                    row = db.scalar(select(RevolutEvent).where(RevolutEvent.event_key == event_key))
+                    if row is not None and row.status in {"PENDING", "PROCESSING"}:
+                        try:
+                            stored = json.loads(row.result_json or "{}")
+                        except (ValueError, TypeError):
+                            stored = {}
+                        if not isinstance(stored, dict):
+                            stored = {}
+                        stored["last_checked_at"] = checked_at
+                        first_seen = stored.get("first_seen_at", row.created_at)
+                        stored["manual_reconciliation_required"] = (
+                            type(first_seen) is int and checked_at - first_seen >= 172800
+                        )
+                        stored["last_error_code"] = type(exc).__name__[:64]
+                        row.result_json = canonical_json(stored)
+                        db.commit()
             results.append({
                 "status": "RETRY_REQUIRED",
                 "refund_order_id": refund_order_id,
