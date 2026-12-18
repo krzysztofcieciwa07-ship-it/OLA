@@ -55,12 +55,21 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
             if any(context_owner[index] for index in range(5)) or context_owner[5] is not False:
                 raise RuntimeError("ola_context_owner exists with unsafe role attributes")
 
-        membership = conn.execute(
-            text("SELECT pg_has_role(:runtime_role, 'ola_context_owner', 'MEMBER')"),
+        memberships = conn.execute(
+            text("""
+                SELECT pg_has_role(:runtime_role, 'ola_context_owner', 'MEMBER'),
+                       pg_has_role(:runtime_role, 'ola_migrator', 'MEMBER')
+            """),
             {"runtime_role": runtime_role},
-        ).scalar_one()
-        if membership:
-            raise RuntimeError("runtime role must not inherit ola_context_owner")
+        ).one()
+        if memberships[0] or memberships[1]:
+            raise RuntimeError("runtime role must not inherit context-owner or migration privileges")
+
+        migration_role = conn.execute(text("SELECT current_user")).scalar_one()
+        if not isinstance(migration_role, str) or not _ROLE_NAME.fullmatch(migration_role):
+            raise RuntimeError("migration connection role name is invalid")
+        if migration_role != "ola_context_owner":
+            conn.exec_driver_sql("GRANT ola_context_owner TO " + migration_role)
 
         conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
         extension_schema = conn.execute(text("""
