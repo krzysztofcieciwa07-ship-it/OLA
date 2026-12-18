@@ -160,3 +160,20 @@ The worker login must not inherit `ola_migrator`, `ola_auth_owner`,
 have elevated PostgreSQL attributes. This migration still does not grant the
 worker broad application-table access or enable RLS; those grants belong in
 the later reviewed RLS migration after negative tenant-isolation tests.
+
+
+### Disposable worker capability proof
+
+On the disposable Neon child branch `br-wispy-sun-bamgehdw`, the worker-only
+queue function was installed and checked under separate database roles:
+
+- `ola_worker_runtime` can execute `ola_worker.pending_job_ids()`; it returned
+  an empty result because the test branch contained no execution jobs.
+- `ola_runtime` cannot execute the queue scanner, but can execute the exact
+  `resolve_job_tenant(job_id)` function used by the internal worker endpoint.
+- Neither role has direct SELECT on `checkout_execution_jobs` through the
+  tested role grants; neither can directly SELECT `api_keys`.
+- Both queue functions are owned by NOLOGIN `ola_worker_owner`; it has
+  BYPASSRLS but SELECT on the execution queue only.
+- The parent staging branch and production were not changed; no RLS policy
+  was enabled.
