@@ -72,3 +72,46 @@ service. A local SQLite test run is not a substitute for this PostgreSQL job.
 This change does not by itself prove production failover, connection-pool
 sizing, backup/restore, TLS enforcement, tenant-specific RLS, external LLM
 execution, report review, or customer delivery. Those remain separate gates.
+
+
+## Signed tenant context — pre-RLS migration
+
+After the base PostgreSQL schema migration, the signed tenant verifier can be
+installed explicitly:
+
+```sh
+export OLA_DATABASE_MIGRATION_URL='postgresql://migration_user:...@host:5432/ola'
+export OLA_DATABASE_RUNTIME_ROLE='ola_runtime'
+export OLA_TENANT_CONTEXT_SECRET='<random secret of at least 32 bytes from the secret manager>'
+export OLA_TENANT_CONTEXT_KEY_ID='tenant-context-k1'
+python scripts/migrate_tenant_context.py
+```
+
+The same `OLA_TENANT_CONTEXT_SECRET` and key ID must be provisioned in every
+API/worker runtime environment before PostgreSQL requests are served. Do not
+put either value in source control, build arguments, logs, or issue comments.
+The migration installs:
+
+- `ola_private.trusted_tenant_id()`: a fixed-search-path SECURITY DEFINER
+  verifier that binds tenant ID, transaction ID, `session_user`, key ID and
+  HMAC. The private key table is owned by a NOLOGIN `ola_context_owner` role;
+  the runtime cannot read it.
+- `ola_auth.resolve_api_key()`: an exact-key-hash resolver owned by a separate
+  NOLOGIN `ola_auth_owner` role. That role has BYPASSRLS but only SELECT on
+  `api_keys`; the runtime receives EXECUTE, not direct SELECT.
+- `ola_auth.api_key_identity_matches()`: a tenant-bound role check that only
+  returns a boolean after `trusted_tenant_id()` validates the active signed
+  tenant context.
+
+Application SQLAlchemy sessions install transaction-local context after the
+API key resolver authenticates the key. HMAC material is transaction-bound,
+session-user-bound and constant-time verified in Python; caller-set GUC values
+alone are never accepted as authority. Connection-pool reuse is bounded by
+transaction-local settings, and each request execution context is cleared at
+the HTTP boundary.
+
+**This migration does not enable RLS.** It is a prerequisite layer only.
+Signed provider webhook resolution, worker queue claiming/execution and all
+other system-level cross-tenant paths still need separate, narrow capabilities
+and negative PostgreSQL tests. Do not enable policies or revoke other grants
+until those paths are migrated. Production GO remains BLOCKED.
