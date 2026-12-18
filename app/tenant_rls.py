@@ -146,6 +146,19 @@ def migrate_tenant_wide_rls(
         ).one()
         if any(membership_rows):
             raise RuntimeError("runtime and worker roles must not inherit migration or SECURITY DEFINER owner roles")
+        if conn.execute(
+            text("SELECT pg_has_role(:worker_role, :runtime_role, 'MEMBER')"),
+            {"worker_role": worker_role, "runtime_role": runtime_role},
+        ).scalar_one():
+            raise RuntimeError("worker role must not inherit API runtime privileges")
+        if conn.execute(
+            text("""
+                SELECT has_table_privilege(:runtime_role, 'public.api_keys', 'SELECT')
+                    OR has_table_privilege(:worker_role, 'public.api_keys', 'SELECT')
+            """),
+            {"runtime_role": runtime_role, "worker_role": worker_role},
+        ).scalar_one():
+            raise RuntimeError("runtime and worker roles must not have direct SELECT on api_keys")
 
         for table_name in _ALL_TABLES:
             table = conn.execute(
@@ -239,6 +252,7 @@ def migrate_tenant_wide_rls(
 
         # Worker DML is granted only after FORCE RLS is active; row visibility is
         # then constrained by the same signed tenant policy as the API runtime.
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO " + worker_role)
         conn.exec_driver_sql(
             "GRANT SELECT, INSERT, UPDATE ON public.checkout_orders, "
             "public.checkout_order_controls, public.checkout_execution_jobs, "
