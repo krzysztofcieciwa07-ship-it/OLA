@@ -34,8 +34,7 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 from .revolut_merchant import (
     create_revolut_order, process_revolut_event, validate_revolut_configuration,
-    reconcile_pending_revolut_refunds, reconcile_revolut_payment_order,
-    _discover_missing_revolut_refunds,
+    reconcile_revolut_payment_order,
 )
 
 app = FastAPI(title="OLA Execution Gate")
@@ -1411,13 +1410,16 @@ def reconcile_revolut_refunds(
     limit: int = 10,
     x_ola_worker_token: str | None = Header(default=None),
 ):
+    # Cross-tenant inbox scanning is restricted to the dedicated worker DB role.
+    # This API process uses ola_runtime and must never acquire that capability.
     try:
         verify_worker_token(x_ola_worker_token)
-        return reconcile_pending_revolut_refunds(limit=limit)
     except PaidOrderExecutionRejected as exc:
         raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    raise HTTPException(
+        status_code=503,
+        detail="Revolut refund reconciliation runs only in the isolated paid-order worker",
+    )
 
 
 @app.post("/business-invoice-run")
