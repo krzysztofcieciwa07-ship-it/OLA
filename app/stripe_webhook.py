@@ -179,8 +179,7 @@ def process_checkout_event(payload: bytes, signature_header: str) -> dict:
         raise HTTPException(status_code=400, detail="Stripe session has invalid OLA tenant/order identifiers") from exc
 
     with tenant_context_scope(tenant_id):
-    with tenant_context_scope(tenant_id):
-            # Claim the order with a conditional update. Only one Stripe event may own
+        # Claim the order with a conditional update. Only one Stripe event may own
         # the transition from CHECKOUT_CREATED to PAYMENT_PROCESSING.
         with SessionLocal() as db:
             order = db.get(CheckoutOrder, order_id)
