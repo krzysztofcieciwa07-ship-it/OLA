@@ -54,11 +54,15 @@ def _validated_material(*, tenant_id, transaction_id, session_user, key_id, secr
         secret = secret.encode("utf-8")
     if not isinstance(secret, bytes) or len(secret) < 32:
         raise ValueError("tenant context secret must contain at least 32 bytes")
-    payload = json.dumps(
-        [_DOMAIN, key_id, tenant_id, transaction_id, session_user],
-        ensure_ascii=False,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    # Length-prefix each UTF-8 field so the PostgreSQL verifier can build
+    # identical unambiguous material without relying on JSON serialization.
+    fields = (key_id, tenant_id, str(transaction_id), session_user)
+    payload = _DOMAIN.encode("ascii") + b"\\n" + b"".join(
+        str(len(value.encode("utf-8"))).encode("ascii")
+        + b":"
+        + value.encode("utf-8")
+        for value in fields
+    )
     return payload, secret
 
 
