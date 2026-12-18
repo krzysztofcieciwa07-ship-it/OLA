@@ -13,15 +13,6 @@ from .tenant_context import _KEY_ID
 
 _ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _MIGRATION_VERSION = "ola_signed_tenant_context_v1"
-_TENANT_TABLES = (
-    "tenants",
-    "checkout_orders",
-    "checkout_order_controls",
-    "checkout_execution_jobs",
-    "checkout_report_reviews",
-    "evidence_records",
-    "ola_evidence_chain_modes",
-)
 
 
 def api_key_has_role(db, *, key_id, tenant_id, role):
@@ -72,19 +63,19 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         if runtime[5] is not True:
             raise RuntimeError("runtime role must be a LOGIN role")
 
-        migration_role, migration_flags = conn.execute(
+        migration_info = conn.execute(
             text(
                 "SELECT current_user, rolsuper, rolcreaterole "
                 "FROM pg_roles WHERE rolname = current_user"
             )
         ).one()
+        migration_role = str(migration_info[0])
         if (
-            not isinstance(migration_role, str)
-            or not _ROLE_NAME.fullmatch(migration_role)
+            not _ROLE_NAME.fullmatch(migration_role)
             or migration_role in {runtime_role, "ola_context_owner", "ola_auth_owner"}
         ):
             raise RuntimeError("a distinct dedicated migration role is required")
-        if not migration_flags[0] and not migration_flags[1]:
+        if not migration_info[1] and not migration_info[2]:
             raise RuntimeError("migration role must have CREATEROLE or SUPERUSER")
 
         context_owner = conn.execute(
@@ -121,10 +112,6 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         ):
             raise RuntimeError("ola_auth_owner exists with unsafe role attributes")
 
-        migration_role_oid = conn.execute(
-            text("SELECT oid FROM pg_roles WHERE rolname = :role"),
-            {"role": migration_role},
-        ).scalar_one()
         runtime_memberships = conn.execute(
             text("""
                 SELECT
