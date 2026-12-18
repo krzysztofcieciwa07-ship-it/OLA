@@ -147,11 +147,50 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
                 LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 20), 100))
             $ola$
         """)
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_worker.revolut_order_candidates(
+                p_only_provider_order_id TEXT, p_limit INTEGER
+            )
+            RETURNS TABLE (provider_order_id TEXT, order_id TEXT, tenant_id TEXT, order_status TEXT)
+            LANGUAGE SQL
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+                SELECT o.provider_order_id::TEXT, o.id::TEXT, o.tenant_id::TEXT, o.status::TEXT
+                FROM public.checkout_orders AS o
+                WHERE o.payment_provider = 'revolut'
+                  AND o.provider_order_id IS NOT NULL
+                  AND (p_only_provider_order_id IS NULL OR o.provider_order_id = p_only_provider_order_id)
+                ORDER BY o.created_at DESC
+                LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 5000), 5000))
+            $ola$
+        """)
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_worker.pending_revolut_refund_events(p_limit INTEGER)
+            RETURNS TABLE (event_key TEXT, provider_order_id TEXT, event_type TEXT, tenant_id TEXT)
+            LANGUAGE SQL
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+                SELECT e.event_key::TEXT, e.provider_order_id::TEXT, e.event_type::TEXT, e.tenant_id::TEXT
+                FROM public.revolut_events AS e
+                WHERE e.status IN ('PENDING', 'PROCESSING')
+                  AND e.event_key LIKE 'revolut:%:REFUND_FINAL'
+                ORDER BY e.created_at ASC
+                LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 10), 20))
+            $ola$
+        """)
         conn.exec_driver_sql(
             "ALTER FUNCTION ola_worker.resolve_job_tenant(text) OWNER TO ola_worker_owner"
         )
         conn.exec_driver_sql(
             "ALTER FUNCTION ola_worker.pending_job_ids(bigint, integer, integer) OWNER TO ola_worker_owner"
+        )
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_worker.revolut_order_candidates(text, integer) OWNER TO ola_worker_owner"
+        )
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_worker.pending_revolut_refund_events(integer) OWNER TO ola_worker_owner"
         )
 
         conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_worker FROM PUBLIC")
@@ -168,6 +207,13 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION ola_worker.pending_job_ids(bigint, integer, integer) TO " + worker_role
         )
+        for function_signature in (
+            "ola_worker.revolut_order_candidates(text, integer)",
+            "ola_worker.pending_revolut_refund_events(integer)",
+        ):
+            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + function_signature + " FROM PUBLIC")
+            conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + function_signature + " TO " + worker_role)
+            conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + function_signature + " TO " + runtime_role)
 
         # The worker must use signed tenant context and the same narrow identity
         # checks as the API; it must never read API-key secrets directly.
@@ -188,12 +234,12 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
 
         for table_name in (
             "tenants",
-            "checkout_orders",
             "checkout_order_controls",
             "checkout_report_reviews",
             "evidence_records",
             "ola_evidence_chain_modes",
             "stripe_events",
+            "api_keys",
         ):
             if conn.execute(
                 text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
@@ -222,7 +268,7 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             """),
             {
                 "version": _MIGRATION_VERSION,
-                "description": "Install worker-only queue scanner and job tenant resolver; no RLS policies enabled",
+                "description": "Install worker-only queue scanner, provider reconciliation candidates and job tenant resolver; no RLS policies enabled",
             },
         )
 
