@@ -2237,8 +2237,45 @@ def reconcile_revolut_payment_order(
         raise RuntimeError("Revolut returned an invalid order during payment reconciliation")
     if provider_order.get("type") != "payment":
         return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
-    provider_state = provider_order.get("state")
-    if provider_state in {"cancelled", "failed"}:
+    metadata = provider_order.get("metadata")
+    merchant_data = provider_order.get("merchant_order_data")
+    tenant_id = metadata.get("tenant_id") if isinstance(metadata, dict) else None
+    ola_order_id = metadata.get("ola_order_id") if isinstance(metadata, dict) else None
+    merchant_reference = merchant_data.get("reference") if isinstance(merchant_data, dict) else None
+    try:
+        tenant_id = str(uuid.UUID(tenant_id))
+        ola_order_id = str(uuid.UUID(ola_order_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise RuntimeError("Revolut order has no valid OLA tenant binding") from exc
+    if merchant_reference != ola_order_id:
+        raise RuntimeError("Revolut merchant reference does not match OLA metadata")
+    with tenant_context_scope(tenant_id):
+            provider_state = provider_order.get("state")
+        if provider_state in {"cancelled", "failed"}:
+            with SessionLocal() as db:
+                order = db.scalar(select(CheckoutOrder).where(
+                    CheckoutOrder.payment_provider == "revolut",
+                    CheckoutOrder.provider_order_id == normalized_provider_id,
+                ))
+                if order is None:
+                    return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
+                if expected_ola_order_id is not None and order.id != expected_ola_order_id:
+                    raise RuntimeError("Revolut provider order does not match the expected OLA checkout")
+                ola_order_id = order.id
+            return _process_revolut_terminal_payment_event(
+                event_type="ORDER_CANCELLED" if provider_state == "cancelled" else "ORDER_FAILED",
+                provider_order_id=normalized_provider_id,
+                ext_ref=ola_order_id,
+                invalid_ext_ref=False,
+                provider_order=provider_order,
+            )
+        if provider_state != "completed":
+            return {
+                "status": "PAYMENT_NOT_COMPLETED",
+                "provider_order_id": normalized_provider_id,
+                "provider_state": provider_state,
+            }
+
         with SessionLocal() as db:
             order = db.scalar(select(CheckoutOrder).where(
                 CheckoutOrder.payment_provider == "revolut",
@@ -2249,49 +2286,25 @@ def reconcile_revolut_payment_order(
             if expected_ola_order_id is not None and order.id != expected_ola_order_id:
                 raise RuntimeError("Revolut provider order does not match the expected OLA checkout")
             ola_order_id = order.id
-        return _process_revolut_terminal_payment_event(
-            event_type="ORDER_CANCELLED" if provider_state == "cancelled" else "ORDER_FAILED",
+
+            # Validate the current original payment before consulting a cached webhook result.
+            # A previous COMPLETED inbox row must never hide a partial/full refund that is
+            # reflected in the provider's cumulative refunded_amount, including refunds
+            # created outside the seven-day order-list backfill window.
+            _validate_authoritative_order(
+                order=order,
+                provider_order_id=normalized_provider_id,
+                ext_ref=order.id,
+                provider_order=provider_order,
+            )
+
+        return _process_authoritative_revolut_payment(
+            event_type="ORDER_COMPLETED",
             provider_order_id=normalized_provider_id,
             ext_ref=ola_order_id,
             invalid_ext_ref=False,
             provider_order=provider_order,
         )
-    if provider_state != "completed":
-        return {
-            "status": "PAYMENT_NOT_COMPLETED",
-            "provider_order_id": normalized_provider_id,
-            "provider_state": provider_state,
-        }
-
-    with SessionLocal() as db:
-        order = db.scalar(select(CheckoutOrder).where(
-            CheckoutOrder.payment_provider == "revolut",
-            CheckoutOrder.provider_order_id == normalized_provider_id,
-        ))
-        if order is None:
-            return {"status": "IGNORED", "provider_order_id": normalized_provider_id}
-        if expected_ola_order_id is not None and order.id != expected_ola_order_id:
-            raise RuntimeError("Revolut provider order does not match the expected OLA checkout")
-        ola_order_id = order.id
-
-        # Validate the current original payment before consulting a cached webhook result.
-        # A previous COMPLETED inbox row must never hide a partial/full refund that is
-        # reflected in the provider's cumulative refunded_amount, including refunds
-        # created outside the seven-day order-list backfill window.
-        _validate_authoritative_order(
-            order=order,
-            provider_order_id=normalized_provider_id,
-            ext_ref=order.id,
-            provider_order=provider_order,
-        )
-
-    return _process_authoritative_revolut_payment(
-        event_type="ORDER_COMPLETED",
-        provider_order_id=normalized_provider_id,
-        ext_ref=ola_order_id,
-        invalid_ext_ref=False,
-        provider_order=provider_order,
-    )
 
 
 def _process_authoritative_revolut_payment(
