@@ -161,8 +161,6 @@ def migrate_tenant_wide_rls(
             (runtime_role, "ola_auth.resolve_api_key(text)"),
             (runtime_role, "ola_auth.api_key_identity_matches(text, text, text)"),
             (runtime_role, "ola_worker.resolve_job_tenant(text)"),
-            (runtime_role, "ola_worker.revolut_order_candidates(text, integer)"),
-            (runtime_role, "ola_worker.pending_revolut_refund_events(integer)"),
             (worker_role, "ola_private.trusted_tenant_id()"),
             (worker_role, "ola_auth.api_key_identity_matches(text, text, text)"),
             (worker_role, "ola_worker.resolve_job_tenant(text)"),
