@@ -150,6 +150,80 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         if extension_schema != "public":
             raise RuntimeError("pgcrypto must be installed in the public schema for the pinned verifier")
 
+        # Convert provider inboxes from global control-plane rows into
+        # tenant-owned records before any RLS policy is enabled.
+        conn.exec_driver_sql(
+            "ALTER TABLE public.stripe_events ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(36)"
+        )
+        conn.execute(text("""
+            UPDATE public.stripe_events AS e
+            SET tenant_id = o.tenant_id
+            FROM public.checkout_orders AS o
+            WHERE e.tenant_id IS NULL AND o.payment_event_id = e.event_id
+        """))
+        stripe_orphans = conn.execute(
+            text("SELECT count(*) FROM public.stripe_events WHERE tenant_id IS NULL")
+        ).scalar_one()
+        if stripe_orphans:
+            raise RuntimeError(
+                f"{stripe_orphans} Stripe inbox rows cannot be mapped to an OLA tenant; reconcile them before RLS"
+            )
+        conn.exec_driver_sql(
+            "ALTER TABLE public.stripe_events ALTER COLUMN tenant_id SET NOT NULL"
+        )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_stripe_events_tenant_id ON public.stripe_events(tenant_id)"
+        )
+        if not conn.execute(
+            text("SELECT 1 FROM pg_constraint WHERE conname = 'fk_stripe_events_tenant_id'")
+        ).scalar_one_or_none():
+            conn.exec_driver_sql(
+                "ALTER TABLE public.stripe_events ADD CONSTRAINT fk_stripe_events_tenant_id "
+                "FOREIGN KEY (tenant_id) REFERENCES public.tenants(id)"
+            )
+
+        conn.exec_driver_sql("""
+            CREATE TABLE IF NOT EXISTS public.revolut_events (
+                id VARCHAR(36) PRIMARY KEY,
+                tenant_id VARCHAR(36),
+                event_key VARCHAR(255) NOT NULL UNIQUE,
+                provider_order_id VARCHAR(255) NOT NULL,
+                event_type VARCHAR(64) NOT NULL,
+                status VARCHAR(32) NOT NULL,
+                result_json TEXT,
+                created_at INTEGER NOT NULL
+            )
+        """)
+        conn.exec_driver_sql(
+            "ALTER TABLE public.revolut_events ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(36)"
+        )
+        conn.execute(text("""
+            UPDATE public.revolut_events AS e
+            SET tenant_id = o.tenant_id
+            FROM public.checkout_orders AS o
+            WHERE e.tenant_id IS NULL AND o.provider_order_id = e.provider_order_id
+        """))
+        revolut_orphans = conn.execute(
+            text("SELECT count(*) FROM public.revolut_events WHERE tenant_id IS NULL")
+        ).scalar_one()
+        if revolut_orphans:
+            raise RuntimeError(
+                f"{revolut_orphans} Revolut inbox rows cannot be mapped to an OLA tenant; reconcile them before RLS"
+            )
+        conn.exec_driver_sql(
+            "ALTER TABLE public.revolut_events ALTER COLUMN tenant_id SET NOT NULL"
+        )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_revolut_events_tenant_id ON public.revolut_events(tenant_id)"
+        )
+        if not conn.execute(
+            text("SELECT 1 FROM pg_constraint WHERE conname = 'fk_revolut_events_tenant_id'")
+        ).scalar_one_or_none():
+            conn.exec_driver_sql(
+                "ALTER TABLE public.revolut_events ADD CONSTRAINT fk_revolut_events_tenant_id "
+                "FOREIGN KEY (tenant_id) REFERENCES public.tenants(id)"
+            )
+
         conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_private AUTHORIZATION ola_context_owner")
         conn.exec_driver_sql("ALTER SCHEMA ola_private OWNER TO ola_context_owner")
         conn.exec_driver_sql("""
