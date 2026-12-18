@@ -129,6 +129,26 @@ def migrate_tenant_wide_rls(
                 {"signature": signature},
             ).scalar_one_or_none() is None:
                 raise RuntimeError(f"required signed tenant capability is missing: {signature}")
+        required_grants = (
+            (runtime_role, "ola_private.trusted_tenant_id()"),
+            (runtime_role, "ola_auth.resolve_api_key(text)"),
+            (runtime_role, "ola_auth.api_key_identity_matches(text, text, text)"),
+            (runtime_role, "ola_worker.resolve_job_tenant(text)"),
+            (runtime_role, "ola_worker.revolut_order_candidates(text, integer)"),
+            (runtime_role, "ola_worker.pending_revolut_refund_events(integer)"),
+            (worker_role, "ola_private.trusted_tenant_id()"),
+            (worker_role, "ola_auth.api_key_identity_matches(text, text, text)"),
+            (worker_role, "ola_worker.resolve_job_tenant(text)"),
+            (worker_role, "ola_worker.pending_job_ids(bigint, integer, integer)"),
+            (worker_role, "ola_worker.revolut_order_candidates(text, integer)"),
+            (worker_role, "ola_worker.pending_revolut_refund_events(integer)"),
+        )
+        for role_name, signature in required_grants:
+            if not conn.execute(
+                text("SELECT has_function_privilege(:role_name, :signature, 'EXECUTE')"),
+                {"role_name": role_name, "signature": signature},
+            ).scalar_one():
+                raise RuntimeError(f"{role_name} lacks EXECUTE on {signature}")
 
         membership_rows = conn.execute(
             text("""
@@ -174,6 +194,47 @@ def migrate_tenant_wide_rls(
                 raise RuntimeError(f"required tenant table public.{table_name} does not exist")
             if table[2] in {runtime_role, worker_role}:
                 raise RuntimeError(f"runtime or worker role owns public.{table_name}")
+
+        owner_roles = conn.execute(
+            text("""
+                SELECT
+                    (SELECT rolsuper OR rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname='ola_context_owner'),
+                    (SELECT rolsuper OR NOT rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname='ola_auth_owner'),
+                    (SELECT rolsuper OR NOT rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname='ola_worker_owner')
+            """)
+        ).one()
+        if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
+            raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
+
+        for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
+                           "checkout_execution_jobs", "checkout_report_reviews",
+                           "evidence_records", "ola_evidence_chain_modes",
+                           "stripe_events", "revolut_events"):
+            if table_name in {"checkout_execution_jobs", "checkout_orders", "revolut_events"}:
+                allowed = conn.execute(
+                    text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
+                    {"table_name": "public." + table_name},
+                ).scalar_one()
+                if not allowed:
+                    raise RuntimeError(f"ola_worker_owner is missing narrow SELECT on public.{table_name}")
+            elif conn.execute(
+                text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
+                {"table_name": "public." + table_name},
+            ).scalar_one():
+                raise RuntimeError(f"ola_worker_owner has excess SELECT on public.{table_name}")
+        if not conn.execute(
+            text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', 'SELECT')")
+        ).scalar_one():
+            raise RuntimeError("ola_auth_owner is missing SELECT on api_keys")
+        for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
+                           "checkout_execution_jobs", "checkout_report_reviews",
+                           "evidence_records", "ola_evidence_chain_modes",
+                           "stripe_events", "revolut_events"):
+            if conn.execute(
+                text("SELECT has_table_privilege('ola_auth_owner', :table_name, 'SELECT')"),
+                {"table_name": "public." + table_name},
+            ).scalar_one():
+                raise RuntimeError(f"ola_auth_owner has excess SELECT on public.{table_name}")
 
         # Every tenant reference must be present and resolve to an existing tenant.
         for table_name in _TENANT_TABLES:
@@ -274,6 +335,9 @@ def migrate_tenant_wide_rls(
             if state[0] is not True or state[1] is not True:
                 raise RuntimeError(f"ENABLE + FORCE RLS verification failed for public.{table_name}")
 
+        conn.exec_driver_sql(
+            "REVOKE EXECUTE ON FUNCTION ola_private.trusted_tenant_id() FROM " + migration_role
+        )
         conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
         marker = conn.execute(
             text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
