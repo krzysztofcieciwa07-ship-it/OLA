@@ -1,0 +1,184 @@
+"""Explicit PostgreSQL migration for the signed tenant-context verifier.
+
+This installs the cryptographic verifier only. It deliberately does NOT enable
+RLS or alter application-table policies; webhook and worker capabilities must
+be implemented and tested before tenant-wide enforcement.
+"""
+import re
+
+from sqlalchemy import text
+
+from .tenant_context import _KEY_ID
+
+
+_ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_MIGRATION_VERSION = "ola_signed_tenant_context_v1"
+
+
+def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_runtime"):
+    """Install a restricted HMAC verifier and provision its key under a NOLOGIN owner."""
+    if bind.dialect.name != "postgresql":
+        raise RuntimeError("signed tenant context migration requires PostgreSQL")
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    if not isinstance(secret, bytes) or len(secret) < 32:
+        raise ValueError("tenant context secret must contain at least 32 bytes")
+    if not isinstance(key_id, str) or not _KEY_ID.fullmatch(key_id):
+        raise ValueError("tenant context key id has an invalid format")
+    if not isinstance(runtime_role, str) or not _ROLE_NAME.fullmatch(runtime_role):
+        raise ValueError("runtime role name has an invalid format")
+
+    with bind.begin() as conn:
+        runtime = conn.execute(
+            text(
+                "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, "
+                "rolreplication, rolcanlogin "
+                "FROM pg_roles WHERE rolname = :role"
+            ),
+            {"role": runtime_role},
+        ).one_or_none()
+        if runtime is None:
+            raise RuntimeError("configured PostgreSQL runtime role does not exist")
+        if any(runtime[index] for index in range(5)):
+            raise RuntimeError("runtime role must not have superuser, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION")
+        if runtime[5] is not True:
+            raise RuntimeError("runtime role must be a LOGIN role")
+
+        context_owner = conn.execute(
+            text("SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin FROM pg_roles WHERE rolname = 'ola_context_owner'")
+        ).one_or_none()
+        if context_owner is None:
+            conn.exec_driver_sql(
+                "CREATE ROLE ola_context_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+            )
+        else:
+            if any(context_owner[index] for index in range(5)) or context_owner[5] is not False:
+                raise RuntimeError("ola_context_owner exists with unsafe role attributes")
+
+        membership = conn.execute(
+            text("SELECT pg_has_role(:runtime_role, 'ola_context_owner', 'MEMBER')"),
+            {"runtime_role": runtime_role},
+        ).scalar_one()
+        if membership:
+            raise RuntimeError("runtime role must not inherit ola_context_owner")
+
+        conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
+        extension_schema = conn.execute(text("""
+            SELECT n.nspname
+            FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname = 'pgcrypto'
+        """)).scalar_one_or_none()
+        if extension_schema != "public":
+            raise RuntimeError("pgcrypto must be installed in the public schema for the pinned verifier")
+
+        conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS ola_private AUTHORIZATION ola_context_owner")
+        conn.exec_driver_sql("ALTER SCHEMA ola_private OWNER TO ola_context_owner")
+        conn.exec_driver_sql("""
+            CREATE TABLE IF NOT EXISTS ola_private.tenant_context_keys (
+                key_id TEXT PRIMARY KEY,
+                key_material BYTEA NOT NULL CHECK (octet_length(key_material) >= 32),
+                active BOOLEAN NOT NULL DEFAULT TRUE
+            )
+        """)
+        conn.exec_driver_sql("ALTER TABLE ola_private.tenant_context_keys OWNER TO ola_context_owner")
+        conn.execute(
+            text("""
+                INSERT INTO ola_private.tenant_context_keys(key_id, key_material, active)
+                VALUES (:key_id, :key_material, TRUE)
+                ON CONFLICT (key_id) DO UPDATE
+                SET key_material = EXCLUDED.key_material, active = TRUE
+            """),
+            {"key_id": key_id, "key_material": secret},
+        )
+
+        conn.exec_driver_sql("""
+            CREATE OR REPLACE FUNCTION ola_private.trusted_tenant_id()
+            RETURNS TEXT
+            LANGUAGE plpgsql
+            VOLATILE
+            SECURITY DEFINER
+            SET search_path = pg_catalog
+            AS $ola$
+            DECLARE
+                v_tenant TEXT;
+                v_txid TEXT;
+                v_key_id TEXT;
+                v_signature TEXT;
+                v_secret BYTEA;
+                v_material TEXT;
+                v_expected TEXT;
+            BEGIN
+                v_tenant := pg_catalog.current_setting('ola.tenant_id', TRUE);
+                v_txid := pg_catalog.current_setting('ola.tenant_txid', TRUE);
+                v_key_id := pg_catalog.current_setting('ola.tenant_key_id', TRUE);
+                v_signature := pg_catalog.current_setting('ola.tenant_sig', TRUE);
+
+                IF v_tenant IS NULL OR v_tenant = ''
+                   OR v_txid IS NULL OR v_txid !~ '^[1-9][0-9]{0,18}$'
+                   OR v_key_id IS NULL OR v_key_id !~ '^[A-Za-z0-9._:-]{1,128}$'
+                   OR v_signature IS NULL OR v_signature !~ '^[0-9a-f]{64}$'
+                   OR v_txid::BIGINT <> pg_catalog.txid_current()
+                THEN
+                    RETURN NULL;
+                END IF;
+
+                SELECT key_material INTO v_secret
+                FROM ola_private.tenant_context_keys
+                WHERE key_id = v_key_id AND active = TRUE;
+                IF v_secret IS NULL THEN
+                    RETURN NULL;
+                END IF;
+
+                v_material := 'OLA-POSTGRES-TENANT-CONTEXT-V1' || pg_catalog.chr(10)
+                    || pg_catalog.octet_length(pg_catalog.convert_to(v_key_id, 'UTF8'))::TEXT || ':' || v_key_id
+                    || pg_catalog.octet_length(pg_catalog.convert_to(v_tenant, 'UTF8'))::TEXT || ':' || v_tenant
+                    || pg_catalog.octet_length(pg_catalog.convert_to(v_txid, 'UTF8'))::TEXT || ':' || v_txid
+                    || pg_catalog.octet_length(pg_catalog.convert_to(session_user::TEXT, 'UTF8'))::TEXT || ':' || session_user::TEXT;
+
+                v_expected := pg_catalog.encode(
+                    public.hmac(pg_catalog.convert_to(v_material, 'UTF8'), v_secret, 'sha256'),
+                    'hex'
+                );
+                IF v_expected <> v_signature THEN
+                    RETURN NULL;
+                END IF;
+                RETURN v_tenant;
+            EXCEPTION WHEN OTHERS THEN
+                RETURN NULL;
+            END;
+            $ola$
+        """)
+        conn.exec_driver_sql(
+            "ALTER FUNCTION ola_private.trusted_tenant_id() OWNER TO ola_context_owner"
+        )
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO ola_context_owner")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION public.hmac(bytea, bytea, text) TO ola_context_owner"
+        )
+        conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_private FROM PUBLIC")
+        conn.exec_driver_sql("REVOKE ALL ON TABLE ola_private.tenant_context_keys FROM PUBLIC")
+        conn.exec_driver_sql("REVOKE ALL ON TABLE ola_private.tenant_context_keys FROM " + runtime_role)
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_private TO " + runtime_role)
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION ola_private.trusted_tenant_id() FROM PUBLIC")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO " + runtime_role
+        )
+
+        marker = conn.execute(
+            text("SELECT to_regclass('public.ola_schema_migrations')")
+        ).scalar_one_or_none()
+        if marker is None:
+            raise RuntimeError("ola_schema_migrations must exist; run the base PostgreSQL migration first")
+        conn.execute(
+            text("""
+                INSERT INTO ola_schema_migrations(version, description)
+                VALUES (:version, :description)
+                ON CONFLICT (version) DO UPDATE SET description = EXCLUDED.description
+            """),
+            {
+                "version": _MIGRATION_VERSION,
+                "description": "Install signed transaction-bound tenant identity verifier; no RLS policies enabled",
+            },
+        )
+
+    return {"migration": _MIGRATION_VERSION, "runtime_role": runtime_role, "rls_enabled": False}
