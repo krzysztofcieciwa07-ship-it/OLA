@@ -14,6 +14,7 @@ from .database import SessionLocal, append_evidence_atomic
 from .hashchain import canonical_json
 from .models import StripeEvent, CheckoutOrder, CheckoutOrderControl
 from .revenue import retrieve_checkout
+from .tenant_context import tenant_context_scope
 
 
 STRIPE_SIGNATURE_TOLERANCE_SECONDS = 300
@@ -171,146 +172,153 @@ def process_checkout_event(payload: bytes, signature_header: str) -> dict:
         raise HTTPException(status_code=400, detail="Stripe session has no tenant provenance")
     if not isinstance(order_id, str) or not order_id.strip():
         raise HTTPException(status_code=400, detail="Stripe session has no OLA order binding")
+    try:
+        tenant_id = str(uuid.UUID(tenant_id))
+        order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail="Stripe session has invalid OLA tenant/order identifiers") from exc
 
-    # Claim the order with a conditional update. Only one Stripe event may own
-    # the transition from CHECKOUT_CREATED to PAYMENT_PROCESSING.
-    with SessionLocal() as db:
-        order = db.get(CheckoutOrder, order_id)
-        if (
-            order is None
-            or order.tenant_id != tenant_id
-            or order.stripe_session_id != session_id
-        ):
-            raise HTTPException(status_code=409, detail="Stripe session is not bound to this OLA order")
-        if order.request_hash != request_hash:
-            raise HTTPException(
-                status_code=409,
-                detail="Stripe session request hash does not match the OLA order",
-            )
-        task = order.task
-        if not isinstance(task, str) or not task.strip():
-            legacy_task = _metadata_task(session)
-            if legacy_task and hashlib.sha256(legacy_task.encode("utf-8")).hexdigest() == order.request_hash:
-                task = legacy_task
-                order.task = task
-                db.commit()
-        if not isinstance(task, str) or not task.strip() or hashlib.sha256(task.encode("utf-8")).hexdigest() != order.request_hash:
-            raise HTTPException(
-                status_code=409,
-                detail="private OLA order task is missing or does not match its request hash; manual reconciliation required",
-            )
-        if order.status == "PAID_PENDING_REVIEW" and order.payment_result_json:
-            try:
-                return json.loads(order.payment_result_json)
-            except (ValueError, TypeError):
-                raise HTTPException(status_code=503, detail="durable payment result is invalid") from None
-        if order.status == "CHECKOUT_CREATED":
-            claimed = db.execute(
-                update(CheckoutOrder)
-                .where(
-                    CheckoutOrder.id == order_id,
-                    CheckoutOrder.status == "CHECKOUT_CREATED",
+    with tenant_context_scope(tenant_id):
+    with tenant_context_scope(tenant_id):
+            # Claim the order with a conditional update. Only one Stripe event may own
+        # the transition from CHECKOUT_CREATED to PAYMENT_PROCESSING.
+        with SessionLocal() as db:
+            order = db.get(CheckoutOrder, order_id)
+            if (
+                order is None
+                or order.tenant_id != tenant_id
+                or order.stripe_session_id != session_id
+            ):
+                raise HTTPException(status_code=409, detail="Stripe session is not bound to this OLA order")
+            if order.request_hash != request_hash:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Stripe session request hash does not match the OLA order",
                 )
-                .values(status="PAYMENT_PROCESSING", payment_event_id=event_id)
-            )
-            if claimed.rowcount != 1:
-                db.rollback()
-                order = db.get(CheckoutOrder, order_id)
-                if not (
-                    order is not None
-                    and order.status == "PAYMENT_PROCESSING"
-                    and order.payment_event_id == event_id
-                ):
-                    raise HTTPException(status_code=409, detail="another Stripe event owns this OLA order")
-        elif not (
-            order.status == "PAYMENT_PROCESSING"
-            and order.payment_event_id == event_id
-        ):
-            raise HTTPException(status_code=409, detail="OLA order is not eligible for payment recovery")
-        db.commit()
+            task = order.task
+            if not isinstance(task, str) or not task.strip():
+                legacy_task = _metadata_task(session)
+                if legacy_task and hashlib.sha256(legacy_task.encode("utf-8")).hexdigest() == order.request_hash:
+                    task = legacy_task
+                    order.task = task
+                    db.commit()
+            if not isinstance(task, str) or not task.strip() or hashlib.sha256(task.encode("utf-8")).hexdigest() != order.request_hash:
+                raise HTTPException(
+                    status_code=409,
+                    detail="private OLA order task is missing or does not match its request hash; manual reconciliation required",
+                )
+            if order.status == "PAID_PENDING_REVIEW" and order.payment_result_json:
+                try:
+                    return json.loads(order.payment_result_json)
+                except (ValueError, TypeError):
+                    raise HTTPException(status_code=503, detail="durable payment result is invalid") from None
+            if order.status == "CHECKOUT_CREATED":
+                claimed = db.execute(
+                    update(CheckoutOrder)
+                    .where(
+                        CheckoutOrder.id == order_id,
+                        CheckoutOrder.status == "CHECKOUT_CREATED",
+                    )
+                    .values(status="PAYMENT_PROCESSING", payment_event_id=event_id)
+                )
+                if claimed.rowcount != 1:
+                    db.rollback()
+                    order = db.get(CheckoutOrder, order_id)
+                    if not (
+                        order is not None
+                        and order.status == "PAYMENT_PROCESSING"
+                        and order.payment_event_id == event_id
+                    ):
+                        raise HTTPException(status_code=409, detail="another Stripe event owns this OLA order")
+            elif not (
+                order.status == "PAYMENT_PROCESSING"
+                and order.payment_event_id == event_id
+            ):
+                raise HTTPException(status_code=409, detail="OLA order is not eligible for payment recovery")
+            db.commit()
 
-        existing = db.scalar(select(StripeEvent).where(StripeEvent.event_id == event_id))
-        if existing is not None:
-            if existing.status in {"REVIEW_REQUIRED", "COMPLETED"} and existing.result_json:
-                return json.loads(existing.result_json)
-            if existing.status != "PROCESSING":
-                raise HTTPException(status_code=409, detail="Stripe event is not recoverable")
-        else:
-            db.add(StripeEvent(
-                id=str(uuid.uuid4()),
-                event_id=event_id,
-                status="PROCESSING",
-                task=None,
-            ))
-            try:
-                db.commit()
-            except IntegrityError:
-                db.rollback()
-                existing = db.scalar(select(StripeEvent).where(StripeEvent.event_id == event_id))
-                if existing is None or existing.status != "PROCESSING":
-                    raise HTTPException(status_code=409, detail="Stripe event is already being processed") from None
+            existing = db.scalar(select(StripeEvent).where(StripeEvent.event_id == event_id))
+            if existing is not None:
+                if existing.status in {"REVIEW_REQUIRED", "COMPLETED"} and existing.result_json:
+                    return json.loads(existing.result_json)
+                if existing.status != "PROCESSING":
+                    raise HTTPException(status_code=409, detail="Stripe event is not recoverable")
+            else:
+                db.add(StripeEvent(
+                    id=str(uuid.uuid4()),
+                    event_id=event_id,
+                    status="PROCESSING",
+                    task=None,
+                ))
+                try:
+                    db.commit()
+                except IntegrityError:
+                    db.rollback()
+                    existing = db.scalar(select(StripeEvent).where(StripeEvent.event_id == event_id))
+                    if existing is None or existing.status != "PROCESSING":
+                        raise HTTPException(status_code=409, detail="Stripe event is already being processed") from None
 
-    payment_evidence_id = _append_evidence(
-        tenant_id,
-        "stripe.payment_confirmed",
-        {
-            "ola_order_id": order_id,
-            "stripe_event_id": event_id,
+        payment_evidence_id = _append_evidence(
+            tenant_id,
+            "stripe.payment_confirmed",
+            {
+                "ola_order_id": order_id,
+                "stripe_event_id": event_id,
+                "checkout_session_id": session_id,
+                "offer": OLA_OFFER,
+                "product": OLA_PRODUCT,
+                "amount_total": session.get("amount_total"),
+                "currency": session.get("currency"),
+                "request_hash": request_hash,
+                "execution_authorized": False,
+                "review_required": True,
+            },
+            deduplicate=True,
+        )
+
+        result = {
+            "status": "PAID_PENDING_REVIEW",
+            "event_id": event_id,
+            "order_id": order_id,
             "checkout_session_id": session_id,
-            "offer": OLA_OFFER,
-            "product": OLA_PRODUCT,
-            "amount_total": session.get("amount_total"),
-            "currency": session.get("currency"),
-            "request_hash": request_hash,
-            "execution_authorized": False,
-            "review_required": True,
-        },
-        deduplicate=True,
-    )
-
-    result = {
-        "status": "PAID_PENDING_REVIEW",
-        "event_id": event_id,
-        "order_id": order_id,
-        "checkout_session_id": session_id,
-        "payment": "CONFIRMED",
-        "ola_status": "NOT_STARTED",
-        "ola_run_id": None,
-        "payment_evidence_id": payment_evidence_id,
-        "execution_authorized": False,
-        "next_gate": "HUMAN_REVIEW",
-    }
-    _append_evidence(
-        tenant_id,
-        "stripe.payment_pending_review",
-        {
-            "ola_order_id": order_id,
-            "stripe_event_id": event_id,
-            "checkout_session_id": session_id,
+            "payment": "CONFIRMED",
+            "ola_status": "NOT_STARTED",
+            "ola_run_id": None,
             "payment_evidence_id": payment_evidence_id,
             "execution_authorized": False,
             "next_gate": "HUMAN_REVIEW",
-        },
-        deduplicate=True,
-    )
+        }
+        _append_evidence(
+            tenant_id,
+            "stripe.payment_pending_review",
+            {
+                "ola_order_id": order_id,
+                "stripe_event_id": event_id,
+                "checkout_session_id": session_id,
+                "payment_evidence_id": payment_evidence_id,
+                "execution_authorized": False,
+                "next_gate": "HUMAN_REVIEW",
+            },
+            deduplicate=True,
+        )
 
-    with SessionLocal() as db:
-        completed = db.scalar(select(StripeEvent).where(StripeEvent.event_id == event_id))
-        order = db.get(CheckoutOrder, order_id)
-        if completed is None or order is None or order.payment_event_id != event_id:
-            raise HTTPException(status_code=503, detail="payment recovery state unavailable")
-        completed.status = "REVIEW_REQUIRED"
-        completed.run_id = None
-        completed.result_json = canonical_json(result)
-        order.status = "PAID_PENDING_REVIEW"
-        order.payment_result_json = canonical_json(result)
-        control = db.scalar(select(CheckoutOrderControl).where(
-            CheckoutOrderControl.order_id == order_id,
-            CheckoutOrderControl.tenant_id == tenant_id,
-        ))
-        if control is not None:
-            control.status = "PAID_PENDING_REVIEW"
-            control.payment_evidence_id = payment_evidence_id
-        db.commit()
+        with SessionLocal() as db:
+            completed = db.scalar(select(StripeEvent).where(StripeEvent.event_id == event_id))
+            order = db.get(CheckoutOrder, order_id)
+            if completed is None or order is None or order.payment_event_id != event_id:
+                raise HTTPException(status_code=503, detail="payment recovery state unavailable")
+            completed.status = "REVIEW_REQUIRED"
+            completed.run_id = None
+            completed.result_json = canonical_json(result)
+            order.status = "PAID_PENDING_REVIEW"
+            order.payment_result_json = canonical_json(result)
+            control = db.scalar(select(CheckoutOrderControl).where(
+                CheckoutOrderControl.order_id == order_id,
+                CheckoutOrderControl.tenant_id == tenant_id,
+            ))
+            if control is not None:
+                control.status = "PAID_PENDING_REVIEW"
+                control.payment_evidence_id = payment_evidence_id
+            db.commit()
 
-    return result
+        return result
