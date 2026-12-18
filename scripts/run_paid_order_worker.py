@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 
 from app.database import SessionLocal, prepare_runtime_schema
 from app.models import CheckoutExecutionJob
@@ -31,6 +31,19 @@ def pending_job_ids(*, now: int | None = None, stale_after_seconds: int = 900, l
     current = int(time.time()) if now is None else int(now)
     stale_before = current - stale_after_seconds
     with SessionLocal() as db:
+        if db.get_bind().dialect.name == "postgresql":
+            rows = db.execute(
+                text(
+                    "SELECT job_id FROM ola_worker.pending_job_ids("
+                    ":now, :stale_after_seconds, :limit)"
+                ),
+                {
+                    "now": current,
+                    "stale_after_seconds": stale_after_seconds,
+                    "limit": limit,
+                },
+            ).all()
+            return [str(row[0]) for row in rows]
         rows = db.scalars(
             select(CheckoutExecutionJob)
             .where(or_(
