@@ -193,6 +193,20 @@ def migrate_tenant_wide_rls(
         ).one()
         if any(membership_rows):
             raise RuntimeError("runtime and worker roles must not inherit migration or SECURITY DEFINER owner roles")
+        inherited_bypass = conn.execute(
+            text("""
+                SELECT count(*)
+                FROM pg_roles r
+                WHERE r.rolbypassrls
+                  AND (
+                    pg_has_role(:runtime_role, r.rolname, 'MEMBER')
+                    OR pg_has_role(:worker_role, r.rolname, 'MEMBER')
+                  )
+            """),
+            {"runtime_role": runtime_role, "worker_role": worker_role},
+        ).scalar_one()
+        if inherited_bypass:
+            raise RuntimeError("runtime or worker role inherits an unapproved BYPASSRLS role")
         if conn.execute(
             text("SELECT pg_has_role(:worker_role, :runtime_role, 'MEMBER')"),
             {"worker_role": worker_role, "runtime_role": runtime_role},
@@ -232,6 +246,12 @@ def migrate_tenant_wide_rls(
         ).one()
         if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
             raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
+        for table_name in _ALL_TABLES:
+            if conn.execute(
+                text("SELECT has_table_privilege('ola_context_owner', :table_name, 'SELECT')"),
+                {"table_name": "public." + table_name},
+            ).scalar_one():
+                raise RuntimeError("ola_context_owner must not read application tables")
 
         for table_name in ("tenants", "api_keys", "checkout_orders", "checkout_order_controls",
                            "checkout_execution_jobs", "checkout_report_reviews",
