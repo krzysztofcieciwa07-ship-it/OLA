@@ -2176,21 +2176,38 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
             refund_order_id=provider_order_id,
             refund_order=provider_order,
         )
-    if event_type in {"ORDER_CANCELLED", "ORDER_FAILED"}:
-        return _process_revolut_terminal_payment_event(
+    if event_type in {"ORDER_PAYMENT_DECLINED", "ORDER_PAYMENT_FAILED"}:
+        return {"status": "IGNORED", "event_type": event_type}
+
+    metadata = provider_order.get("metadata")
+    merchant_data = provider_order.get("merchant_order_data")
+    tenant_id = metadata.get("tenant_id") if isinstance(metadata, dict) else None
+    ola_order_id = metadata.get("ola_order_id") if isinstance(metadata, dict) else None
+    merchant_reference = merchant_data.get("reference") if isinstance(merchant_data, dict) else None
+    try:
+        tenant_id = str(uuid.UUID(tenant_id))
+        ola_order_id = str(uuid.UUID(ola_order_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, detail="authoritative Revolut order has no valid OLA tenant binding") from exc
+    if merchant_reference != ola_order_id:
+        raise HTTPException(409, detail="Revolut merchant reference does not match OLA metadata")
+
+    with tenant_context_scope(tenant_id):
+        if event_type in {"ORDER_CANCELLED", "ORDER_FAILED"}:
+            return _process_revolut_terminal_payment_event(
+                event_type=event_type,
+                provider_order_id=provider_order_id,
+                ext_ref=ext_ref,
+                invalid_ext_ref=invalid_ext_ref,
+                provider_order=provider_order,
+            )
+        return _process_authoritative_revolut_payment(
             event_type=event_type,
             provider_order_id=provider_order_id,
             ext_ref=ext_ref,
             invalid_ext_ref=invalid_ext_ref,
             provider_order=provider_order,
         )
-    return _process_authoritative_revolut_payment(
-        event_type=event_type,
-        provider_order_id=provider_order_id,
-        ext_ref=ext_ref,
-        invalid_ext_ref=invalid_ext_ref,
-        provider_order=provider_order,
-    )
 
 
 def reconcile_revolut_payment_order(
