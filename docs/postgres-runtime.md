@@ -131,3 +131,32 @@ This is still not the worker boundary. The outbox scanner currently performs a
 cross-tenant queue read, and the worker/refund-reconciliation process needs a
 separate least-privilege queue capability and verified tenant resolution before
 RLS can be enabled.
+
+
+### Worker queue capability
+
+The PostgreSQL worker must use a separate login role and connection URL. Provision
+a non-privileged LOGIN role such as `ola_worker_runtime` outside the repository,
+store its credentials in the worker service secret manager, and set:
+
+```sh
+export OLA_DATABASE_WORKER_ROLE='ola_worker_runtime'
+export OLA_DATABASE_URL='postgresql://ola_worker_runtime:...@host:5432/ola'
+```
+
+Then rerun `python scripts/migrate_tenant_context.py` with the migration URL.
+When `OLA_DATABASE_WORKER_ROLE` is set, the command installs:
+
+- `ola_worker.pending_job_ids()`, executable only by the worker login, for a
+  bounded queue scan without granting the worker direct cross-tenant queue reads.
+- `ola_worker.resolve_job_tenant()`, an exact job-ID resolver available to the
+  API and worker roles. Paid-order execution resolves the tenant before opening
+  its work sessions, then runs the full execution path in signed tenant scope.
+- A NOLOGIN `ola_worker_owner` role with BYPASSRLS but SELECT on
+  `checkout_execution_jobs` only. It owns the two narrow queue functions.
+
+The worker login must not inherit `ola_migrator`, `ola_auth_owner`,
+`ola_context_owner`, or `ola_worker_owner`. It must not be a table owner or
+have elevated PostgreSQL attributes. This migration still does not grant the
+worker broad application-table access or enable RLS; those grants belong in
+the later reviewed RLS migration after negative tenant-isolation tests.
