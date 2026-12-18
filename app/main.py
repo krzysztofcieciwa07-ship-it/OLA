@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
@@ -66,18 +66,32 @@ def identity_from_key(raw_key, *, required_role: str | None = None):
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="API key verification unavailable") from exc
     with SessionLocal() as db:
-        key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
-        if key is None:
-            raise HTTPException(status_code=401, detail="invalid API key")
-        if required_role is not None and key.role != required_role:
+        if db.get_bind().dialect.name == "postgresql":
+            # The narrow SECURITY DEFINER resolver is the only supported
+            # pre-authentication read path once api_keys is RLS protected.
+            row = db.execute(
+                text(
+                    "SELECT tenant_id, api_key_id, api_role "
+                    "FROM ola_auth.resolve_api_key(:key_hash)"
+                ),
+                {"key_hash": key_hash},
+            ).one_or_none()
+            if row is None:
+                raise HTTPException(status_code=401, detail="invalid API key")
+            tenant_id, key_id, key_role = str(row[0]), str(row[1]), str(row[2])
+        else:
+            key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
+            if key is None:
+                raise HTTPException(status_code=401, detail="invalid API key")
+            tenant_id, key_id, key_role = key.tenant_id, key.id, key.role
+        if required_role is not None and key_role != required_role:
             raise HTTPException(
                 status_code=403,
                 detail=f"API key role {required_role!r} is required for this operation",
             )
-        # The tenant is selected from the verified API-key row, never from
-        # request-controlled tenant input. Session hooks bind it to each
-        # PostgreSQL transaction using an HMAC the RLS verifier can validate.
-        tenant_id, key_id = key.tenant_id, key.id
+        # The tenant is selected from the verified API-key resolver, never
+        # from request-controlled tenant input. Session hooks bind it to each
+        # subsequent PostgreSQL transaction with an HMAC the RLS verifier checks.
         set_current_tenant(tenant_id)
         return tenant_id, key_id
 
