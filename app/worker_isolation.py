@@ -82,6 +82,8 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
                 SELECT
                     pg_has_role(:runtime_role, 'ola_worker_owner', 'MEMBER'),
                     pg_has_role(:worker_role, 'ola_worker_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_context_owner', 'MEMBER'),
+                    pg_has_role(:worker_role, 'ola_auth_owner', 'MEMBER'),
                     CASE WHEN to_regrole('ola_migrator') IS NULL THEN FALSE
                          ELSE pg_has_role(:worker_role, 'ola_migrator', 'MEMBER') END
             """),
