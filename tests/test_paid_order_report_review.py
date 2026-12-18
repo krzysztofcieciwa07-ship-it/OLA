@@ -64,6 +64,138 @@ def _review(ctx, *, reviewer_key=None, tip_hash=None, report_sha256=None):
     )
 
 
+
+
+def _approve_signed_report(ctx, monkeypatch, *, reason="Independently reviewed the exact completed customer report"):
+    """Test-only external OIDC + Ed25519 path for the report-release effect."""
+    import base64
+    import json
+    import os
+    import uuid
+    from datetime import datetime, timezone
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from app.approval_contract_v1 import (
+        oidc_session_fingerprint,
+        oidc_subject_fingerprint,
+        signing_input,
+    )
+    from app.approval_identity import VerifiedSubject
+    from app.approval_nonce_ledger import PostgresApprovalNonceLedger
+    from app.models import HumanGateApprovalNonce, HumanGateMembership
+
+    fingerprint_key = b"ola-test-only-fingerprint-key-material-32-bytes!"
+    fingerprint_key_id = "ci-identity-k1"
+    issuer = "https://login.example.test/tenant"
+    subject = f"report-reviewer:{ctx['reviewer_id']}"
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    auth_time = int(now.timestamp()) - 10
+    session_id = "test-report-review-session-" + uuid.uuid4().hex
+
+    monkeypatch.setenv(
+        "OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_B64",
+        base64.urlsafe_b64encode(fingerprint_key).rstrip(b"=").decode("ascii"),
+    )
+    monkeypatch.setenv("OLA_APPROVAL_IDENTITY_FINGERPRINT_KEY_ID", fingerprint_key_id)
+
+    subject_fingerprint = oidc_subject_fingerprint(
+        fingerprint_key, fingerprint_key_id, ctx["tenant_id"], issuer, subject,
+    )["value"]
+    with SessionLocal() as db:
+        db.add(HumanGateMembership(
+            id=ctx["reviewer_id"],
+            tenant_id=ctx["tenant_id"],
+            issuer=issuer,
+            subject_fingerprint=subject_fingerprint,
+            fingerprint_key_id=fingerprint_key_id,
+            role="report_reviewer",
+            membership_version=1,
+            active=True,
+            revoked_at=None,
+        ))
+        db.commit()
+
+    private_key = Ed25519PrivateKey.generate()
+    public_raw = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    key_id = "ci-report-approval-" + uuid.uuid4().hex
+    public_b64 = base64.urlsafe_b64encode(public_raw).rstrip(b"=").decode("ascii")
+    trusted_keys = json.loads(os.environ["OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON"])
+    key_principals = json.loads(os.environ["OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON"])
+    trusted_keys[key_id] = public_b64
+    key_principals[key_id] = ctx["reviewer_id"]
+    monkeypatch.setenv("OLA_APPROVAL_ED25519_TRUSTED_KEYS_JSON", json.dumps(trusted_keys))
+    monkeypatch.setenv("OLA_APPROVAL_ED25519_KEY_PRINCIPALS_JSON", json.dumps(key_principals))
+
+    verified_subject = VerifiedSubject(
+        issuer=issuer,
+        subject=subject,
+        tenant_id=ctx["tenant_id"],
+        auth_time=auth_time,
+        acr="urn:example:loa:2",
+        amr=("webauthn", "mfa"),
+        session_id=session_id,
+    )
+    monkeypatch.setattr(
+        "app.approval_identity.verify_subject_token",
+        lambda _token: verified_subject,
+    )
+    # The production report-review path is PostgreSQL-only. This adapter exists
+    # only in this isolated SQLite test; the PG17 integration tests exercise the
+    # real ledger implementation and its transaction semantics.
+    monkeypatch.setattr(
+        "app.signed_approval_submission._require_postgresql",
+        lambda _db, _effect: None,
+    )
+
+    def consume_test_nonce(_self, db, **fields):
+        row = HumanGateApprovalNonce(id=str(uuid.uuid4()), **fields)
+        db.add(row)
+        db.flush()
+        return row.id
+
+    monkeypatch.setattr(PostgresApprovalNonceLedger, "consume", consume_test_nonce)
+
+    client = TestClient(app)
+    authorization = {"Authorization": "Bearer test-only-verified-report-reviewer"}
+    challenge_response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/report-approval/challenge",
+        headers=authorization,
+        json={"reason": reason},
+    )
+    assert challenge_response.status_code == 200, challenge_response.text
+    challenge = challenge_response.json()
+    payload = challenge["payload"]
+    session_fingerprint = oidc_session_fingerprint(
+        fingerprint_key,
+        fingerprint_key_id,
+        ctx["tenant_id"],
+        issuer,
+        subject,
+        session_id,
+    )["value"]
+    assert payload["reviewer_authentication"]["session_fingerprint"] == session_fingerprint
+
+    signature = base64.urlsafe_b64encode(
+        private_key.sign(signing_input(payload))
+    ).rstrip(b"=").decode("ascii")
+    envelope = {
+        "payload": payload,
+        "signature": {
+            "algorithm": "Ed25519",
+            "key_id": key_id,
+            "value": signature,
+        },
+    }
+    approval_response = client.post(
+        f"/checkout-orders/{ctx['order_id']}/report-approval",
+        headers=authorization,
+        json={"envelope": envelope},
+    )
+    return approval_response
+
+
 def test_checkout_retry_never_discloses_completed_report(monkeypatch):
     from app.main import app as main_app
     ctx = _completed_order(monkeypatch)
@@ -83,6 +215,8 @@ def test_checkout_retry_never_discloses_completed_report(monkeypatch):
 def test_report_review_and_download_routes_are_registered():
     paths = {route.path for route in app.routes}
     assert "/checkout-orders/{order_id}/review-report" in paths
+    assert "/checkout-orders/{order_id}/report-approval/challenge" in paths
+    assert "/checkout-orders/{order_id}/report-approval" in paths
     assert "/checkout-orders/{order_id}/report" in paths
 
 
@@ -118,7 +252,7 @@ def test_report_review_binds_digest_and_fresh_evidence_tip(monkeypatch):
 
 def test_reviewed_report_is_delivered_only_to_original_requester(monkeypatch):
     ctx = _completed_order(monkeypatch)
-    approved = _review(ctx)
+    approved = _approve_signed_report(ctx, monkeypatch)
     assert approved.status_code == 200, approved.text
     approval_body = approved.json()
     assert approval_body["status"] == "REPORT_APPROVED"
@@ -218,14 +352,15 @@ def test_legacy_approved_report_cannot_be_delivered(monkeypatch):
     approved = _review(ctx)
     assert approved.status_code == 200, approved.text
 
-    # Simulate an existing legacy-approved review, then restore the real guard.
+    # Simulate an existing legacy-approved review, then verify the signed
+    # delivery boundary rejects it because no valid envelope/nonce exists.
     monkeypatch.setattr(review_module, "require_human_gate_v1", require_human_gate_v1)
     response = TestClient(app).get(
         f"/checkout-orders/{ctx['order_id']}/report",
         headers={"Authorization": f"Bearer {ctx['requester_key']}"},
     )
-    assert response.status_code == 503, response.text
-    assert "OIDC subject verification" in response.text
+    assert response.status_code == 409, response.text
+    assert "trusted report approval evidence" in response.text
     with SessionLocal() as db:
         review = db.scalar(select(CheckoutReportReview).where(
             CheckoutReportReview.order_id == ctx["order_id"]
