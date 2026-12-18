@@ -56,7 +56,7 @@ def _validated_material(*, tenant_id, transaction_id, session_user, key_id, secr
     # Length-prefix each UTF-8 field so the PostgreSQL verifier can build
     # identical unambiguous material without relying on JSON serialization.
     fields = (key_id, tenant_id, str(transaction_id), session_user)
-    payload = _DOMAIN.encode("ascii") + b"\\n" + b"".join(
+    payload = _DOMAIN.encode("ascii") + b"\n" + b"".join(
         str(len(value.encode("utf-8"))).encode("ascii")
         + b":"
         + value.encode("utf-8")
