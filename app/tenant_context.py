@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import re
+from contextvars import ContextVar, Token
 
 from sqlalchemy import text
 
@@ -17,8 +18,6 @@ _KEY_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _SIGNATURE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_IDENTITY_BYTES = 512
 _DOMAIN = "OLA-POSTGRES-TENANT-CONTEXT-V1"
-
-from contextvars import ContextVar, Token
 
 _CURRENT_TENANT_ID = ContextVar("ola_current_tenant_id", default=None)
 
