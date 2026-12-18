@@ -73,6 +73,22 @@ def _ensure_policy(conn, table_name, tenant_column):
     conn.exec_driver_sql(f"ALTER TABLE public.{table_name} FORCE ROW LEVEL SECURITY")
 
 
+def _verify_definer(conn, signature, expected_owner):
+    row = conn.execute(
+        text("""
+            SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig
+            FROM pg_proc p
+            WHERE p.oid = to_regprocedure(:signature)
+        """),
+        {"signature": signature},
+    ).one_or_none()
+    if row is None or row[0] != expected_owner or row[1] is not True:
+        raise RuntimeError(f"{signature} must be SECURITY DEFINER owned by {expected_owner}")
+    settings = row[2] or []
+    if not any("search_path=pg_catalog" in str(setting).replace(" ", "") for setting in settings):
+        raise RuntimeError(f"{signature} must pin search_path to pg_catalog")
+
+
 def migrate_tenant_wide_rls(
     bind,
     *,
@@ -129,6 +145,17 @@ def migrate_tenant_wide_rls(
                 {"signature": signature},
             ).scalar_one_or_none() is None:
                 raise RuntimeError(f"required signed tenant capability is missing: {signature}")
+        for signature, owner_name in (
+            ("ola_private.trusted_tenant_id()", "ola_context_owner"),
+            ("ola_auth.resolve_api_key(text)", "ola_auth_owner"),
+            ("ola_auth.api_key_identity_matches(text, text, text)", "ola_auth_owner"),
+            ("ola_worker.resolve_job_tenant(text)", "ola_worker_owner"),
+            ("ola_worker.pending_job_ids(bigint, integer, integer)", "ola_worker_owner"),
+            ("ola_worker.revolut_order_candidates(text, integer)", "ola_worker_owner"),
+            ("ola_worker.pending_revolut_refund_events(integer)", "ola_worker_owner"),
+        ):
+            _verify_definer(conn, signature, owner_name)
+
         required_grants = (
             (runtime_role, "ola_private.trusted_tenant_id()"),
             (runtime_role, "ola_auth.resolve_api_key(text)"),
@@ -206,7 +233,7 @@ def migrate_tenant_wide_rls(
         if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
             raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
 
-        for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
+        for table_name in ("tenants", "api_keys", "checkout_orders", "checkout_order_controls",
                            "checkout_execution_jobs", "checkout_report_reviews",
                            "evidence_records", "ola_evidence_chain_modes",
                            "stripe_events", "revolut_events"):
@@ -222,10 +249,20 @@ def migrate_tenant_wide_rls(
                 {"table_name": "public." + table_name},
             ).scalar_one():
                 raise RuntimeError(f"ola_worker_owner has excess SELECT on public.{table_name}")
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            if conn.execute(
+                text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', :privilege)"),
+                {"privilege": privilege},
+            ).scalar_one():
+                raise RuntimeError("ola_auth_owner must remain read-only on api_keys")
         if not conn.execute(
             text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', 'SELECT')")
         ).scalar_one():
             raise RuntimeError("ola_auth_owner is missing SELECT on api_keys")
+        for table_name in ("tenants", "api_keys", "checkout_orders", "checkout_order_controls",
+                           "checkout_execution_jobs", "checkout_report_reviews",
+                           "evidence_records", "ola_evidence_chain_modes",
+                           "stripe_events", "revolut_events"):
         for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
                            "checkout_execution_jobs", "checkout_report_reviews",
                            "evidence_records", "ola_evidence_chain_modes",
