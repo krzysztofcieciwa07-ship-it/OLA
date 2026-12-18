@@ -76,3 +76,30 @@ The current staging snapshot does not contain `revolut_events`; do not infer tha
 - No migration applied to the live staging or production parent branch.
 - No service restart/deploy, secret rotation, payment action, or customer data modification.
 - No production GO based only on CI success.
+
+
+## Verified application integration inventory (2026-12-19)
+
+The first implementation pass must not enable RLS until all independent SQLAlchemy session paths are migrated. A source scan of `main` found direct `SessionLocal` use in at least these application/runtime modules:
+
+- `app/main.py` — API-key authentication, checkout creation/retrieval, payment-success callback, evidence endpoints, webhook entry points, approval/review/delivery routes.
+- `app/stripe_webhook.py` — signed provider event correlation and durable inbox/order transitions.
+- `app/revolut_merchant.py` — provider order correlation, refund inbox and reconciliation.
+- `app/order_approval.py` — preflight provider read and approval transaction.
+- `app/paid_order_execution.py` — job claim, execution validation, provider revalidation and finalization.
+- `app/report_review.py` — report review and customer delivery.
+- `app/nina_workflow_gate.py`, `app/nina_execution.py`, `app/business_runtime.py`, `app/agent_runtime.py` — internal orchestration and tenant evidence/RAG reads.
+- `scripts/run_paid_order_worker.py` — independent worker process and queue scan.
+
+This confirms the boundary is not a single FastAPI request dependency. The implementation must provide explicit, distinct trusted capabilities for (1) authenticated tenant requests, (2) signed provider webhook processing, (3) authenticated worker queue operations, and (4) migration/maintenance. A blanket tenant context around the HTTP request would leave webhook and worker sessions unprotected and could break valid cross-tenant system work.
+
+### CI evidence for this preflight commit
+
+- Commit: `15f511034568ad5097cc4f2487c54f2a4aab38ea`
+- Push workflow run: `50408364622` — completed SUCCESS.
+- Job `build-linux`: install, critical lint, application tests and offline signed-approval contract tests all completed SUCCESS.
+- This run validates the documentation/preflight commit only. It does not validate RLS, PostgreSQL tenant isolation, or production readiness.
+
+### Current implementation gate
+
+**BLOCKED — do not apply RLS or deploy.** The current application still opens independent sessions without a common trusted tenant capability. The staging catalog still has no RLS policies. The API-key verifier uses application-side scrypt with `OLA_API_KEY_PEPPER`; the database cannot safely derive tenant identity from a caller-supplied tenant ID or a caller-settable GUC. A secure implementation needs a reviewed credential-to-tenant capability and separate system capabilities for webhook/worker paths, followed by PostgreSQL integration tests under the actual runtime role. The preflight branch intentionally contains no speculative SQL policy or migration that could create a false security boundary.
