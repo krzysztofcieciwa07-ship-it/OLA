@@ -197,6 +197,9 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         conn.exec_driver_sql(
             "ALTER TABLE public.revolut_events ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(36)"
         )
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT, UPDATE ON TABLE public.revolut_events TO " + runtime_role
+        )
         conn.execute(text("""
             UPDATE public.revolut_events AS e
             SET tenant_id = o.tenant_id
