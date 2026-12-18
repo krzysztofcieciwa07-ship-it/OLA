@@ -148,6 +148,7 @@ def test_human_gate_blocks_durable_pending_revolut_refund_inbox(monkeypatch):
     with SessionLocal() as db:
         db.add(RevolutEvent(
             id=str(uuid.uuid4()),
+            tenant_id=seed["tenant_id"],
             event_key=f"revolut:{refund_order_id}:REFUND_FINAL",
             provider_order_id=refund_order_id,
             event_type="ORDER_COMPLETED",
