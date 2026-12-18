@@ -241,3 +241,20 @@ def test_tenant_context_scope_restores_previous_value_after_exception():
     finally:
         from app.tenant_context import reset_current_tenant
         reset_current_tenant(outer)
+
+
+def test_tenant_rls_migration_refuses_non_postgres_before_mutation():
+    from app.tenant_rls import migrate_tenant_wide_rls
+
+    class FakeBind:
+        dialect = SimpleNamespace(name="sqlite")
+
+        def begin(self):
+            raise AssertionError("non-PostgreSQL migration must not open a transaction")
+
+    with pytest.raises(RuntimeError, match="requires PostgreSQL"):
+        migrate_tenant_wide_rls(
+            FakeBind(),
+            secret=b"x" * 32,
+            key_id="test-key",
+        )
