@@ -12,7 +12,8 @@ from .database import SessionLocal, begin_write_transaction, lock_tenant_evidenc
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
-from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .tenant_isolation import api_key_has_role
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
 from .revolut_merchant import (
@@ -104,14 +105,16 @@ def _execution_context(db, job: CheckoutExecutionJob):
     checkout_record_type = f"{provider}.checkout_created"
     payment_record_type = f"{provider}.payment_confirmed"
 
-    approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
-    requester = db.get(ApiKey, control.requester_id) if control.requester_id else None
+    approver_valid = bool(control.approver_id) and api_key_has_role(
+        db, key_id=control.approver_id, tenant_id=job.tenant_id, role="execution_approver"
+    )
+    requester_valid = bool(control.requester_id) and api_key_has_role(
+        db, key_id=control.requester_id, tenant_id=job.tenant_id, role="tenant"
+    )
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
-            or requester is None or requester.tenant_id != job.tenant_id
-            or requester.role != "tenant"
-            or approver is None or approver.tenant_id != job.tenant_id
-            or approver.role != "execution_approver"
+            or not requester_valid
+            or not approver_valid
             or approval_payload.get("approver_role") != "execution_approver"
             or not isinstance(current_source, str) or len(current_source) != 40
             or approval_payload.get("source_commit") != current_source
