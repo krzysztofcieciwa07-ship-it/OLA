@@ -175,7 +175,8 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
             "CREATE INDEX IF NOT EXISTS ix_stripe_events_tenant_id ON public.stripe_events(tenant_id)"
         )
         if not conn.execute(
-            text("SELECT 1 FROM pg_constraint WHERE conname = 'fk_stripe_events_tenant_id'")
+            text("SELECT 1 FROM pg_constraint WHERE conrelid = 'public.stripe_events'::regclass "
+                 "AND confrelid = 'public.tenants'::regclass AND contype = 'f'")
         ).scalar_one_or_none():
             conn.exec_driver_sql(
                 "ALTER TABLE public.stripe_events ADD CONSTRAINT fk_stripe_events_tenant_id "
@@ -220,7 +221,8 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
             "CREATE INDEX IF NOT EXISTS ix_revolut_events_tenant_id ON public.revolut_events(tenant_id)"
         )
         if not conn.execute(
-            text("SELECT 1 FROM pg_constraint WHERE conname = 'fk_revolut_events_tenant_id'")
+            text("SELECT 1 FROM pg_constraint WHERE conrelid = 'public.revolut_events'::regclass "
+                 "AND confrelid = 'public.tenants'::regclass AND contype = 'f'")
         ).scalar_one_or_none():
             conn.exec_driver_sql(
                 "ALTER TABLE public.revolut_events ADD CONSTRAINT fk_revolut_events_tenant_id "
