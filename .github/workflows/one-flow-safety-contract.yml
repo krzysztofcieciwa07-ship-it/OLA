@@ -1,0 +1,29 @@
+name: OLA Single Flow Safety Contract
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  single-flow-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source
+        env:
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+      - name: Test technical flow fail-closed release boundary
+        run: python -m unittest discover -s tests -p 'test_one_flow_release_boundary.py' -v
+      - name: Clarify scope
+        run: echo 'Unit contract PASS does not replace the NINA/IGOR real-runtime evidence workflow, independent review, or signed Human Gate.'
