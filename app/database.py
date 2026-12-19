@@ -1320,34 +1320,8 @@ def prepare_runtime_schema():
     raise RuntimeError(f"unsupported runtime database dialect: {engine.dialect.name}")
 
 
-def _restrict_postgres_runtime_privileges(connection, runtime_role):
-    """Apply least-privilege grants to OLA's internal immutable/control tables."""
-    if not isinstance(runtime_role, str) or not runtime_role.strip():
-        raise ValueError("runtime_role must be a non-empty PostgreSQL role name")
-    preparer = connection.dialect.identifier_preparer
-    role_identifier = preparer.quote(runtime_role.strip())
-    restricted_tables = {
-        "evidence_records": ("SELECT", "INSERT"),
-        "ola_evidence_chain_modes": ("SELECT",),
-        "ola_schema_migrations": ("SELECT",),
-        "human_gate_memberships": ("SELECT",),
-        "human_gate_approval_nonce_ledger": ("SELECT", "INSERT"),
-    }
-    for table_name, privileges in restricted_tables.items():
-        table_identifier = preparer.quote(table_name)
-        connection.exec_driver_sql(
-            f"REVOKE ALL PRIVILEGES ON TABLE {table_identifier} FROM PUBLIC"
-        )
-        connection.exec_driver_sql(
-            f"REVOKE ALL PRIVILEGES ON TABLE {table_identifier} FROM {role_identifier}"
-        )
-        connection.exec_driver_sql(
-            f"GRANT {', '.join(privileges)} ON TABLE {table_identifier} TO {role_identifier}"
-        )
-
-
-def migrate_postgres_schema(target_engine, *, runtime_role="ola_runtime"):
-    """Apply the additive ORM baseline, guards and runtime grants with a migration role."""
+def migrate_postgres_schema(target_engine):
+    """Apply the additive ORM baseline and append-only triggers with a migration role."""
     if target_engine.dialect.name != "postgresql":
         raise RuntimeError("PostgreSQL migration URL is required")
     # Register all ORM tables before create_all.
@@ -1383,7 +1357,6 @@ def migrate_postgres_schema(target_engine, *, runtime_role="ola_runtime"):
         create_postgres_human_gate_triggers(conn)
         create_postgres_human_gate_membership_rls(conn)
         create_postgres_human_gate_approval_nonce_rls(conn)
-        _restrict_postgres_runtime_privileges(conn, runtime_role)
         conn.execute(text("""
             INSERT INTO ola_schema_migrations(version, description)
             VALUES (:version, :description)
