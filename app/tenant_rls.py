@@ -227,6 +227,13 @@ def migrate_tenant_wide_rls(
             {"runtime_role": runtime_role, "worker_role": worker_role},
         ).scalar_one():
             raise RuntimeError("runtime and worker roles must not have direct SELECT on api_keys")
+        for role_name in (runtime_role, worker_role):
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                if conn.execute(
+                    text("SELECT has_table_privilege(:role, 'public.ola_schema_migrations', :privilege)"),
+                    {"role": role_name, "privilege": privilege},
+                ).scalar_one():
+                    raise RuntimeError(f"{role_name} must not access ola_schema_migrations")
 
         for table_name in _ALL_TABLES:
             table = conn.execute(
