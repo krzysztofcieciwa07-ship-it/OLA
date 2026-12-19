@@ -45,7 +45,7 @@ def _ensure_policy(conn, table_name, tenant_column):
     policy_name = "ola_tenant_isolation_v1"
     existing = conn.execute(
         text("""
-            SELECT policyname, qual, with_check
+            SELECT policyname, permissive, roles, cmd, qual, with_check
             FROM pg_policies
             WHERE schemaname = 'public' AND tablename = :table_name
         """),
@@ -54,8 +54,10 @@ def _ensure_policy(conn, table_name, tenant_column):
     if existing:
         if len(existing) != 1 or existing[0][0] != policy_name:
             raise RuntimeError(f"unexpected pre-existing RLS policies on public.{table_name}")
-        qual = (existing[0][1] or "").lower()
-        check = (existing[0][2] or "").lower()
+        if existing[0][1] is not True or list(existing[0][2] or []) != ["public"] or existing[0][3] != "ALL":
+            raise RuntimeError(f"tenant policy on public.{table_name} must be permissive FOR ALL TO PUBLIC")
+        qual = (existing[0][4] or "").lower()
+        check = (existing[0][5] or "").lower()
         if (
             "trusted_tenant_id" not in qual
             or tenant_column not in qual
