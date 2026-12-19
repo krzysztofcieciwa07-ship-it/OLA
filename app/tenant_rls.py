@@ -129,7 +129,7 @@ def migrate_tenant_wide_rls(
         _role_is_safe(conn, worker_role)
         migration_info = conn.execute(
             text("""
-                SELECT current_user, rolsuper, rolcreaterole
+                SELECT current_user, rolsuper, rolcreaterole, rolbypassrls
                 FROM pg_roles WHERE rolname = current_user
             """)
         ).one()
@@ -141,6 +141,8 @@ def migrate_tenant_wide_rls(
             raise RuntimeError("a dedicated, safely named migration role is required")
         if not migration_info[1] and not migration_info[2]:
             raise RuntimeError("migration role must have CREATEROLE or SUPERUSER")
+        if not migration_info[1] and not migration_info[3]:
+            raise RuntimeError("migration role must have BYPASSRLS or SUPERUSER for controlled schema verification")
 
         required_functions = (
             "ola_private.trusted_tenant_id()",
