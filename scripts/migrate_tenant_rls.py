@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, text
 
 from app.database import database_url_from_env
 from app.tenant_rls import migrate_tenant_wide_rls
+from app.tenant_context import sign_tenant_context
 
 
 def _service_engine(raw_url: str):
@@ -63,6 +64,56 @@ def _verify_service_engine(engine, expected_role: str, *, worker: bool) -> None:
             raise RuntimeError(f"service role {expected_role!r} cannot resolve exact job tenant")
 
 
+def _verify_signed_tenant_access(engine, tenant_id: str, *, secret: str, key_id: str, role: str) -> None:
+    with engine.begin() as conn:
+        txid, session_user = conn.execute(
+            text("SELECT txid_current(), session_user")
+        ).one()
+        signature = sign_tenant_context(
+            tenant_id=tenant_id,
+            transaction_id=int(txid),
+            session_user=str(session_user),
+            key_id=key_id,
+            secret=secret.encode("utf-8"),
+        )
+        conn.execute(
+            text("""
+                SELECT
+                    set_config('ola.tenant_id', :tenant_id, TRUE),
+                    set_config('ola.tenant_txid', :txid, TRUE),
+                    set_config('ola.tenant_key_id', :key_id, TRUE),
+                    set_config('ola.tenant_sig', :signature, TRUE)
+            """),
+            {
+                "tenant_id": tenant_id,
+                "txid": str(int(txid)),
+                "key_id": key_id,
+                "signature": signature,
+            },
+        )
+        visible_tenant = conn.execute(
+            text("SELECT id FROM public.tenants WHERE id = :tenant_id"),
+            {"tenant_id": tenant_id},
+        ).scalar_one_or_none()
+        visible_count = conn.execute(
+            text("SELECT count(*) FROM public.tenants")
+        ).scalar_one()
+        if visible_tenant != tenant_id or visible_count != 1:
+            raise RuntimeError(f"{role} cannot read exactly its signed tenant row")
+        conn.execute(
+            text("SELECT set_config('ola.tenant_id', :other_tenant, TRUE)"),
+            {"other_tenant": "00000000-0000-4000-8000-000000000000"},
+        )
+        if conn.execute(
+            text("SELECT ola_private.trusted_tenant_id()")
+        ).scalar_one() is not None:
+            raise RuntimeError(f"{role} accepted a tenant switch without a new signature")
+        if conn.execute(
+            text("SELECT count(*) FROM public.tenants")
+        ).scalar_one() != 0:
+            raise RuntimeError(f"{role} can read tenant rows after a signed-context switch")
+
+
 def main() -> int:
     if os.getenv("OLA_ENABLE_TENANT_RLS", "").strip() != "CONFIRM":
         raise SystemExit(
@@ -104,6 +155,13 @@ def main() -> int:
         )
         _verify_service_engine(runtime_engine, runtime_role, worker=False)
         _verify_service_engine(worker_engine, worker_role, worker=True)
+        verifier_tenant_id = result["verifier_tenant_id"]
+        _verify_signed_tenant_access(
+            runtime_engine, verifier_tenant_id, secret=secret, key_id=key_id, role=runtime_role
+        )
+        _verify_signed_tenant_access(
+            worker_engine, verifier_tenant_id, secret=secret, key_id=key_id, role=worker_role
+        )
         # Verify the committed policy defaults fail closed for both service URLs.
         for engine, role in ((runtime_engine, runtime_role), (worker_engine, worker_role)):
             with engine.connect() as conn:
