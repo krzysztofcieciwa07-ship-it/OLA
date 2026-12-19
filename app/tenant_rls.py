@@ -268,8 +268,12 @@ def migrate_tenant_wide_rls(
                     {"role": role_name, "privilege": privilege},
                 ).scalar_one():
                     raise RuntimeError(f"{role_name} must not have direct privileges on api_keys")
+        conn.exec_driver_sql(
+            "REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER "
+            "ON public.tenants FROM " + runtime_role
+        )
         runtime_expected_privileges = {
-            "tenants": {"SELECT", "INSERT"},
+            "tenants": {"SELECT"},
             "api_keys": set(),
             "checkout_orders": {"SELECT", "INSERT", "UPDATE"},
             "checkout_order_controls": {"SELECT", "INSERT", "UPDATE"},
