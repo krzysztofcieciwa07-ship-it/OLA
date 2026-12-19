@@ -1320,7 +1320,7 @@ def prepare_runtime_schema():
     raise RuntimeError(f"unsupported runtime database dialect: {engine.dialect.name}")
 
 
-def migrate_postgres_schema(target_engine):
+def migrate_postgres_schema(target_engine, *, runtime_role="ola_runtime"):
     """Apply the additive ORM baseline and append-only triggers with a migration role."""
     if target_engine.dialect.name != "postgresql":
         raise RuntimeError("PostgreSQL migration URL is required")
@@ -1354,6 +1354,15 @@ def migrate_postgres_schema(target_engine):
         """))
         conn.execute(text("UPDATE stripe_events SET task = NULL WHERE task IS NOT NULL"))
         create_postgres_append_only_triggers(conn)
+        if not isinstance(runtime_role, str) or not runtime_role.strip():
+            raise ValueError("runtime_role must be a non-empty PostgreSQL role name")
+        runtime_role_identifier = conn.dialect.identifier_preparer.quote(runtime_role.strip())
+        conn.exec_driver_sql(
+            f"REVOKE ALL ON TABLE ola_evidence_chain_modes FROM {runtime_role_identifier}"
+        )
+        conn.exec_driver_sql(
+            f"GRANT SELECT ON TABLE ola_evidence_chain_modes TO {runtime_role_identifier}"
+        )
         create_postgres_human_gate_triggers(conn)
         create_postgres_human_gate_membership_rls(conn)
         create_postgres_human_gate_approval_nonce_rls(conn)
