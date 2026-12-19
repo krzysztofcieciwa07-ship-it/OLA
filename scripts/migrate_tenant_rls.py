@@ -162,6 +162,8 @@ def main() -> int:
         _verify_signed_tenant_access(
             worker_engine, verifier_tenant_id, secret=secret, key_id=key_id, role=worker_role
         )
+        _verify_service_engine(runtime_engine, runtime_role, worker=False)
+        _verify_service_engine(worker_engine, worker_role, worker=True)
         # Verify the committed policy defaults fail closed for both service URLs.
         for engine, role in ((runtime_engine, runtime_role), (worker_engine, worker_role)):
             with engine.connect() as conn:
