@@ -254,7 +254,7 @@ def migrate_tenant_wide_rls(
         for table_name in ("tenants", "api_keys", "checkout_orders", "checkout_order_controls",
                            "checkout_execution_jobs", "checkout_report_reviews",
                            "evidence_records", "ola_evidence_chain_modes",
-                           "stripe_events", "revolut_events"):
+                           "stripe_events", "revolut_events", "ola_schema_migrations"):
             if table_name in {"checkout_execution_jobs", "checkout_orders", "revolut_events"}:
                 allowed = conn.execute(
                     text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
@@ -280,7 +280,7 @@ def migrate_tenant_wide_rls(
         for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
                            "checkout_execution_jobs", "checkout_report_reviews",
                            "evidence_records", "ola_evidence_chain_modes",
-                           "stripe_events", "revolut_events"):
+                           "stripe_events", "revolut_events", "ola_schema_migrations"):
             if conn.execute(
                 text("SELECT has_table_privilege('ola_auth_owner', :table_name, 'SELECT')"),
                 {"table_name": "public." + table_name},
