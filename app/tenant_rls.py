@@ -354,6 +354,31 @@ def migrate_tenant_wide_rls(
                     f"ALTER TABLE public.{table_name} ADD CONSTRAINT fk_{table_name}_tenant_id "
                     "FOREIGN KEY (tenant_id) REFERENCES public.tenants(id)"
                 )
+            verified_shape = conn.execute(
+                text("""
+                    SELECT a.attnotnull,
+                           EXISTS (
+                               SELECT 1 FROM pg_constraint fk
+                               WHERE fk.conrelid = c.oid
+                                 AND fk.confrelid = 'public.tenants'::regclass
+                                 AND fk.contype = 'f' AND fk.convalidated
+                                 AND fk.conkey = ARRAY[a.attnum]
+                           ),
+                           EXISTS (
+                               SELECT 1 FROM pg_index i
+                               WHERE i.indrelid = c.oid AND i.indisvalid AND i.indisready
+                                 AND i.indkey[0] = a.attnum
+                           )
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    JOIN pg_attribute a ON a.attrelid = c.oid
+                    WHERE n.nspname = 'public' AND c.relname = :table_name
+                      AND a.attname = 'tenant_id' AND NOT a.attisdropped
+                """),
+                {"table_name": table_name},
+            ).one()
+            if verified_shape[0] is not True or verified_shape[1] is not True or verified_shape[2] is not True:
+                raise RuntimeError(f"tenant_id schema hardening failed for public.{table_name}")
 
         # Prove the installed HMAC verifier works in this exact database/session
         # before creating policies that depend on it.
