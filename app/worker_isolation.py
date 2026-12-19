@@ -141,6 +141,13 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             "tenants", "checkout_orders", "checkout_order_controls",
             "checkout_execution_jobs", "evidence_records", "revolut_events",
         }
+        for role_name in (runtime_role, worker_role):
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                if conn.execute(
+                    text("SELECT has_table_privilege(:role, 'public.ola_schema_migrations', :privilege)"),
+                    {"role": role_name, "privilege": privilege},
+                ).scalar_one():
+                    raise RuntimeError(f"{role_name} must not access ola_schema_migrations")
         for table_name in tenant_tables:
             if not rls_active:
                 for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
