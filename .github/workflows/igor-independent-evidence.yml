@@ -1,9 +1,22 @@
 name: IGOR Independent Evidence Gate
 
 on:
-  workflow_run:
-    workflows: ["Nina Real Runtime Provenance Gate"]
-    types: [completed]
+  workflow_call:
+    inputs:
+      source_commit:
+        required: true
+        type: string
+      nina_artifact_name:
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  # CI fixture only; NEVER use as a production secret.
+  # Public test-only key; never use this value for production.
+  OLA_EVIDENCE_V4_KEYRING_JSON: '{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}'
+  OLA_EVIDENCE_V4_ACTIVE_KEY_ID: ci-v4-2026
 
 jobs:
   igor:
@@ -13,15 +26,17 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ inputs.source_commit != '' && inputs.nina_artifact_name != '' }}
     env:
-      SOURCE_COMMIT: ${{ github.event.workflow_run.head_sha }}
-      NINA_RUN_ID: ${{ github.event.workflow_run.id }}
-      NINA_ARTIFACT_NAME: nina-real-runtime-proof-${{ github.event.workflow_run.head_sha }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      OLA_API_KEY_PEPPER: ${{ inputs.source_commit }}
+      NINA_RUN_ID: ${{ github.run_id }}
+      NINA_ARTIFACT_NAME: ${{ inputs.nina_artifact_name }}
     steps:
       - name: Checkout exact source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ env.SOURCE_COMMIT }}
 
@@ -29,7 +44,7 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "${SOURCE_COMMIT}"
 
       - name: Download NINA evidence artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ env.NINA_ARTIFACT_NAME }}
           path: nina-evidence
@@ -68,7 +83,7 @@ jobs:
           assert d["evidence_count"]==6
           assert d["hash_chain"]=="PASS"
           assert d["independent_verifier"]=="PASS"
-          assert d["human_gate"]=="VERIFIED"
+          assert d["human_gate"]=="PENDING"
           print("IGOR_NINA_BUNDLE=PASS")
           print("IGOR_SOURCE_SHA=PASS")
           print("IGOR_ARTIFACT_HASH=PASS")
@@ -95,11 +110,13 @@ jobs:
       - name: Build exact-source runtime for independent replay
         run: |
           python -m pip install -r requirements.txt
-          docker build --tag "ola-igor:${SOURCE_COMMIT}" .
+          docker build --build-arg OLA_SOURCE_COMMIT="${SOURCE_COMMIT}" --tag "ola-igor:${SOURCE_COMMIT}" .
 
+      - name: Assert IGOR image source label
+        run: test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "ola-igor:${SOURCE_COMMIT}")" = "${SOURCE_COMMIT}"
       - name: Start runtime
         run: |
-          docker run --detach --rm --name ola-igor-e2e --publish 8001:8000 "ola-igor:${SOURCE_COMMIT}"
+          docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON='{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}' -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID=ci-v4-2026 -e OLA_RUNTIME_COMMIT="${SOURCE_COMMIT}" --name ola-igor-e2e --publish 8001:8000 "ola-igor:${SOURCE_COMMIT}"
           for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8001/health >/dev/null && exit 0; sleep 1; done
           docker logs ola-igor-e2e
           exit 1
@@ -108,13 +125,14 @@ jobs:
         run: |
           set -euo pipefail
           docker exec -i -e SOURCE_COMMIT="${SOURCE_COMMIT}" ola-igor-e2e python - <<'PY' > igor-replay.json
+          from app.api_key_hashing import api_key_fingerprint
           import hashlib,json,sqlite3,urllib.request,uuid,os
           db_path="/data/ola.db"
           tenant_id=str(uuid.uuid4())
           raw_key="igor-independent-key"
           db=sqlite3.connect(db_path)
           db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tenant_id,"igor-independent-replay"))
-          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash) VALUES (?,?,?)",(str(uuid.uuid4()),tenant_id,hashlib.sha256(raw_key.encode()).hexdigest()))
+          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tenant_id,api_key_fingerprint(raw_key),"tenant"))
           db.commit(); db.close()
           task="Calculate 17 * 23 and return the verified result."
           req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":task}).encode(),headers={"Content-Type":"application/json","X-API-Key":raw_key},method="POST")
@@ -179,7 +197,7 @@ jobs:
           sha256sum igor-evidence-bundle.tar.gz | tee igor-evidence-bundle.sha256
 
       - name: Generate IGOR evidence attestation
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: igor-evidence-bundle.tar.gz
 
@@ -196,7 +214,7 @@ jobs:
           echo "HUMAN_GATE=PENDING"
 
       - name: Upload IGOR evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: igor-independent-evidence-${{ env.SOURCE_COMMIT }}
           path: |

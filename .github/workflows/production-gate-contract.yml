@@ -1,0 +1,69 @@
+name: OLA Production Gate Contract
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate-contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate SHA
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert exact source
+        env:
+          TARGET_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SOURCE_SHA"
+      - name: Test gate validator including negative cases
+        run: |
+          python -m compileall -q scripts/check_production_gate_contract.py
+          python -m unittest discover -s tests -p 'test_production_gate_contract.py' -v
+
+  gate-contract:
+    needs: gate-contract-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate SHA
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Report release authorization state without falsely failing code quality
+        env:
+          TARGET_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SOURCE_SHA"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          report = {
+              "candidate_sha": os.environ["TARGET_SOURCE_SHA"],
+              "contract_tests": "PASSED_BY_DEPENDENCY",
+              "release_evidence": "NOT_INDEPENDENTLY_VERIFIED",
+              "production_go": False,
+              "release_status": "BLOCKED",
+              "reason": "Contract CI checks code quality only; release authorization requires independent evidence and Human Gate.",
+          }
+          Path("gate-contract-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          print("CONTRACT_CI=PASS; PRODUCTION_GO=BLOCKED")
+          PY
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gate-contract-report-${{ github.event.pull_request.head.sha || github.sha }}
+          path: gate-contract-report.json
+          if-no-files-found: error

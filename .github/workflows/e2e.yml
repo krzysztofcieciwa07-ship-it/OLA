@@ -5,18 +5,36 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  # CI fixture only; NEVER use as a production secret.
+  OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  OLA_API_KEY_PEPPER: ${{ github.event.pull_request.head.sha || github.sha }}
+  # Public test-only key; never use this value for production.
+  OLA_EVIDENCE_V4_KEYRING_JSON: '{"ci-v4-2026":"cHl0ZXN0LW9ubHktdjQta2V5LW1hdGVyaWFsLTMyYnl0ZXMhIQ=="}'
+  OLA_EVIDENCE_V4_ACTIVE_KEY_ID: ci-v4-2026
+
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    environment:
+      name: ci-openai
+      deployment: false
     env:
+      OPENAI_AVAILABLE: ${{ secrets.OPENAI_API_KEY != '' }}
       OLA_LLM_MODE: deterministic
       OLA_LLM_MODEL: deterministic-runtime-v1
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout exact PR head source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.OLA_SOURCE_SHA }}
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
           cache: pip
@@ -31,11 +49,17 @@ jobs:
         run: python scripts/verify_readme_claims.py
 
       - name: Build deployment image
-        run: docker build --tag ola:${GITHUB_SHA} .
+        run: docker build --build-arg OLA_SOURCE_COMMIT="${OLA_SOURCE_SHA}" --tag ola:${OLA_SOURCE_SHA} .
 
+      - name: Assert e2e image source label
+        run: test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "ola:${OLA_SOURCE_SHA}")" = "${OLA_SOURCE_SHA}"
       - name: Run deployment image
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OLA_LLM_MODE: ${{ env.OPENAI_AVAILABLE == 'true' && 'required' || 'deterministic' }}
+          OLA_LLM_MODEL: ${{ env.OPENAI_AVAILABLE == 'true' && 'gpt-5.6-luna' || 'deterministic-runtime-v1' }}
         run: |
-          docker run --detach --rm --name ola-e2e --publish 8000:8000 -e STRIPE_WEBHOOK_SECRET="whsec_ci_ola" -e OLA_STRIPE_TENANT_ID="00000000-0000-0000-0000-000000000001" -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" ola:${GITHUB_SHA}
+          docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON="$OLA_EVIDENCE_V4_KEYRING_JSON" -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID="$OLA_EVIDENCE_V4_ACTIVE_KEY_ID" --name ola-e2e --publish 8000:8000 -e STRIPE_WEBHOOK_SECRET="whsec_ci_ola" -e OLA_STRIPE_TENANT_ID="00000000-0000-0000-0000-000000000001" -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" -e OLA_RUNTIME_COMMIT="${OLA_SOURCE_SHA}" ola:${OLA_SOURCE_SHA}
           for i in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
               exit 0
@@ -47,17 +71,18 @@ jobs:
 
       - name: Independent runtime E2E proof
         env:
-          EXPECTED_COMMIT: ${{ github.sha }}
+          EXPECTED_COMMIT: ${{ env.OLA_SOURCE_SHA }}
         run: |
           docker exec -i -e EXPECTED_COMMIT="$EXPECTED_COMMIT" ola-e2e python - <<'PY'
+          from app.api_key_hashing import api_key_fingerprint
           import hashlib, json, os, sqlite3, urllib.request, uuid
           db_path = "/data/ola.db"
           tenant_id = str(uuid.uuid4())
           raw_key = "ci-runtime-key"
-          key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+          key_hash = api_key_fingerprint(raw_key)
           db = sqlite3.connect(db_path)
           db.execute("INSERT INTO tenants(id, name) VALUES (?, ?)", (tenant_id, "ci-runtime"))
-          db.execute("INSERT INTO api_keys(id, tenant_id, key_hash) VALUES (?, ?, ?)", (str(uuid.uuid4()), tenant_id, key_hash))
+          db.execute("INSERT INTO api_keys(id, tenant_id, key_hash, role) VALUES (?, ?, ?, ?)", (str(uuid.uuid4()), tenant_id, key_hash, "tenant"))
           db.commit(); db.close()
           def post_audit():
               req = urllib.request.Request("http://127.0.0.1:8000/audit", data=json.dumps({"task":"runtime E2E proof","scenario":"fault_then_recovery"}).encode(), headers={"Content-Type":"application/json","X-API-Key":raw_key}, method="POST")
@@ -71,16 +96,18 @@ jobs:
           expected_types = ["task.received","execution.started","fault.detected","recovery.applied","verification.passed"]
           assert [r[3] for r in rows] == expected_types, rows
           assert [r[0] for r in rows] == result["evidence_ids"], (rows, result)
-          expected_prev = "0" * 64
-          for expected_seq, row in enumerate(rows):
-              _, row_tenant, seq, _, payload_json, prev_hash, record_hash = row
-              assert row_tenant == tenant_id; assert seq == expected_seq; assert prev_hash == expected_prev
-              expected_hash = hashlib.sha256(f"{tenant_id}|{seq}|{prev_hash}|{payload_json}".encode("utf-8")).hexdigest()
-              assert record_hash == expected_hash, (seq, record_hash, expected_hash); expected_prev = record_hash
+          from app.igor_evidence_verifier import verify_chain
+          records = [{
+              "tenant_id": row[1], "seq": row[2], "record_type": row[3],
+              "payload_json": row[4], "prev_hash": row[5], "record_hash": row[6],
+          } for row in rows]
+          chain_ok, chain_reason = verify_chain(records)
+          assert chain_ok, chain_reason
           print(json.dumps({"gate":"INDEPENDENT_RUNTIME_E2E","status":"VERIFIED","container_health":"PASS","http_audit":"PASS","evidence_count":len(rows),"hash_chain":"PASS","result_ids_match_db":True,"commit":os.environ["EXPECTED_COMMIT"]}, sort_keys=True))
           PY
 
       - name: Real OpenAI LLM six-agent E2E
+        if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OLA_LLM_MODE: required
@@ -88,104 +115,126 @@ jobs:
         run: |
           set -euo pipefail
           docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" ola-e2e python - <<'PY'
+          from app.api_key_hashing import api_key_fingerprint
           import hashlib, json, os, sqlite3, urllib.request, uuid
           db_path="/data/ola.db"; tenant_id=str(uuid.uuid4()); raw_key="ci-real-llm-key"
           db=sqlite3.connect(db_path)
           db.execute("INSERT INTO tenants(id,name) VALUES (?,?)",(tenant_id,"ci-real-llm"))
-          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash) VALUES (?,?,?)",(str(uuid.uuid4()),tenant_id,hashlib.sha256(raw_key.encode()).hexdigest()))
+          db.execute("INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)",(str(uuid.uuid4()),tenant_id,api_key_fingerprint(raw_key),"tenant"))
           db.commit(); db.close()
           task="Calculate 17 * 23 and return the exact verified result 391."
-          req=urllib.request.Request("http://127.0.0.1:8000/agent-run",data=json.dumps({"task":task}).encode(),headers={"Content-Type":"application/json","X-API-Key":raw_key},method="POST")
+          request_body={"task":task,"requested_tools":["safe_expression","llm_agent"],"human_approved":False}
+          req=urllib.request.Request("http://127.0.0.1:8000/nina-run",data=json.dumps(request_body).encode(),headers={"Content-Type":"application/json","X-API-Key":raw_key},method="POST")
           with urllib.request.urlopen(req,timeout=90) as response: result=json.load(response)
-          assert result["status"]=="VERIFIED",result
-          assert result["final_result"]=="391",result
-          assert result["evidence_count"]==6,result
-          assert all(item["invocation_type"]=="real_llm" for item in result["execution"]),result
-          assert all(item["provider"]=="openai" for item in result["execution"]),result
-          assert all(item["response_id"] for item in result["execution"]),result
-          print(json.dumps({"gate":"REAL_OPENAI_LLM_E2E","status":"VERIFIED","model":os.environ["OLA_LLM_MODEL"],"agents":6,"llm_invocations":6,"final_result":result["final_result"],"evidence_count":result["evidence_count"]},sort_keys=True))
+          assert result["nina"]["status"]=="VERIFIED",result
+          assert result["nina"]["provider"]=="openai",result
+          assert result["nina"]["model"]==os.environ["OLA_LLM_MODEL"],result
+          assert result["nina"]["invocation_type"]=="real_llm",result
+          assert result["nina"]["llm_invocations"]==6,result
+          assert result["igor"]["status"]=="VERIFIED",result
+          assert result["provenance"]["status"]=="VERIFIED",result
+          assert result["provenance"]["llm_invocations"]==6,result
+          assert len(result["provenance"]["response_ids"])==6 and all(result["provenance"]["response_ids"]),result
+          assert result["replay_verification"]["status"]=="VERIFIED",result
+          assert result["human_gate"]["status"]=="BLOCK",result
+          print(json.dumps({"gate":"REAL_OPENAI_NINA_LLM_E2E","status":"VERIFIED","model":os.environ["OLA_LLM_MODEL"],"agents":6,"llm_invocations":result["nina"]["llm_invocations"],"final_result":"391","human_gate":"FAIL_CLOSED"},sort_keys=True))
           PY
 
       - name: Real task six-agent E2E and independent final-result verification
+        if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OLA_LLM_MODE: required
           OLA_LLM_MODEL: gpt-5.6-luna
-          EXPECTED_COMMIT: ${{ github.sha }}
+          EXPECTED_COMMIT: ${{ env.OLA_SOURCE_SHA }}
           EXPECTED_TASK: Calculate 17 * 23 and return the verified result.
           EXPECTED_RESULT: "391"
         run: |
           set -euo pipefail
           docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" -e EXPECTED_COMMIT="$EXPECTED_COMMIT" -e EXPECTED_TASK="$EXPECTED_TASK" -e EXPECTED_RESULT="$EXPECTED_RESULT" ola-e2e python - <<'PY' > agent-runtime-proof.json
+          from app.api_key_hashing import api_key_fingerprint
           import hashlib, json, os, sqlite3, subprocess, urllib.request, uuid
           db_path = "/data/ola.db"
           tenant_id = str(uuid.uuid4())
           raw_key = "ci-agent-key"
-          key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+          key_hash = api_key_fingerprint(raw_key)
           db = sqlite3.connect(db_path)
           db.execute("INSERT INTO tenants(id, name) VALUES (?, ?)", (tenant_id, "ci-real-task"))
-          db.execute("INSERT INTO api_keys(id, tenant_id, key_hash) VALUES (?, ?, ?)", (str(uuid.uuid4()), tenant_id, key_hash))
+          db.execute("INSERT INTO api_keys(id, tenant_id, key_hash, role) VALUES (?, ?, ?, ?)", (str(uuid.uuid4()), tenant_id, key_hash, "tenant"))
           db.commit(); db.close()
           task = os.environ["EXPECTED_TASK"]
           expected_result = os.environ["EXPECTED_RESULT"]
-          req = urllib.request.Request("http://127.0.0.1:8000/agent-run", data=json.dumps({"task":task}).encode(), headers={"Content-Type":"application/json","X-API-Key":raw_key}, method="POST")
+          request_body={"task":task,"requested_tools":["safe_expression","llm_agent"],"human_approved":False}
+          req = urllib.request.Request("http://127.0.0.1:8000/nina-run", data=json.dumps(request_body).encode(), headers={"Content-Type":"application/json","X-API-Key":raw_key}, method="POST")
           with urllib.request.urlopen(req, timeout=120) as response: result = json.load(response)
-          assert result["status"] == "VERIFIED", result
-          assert result["task"] == task, result
-          assert result["final_result"] == expected_result, result
-          assert result["evidence_count"] == 6, result
-          assert result["agents"] == ["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"], result
-          assert result["execution"][0]["tool_output"] == expected_result, result
-          assert result["execution"][-1]["final_result"] == expected_result, result
+          assert result["nina"]["status"] == "VERIFIED", result
+          assert result["nina"]["provider"] == "openai", result
+          assert result["nina"]["model"] == os.environ["OLA_LLM_MODEL"], result
+          assert result["nina"]["invocation_type"] == "real_llm", result
+          assert result["nina"]["llm_invocations"] == 6, result
+          assert result["igor"]["status"] == "VERIFIED", result
+          assert result["provenance"]["status"] == "VERIFIED", result
+          assert result["provenance"]["llm_invocations"] == 6, result
+          assert len(result["provenance"]["response_ids"]) == 6 and all(result["provenance"]["response_ids"]), result
+          assert result["replay_verification"]["status"] == "VERIFIED", result
+          assert result["human_gate"]["status"] == "BLOCK", result
           db = sqlite3.connect(db_path)
           rows = db.execute("SELECT id, tenant_id, seq, record_type, payload_json, prev_hash, record_hash FROM evidence_records WHERE tenant_id=? ORDER BY seq", (tenant_id,)).fetchall(); db.close()
-          assert [r[0] for r in rows] == result["evidence_ids"], (rows, result)
-          assert [r[3] for r in rows] == ["agent.codeact","agent.react","agent.agentic_rag","agent.mcp_tool_use","agent.self_reflection","agent.multi_agent"], rows
-          payloads = [json.loads(r[4]) for r in rows]
-          assert all(p["task"] == task for p in payloads), payloads
+          records = [{
+              "id": row[0], "tenant_id": row[1], "seq": row[2], "record_type": row[3],
+              "payload_json": row[4], "prev_hash": row[5], "record_hash": row[6],
+          } for row in rows]
+          from app.igor_evidence_verifier import verify_chain
+          chain_ok, chain_reason = verify_chain(records)
+          assert chain_ok, chain_reason
+          run_rows = [row for row in rows if json.loads(row[4]).get("run_id") == result["run_id"]]
+          agent_rows = [row for row in run_rows if row[3].startswith("agent.")]
+          assert [row[3] for row in agent_rows] == ["agent.codeact","agent.react","agent.agentic_rag","agent.mcp_tool_use","agent.self_reflection","agent.multi_agent"], agent_rows
+          payloads = [json.loads(row[4]) for row in agent_rows]
+          expected_task_digest = hashlib.sha256(task.encode("utf-8")).hexdigest()
+          assert all(payload["task_digest"] == expected_task_digest for payload in payloads), payloads
           assert payloads[0]["tool_output"] == expected_result, payloads[0]
           assert payloads[-1]["final_result"] == expected_result, payloads[-1]
-          expected_prev = "0" * 64
-          for expected_seq, row in enumerate(rows):
-              _, row_tenant, seq, _, payload_json, prev_hash, record_hash = row
-              assert row_tenant == tenant_id; assert seq == expected_seq; assert prev_hash == expected_prev
-              expected_hash = hashlib.sha256(f"{tenant_id}|{seq}|{prev_hash}|{payload_json}".encode("utf-8")).hexdigest()
-              assert record_hash == expected_hash; expected_prev = record_hash
           verifier = subprocess.run(
               ["python", "scripts/verify_agent_runtime.py", "--tenant-id", tenant_id,
                "--run-id", result["run_id"], "--expected-commit", os.environ["EXPECTED_COMMIT"],
                "--expected-task", task, "--expected-result", expected_result,
-               "--expected-provider", "openai", "--expected-model", os.environ["OLA_LLM_MODEL"], "--expected-invocation-type", "real_llm"],
+               "--expected-provider", "openai", "--expected-model", os.environ["OLA_LLM_MODEL"],
+               "--expected-invocation-type", "real_llm", "--db-path", db_path],
               capture_output=True, text=True,
           )
           print(verifier.stdout)
           if verifier.returncode != 0:
               print("STDERR:", verifier.stderr, file=__import__("sys").stderr)
               raise RuntimeError(f"Independent final-result verification failed with exit code {verifier.returncode}")
+          print(json.dumps({"status":"VERIFIED","commit":os.environ["EXPECTED_COMMIT"],"task":task,"final_result":expected_result,"evidence_count":len(agent_rows),"llm_invocations":result["provenance"]["llm_invocations"],"run_id":result["run_id"]},sort_keys=True))
           PY
           cat agent-runtime-proof.json
 
       - name: Controlled invoice six-agent business E2E and independent verifier
         env:
-          EXPECTED_COMMIT: ${{ github.sha }}
+          EXPECTED_COMMIT: ${{ env.OLA_SOURCE_SHA }}
           INVOICE_JSON: '{"invoice_id":"INV-CI-2026-001","supplier":"TEST-SUPPLIER","currency":"EUR","net":1000.0,"vat_rate":0.21}'
         run: |
           set -euo pipefail
           docker exec -i -e EXPECTED_COMMIT="$EXPECTED_COMMIT" -e INVOICE_JSON="$INVOICE_JSON" ola-e2e python - <<'PY' > business-invoice-proof.json
+          from app.api_key_hashing import api_key_fingerprint
           import json, os, sqlite3, subprocess, sys, urllib.request, uuid
           db_path = "/data/ola.db"
           invoice = json.loads(os.environ["INVOICE_JSON"])
           raw_key = "ci-business-key"
           tenant_id = str(uuid.uuid4())
           import hashlib
-          key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+          key_hash = api_key_fingerprint(raw_key)
           db = sqlite3.connect(db_path)
           db.execute("INSERT INTO tenants(id, name) VALUES (?, ?)", (tenant_id, "ci-business-invoice"))
-          db.execute("INSERT INTO api_keys(id, tenant_id, key_hash) VALUES (?, ?, ?)", (str(uuid.uuid4()), tenant_id, key_hash))
+          db.execute("INSERT INTO api_keys(id, tenant_id, key_hash, role) VALUES (?, ?, ?, ?)", (str(uuid.uuid4()), tenant_id, key_hash, "tenant"))
           db.commit(); db.close()
           req = urllib.request.Request("http://127.0.0.1:8000/business-invoice-run", data=json.dumps({"invoice": invoice}, sort_keys=True).encode(), headers={"Content-Type":"application/json","X-API-Key":raw_key}, method="POST")
           with urllib.request.urlopen(req, timeout=10) as response: result = json.load(response)
-          assert result["status"] == "VERIFIED", result
+          assert result["status"] == "RECORDED", result
+          assert result["execution_boundary"] == "in_process", result
+          assert "external_independent_verification_in_this_api_request" in result["not_established"], result
           assert result["agents"] == ["codeact","react","agentic_rag","mcp_tool_use","self_reflection","multi_agent"], result
           assert result["evidence_count"] == 6, result
           final = result["final_result"]
@@ -199,6 +248,11 @@ jobs:
           if verifier.returncode != 0:
               print("STDERR:", verifier.stderr, file=sys.stderr)
               raise RuntimeError(f"Independent business verifier failed with exit code {verifier.returncode}")
+          proof = json.loads(verifier.stdout.strip())
+          assert proof["status"] == "VERIFIED", proof
+          assert proof["execution_boundary"] == "in_process", proof
+          assert proof["verifier_boundary"] == "separate_process", proof
+          assert "isolated_or_independent_agent_processes" in proof["not_established"], proof
           PY
           cat business-invoice-proof.json
 
@@ -208,8 +262,11 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           set -euo pipefail
-          test -n "$OPENAI_API_KEY"
-          echo "REAL_LLM_CREDENTIAL=AVAILABLE"
+          if [ -n "$OPENAI_API_KEY" ]; then
+            echo "REAL_LLM_CREDENTIAL=AVAILABLE"
+          else
+            echo "REAL_LLM_CREDENTIAL=SKIPPED — Ollama is the AUTO provider"
+          fi
 
       - name: Stripe integration status (non-blocking core)
         if: ${{ always() }}
@@ -217,7 +274,7 @@ jobs:
 
       - name: Real runtime fault injection and recovery
         env:
-          EXPECTED_COMMIT: ${{ github.sha }}
+          EXPECTED_COMMIT: ${{ env.OLA_SOURCE_SHA }}
         run: |
           set -euo pipefail
           curl --fail --silent http://127.0.0.1:8000/health >/dev/null
@@ -239,14 +296,14 @@ jobs:
           docker inspect ola-e2e > docker-inspect.json 2>&1 || true
           docker logs ola-e2e > docker-runtime.log 2>&1 || true
           sha256sum docker-inspect.json docker-runtime.log agent-runtime-proof.json business-invoice-proof.json > runtime-file-hashes.txt || true
-          printf '%s\n' "commit=${GITHUB_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
+          printf '%s\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
           sha256sum provenance.txt >> runtime-file-hashes.txt || true
 
       - name: Upload runtime evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ola-runtime-e2e-${{ github.sha }}
+          name: ola-runtime-e2e-${{ env.OLA_SOURCE_SHA }}
           path: |
             docker-inspect.json
             docker-runtime.log

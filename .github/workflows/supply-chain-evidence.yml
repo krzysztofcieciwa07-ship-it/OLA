@@ -1,0 +1,236 @@
+name: OLA Supply Chain Evidence Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "37 3 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scorecard:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert scan checkout matches immutable source SHA
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          checked_out="$(git rev-parse HEAD)"
+          if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Supply-chain scanned $checked_out instead of $EXPECTED_SOURCE_SHA"
+            exit 1
+          fi
+      - name: OpenSSF Scorecard
+        uses: ossf/scorecard-action@2d1146689b8cda280b9bc96326124645441f03bc # v2.4.4
+        with:
+          results_file: scorecard-results.sarif
+          results_format: sarif
+          publish_results: true
+      - name: Upload Scorecard SARIF
+        uses: github/codeql-action/upload-sarif@f205ea1c3313d32999d8d6a48b4f6530d4437b38 # v4.37.4
+        with:
+          sarif_file: scorecard-results.sarif
+      - name: Upload Scorecard artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-scorecard-${{ github.event.pull_request.head.sha || github.sha }}
+          path: scorecard-results.sarif
+
+  zizmor:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert scan checkout matches immutable source SHA
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          checked_out="$(git rev-parse HEAD)"
+          if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Supply-chain scanned $checked_out instead of $EXPECTED_SOURCE_SHA"
+            exit 1
+          fi
+      - name: Audit GitHub Actions
+        uses: zizmorcore/zizmor-action@cc914d7f3750a2d13d75c7f184a1060aa0e9d482 # v0.6.4
+        with:
+          advanced-security: false
+          persona: auditor
+          min-severity: medium
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert scan checkout matches immutable source SHA
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          checked_out="$(git rev-parse HEAD)"
+          if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Supply-chain scanned $checked_out instead of $EXPECTED_SOURCE_SHA"
+            exit 1
+          fi
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "true"
+
+  security-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert scan checkout matches immutable source SHA
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          checked_out="$(git rev-parse HEAD)"
+          if [ "$checked_out" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Supply-chain scanned $checked_out instead of $EXPECTED_SOURCE_SHA"
+            exit 1
+          fi
+
+      - name: Build immutable local image
+        env:
+          IMAGE: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull --build-arg "OLA_SOURCE_COMMIT=$EXPECTED_SOURCE_SHA" --tag "$IMAGE" --file Dockerfile .
+          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")"
+          if [ "$image_revision" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Supply-chain image label does not match the immutable source SHA"
+            exit 1
+          fi
+          runtime_revision="$(docker run --rm --entrypoint /usr/local/bin/python3.13 "$IMAGE" -c 'import json,pathlib; print(json.loads(pathlib.Path("/app/ola-build-info.json").read_text())["source_commit"])')"
+          if [ "$runtime_revision" != "$EXPECTED_SOURCE_SHA" ]; then
+            echo "::error::Supply-chain image build-info does not match the immutable source SHA"
+            exit 1
+          fi
+          echo "SUPPLY_CHAIN_IMAGE_SOURCE_LABEL=VERIFIED"
+          echo "SUPPLY_CHAIN_IMAGE_BUILD_INFO=VERIFIED"
+
+      - name: Trivy filesystem and config report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          version: v0.77.0
+          format: sarif
+          output: trivy-fs-results.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+          exit-code: "0"
+          ignore-unfixed: true
+
+      - name: Upload Trivy filesystem SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@f205ea1c3313d32999d8d6a48b4f6530d4437b38 # v4.37.4
+        with:
+          sarif_file: trivy-fs-results.sarif
+
+      - name: Trivy container report and blocking gate
+        env:
+          IMAGE: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: false
+          skip-setup-trivy: true
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with:
+          image: ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          artifact-name: ola-sbom-${{ github.event.pull_request.head.sha || github.sha }}.spdx.json
+
+      - name: Save immutable image subject
+        run: docker save --output ola-image.tar ola-supply-chain:${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Mark release attestations as delegated to the final production gate
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          record = {
+              "schema": "ola-attestation-state/v1",
+              "source_sha": os.environ["EXPECTED_SOURCE_SHA"],
+              "status": "NOT_PERFORMED",
+              "authority": ".github/workflows/final-production-gate.yml",
+              "reason": (
+                  "Release source, image and SBOM attestations are produced and "
+                  "independently verified by Final Production Gate only after a "
+                  "successful push to canonical main."
+              ),
+          }
+          Path("attestation-verification.json").write_text(
+              json.dumps(record, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print("SUPPLY_CHAIN_ATTESTATIONS=NOT_PERFORMED")
+          PY
+
+      - name: Upload supply-chain evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ola-supply-chain-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            trivy-fs-results.sarif
+            sbom.spdx.json
+            ola-image.tar
+            attestation-verification.json
+          retention-days: 30

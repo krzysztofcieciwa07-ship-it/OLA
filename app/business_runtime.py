@@ -4,8 +4,9 @@ import uuid
 
 from sqlalchemy import select
 
-from .database import SessionLocal
-from .hashchain import GENESIS_HASH, canonical_json, compute_record_hash, verify_chain
+from .database import SessionLocal, append_evidence_atomic
+from .hashchain import canonical_json
+from .igor_evidence_verifier import verify_chain, trusted_record
 from .models import EvidenceRecord
 
 
@@ -22,27 +23,7 @@ CONTROLLED_VAT_RATE = 0.21
 
 
 def _append(tenant_id, run_id, record_type, payload):
-    payload_json = canonical_json({"run_id": run_id, **payload})
-    with SessionLocal() as db:
-        last = db.scalar(
-            select(EvidenceRecord)
-            .where(EvidenceRecord.tenant_id == tenant_id)
-            .order_by(EvidenceRecord.seq.desc())
-        )
-        seq = 0 if last is None else last.seq + 1
-        prev_hash = GENESIS_HASH if last is None else last.record_hash
-        record = EvidenceRecord(
-            id=str(uuid.uuid4()),
-            tenant_id=tenant_id,
-            seq=seq,
-            record_type=record_type,
-            payload_json=payload_json,
-            prev_hash=prev_hash,
-            record_hash=compute_record_hash(tenant_id, seq, prev_hash, payload_json),
-        )
-        db.add(record)
-        db.commit()
-        return record.id
+    return append_evidence_atomic(tenant_id, record_type, {"run_id": run_id, **payload})["id"]
 
 
 def _invoice_from_task(task):
@@ -66,6 +47,7 @@ def run_invoice_task(tenant_id, task):
     vat_rate = float(invoice["vat_rate"])
     expected_vat = round(net * vat_rate, 2)
     gross = round(net + expected_vat, 2)
+    policy_match = vat_rate == CONTROLLED_VAT_RATE
 
     checks = {
         "codeact": {
@@ -95,8 +77,11 @@ def run_invoice_task(tenant_id, task):
         "self_reflection": {
             "capability": "checked_previous_output",
             "tool": "invoice_consistency_check",
-            "tool_output": "PASS" if vat_rate == CONTROLLED_VAT_RATE and gross == round(net + expected_vat, 2) else "FAIL",
-            "result": "reflection accepted the invoice calculation and policy match",
+            "tool_output": "PASS" if policy_match and gross == round(net + expected_vat, 2) else "FAIL",
+            "result": (
+                "invoice matches the controlled VAT policy"
+                if policy_match else "invoice VAT rate conflicts with the controlled VAT policy"
+            ),
         },
         "multi_agent": {
             "capability": "aggregated_agent_outputs",
@@ -109,11 +94,14 @@ def run_invoice_task(tenant_id, task):
                 "net": net,
                 "vat": expected_vat,
                 "gross": gross,
-                "payment_decision": "APPROVE_FOR_TEST_TRANSFER",
-                "transfer_amount": gross,
-                "transfer_status": "READY_NOT_SENT",
+                "payment_decision": "APPROVE_FOR_TEST_TRANSFER" if policy_match else "BLOCK",
+                "transfer_amount": gross if policy_match else 0,
+                "transfer_status": "READY_NOT_SENT" if policy_match else "BLOCKED_POLICY_MISMATCH",
             },
-            "result": f"six-agent invoice decision approved {gross:.2f} {invoice['currency']} for a controlled test transfer",
+            "result": (
+                f"six-agent invoice decision approved {gross:.2f} {invoice['currency']} for a controlled test transfer"
+                if policy_match else "six-agent invoice decision blocked: controlled VAT policy mismatch"
+            ),
         },
     }
 
@@ -123,14 +111,14 @@ def run_invoice_task(tenant_id, task):
         output = {
             "agent": agent,
             "agent_instance_id": instance_id,
-            "execution_boundary": "independent",
+            "execution_boundary": "in_process",
             "context_digest": hashlib.sha256(canonical_json({"run_id": run_id, "agent": agent, "previous": previous}).encode()).hexdigest(),
             "task": task,
             **checks[agent],
             "provider": "local",
             "model": "deterministic-business-runtime-v1",
             "invocation_type": "local_deterministic_model",
-            "status": "VERIFIED",
+            "status": "RECORDED",
         }
         evidence_ids.append(_append(tenant_id, run_id, f"agent.{agent}", output))
         execution.append(output)
@@ -142,15 +130,42 @@ def run_invoice_task(tenant_id, task):
             .where(EvidenceRecord.tenant_id == tenant_id)
             .order_by(EvidenceRecord.seq.asc())
         ).all()
-    chain = [{"tenant_id": r.tenant_id, "seq": r.seq, "prev_hash": r.prev_hash, "record_hash": r.record_hash, "payload_json": r.payload_json} for r in rows]
+    chain = [{"id": r.id, "tenant_id": r.tenant_id, "seq": r.seq, "prev_hash": r.prev_hash, "record_hash": r.record_hash, "record_type": r.record_type, "payload_json": r.payload_json} for r in rows]
     chain_ok, reason = verify_chain(chain)
     final_result = execution[-1]["final_result"]
-    status = "VERIFIED" if chain_ok else "BLOCK"
+    current = [r for r in rows if r.record_type.startswith("agent.")
+               and json.loads(r.payload_json).get("run_id") == run_id]
+    bound = len(current) == len(AGENT_ROLES) and all(
+        trusted_record({"record_type": r.record_type, "payload_json": r.payload_json})
+        for r in current
+    )
+    evidence_verified = chain_ok and bound
+    status = "RECORDED" if evidence_verified and policy_match else "BLOCK"
+    if not chain_ok or not bound:
+        decision_reason = f"evidence verification failed: {reason if not chain_ok else 'trusted producer binding mismatch'}"
+    elif not policy_match:
+        decision_reason = "controlled VAT policy mismatch"
+    else:
+        decision_reason = reason
     return {
         "run_id": run_id,
         "task": task,
         "status": status,
-        "reason": reason,
+        "reason": decision_reason,
+        "policy_status": "PASS" if policy_match else "FAIL",
+        "evidence_status": "VERIFIED" if evidence_verified else "BLOCK",
+        "execution_boundary": "in_process",
+        "verification_scope": [
+            "six_agent_role_records_created",
+            "record_producer_binding",
+            "tenant_evidence_hash_chain_integrity",
+        ] if evidence_verified else [],
+        "not_established": [
+            "isolated_or_independent_agent_processes",
+            "real_llm_invocation",
+            "semantic_correctness_beyond_deterministic_invoice_checks",
+            "external_independent_verification_in_this_api_request",
+        ],
         "agents": AGENT_ROLES,
         "evidence_count": len(evidence_ids),
         "evidence_ids": evidence_ids,

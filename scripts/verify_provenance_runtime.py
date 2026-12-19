@@ -1,8 +1,17 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+
+# Direct execution sets sys.path[0] to /app/scripts; add the image app root
+# before importing the canonical source resolver.
+APP_ROOT = Path(__file__).resolve().parents[1]
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from app.runtime_provenance import runtime_source_commit
 
 
 def block(reason, **details):
@@ -21,7 +30,7 @@ def main():
     parser.add_argument("--db-path", default=os.getenv("OLA_EG_DB_PATH", "/data/ola.db"))
     args = parser.parse_args()
 
-    actual_commit = os.getenv("OLA_RUNTIME_COMMIT")
+    actual_commit = runtime_source_commit()
     if not actual_commit:
         result = block("runtime commit provenance is missing")
         print(json.dumps(result, sort_keys=True))
