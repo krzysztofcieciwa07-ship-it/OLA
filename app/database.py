@@ -4,7 +4,9 @@ import re
 import uuid
 
 from sqlalchemy import Boolean, Integer, String, create_engine, event, inspect, select, text
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
+
+from .tenant_context import current_tenant_id, sign_tenant_context
 
 
 def database_url_from_env(environ=None):
@@ -87,7 +89,48 @@ elif DB_URL.startswith("postgresql+psycopg://"):
 else:  # pragma: no cover - guarded by database_url_from_env
     raise RuntimeError("unsupported database URL")
 
-SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+class TenantAwareSession(Session):
+    """SQLAlchemy session that installs signed tenant context per transaction."""
+
+
+@event.listens_for(TenantAwareSession, "after_begin")
+def _install_signed_tenant_context(session, transaction, connection):
+    tenant_id = current_tenant_id()
+    if tenant_id is None or connection.dialect.name != "postgresql":
+        return
+    secret = os.environ.get("OLA_TENANT_CONTEXT_SECRET", "")
+    key_id = os.environ.get("OLA_TENANT_CONTEXT_KEY_ID", "")
+    # Fail closed: once a request has authenticated a tenant, PostgreSQL
+    # sessions must not silently proceed without a signed context.
+    row = connection.execute(text("SELECT txid_current(), session_user")).one()
+    transaction_id, session_user = int(row[0]), str(row[1])
+    signature = sign_tenant_context(
+        tenant_id=tenant_id,
+        transaction_id=transaction_id,
+        session_user=session_user,
+        key_id=key_id,
+        secret=secret,
+    )
+    connection.execute(
+        text(
+            "SELECT "
+            "set_config('ola.tenant_id', :tenant_id, true), "
+            "set_config('ola.tenant_txid', :transaction_id, true), "
+            "set_config('ola.tenant_key_id', :key_id, true), "
+            "set_config('ola.tenant_sig', :signature, true)"
+        ),
+        {
+            "tenant_id": tenant_id,
+            "transaction_id": str(transaction_id),
+            "key_id": key_id,
+            "signature": signature,
+        },
+    )
+
+
+SessionLocal = sessionmaker(
+    bind=engine, autocommit=False, autoflush=False, class_=TenantAwareSession
+)
 Base = declarative_base()
 
 

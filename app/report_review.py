@@ -18,8 +18,8 @@ from .models import (
     CheckoutOrderControl,
     CheckoutReportReview,
     EvidenceRecord,
-    ApiKey,
 )
+from .tenant_isolation import api_key_has_role
 
 
 class PaidReportReviewRejected(ValueError):
@@ -110,8 +110,9 @@ def approve_paid_order_report(*, tenant_id: str, reviewer_id: str, order_id: str
             CheckoutOrderControl.order_id == order_id,
             CheckoutOrderControl.tenant_id == tenant_id,
         ).with_for_update())
-        reviewer = db.get(ApiKey, reviewer_id)
-        if reviewer is None or reviewer.tenant_id != tenant_id or reviewer.role != "report_reviewer":
+        if not api_key_has_role(
+            db, key_id=reviewer_id, tenant_id=tenant_id, role="report_reviewer"
+        ):
             raise PaidReportReviewRejected(403, "a tenant-scoped report_reviewer API identity is required")
         job = db.scalar(select(CheckoutExecutionJob).where(
             CheckoutExecutionJob.order_id == order_id,

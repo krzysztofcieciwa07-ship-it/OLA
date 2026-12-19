@@ -38,6 +38,7 @@ class EvidenceRecord(Base):
 class StripeEvent(Base):
     __tablename__ = "stripe_events"
     id = Column(String(36), primary_key=True)
+    tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
     event_id = Column(String(255), nullable=False, unique=True, index=True)
     status = Column(String(32), nullable=False)
     run_id = Column(String(36), nullable=True)
@@ -45,9 +46,10 @@ class StripeEvent(Base):
     result_json = Column(Text, nullable=True)
 
 class RevolutEvent(Base):
-    """Durable inbox record for Merchant API events (which have no event ID)."""
+    """Durable tenant-scoped inbox record for Merchant API events."""
     __tablename__ = "revolut_events"
     id = Column(String(36), primary_key=True)
+    tenant_id = Column(String(36), ForeignKey("tenants.id"), nullable=False, index=True)
     event_key = Column(String(255), nullable=False, unique=True, index=True)
     provider_order_id = Column(String(255), nullable=False, index=True)
     event_type = Column(String(64), nullable=False)

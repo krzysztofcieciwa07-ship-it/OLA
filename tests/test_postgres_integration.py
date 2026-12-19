@@ -877,6 +877,7 @@ def test_postgres_concurrent_completed_revolut_refunds_converge_after_restart(po
             }
             db.add(RevolutEvent(
                 id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
                 event_key=event_key,
                 provider_order_id=refund_id,
                 event_type="ORDER_PAYMENT_REFUNDED",

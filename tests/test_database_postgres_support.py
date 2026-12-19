@@ -117,3 +117,69 @@ def test_postgres_runtime_schema_only_verifies_and_never_runs_ddl(monkeypatch):
 def test_database_url_rejects_unsupported_dialects():
     with pytest.raises(ValueError, match="PostgreSQL/psycopg or SQLite"):
         database.database_url_from_env({"OLA_DATABASE_URL": "mysql://ola:secret@db/ola"})
+
+
+def test_tenant_aware_session_binds_signed_context_on_each_postgres_transaction(monkeypatch):
+    from app import database
+
+    monkeypatch.setattr(database, "current_tenant_id", lambda: "tenant-a")
+    monkeypatch.setattr(
+        database,
+        "sign_tenant_context",
+        lambda **kwargs: "a" * 64,
+    )
+    monkeypatch.setenv("OLA_TENANT_CONTEXT_SECRET", "test-tenant-context-secret-value-32-bytes")
+    monkeypatch.setenv("OLA_TENANT_CONTEXT_KEY_ID", "test-k1")
+
+    executed = []
+
+    class Result:
+        def one(self):
+            return (123456, "ola_runtime")
+
+    class FakeConnection:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def execute(self, statement, params=None):
+            executed.append((str(statement), params))
+            return Result()
+
+    database._install_signed_tenant_context(
+        session=SimpleNamespace(info={}),
+        transaction=None,
+        connection=FakeConnection(),
+    )
+
+    assert len(executed) == 2
+    assert "txid_current()" in executed[0][0]
+    assert "set_config('ola.tenant_id'" in executed[1][0]
+    assert executed[1][1] == {
+        "tenant_id": "tenant-a",
+        "transaction_id": "123456",
+        "key_id": "test-k1",
+        "signature": "a" * 64,
+    }
+
+
+def test_tenant_aware_session_does_not_apply_context_to_sqlite(monkeypatch):
+    from app import database
+
+    monkeypatch.setattr(database, "current_tenant_id", lambda: "tenant-a")
+
+    class FakeConnection:
+        dialect = SimpleNamespace(name="sqlite")
+
+        def execute(self, *args, **kwargs):
+            raise AssertionError("SQLite must not receive PostgreSQL tenant GUCs")
+
+    database._install_signed_tenant_context(
+        session=SimpleNamespace(info={}),
+        transaction=None,
+        connection=FakeConnection(),
+    )
+
+
+def test_session_factory_uses_tenant_aware_session_class():
+    from app import database
+
+    assert database.SessionLocal.class_ is database.TenantAwareSession

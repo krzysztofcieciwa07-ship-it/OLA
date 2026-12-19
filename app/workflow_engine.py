@@ -4,6 +4,7 @@ Only independent ready nodes run in parallel. Scheduling and evidence event
 emission stay in the coordinator, never in worker threads.
 """
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 import hashlib
 import json
@@ -126,7 +127,11 @@ class WorkflowEngine:
                         deps = {dep: results[dep] for dep in node.needs}
                         record({"event": "task.started", "run_id": run_id, "node_id": node_id,
                                 "input_digest": _digest({"task": node.task, "deps": deps})})
-                        running[pool.submit(measured_execution, node, deps)] = node
+                        # ThreadPoolExecutor does not propagate ContextVars by
+                        # default. Preserve the authenticated tenant execution
+                        # context in each isolated worker task.
+                        task_context = copy_context()
+                        running[pool.submit(task_context.run, measured_execution, node, deps)] = node
                         del pending[node_id]
                 if not running:
                     break

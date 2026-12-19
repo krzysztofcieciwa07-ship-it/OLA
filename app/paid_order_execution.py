@@ -6,13 +6,16 @@ import os
 import time
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from .database import SessionLocal, begin_write_transaction, lock_tenant_evidence_chain
 from .hashchain import canonical_json
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import trusted_record, verify_chain
-from .models import ApiKey, CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .models import CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl, EvidenceRecord
+from .tenant_isolation import api_key_has_role
+from .tenant_context import tenant_context_scope
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
 from .revolut_merchant import (
@@ -104,14 +107,16 @@ def _execution_context(db, job: CheckoutExecutionJob):
     checkout_record_type = f"{provider}.checkout_created"
     payment_record_type = f"{provider}.payment_confirmed"
 
-    approver = db.get(ApiKey, control.approver_id) if control.approver_id else None
-    requester = db.get(ApiKey, control.requester_id) if control.requester_id else None
+    approver_valid = bool(control.approver_id) and api_key_has_role(
+        db, key_id=control.approver_id, tenant_id=job.tenant_id, role="execution_approver"
+    )
+    requester_valid = bool(control.requester_id) and api_key_has_role(
+        db, key_id=control.requester_id, tenant_id=job.tenant_id, role="tenant"
+    )
     current_source = runtime_source_commit()
     if (not isinstance(approval_payload, dict)
-            or requester is None or requester.tenant_id != job.tenant_id
-            or requester.role != "tenant"
-            or approver is None or approver.tenant_id != job.tenant_id
-            or approver.role != "execution_approver"
+            or not requester_valid
+            or not approver_valid
             or approval_payload.get("approver_role") != "execution_approver"
             or not isinstance(current_source, str) or len(current_source) != 40
             or approval_payload.get("source_commit") != current_source
@@ -247,13 +252,48 @@ def _revalidate_revolut_before_runner(
         ) from exc
 
 
+def _resolve_job_tenant(job_id: str) -> str:
+    if not isinstance(job_id, str) or not job_id:
+        raise PaidOrderExecutionRejected(404, "execution job not found")
+    try:
+        with SessionLocal() as db:
+            if db.get_bind().dialect.name == "postgresql":
+                tenant_id = db.execute(
+                    text("SELECT ola_worker.resolve_job_tenant(:job_id)"),
+                    {"job_id": job_id},
+                ).scalar_one_or_none()
+            else:
+                job = db.get(CheckoutExecutionJob, job_id)
+                tenant_id = job.tenant_id if job is not None else None
+    except SQLAlchemyError as exc:
+        raise PaidOrderExecutionRejected(
+            503, "trusted worker job-to-tenant resolver is unavailable"
+        ) from exc
+    if not isinstance(tenant_id, str) or not tenant_id:
+        raise PaidOrderExecutionRejected(404, "execution job not found")
+    return tenant_id
+
+
 def execute_paid_order_job(job_id: str, *, runner=None, now: int | None = None,
                             stale_after_seconds: int = 900) -> dict:
-    """Claim and run one approved order once. Stale RUNNING jobs are never auto-replayed."""
+    """Resolve the job tenant first, then execute every DB operation in its signed scope."""
     try:
         require_human_gate_v1()
     except HumanGateUnavailable as exc:
         raise PaidOrderExecutionRejected(503, str(exc)) from exc
+    tenant_id = _resolve_job_tenant(job_id)
+    with tenant_context_scope(tenant_id):
+        return _execute_paid_order_job_scoped(
+            job_id,
+            runner=runner,
+            now=now,
+            stale_after_seconds=stale_after_seconds,
+        )
+
+
+def _execute_paid_order_job_scoped(job_id: str, *, runner=None, now: int | None = None,
+                            stale_after_seconds: int = 900) -> dict:
+    """Claim and run one approved order once. Stale RUNNING jobs are never auto-replayed."""
     from .nina_execution import run_nina_task
 
     run_now = int(time.time()) if now is None else int(now)

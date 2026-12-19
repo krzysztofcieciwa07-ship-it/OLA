@@ -1956,6 +1956,7 @@ def test_revolut_reused_checkout_rejects_cached_payment_after_old_partial_refund
     with SessionLocal() as db:
         db.add(RevolutEvent(
             id=str(uuid.uuid4()),
+            tenant_id=seed["tenant_id"],
             event_key=event_key,
             provider_order_id=seed["provider_order_id"],
             event_type="ORDER_COMPLETED",
@@ -1998,6 +1999,7 @@ def test_duplicate_payment_webhook_rejects_cached_success_after_refund(monkeypat
     with SessionLocal() as db:
         db.add(RevolutEvent(
             id=str(uuid.uuid4()),
+            tenant_id=seed["tenant_id"],
             event_key=event_key,
             provider_order_id=seed["provider_order_id"],
             event_type="ORDER_COMPLETED",

@@ -9,10 +9,11 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
+from .tenant_context import current_tenant_id, set_current_tenant, reset_current_tenant
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -33,11 +34,21 @@ from .paid_order_execution import execute_paid_order_job, verify_worker_token, P
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 from .revolut_merchant import (
     create_revolut_order, process_revolut_event, validate_revolut_configuration,
-    reconcile_pending_revolut_refunds, reconcile_revolut_payment_order,
-    _discover_missing_revolut_refunds,
+    reconcile_revolut_payment_order,
 )
 
 app = FastAPI(title="OLA Execution Gate")
+
+
+@app.middleware("http")
+async def isolate_tenant_context(request: Request, call_next):
+    """Prevent tenant context from leaking across reused request execution contexts."""
+    token = set_current_tenant(None)
+    try:
+        return await call_next(request)
+    finally:
+        reset_current_tenant(token)
+
 REVOLUT_WEBHOOK_MAX_BODY_BYTES = 256 * 1024
 REGISTERED_AGENT_IDS = frozenset(agent.agent_id for agent in build_agent_registry(391))
 AGENT_RUN_GATE = ExecutionSafetyGate(allowed_actions={"run_agent_task"})
@@ -54,15 +65,42 @@ def identity_from_key(raw_key, *, required_role: str | None = None):
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="API key verification unavailable") from exc
     with SessionLocal() as db:
-        key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
-        if key is None:
-            raise HTTPException(status_code=401, detail="invalid API key")
-        if required_role is not None and key.role != required_role:
+        if db.get_bind().dialect.name == "postgresql":
+            # The narrow SECURITY DEFINER resolver is the only supported
+            # pre-authentication read path once api_keys is RLS protected.
+            row = db.execute(
+                text(
+                    "SELECT tenant_id, api_key_id, api_role "
+                    "FROM ola_auth.resolve_api_key(:key_hash)"
+                ),
+                {"key_hash": key_hash},
+            ).one_or_none()
+            if row is None:
+                raise HTTPException(status_code=401, detail="invalid API key")
+            tenant_id, key_id, key_role = str(row[0]), str(row[1]), str(row[2])
+        else:
+            key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
+            if key is None:
+                raise HTTPException(status_code=401, detail="invalid API key")
+            tenant_id, key_id, key_role = key.tenant_id, key.id, key.role
+        if required_role is not None and key_role != required_role:
             raise HTTPException(
                 status_code=403,
                 detail=f"API key role {required_role!r} is required for this operation",
             )
-        return key.tenant_id, key.id
+        # The tenant is selected from the verified API-key resolver, never
+        # from request-controlled tenant input. A request may not authenticate
+        # as a second tenant after its first identity has been established.
+        current_tenant = current_tenant_id()
+        if current_tenant is not None and current_tenant != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="request cannot switch tenant identity after authentication",
+            )
+        # Session hooks bind the identity to each PostgreSQL transaction with
+        # an HMAC that the RLS verifier checks.
+        set_current_tenant(tenant_id)
+        return tenant_id, key_id
 
 
 def tenant_from_key(raw_key):
@@ -1380,13 +1418,16 @@ def reconcile_revolut_refunds(
     limit: int = 10,
     x_ola_worker_token: str | None = Header(default=None),
 ):
+    # Cross-tenant inbox scanning is restricted to the dedicated worker DB role.
+    # This API process uses ola_runtime and must never acquire that capability.
     try:
         verify_worker_token(x_ola_worker_token)
-        return reconcile_pending_revolut_refunds(limit=limit)
     except PaidOrderExecutionRejected as exc:
         raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    raise HTTPException(
+        status_code=503,
+        detail="Revolut refund reconciliation runs only in the isolated paid-order worker",
+    )
 
 
 @app.post("/business-invoice-run")

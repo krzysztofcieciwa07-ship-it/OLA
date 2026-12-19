@@ -10,7 +10,8 @@ from sqlalchemy import select
 from .database import SessionLocal, begin_write_transaction
 from .evidence_writer import append_evidence_v4_locked
 from .igor_evidence_verifier import verify_chain, trusted_record
-from .models import ApiKey, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+from .models import CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob, EvidenceRecord
+from .tenant_isolation import api_key_has_role
 from .runtime_provenance import runtime_source_commit
 from .human_gate import HumanGateUnavailable, require_human_gate_v1
 from .revolut_merchant import (
@@ -62,8 +63,9 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash, lock
     payment_reference_field = "revolut_order_id" if provider == "revolut" else "checkout_session_id"
     payment_event_field = "revolut_event_key" if provider == "revolut" else "stripe_event_id"
 
-    approver = db.get(ApiKey, approver_id)
-    if approver is None or approver.tenant_id != tenant_id or approver.role != "execution_approver":
+    if not api_key_has_role(
+        db, key_id=approver_id, tenant_id=tenant_id, role="execution_approver"
+    ):
         raise PaidOrderApprovalRejected(403, "a tenant-scoped execution_approver API identity is required")
 
     control_query = select(CheckoutOrderControl).where(
@@ -75,8 +77,9 @@ def _validate_paid_order(db, *, tenant_id, order_id, approver_id, tip_hash, lock
     control = db.scalar(control_query)
     if control is None or not control.requester_id:
         raise PaidOrderApprovalRejected(409, "order requester identity is not proven; manual reconciliation required")
-    requester = db.get(ApiKey, control.requester_id)
-    if requester is None or requester.tenant_id != tenant_id or requester.role != "tenant":
+    if not api_key_has_role(
+        db, key_id=control.requester_id, tenant_id=tenant_id, role="tenant"
+    ):
         raise PaidOrderApprovalRejected(403, "checkout requester must be a tenant API identity")
     if control.requester_id == approver_id:
         raise PaidOrderApprovalRejected(403, "checkout requester cannot approve their own order")
