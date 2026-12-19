@@ -337,6 +337,12 @@ def migrate_tenant_wide_rls(
                     WHERE conrelid = ('public.' || :table_name)::regclass
                       AND confrelid = 'public.tenants'::regclass
                       AND contype = 'f'
+                      AND convalidated
+                      AND conkey = ARRAY[(
+                          SELECT attnum FROM pg_attribute
+                          WHERE attrelid = ('public.' || :table_name)::regclass
+                            AND attname = 'tenant_id' AND NOT attisdropped
+                      )]
                 """),
                 {"table_name": table_name},
             ).scalar_one_or_none()
