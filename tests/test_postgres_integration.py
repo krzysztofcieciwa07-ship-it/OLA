@@ -22,7 +22,7 @@ def postgres_db(monkeypatch):
 
     admin_engine = create_engine(POSTGRES_URL, pool_pre_ping=True)
     schema = "ola_test_" + uuid.uuid4().hex
-    runtime_role = "ola_rt_" + uuid.uuid4().hex[:12]
+    runtime_role = "ola_runtime"
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
         conn.exec_driver_sql(f'CREATE ROLE "{runtime_role}" NOLOGIN')
@@ -39,7 +39,7 @@ def postgres_db(monkeypatch):
     )
     runtime_engine = None
     try:
-        database.migrate_postgres_schema(migration_engine, runtime_role=runtime_role)
+        database.migrate_postgres_schema(migration_engine)
         runtime_engine = create_engine(
             POSTGRES_URL,
             pool_pre_ping=True,
