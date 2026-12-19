@@ -499,6 +499,27 @@ def migrate_tenant_wide_rls(
             raise RuntimeError(
                 f"ola_evidence SECURITY DEFINER inventory changed: {sorted(evidence_definers)}"
             )
+        evidence_functions = set(
+            conn.execute(
+                text("""
+                    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = 'ola_evidence'
+                """)
+            ).scalars().all()
+        )
+        if evidence_functions != expected_evidence_definers:
+            raise RuntimeError(
+                f"ola_evidence function inventory changed: {sorted(evidence_functions)}"
+            )
+        evidence_relations = conn.execute(
+            text("""
+                SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'ola_evidence' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+            """)
+        ).scalar_one()
+        if evidence_relations:
+            raise RuntimeError("ola_evidence schema must not contain tables or views")
 
         for table_name in _ALL_TABLES:
             table = conn.execute(
