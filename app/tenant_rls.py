@@ -457,28 +457,27 @@ def migrate_tenant_wide_rls(
                     },
                 ).scalar_one():
                     raise RuntimeError(f"worker role has excess privileges on public.{table_name}")
-        for table_name in ("checkout_orders", "checkout_order_controls",
-                           "checkout_execution_jobs", "evidence_records", "revolut_events"):
-            for privilege in ("DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
-                if conn.execute(
+        worker_expected_privileges = {
+            "checkout_orders": {"SELECT", "UPDATE"},
+            "checkout_order_controls": {"SELECT", "UPDATE"},
+            "checkout_execution_jobs": {"SELECT", "UPDATE"},
+            "evidence_records": {"SELECT", "INSERT"},
+            "revolut_events": {"SELECT", "INSERT", "UPDATE"},
+        }
+        for table_name, expected in worker_expected_privileges.items():
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                actual = conn.execute(
                     text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
                     {
                         "role": worker_role,
                         "table_name": "public." + table_name,
                         "privilege": privilege,
                     },
-                ).scalar_one():
-                    raise RuntimeError(f"worker role has excess {privilege} on public.{table_name}")
-            for privilege in ("SELECT", "INSERT", "UPDATE"):
-                if not conn.execute(
-                    text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
-                    {
-                        "role": worker_role,
-                        "table_name": "public." + table_name,
-                        "privilege": privilege,
-                    },
-                ).scalar_one():
-                    raise RuntimeError(f"worker role is missing {privilege} on public.{table_name}")
+                ).scalar_one()
+                if actual != (privilege in expected):
+                    raise RuntimeError(
+                        f"worker role privilege mismatch for {privilege} on public.{table_name}"
+                    )
         for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
             if conn.execute(
                 text("SELECT has_table_privilege(:role, 'public.tenants', :privilege)"),
@@ -486,9 +485,14 @@ def migrate_tenant_wide_rls(
             ).scalar_one():
                 raise RuntimeError("worker role may only SELECT its tenant registry row")
         conn.exec_driver_sql(
-            "GRANT SELECT, INSERT, UPDATE ON public.checkout_orders, "
-            "public.checkout_order_controls, public.checkout_execution_jobs, "
-            "public.evidence_records, public.revolut_events TO " + worker_role
+            "GRANT SELECT, UPDATE ON public.checkout_orders, "
+            "public.checkout_order_controls, public.checkout_execution_jobs TO " + worker_role
+        )
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT ON public.evidence_records TO " + worker_role
+        )
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT, UPDATE ON public.revolut_events TO " + worker_role
         )
         conn.exec_driver_sql(
             "GRANT SELECT ON public.tenants TO " + worker_role
