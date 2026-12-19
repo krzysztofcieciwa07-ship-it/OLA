@@ -176,7 +176,9 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         )
         if not conn.execute(
             text("SELECT 1 FROM pg_constraint WHERE conrelid = 'public.stripe_events'::regclass "
-                 "AND confrelid = 'public.tenants'::regclass AND contype = 'f'")
+                 "AND confrelid = 'public.tenants'::regclass AND contype = 'f' AND convalidated "
+                 "AND conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.stripe_events'::regclass "
+                 "AND attname = 'tenant_id' AND NOT attisdropped)]")
         ).scalar_one_or_none():
             conn.exec_driver_sql(
                 "ALTER TABLE public.stripe_events ADD CONSTRAINT fk_stripe_events_tenant_id "
@@ -222,7 +224,9 @@ def migrate_signed_tenant_context(bind, *, secret, key_id, runtime_role="ola_run
         )
         if not conn.execute(
             text("SELECT 1 FROM pg_constraint WHERE conrelid = 'public.revolut_events'::regclass "
-                 "AND confrelid = 'public.tenants'::regclass AND contype = 'f'")
+                 "AND confrelid = 'public.tenants'::regclass AND contype = 'f' AND convalidated "
+                 "AND conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.revolut_events'::regclass "
+                 "AND attname = 'tenant_id' AND NOT attisdropped)]")
         ).scalar_one_or_none():
             conn.exec_driver_sql(
                 "ALTER TABLE public.revolut_events ADD CONSTRAINT fk_revolut_events_tenant_id "
