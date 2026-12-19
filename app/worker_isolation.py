@@ -83,6 +83,16 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         ).one()
         if any(memberships):
             raise RuntimeError("runtime and worker roles must not inherit owner or migration privileges")
+        for role_name in (runtime_role, worker_role):
+            role_memberships = conn.execute(
+                text("""
+                    SELECT count(*) FROM pg_auth_members
+                    WHERE member = (SELECT oid FROM pg_roles WHERE rolname = :role_name)
+                """),
+                {"role_name": role_name},
+            ).scalar_one()
+            if role_memberships:
+                raise RuntimeError(f"{role_name} must not inherit privileges through role memberships")
         if conn.execute(
             text("SELECT pg_has_role(:runtime_role, :worker_role, 'MEMBER')"),
             {"runtime_role": runtime_role, "worker_role": worker_role},
