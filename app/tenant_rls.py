@@ -182,12 +182,21 @@ def migrate_tenant_wide_rls(
             (worker_role, "ola_worker.revolut_order_candidates(text, integer)"),
             (worker_role, "ola_worker.pending_revolut_refund_events(integer)"),
         )
+        required_grants = required_grants + (
+            ("ola_auth_owner", "ola_private.trusted_tenant_id()"),
+        )
         for role_name, signature in required_grants:
             if not conn.execute(
                 text("SELECT has_function_privilege(:role_name, :signature, 'EXECUTE')"),
                 {"role_name": role_name, "signature": signature},
             ).scalar_one():
                 raise RuntimeError(f"{role_name} lacks EXECUTE on {signature}")
+        for role_name in (runtime_role, worker_role, "ola_auth_owner"):
+            if not conn.execute(
+                text("SELECT has_schema_privilege(:role_name, 'ola_private', 'USAGE')"),
+                {"role_name": role_name},
+            ).scalar_one():
+                raise RuntimeError(f"{role_name} lacks USAGE on ola_private schema")
 
         membership_rows = conn.execute(
             text("""
