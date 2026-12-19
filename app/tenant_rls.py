@@ -434,6 +434,18 @@ def migrate_tenant_wide_rls(
         if verified_tenant != test_tenant:
             raise RuntimeError("database HMAC verifier failed its live transaction acceptance check")
         conn.execute(
+            text("SELECT set_config('ola.tenant_txid', :replayed_txid, TRUE)"),
+            {"replayed_txid": str(int(txid) + 1)},
+        )
+        if conn.execute(
+            text("SELECT ola_private.trusted_tenant_id()")
+        ).scalar_one() is not None:
+            raise RuntimeError("database HMAC verifier accepted a replayed transaction id")
+        conn.execute(
+            text("SELECT set_config('ola.tenant_txid', :txid, TRUE)"),
+            {"txid": str(int(txid))},
+        )
+        conn.execute(
             text("SELECT set_config('ola.tenant_sig', :bad_signature, TRUE)"),
             {"bad_signature": "0" * 64},
         )
