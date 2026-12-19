@@ -193,6 +193,7 @@ def migrate_tenant_wide_rls(
         # broad migration role onto a dedicated non-login, non-BYPASSRLS owner.
         conn.exec_driver_sql("GRANT ola_evidence_owner TO " + migration_role)
         conn.exec_driver_sql("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ola_evidence_owner")
+        conn.exec_driver_sql("REVOKE ALL ON SCHEMA public, ola_private FROM ola_evidence_owner")
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA public, ola_private TO ola_evidence_owner")
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO ola_evidence_owner"
@@ -451,6 +452,22 @@ def migrate_tenant_wide_rls(
                 if actual != (privilege in expected):
                     raise RuntimeError(
                         f"ola_auth_owner privilege mismatch for {privilege} on public.{table_name}"
+                    )
+
+        evidence_owner_expected = {
+            "evidence_records": {"SELECT"},
+            "ola_evidence_chain_modes": {"SELECT", "INSERT", "UPDATE"},
+        }
+        for table_name in all_public_tables:
+            expected = evidence_owner_expected.get(table_name, set())
+            for privilege in privileges:
+                actual = conn.execute(
+                    text("SELECT has_table_privilege('ola_evidence_owner', :table_name, :privilege)"),
+                    {"table_name": "public." + table_name, "privilege": privilege},
+                ).scalar_one()
+                if actual != (privilege in expected):
+                    raise RuntimeError(
+                        f"ola_evidence_owner privilege mismatch for {privilege} on public.{table_name}"
                     )
 
         # Every tenant reference must be present and resolve to an existing tenant.
