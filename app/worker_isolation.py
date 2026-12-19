@@ -282,7 +282,13 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             "ola_worker.pending_revolut_refund_events(integer)",
         ):
             conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + function_signature + " FROM PUBLIC")
+            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + function_signature + " FROM " + runtime_role)
             conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + function_signature + " TO " + worker_role)
+            if conn.execute(
+                text("SELECT has_function_privilege(:role, :signature, 'EXECUTE')"),
+                {"role": runtime_role, "signature": function_signature},
+            ).scalar_one():
+                raise RuntimeError(f"API runtime must not execute cross-tenant scanner {function_signature}")
 
         # The worker must use signed tenant context and the same narrow identity
         # checks as the API; it must never read API-key secrets directly.
