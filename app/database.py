@@ -1320,6 +1320,49 @@ def prepare_runtime_schema():
     raise RuntimeError(f"unsupported runtime database dialect: {engine.dialect.name}")
 
 
+def _restrict_postgres_runtime_privileges(connection, runtime_role):
+    """Apply the exact least-privilege contract to OLA protected tables."""
+    role_name = (runtime_role or "").strip()
+    if not role_name:
+        raise RuntimeError("OLA_DATABASE_RUNTIME_ROLE must be a non-empty PostgreSQL role")
+    role_exists = connection.execute(
+        text("SELECT 1 FROM pg_roles WHERE rolname = :role_name"),
+        {"role_name": role_name},
+    ).first()
+    if role_exists is None:
+        raise RuntimeError(f"PostgreSQL runtime role does not exist: {role_name}")
+    current_role = connection.execute(text("SELECT current_user")).scalar_one()
+    if role_name == current_role:
+        raise RuntimeError("PostgreSQL migration and runtime roles must be separate")
+    schema_name = connection.execute(text("SELECT current_schema()")).scalar_one_or_none()
+    if not schema_name:
+        raise RuntimeError("PostgreSQL migration schema could not be resolved")
+    preparer = connection.dialect.identifier_preparer
+    quoted_schema = preparer.quote(schema_name)
+    quoted_role = preparer.quote(role_name)
+    connection.exec_driver_sql(
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA {quoted_schema} REVOKE ALL ON TABLES FROM PUBLIC"
+    )
+    connection.exec_driver_sql(
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA {quoted_schema} REVOKE ALL ON TABLES FROM {quoted_role}"
+    )
+    privileges = {
+        "evidence_records": ("SELECT", "INSERT"),
+        "ola_evidence_chain_modes": ("SELECT",),
+        "ola_schema_migrations": ("SELECT",),
+        "human_gate_memberships": ("SELECT",),
+        "human_gate_approval_nonce_ledger": ("SELECT", "INSERT"),
+    }
+    for table_name, grants in privileges.items():
+        quoted_table = f"{quoted_schema}.{preparer.quote(table_name)}"
+        connection.exec_driver_sql(
+            f"REVOKE ALL PRIVILEGES ON TABLE {quoted_table} FROM PUBLIC, {quoted_role}"
+        )
+        connection.exec_driver_sql(
+            f"GRANT {', '.join(grants)} ON TABLE {quoted_table} TO {quoted_role}"
+        )
+
+
 def migrate_postgres_schema(target_engine):
     """Apply the additive ORM baseline and append-only triggers with a migration role."""
     if target_engine.dialect.name != "postgresql":
@@ -1433,6 +1476,10 @@ def migrate_postgres_schema(target_engine):
             "version": "ola_revolut_merchant_v1",
             "description": "Add provider-neutral checkout references and durable Revolut Merchant webhook inbox",
         })
+    with target_engine.begin() as conn:
+        _restrict_postgres_runtime_privileges(
+            conn, os.getenv("OLA_DATABASE_RUNTIME_ROLE", "ola_runtime")
+        )
     verify_postgres_schema(target_engine, enforce_runtime_privileges=False)
     verify_postgres_human_gate_schema(target_engine, enforce_runtime_privileges=False)
 
