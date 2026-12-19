@@ -558,10 +558,14 @@ def migrate_tenant_wide_rls(
             text("""
                 SELECT count(*) FROM pg_namespace
                 WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = 'ola_evidence_owner')
+                  AND nspname <> 'ola_evidence'
             """)
         ).scalar_one()
-        if evidence_owned_relations or evidence_owned_schemas:
-            raise RuntimeError("ola_evidence_owner must not own tables or schemas")
+        evidence_schema_owner = conn.execute(
+            text("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'ola_evidence'")
+        ).scalar_one_or_none()
+        if evidence_owned_relations or evidence_owned_schemas or evidence_schema_owner != "ola_evidence_owner":
+            raise RuntimeError("ola_evidence_owner may own only the dedicated ola_evidence schema")
         all_public_tables = _ALL_TABLES + ("ola_schema_migrations",)
         privileges = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
         for table_name in all_public_tables:
