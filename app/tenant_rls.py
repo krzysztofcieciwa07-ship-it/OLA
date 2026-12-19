@@ -444,6 +444,22 @@ def migrate_tenant_wide_rls(
                     },
                 ).scalar_one():
                     raise RuntimeError(f"worker role has excess {privilege} on public.{table_name}")
+            for privilege in ("SELECT", "INSERT", "UPDATE"):
+                if not conn.execute(
+                    text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
+                    {
+                        "role": worker_role,
+                        "table_name": "public." + table_name,
+                        "privilege": privilege,
+                    },
+                ).scalar_one():
+                    raise RuntimeError(f"worker role is missing {privilege} on public.{table_name}")
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            if conn.execute(
+                text("SELECT has_table_privilege(:role, 'public.tenants', :privilege)"),
+                {"role": worker_role, "privilege": privilege},
+            ).scalar_one():
+                raise RuntimeError("worker role may only SELECT its tenant registry row")
         conn.exec_driver_sql(
             "GRANT SELECT, INSERT, UPDATE ON public.checkout_orders, "
             "public.checkout_order_controls, public.checkout_execution_jobs, "
