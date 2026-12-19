@@ -160,7 +160,6 @@ COPY app ./app
 COPY scripts/apply_main_ruleset.py \
      scripts/check_codeql_sarif.py \
      scripts/migrate_postgres.py \
-     scripts/wait_for_postgres_schema.py \
      scripts/project_continuity.py \
      scripts/run_paid_order_worker.py \
      scripts/staging_rehearsal.py \
