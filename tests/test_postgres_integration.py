@@ -26,6 +26,10 @@ def postgres_db(monkeypatch):
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
         conn.exec_driver_sql(f'CREATE ROLE "{runtime_role}" NOLOGIN')
+        conn.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{runtime_role}"')
+        conn.exec_driver_sql(
+            f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema}" GRANT SELECT, INSERT, UPDATE ON TABLES TO "{runtime_role}"'
+        )
 
     search_path = f"-csearch_path={schema}"
     migration_engine = create_engine(
@@ -36,33 +40,6 @@ def postgres_db(monkeypatch):
     runtime_engine = None
     try:
         database.migrate_postgres_schema(migration_engine, runtime_role=runtime_role)
-        with admin_engine.begin() as conn:
-            conn.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{runtime_role}"')
-            conn.exec_driver_sql(
-                f'GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA "{schema}" TO "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'REVOKE ALL PRIVILEGES ON TABLE "{schema}".human_gate_memberships FROM "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'GRANT SELECT ON TABLE "{schema}".human_gate_memberships TO "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'REVOKE ALL PRIVILEGES ON TABLE "{schema}".human_gate_approval_nonce_ledger FROM "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'GRANT SELECT, INSERT ON TABLE "{schema}".human_gate_approval_nonce_ledger TO "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'REVOKE UPDATE, DELETE ON TABLE "{schema}".evidence_records FROM "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'REVOKE ALL ON TABLE "{schema}".ola_schema_migrations FROM "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'GRANT SELECT ON TABLE "{schema}".ola_schema_migrations TO "{runtime_role}"'
-            )
-
         runtime_engine = create_engine(
             POSTGRES_URL,
             pool_pre_ping=True,
@@ -97,17 +74,35 @@ def postgres_db(monkeypatch):
             conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
         admin_engine.dispose()
 
-def test_postgres_migration_limits_v5_chain_mode_privileges(postgres_db):
+def test_postgres_migration_applies_least_privilege_runtime_grants(postgres_db):
     _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    expected = {
+        "evidence_records": (True, True, False, False, False, False, False),
+        "ola_evidence_chain_modes": (True, False, False, False, False, False, False),
+        "ola_schema_migrations": (True, False, False, False, False, False, False),
+        "human_gate_memberships": (True, False, False, False, False, False, False),
+        "human_gate_approval_nonce_ledger": (True, True, False, False, False, False, False),
+    }
     with runtime_engine.connect() as conn:
-        privileges = conn.exec_driver_sql("""
-            SELECT has_table_privilege(current_user, 'ola_evidence_chain_modes', 'SELECT'),
-                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'INSERT'),
-                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'UPDATE'),
-                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'DELETE'),
-                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'TRUNCATE')
-        """).one()
-    assert tuple(privileges) == (True, False, False, False, False)
+        rows = conn.exec_driver_sql("""
+            SELECT table_name,
+                   has_table_privilege(current_user, table_name, 'SELECT'),
+                   has_table_privilege(current_user, table_name, 'INSERT'),
+                   has_table_privilege(current_user, table_name, 'UPDATE'),
+                   has_table_privilege(current_user, table_name, 'DELETE'),
+                   has_table_privilege(current_user, table_name, 'TRUNCATE'),
+                   has_table_privilege(current_user, table_name, 'REFERENCES'),
+                   has_table_privilege(current_user, table_name, 'TRIGGER')
+            FROM (VALUES
+                ('evidence_records'),
+                ('ola_evidence_chain_modes'),
+                ('ola_schema_migrations'),
+                ('human_gate_memberships'),
+                ('human_gate_approval_nonce_ledger')
+            ) AS protected(table_name)
+        """).all()
+    actual = {row[0]: tuple(row[1:]) for row in rows}
+    assert actual == expected
 
 
 
