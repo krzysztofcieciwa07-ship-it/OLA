@@ -439,6 +439,21 @@ def migrate_tenant_wide_rls(
         ).one()
         if any(value is not False for value in owner_roles):
             raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
+        evidence_owned_relations = conn.execute(
+            text("""
+                SELECT count(*) FROM pg_class
+                WHERE relowner = (SELECT oid FROM pg_roles WHERE rolname = 'ola_evidence_owner')
+                  AND relkind IN ('r', 'p', 'v', 'm', 'f')
+            """)
+        ).scalar_one()
+        evidence_owned_schemas = conn.execute(
+            text("""
+                SELECT count(*) FROM pg_namespace
+                WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = 'ola_evidence_owner')
+            """)
+        ).scalar_one()
+        if evidence_owned_relations or evidence_owned_schemas:
+            raise RuntimeError("ola_evidence_owner must not own tables or schemas")
         all_public_tables = _ALL_TABLES + ("ola_schema_migrations",)
         privileges = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
         for table_name in all_public_tables:
