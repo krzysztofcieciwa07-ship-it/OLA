@@ -261,6 +261,7 @@ def migrate_tenant_wide_rls(
             "ola_auth_owner": ("ola_private", "ola_auth"),
             "ola_worker_owner": ("ola_worker",),
             "ola_context_owner": ("ola_private",),
+            "ola_evidence_owner": ("public", "ola_private"),
         }
         for role_name, schemas in schema_usage.items():
             for schema_name in schemas:
@@ -286,6 +287,16 @@ def migrate_tenant_wide_rls(
         ).one()
         if any(membership_rows):
             raise RuntimeError("runtime and worker roles must not inherit migration or SECURITY DEFINER owner roles")
+        for owner_role in ("ola_context_owner", "ola_auth_owner", "ola_worker_owner", "ola_evidence_owner"):
+            owner_memberships = conn.execute(
+                text("""
+                    SELECT count(*) FROM pg_auth_members
+                    WHERE member = (SELECT oid FROM pg_roles WHERE rolname = :role_name)
+                """),
+                {"role_name": owner_role},
+            ).scalar_one()
+            if owner_memberships:
+                raise RuntimeError(f"{owner_role} must not inherit privileges through role memberships")
         for role_name in (runtime_role, worker_role):
             memberships = conn.execute(
                 text("""
