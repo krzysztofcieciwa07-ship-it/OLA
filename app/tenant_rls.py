@@ -136,13 +136,22 @@ def migrate_tenant_wide_rls(
         migration_role = str(migration_info[0])
         if (
             not _ROLE_NAME.fullmatch(migration_role)
-            or migration_role in {runtime_role, worker_role, "ola_context_owner", "ola_auth_owner", "ola_worker_owner"}
+            or migration_role in {runtime_role, worker_role, "ola_context_owner", "ola_auth_owner", "ola_worker_owner", "ola_evidence_owner"}
         ):
             raise RuntimeError("a dedicated, safely named migration role is required")
         if not migration_info[1] and not migration_info[2]:
             raise RuntimeError("migration role must have CREATEROLE or SUPERUSER")
         if not migration_info[1] and not migration_info[3]:
             raise RuntimeError("migration role must have BYPASSRLS or SUPERUSER for controlled schema verification")
+
+        evidence_owner_exists = conn.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = 'ola_evidence_owner'")
+        ).scalar_one_or_none()
+        if evidence_owner_exists is None:
+            conn.exec_driver_sql(
+                "CREATE ROLE ola_evidence_owner NOLOGIN NOSUPERUSER NOCREATEROLE "
+                "NOCREATEDB NOREPLICATION NOBYPASSRLS"
+            )
 
         required_functions = (
             "ola_private.trusted_tenant_id()",
@@ -159,6 +168,48 @@ def migrate_tenant_wide_rls(
                 {"signature": signature},
             ).scalar_one_or_none() is None:
                 raise RuntimeError(f"required signed tenant capability is missing: {signature}")
+
+        evidence_trigger_rows = conn.execute(
+            text("""
+                SELECT t.tgname, p.proname, t.tgtype, t.tgenabled, p.prosecdef
+                FROM pg_trigger t
+                JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_proc p ON p.oid = t.tgfoid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public' AND c.relname = 'evidence_records'
+                  AND NOT t.tgisinternal
+            """)
+        ).all()
+        expected_evidence_triggers = {
+            ("evidence_advance_v5_chain_mode", "ola_advance_evidence_chain_mode", 5, "O", True),
+            ("evidence_no_v5_downgrade", "ola_reject_evidence_version_downgrade", 7, "O", True),
+            ("evidence_no_delete", "ola_reject_evidence_mutation", 11, "O", False),
+            ("evidence_no_update", "ola_reject_evidence_mutation", 19, "O", False),
+        }
+        if set(tuple(row) for row in evidence_trigger_rows) != expected_evidence_triggers:
+            raise RuntimeError("evidence integrity trigger inventory changed; classify before RLS")
+
+        # Move the two SECURITY DEFINER evidence trigger functions off the
+        # broad migration role onto a dedicated non-login, non-BYPASSRLS owner.
+        conn.exec_driver_sql("GRANT ola_evidence_owner TO " + migration_role)
+        conn.exec_driver_sql("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ola_evidence_owner")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public, ola_private TO ola_evidence_owner")
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO ola_evidence_owner"
+        )
+        conn.exec_driver_sql("GRANT SELECT ON public.evidence_records TO ola_evidence_owner")
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT, UPDATE ON public.ola_evidence_chain_modes TO ola_evidence_owner"
+        )
+        for signature in (
+            "public.ola_advance_evidence_chain_mode()",
+            "public.ola_reject_evidence_version_downgrade()",
+        ):
+            conn.exec_driver_sql("ALTER FUNCTION " + signature + " OWNER TO ola_evidence_owner")
+            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + signature + " FROM PUBLIC")
+            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + signature + " FROM " + runtime_role)
+            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + signature + " FROM " + worker_role)
+
         for signature, owner_name in (
             ("ola_private.trusted_tenant_id()", "ola_context_owner"),
             ("ola_auth.resolve_api_key(text)", "ola_auth_owner"),
