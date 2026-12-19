@@ -297,8 +297,8 @@ def migrate_tenant_wide_rls(
             ("ola_worker.pending_job_ids(bigint, integer, integer)", "ola_worker_owner"),
             ("ola_worker.revolut_order_candidates(text, integer)", "ola_worker_owner"),
             ("ola_worker.pending_revolut_refund_events(integer)", "ola_worker_owner"),
-            ("public.ola_advance_evidence_chain_mode()", "ola_evidence_owner"),
-            ("public.ola_reject_evidence_version_downgrade()", "ola_evidence_owner"),
+            ("ola_evidence.ola_advance_evidence_chain_mode()", "ola_evidence_owner"),
+            ("ola_evidence.ola_reject_evidence_version_downgrade()", "ola_evidence_owner"),
         ):
             _verify_definer(conn, signature, owner_name)
 
@@ -335,12 +335,12 @@ def migrate_tenant_wide_rls(
             ).scalar_one():
                 raise RuntimeError(f"API runtime must not execute cross-tenant scanner {signature}")
         schema_usage = {
-            runtime_role: ("public", "ola_private", "ola_auth", "ola_worker"),
-            worker_role: ("public", "ola_private", "ola_auth", "ola_worker"),
+            runtime_role: ("public", "ola_private", "ola_auth", "ola_worker", "ola_evidence"),
+            worker_role: ("public", "ola_private", "ola_auth", "ola_worker", "ola_evidence"),
             "ola_auth_owner": ("ola_private", "ola_auth"),
             "ola_worker_owner": ("ola_worker",),
             "ola_context_owner": ("ola_private",),
-            "ola_evidence_owner": ("public", "ola_private"),
+            "ola_evidence_owner": ("public", "ola_private", "ola_evidence"),
         }
         for role_name, schemas in schema_usage.items():
             for schema_name in schemas:
@@ -471,10 +471,7 @@ def migrate_tenant_wide_rls(
                 """)
             ).scalars().all()
         )
-        expected_public_definers = {
-            "ola_advance_evidence_chain_mode()",
-            "ola_reject_evidence_version_downgrade()",
-        }
+        expected_public_definers = set()
         if public_definers != expected_public_definers:
             raise RuntimeError(
                 f"public SECURITY DEFINER inventory changed: {sorted(public_definers)}"
