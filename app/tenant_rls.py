@@ -238,6 +238,7 @@ def migrate_tenant_wide_rls(
         )
         required_grants = required_grants + (
             ("ola_auth_owner", "ola_private.trusted_tenant_id()"),
+            ("ola_evidence_owner", "ola_private.trusted_tenant_id()"),
         )
         for role_name, signature in required_grants:
             if not conn.execute(
@@ -689,7 +690,10 @@ def migrate_tenant_wide_rls(
         conn.exec_driver_sql(
             "REVOKE EXECUTE ON FUNCTION ola_private.trusted_tenant_id() FROM " + migration_role
         )
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION public.ola_advance_evidence_chain_mode() FROM " + migration_role)
+        conn.exec_driver_sql("REVOKE ALL ON FUNCTION public.ola_reject_evidence_version_downgrade() FROM " + migration_role)
         conn.exec_driver_sql("REVOKE ola_context_owner FROM " + migration_role)
+        conn.exec_driver_sql("REVOKE ola_evidence_owner FROM " + migration_role)
         marker = conn.execute(
             text("SELECT to_regclass(current_schema() || '.ola_schema_migrations')")
         ).scalar_one_or_none()
