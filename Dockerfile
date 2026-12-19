@@ -10,7 +10,7 @@ ARG OLA_SOURCE_COMMIT=UNKNOWN
 LABEL org.opencontainers.image.revision=${OLA_SOURCE_COMMIT}
 RUN OLA_SOURCE_COMMIT="$OLA_SOURCE_COMMIT" \
     && mkdir -p /app \
-    && /bin/sh -c 'printf "{\\"schema\\":\\"ola-build-info/v1\\",\\"source_commit\\":\\"%s\\"}" "$OLA_SOURCE_COMMIT" > /app/ola-build-info.json'
+    && /bin/sh -c 'printf "{\"schema\":\"ola-build-info/v1\",\"source_commit\":\"%s\"}" "$OLA_SOURCE_COMMIT" > /app/ola-build-info.json'
 ENV OLA_BUILD_INFO_PATH=/app/ola-build-info.json \
     OLA_REQUIRE_BUILD_INFO=1
 
@@ -75,8 +75,8 @@ RUN set -eux; \
     /usr/bin/python3 /tmp/apply_expat_cve_patch.py Modules/expat/xmlparse.c; \
     /usr/bin/python3 /tmp/apply_expat_valueless_default_patch.py Modules/expat/xmlparse.c; \
     patched_block="$(sed -n '/^defineAttribute(ELEMENT_TYPE/,/^}/p' Modules/expat/xmlparse.c)"; \
-    printf '%s\\n' "$patched_block" | grep -Fq 'NAMED *const nameFound'; \
-    if printf '%s\\n' "$patched_block" | grep -Fq 'if (value || isId)'; then echo 'Expat patch was not applied'; exit 1; fi; \
+    printf '%s\n' "$patched_block" | grep -Fq 'NAMED *const nameFound'; \
+    if printf '%s\n' "$patched_block" | grep -Fq 'if (value || isId)'; then echo 'Expat patch was not applied'; exit 1; fi; \
     ./configure \
         --enable-loadable-sqlite-extensions \
         --enable-option-checking=fatal \
@@ -92,20 +92,20 @@ RUN set -eux; \
     esac; \
     make -j "$nproc" "EXTRA_CFLAGS=$EXTRA_CFLAGS" "LDFLAGS=$LDFLAGS"; \
     rm -f python; \
-    make -j "$nproc" "EXTRA_CFLAGS=$EXTRA_CFLAGS" "LDFLAGS=$LDFLAGS -Wl,-rpath='\\$\\$ORIGIN/../lib'" python; \
+    make -j "$nproc" "EXTRA_CFLAGS=$EXTRA_CFLAGS" "LDFLAGS=$LDFLAGS -Wl,-rpath='\$\$ORIGIN/../lib'" python; \
     make install; \
     /usr/local/bin/python3.13 --version; \
     /usr/local/bin/python3.13 /tmp/verify_expat_duplicate_attlist.py; \
     /usr/local/bin/python3.13 /tmp/verify_expat_valueless_default_attlist.py; \
     export PYTHONDONTWRITEBYTECODE=1; \
     find /usr/local -depth \
-        \\( \
-            \\( -type d -a \\( -name test -o -name tests -o -name idle_test \\) \\) \
-            -o \\( -type f -a \\( -name '*.pyc' -o -name '*.pyo' -o -name 'libpython*.a' \\) \\) \
-        \\) -exec rm -rf '{}' +; \
-    find /usr/local -type f -executable -not \\( -name '*tkinter*' \\) \
+        \( \
+            \( -type d -a \( -name test -o -name tests -o -name idle_test \) \) \
+            -o \( -type f -a \( -name '*.pyc' -o -name '*.pyo' -o -name 'libpython*.a' \) \) \
+        \) -exec rm -rf '{}' +; \
+    find /usr/local -type f -executable -not \( -name '*tkinter*' \) \
         -exec scanelf --needed --nobanner --format '%n#p' '{}' ';' \
-        | tr ',' '\\n' \
+        | tr ',' '\n' \
         | sort -u \
         | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
         | xargs -rt apk add --no-network --virtual .python-rundeps; \
