@@ -246,3 +246,12 @@ This was a manual SQL proof on a disposable child branch, not execution of the
 new Python migration command. The cross-tenant DELETE case and full application
 test suite remain to be verified. No changes were applied to the parent
 staging branch or production, and no Railway service was deployed.
+
+
+The API runtime deliberately does not receive EXECUTE on the cross-tenant
+Revolut order/refund scanners. The legacy internal HTTP reconciliation route
+now returns 503 after worker-token verification; reconciliation runs only from
+`scripts/run_paid_order_worker.py` using the dedicated `ola_worker_runtime`
+database identity. Exact job-to-tenant resolution remains available to the
+API runtime because the protected internal paid-order execution endpoint needs
+that single-row capability.
