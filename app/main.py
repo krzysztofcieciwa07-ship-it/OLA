@@ -30,7 +30,7 @@ from .chat_runtime import chat
 from .revenue import create_checkout, retrieve_checkout, payment_verified
 from .stripe_webhook import process_checkout_event
 from .order_approval import approve_paid_order, PaidOrderApprovalRejected
-from .paid_order_execution import verify_worker_token, PaidOrderExecutionRejected
+from .paid_order_execution import execute_paid_order_job, verify_worker_token, PaidOrderExecutionRejected
 from .report_review import approve_paid_order_report, deliver_paid_order_report, PaidReportReviewRejected
 from .revolut_merchant import (
     create_revolut_order, process_revolut_event, validate_revolut_configuration,
@@ -1366,17 +1366,11 @@ def run_paid_order_execution_job(
     job_id: str,
     x_ola_worker_token: str | None = Header(default=None),
 ):
-    # Job claim and tenant resolution require the dedicated worker DB identity.
-    # This API process uses ola_runtime and cannot acquire the cross-tenant
-    # job-to-tenant resolver capability.
     try:
         verify_worker_token(x_ola_worker_token)
+        return execute_paid_order_job(job_id)
     except PaidOrderExecutionRejected as exc:
         raise HTTPException(status_code=exc.code, detail=str(exc)) from exc
-    raise HTTPException(
-        status_code=503,
-        detail="paid-order execution runs only in the isolated worker process",
-    )
 
 
 @app.post("/stripe/webhook")
