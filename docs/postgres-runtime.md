@@ -31,8 +31,9 @@ The API and worker must use `OLA_DATABASE_URL` with a separate runtime role.
 Grant only the required DML privileges. In particular, `evidence_records`
 should grant `SELECT, INSERT` to the runtime role, not `UPDATE`, `DELETE` or `TRUNCATE`.
 
-The migration function defaults its `runtime_role` argument to `ola_runtime`
-and requires that role to exist before migration. It revokes inherited/default
+The migration uses `OLA_DATABASE_RUNTIME_ROLE` when set, otherwise it defaults
+to `ola_runtime`; the selected role must exist before migration. It revokes
+inherited/default
 direct grants and applies exact privileges to protected tables:
 - `evidence_records`: `SELECT, INSERT` only;
 - `ola_evidence_chain_modes`, `ola_schema_migrations`, and
