@@ -181,14 +181,22 @@ def migrate_tenant_wide_rls(
                   AND NOT t.tgisinternal
             """)
         ).all()
-        expected_evidence_triggers = {
+        expected_old_evidence_triggers = {
             ("evidence_advance_v5_chain_mode", "public.ola_advance_evidence_chain_mode", 5, "O", True),
             ("evidence_no_v5_downgrade", "public.ola_reject_evidence_version_downgrade", 7, "O", True),
             ("evidence_no_delete", "public.ola_reject_evidence_mutation", 11, "O", False),
             ("evidence_no_update", "public.ola_reject_evidence_mutation", 19, "O", False),
         }
-        if set(tuple(row) for row in evidence_trigger_rows) != expected_evidence_triggers:
+        expected_final_evidence_triggers = {
+            ("evidence_advance_v5_chain_mode", "ola_evidence.ola_advance_evidence_chain_mode", 5, "O", True),
+            ("evidence_no_v5_downgrade", "ola_evidence.ola_reject_evidence_version_downgrade", 7, "O", True),
+            ("evidence_no_delete", "public.ola_reject_evidence_mutation", 11, "O", False),
+            ("evidence_no_update", "public.ola_reject_evidence_mutation", 19, "O", False),
+        }
+        actual_evidence_triggers = set(tuple(row) for row in evidence_trigger_rows)
+        if actual_evidence_triggers not in (expected_old_evidence_triggers, expected_final_evidence_triggers):
             raise RuntimeError("evidence integrity trigger inventory changed; classify before RLS")
+        evidence_triggers_hardened = actual_evidence_triggers == expected_final_evidence_triggers
 
         # Move evidence SECURITY DEFINER trigger logic into a dedicated schema
         # owned by a non-login, non-BYPASSRLS role. The old public definers are
@@ -212,27 +220,45 @@ def migrate_tenant_wide_rls(
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_evidence TO " + runtime_role)
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_evidence TO " + worker_role)
 
-        evidence_definitions = {}
-        for function_name in (
-            "ola_advance_evidence_chain_mode",
-            "ola_reject_evidence_version_downgrade",
-        ):
-            definition = conn.execute(
-                text("SELECT pg_get_functiondef(to_regprocedure(:signature))"),
-                {"signature": "public." + function_name + "()"},
-            ).scalar_one()
-            old_header = "FUNCTION public." + function_name + "()"
-            new_header = "FUNCTION ola_evidence." + function_name + "()"
-            if old_header not in definition:
-                raise RuntimeError(f"unexpected definition header for {function_name}")
-            evidence_definitions[function_name] = definition.replace(old_header, new_header, 1)
+        if not evidence_triggers_hardened:
+            evidence_definitions = {}
+            for function_name in (
+                "ola_advance_evidence_chain_mode",
+                "ola_reject_evidence_version_downgrade",
+            ):
+                definition = conn.execute(
+                    text("SELECT pg_get_functiondef(to_regprocedure(:signature))"),
+                    {"signature": "public." + function_name + "()"},
+                ).scalar_one()
+                old_header = "FUNCTION public." + function_name + "()"
+                new_header = "FUNCTION ola_evidence." + function_name + "()"
+                if old_header not in definition:
+                    raise RuntimeError(f"unexpected definition header for {function_name}")
+                evidence_definitions[function_name] = definition.replace(old_header, new_header, 1)
 
-        conn.exec_driver_sql("SET ROLE ola_evidence_owner")
-        try:
-            for definition in evidence_definitions.values():
-                conn.exec_driver_sql(definition)
-        finally:
-            conn.exec_driver_sql("RESET ROLE")
+            conn.exec_driver_sql("SET ROLE ola_evidence_owner")
+            try:
+                for definition in evidence_definitions.values():
+                    conn.exec_driver_sql(definition)
+            finally:
+                conn.exec_driver_sql("RESET ROLE")
+
+            conn.exec_driver_sql(
+                "DROP TRIGGER evidence_advance_v5_chain_mode ON public.evidence_records"
+            )
+            conn.exec_driver_sql(
+                "CREATE TRIGGER evidence_advance_v5_chain_mode AFTER INSERT ON public.evidence_records "
+                "FOR EACH ROW EXECUTE FUNCTION ola_evidence.ola_advance_evidence_chain_mode()"
+            )
+            conn.exec_driver_sql(
+                "DROP TRIGGER evidence_no_v5_downgrade ON public.evidence_records"
+            )
+            conn.exec_driver_sql(
+                "CREATE TRIGGER evidence_no_v5_downgrade BEFORE INSERT ON public.evidence_records "
+                "FOR EACH ROW EXECUTE FUNCTION ola_evidence.ola_reject_evidence_version_downgrade()"
+            )
+            conn.exec_driver_sql("DROP FUNCTION public.ola_advance_evidence_chain_mode()")
+            conn.exec_driver_sql("DROP FUNCTION public.ola_reject_evidence_version_downgrade()")
 
         for function_name in (
             "ola_advance_evidence_chain_mode",
@@ -242,23 +268,6 @@ def migrate_tenant_wide_rls(
             conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + new_signature + " FROM PUBLIC")
             conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + new_signature + " TO " + runtime_role)
             conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + new_signature + " TO " + worker_role)
-
-        conn.exec_driver_sql(
-            "DROP TRIGGER evidence_advance_v5_chain_mode ON public.evidence_records"
-        )
-        conn.exec_driver_sql(
-            "CREATE TRIGGER evidence_advance_v5_chain_mode AFTER INSERT ON public.evidence_records "
-            "FOR EACH ROW EXECUTE FUNCTION ola_evidence.ola_advance_evidence_chain_mode()"
-        )
-        conn.exec_driver_sql(
-            "DROP TRIGGER evidence_no_v5_downgrade ON public.evidence_records"
-        )
-        conn.exec_driver_sql(
-            "CREATE TRIGGER evidence_no_v5_downgrade BEFORE INSERT ON public.evidence_records "
-            "FOR EACH ROW EXECUTE FUNCTION ola_evidence.ola_reject_evidence_version_downgrade()"
-        )
-        conn.exec_driver_sql("DROP FUNCTION public.ola_advance_evidence_chain_mode()")
-        conn.exec_driver_sql("DROP FUNCTION public.ola_reject_evidence_version_downgrade()")
         conn.exec_driver_sql(
             "REVOKE ALL ON FUNCTION public.ola_reject_evidence_mutation() FROM PUBLIC"
         )
