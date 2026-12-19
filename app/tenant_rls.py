@@ -312,6 +312,17 @@ def migrate_tenant_wide_rls(
             raise RuntimeError(
                 f"public table inventory changed; classify before RLS (unexpected={unexpected}, missing={missing})"
             )
+        public_definers = conn.execute(
+            text("""
+                SELECT p.oid::regprocedure::text
+                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND p.prosecdef
+            """)
+        ).scalars().all()
+        if public_definers:
+            raise RuntimeError(
+                f"unclassified SECURITY DEFINER functions in public schema: {sorted(public_definers)}"
+            )
 
         for table_name in _ALL_TABLES:
             table = conn.execute(
