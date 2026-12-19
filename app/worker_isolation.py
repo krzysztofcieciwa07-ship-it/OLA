@@ -268,8 +268,13 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_worker TO " + worker_role)
         conn.exec_driver_sql("REVOKE ALL ON FUNCTION ola_worker.resolve_job_tenant(text) FROM PUBLIC")
         conn.exec_driver_sql(
-            "GRANT EXECUTE ON FUNCTION ola_worker.resolve_job_tenant(text) TO " + runtime_role
+            "REVOKE ALL ON FUNCTION ola_worker.resolve_job_tenant(text) FROM " + runtime_role
         )
+        if conn.execute(
+            text("SELECT has_function_privilege(:role, 'ola_worker.resolve_job_tenant(text)', 'EXECUTE')"),
+            {"role": runtime_role},
+        ).scalar_one():
+            raise RuntimeError("API runtime must not resolve cross-tenant job IDs")
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION ola_worker.resolve_job_tenant(text) TO " + worker_role
         )
