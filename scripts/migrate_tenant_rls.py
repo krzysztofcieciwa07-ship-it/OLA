@@ -58,10 +58,13 @@ def _verify_service_engine(engine, expected_role: str, *, worker: bool) -> None:
             raise RuntimeError("worker URL is missing one or more worker-only scanner capabilities")
         if not worker and (queue_scan or order_scan or refund_scan):
             raise RuntimeError("API runtime URL must not execute cross-tenant worker scanners")
-        if not conn.execute(
+        job_resolver = conn.execute(
             text("SELECT has_function_privilege(current_user, 'ola_worker.resolve_job_tenant(text)', 'EXECUTE')")
-        ).scalar_one():
-            raise RuntimeError(f"service role {expected_role!r} cannot resolve exact job tenant")
+        ).scalar_one()
+        if worker and not job_resolver:
+            raise RuntimeError("worker URL cannot resolve exact job tenant")
+        if not worker and job_resolver:
+            raise RuntimeError("API runtime URL must not resolve cross-tenant job IDs")
 
 
 def _verify_signed_tenant_access(engine, tenant_id: str, *, secret: str, key_id: str, role: str) -> None:
