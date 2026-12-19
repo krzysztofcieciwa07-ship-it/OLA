@@ -260,6 +260,8 @@ def migrate_tenant_wide_rls(
             conn.exec_driver_sql("DROP FUNCTION public.ola_advance_evidence_chain_mode()")
             conn.exec_driver_sql("DROP FUNCTION public.ola_reject_evidence_version_downgrade()")
 
+        conn.exec_driver_sql("DROP FUNCTION IF EXISTS public.ola_advance_evidence_chain_mode()")
+        conn.exec_driver_sql("DROP FUNCTION IF EXISTS public.ola_reject_evidence_version_downgrade()")
         for function_name in (
             "ola_advance_evidence_chain_mode",
             "ola_reject_evidence_version_downgrade",
