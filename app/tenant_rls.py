@@ -457,7 +457,21 @@ def migrate_tenant_wide_rls(
                     },
                 ).scalar_one():
                     raise RuntimeError(f"worker role has excess privileges on public.{table_name}")
+        conn.exec_driver_sql(
+            "GRANT SELECT, UPDATE ON public.checkout_orders, "
+            "public.checkout_order_controls, public.checkout_execution_jobs TO " + worker_role
+        )
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT ON public.evidence_records TO " + worker_role
+        )
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT, UPDATE ON public.revolut_events TO " + worker_role
+        )
+        conn.exec_driver_sql(
+            "GRANT SELECT ON public.tenants TO " + worker_role
+        )
         worker_expected_privileges = {
+            "tenants": {"SELECT"},
             "checkout_orders": {"SELECT", "UPDATE"},
             "checkout_order_controls": {"SELECT", "UPDATE"},
             "checkout_execution_jobs": {"SELECT", "UPDATE"},
@@ -478,25 +492,6 @@ def migrate_tenant_wide_rls(
                     raise RuntimeError(
                         f"worker role privilege mismatch for {privilege} on public.{table_name}"
                     )
-        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
-            if conn.execute(
-                text("SELECT has_table_privilege(:role, 'public.tenants', :privilege)"),
-                {"role": worker_role, "privilege": privilege},
-            ).scalar_one():
-                raise RuntimeError("worker role may only SELECT its tenant registry row")
-        conn.exec_driver_sql(
-            "GRANT SELECT, UPDATE ON public.checkout_orders, "
-            "public.checkout_order_controls, public.checkout_execution_jobs TO " + worker_role
-        )
-        conn.exec_driver_sql(
-            "GRANT SELECT, INSERT ON public.evidence_records TO " + worker_role
-        )
-        conn.exec_driver_sql(
-            "GRANT SELECT, INSERT, UPDATE ON public.revolut_events TO " + worker_role
-        )
-        conn.exec_driver_sql(
-            "GRANT SELECT ON public.tenants TO " + worker_role
-        )
 
         for table_name in _ALL_TABLES:
             state = conn.execute(
