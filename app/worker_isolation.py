@@ -293,12 +293,13 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION ola_auth.api_key_identity_matches(text, text, text) TO " + worker_role
         )
-        conn.exec_driver_sql("REVOKE SELECT ON TABLE public.api_keys FROM " + worker_role)
-        if conn.execute(
-            text("SELECT has_table_privilege(:role, 'public.api_keys', 'SELECT')"),
-            {"role": worker_role},
-        ).scalar_one():
-            raise RuntimeError("worker role must not have direct SELECT on api_keys")
+        conn.exec_driver_sql("REVOKE ALL PRIVILEGES ON TABLE public.api_keys FROM " + worker_role)
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            if conn.execute(
+                text("SELECT has_table_privilege(:role, 'public.api_keys', :privilege)"),
+                {"role": worker_role, "privilege": privilege},
+            ).scalar_one():
+                raise RuntimeError("worker role must not have direct privileges on api_keys")
 
         for table_name in (
             "tenants",
