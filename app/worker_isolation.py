@@ -92,6 +92,24 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
         ).one()
         if any(memberships):
             raise RuntimeError("runtime and worker roles must not inherit owner or migration privileges")
+        if conn.execute(
+            text("SELECT pg_has_role(:runtime_role, :worker_role, 'MEMBER')"),
+            {"runtime_role": runtime_role, "worker_role": worker_role},
+        ).scalar_one():
+            raise RuntimeError("API runtime role must not inherit worker privileges")
+        inherited_bypass = conn.execute(
+            text("""
+                SELECT count(*) FROM pg_roles r
+                WHERE r.rolbypassrls
+                  AND (
+                    pg_has_role(:runtime_role, r.rolname, 'MEMBER')
+                    OR pg_has_role(:worker_role, r.rolname, 'MEMBER')
+                  )
+            """),
+            {"runtime_role": runtime_role, "worker_role": worker_role},
+        ).scalar_one()
+        if inherited_bypass:
+            raise RuntimeError("runtime or worker role inherits an unapproved BYPASSRLS role")
         owner_memberships = conn.execute(
             text("""
                 SELECT count(*) FROM pg_auth_members
