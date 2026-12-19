@@ -326,6 +326,26 @@ def migrate_tenant_wide_rls(
                 raise RuntimeError(
                     f"public.{table_name} contains {null_count} null and {orphan_count} orphan tenant references"
                 )
+            conn.exec_driver_sql(
+                f"ALTER TABLE public.{table_name} ALTER COLUMN tenant_id SET NOT NULL"
+            )
+            conn.exec_driver_sql(
+                f"CREATE INDEX IF NOT EXISTS ix_{table_name}_tenant_id ON public.{table_name}(tenant_id)"
+            )
+            has_tenant_fk = conn.execute(
+                text("""
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = ('public.' || :table_name)::regclass
+                      AND confrelid = 'public.tenants'::regclass
+                      AND contype = 'f'
+                """),
+                {"table_name": table_name},
+            ).scalar_one_or_none()
+            if has_tenant_fk is None:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE public.{table_name} ADD CONSTRAINT fk_{table_name}_tenant_id "
+                    "FOREIGN KEY (tenant_id) REFERENCES public.tenants(id)"
+                )
 
         # Prove the installed HMAC verifier works in this exact database/session
         # before creating policies that depend on it.
