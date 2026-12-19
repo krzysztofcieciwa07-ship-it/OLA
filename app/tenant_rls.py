@@ -208,8 +208,10 @@ def migrate_tenant_wide_rls(
         ):
             conn.exec_driver_sql("ALTER FUNCTION " + signature + " OWNER TO ola_evidence_owner")
             conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + signature + " FROM PUBLIC")
-            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + signature + " FROM " + runtime_role)
-            conn.exec_driver_sql("REVOKE ALL ON FUNCTION " + signature + " FROM " + worker_role)
+            # PostgreSQL requires EXECUTE at trigger creation/invocation paths;
+            # only the two service roles that can insert evidence receive it.
+            conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + signature + " TO " + runtime_role)
+            conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + signature + " TO " + worker_role)
 
         for signature, owner_name in (
             ("ola_private.trusted_tenant_id()", "ola_context_owner"),
