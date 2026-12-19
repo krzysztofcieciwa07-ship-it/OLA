@@ -191,12 +191,20 @@ def migrate_tenant_wide_rls(
                 {"role_name": role_name, "signature": signature},
             ).scalar_one():
                 raise RuntimeError(f"{role_name} lacks EXECUTE on {signature}")
-        for role_name in (runtime_role, worker_role, "ola_auth_owner"):
-            if not conn.execute(
-                text("SELECT has_schema_privilege(:role_name, 'ola_private', 'USAGE')"),
-                {"role_name": role_name},
-            ).scalar_one():
-                raise RuntimeError(f"{role_name} lacks USAGE on ola_private schema")
+        schema_usage = {
+            runtime_role: ("public", "ola_private", "ola_auth", "ola_worker"),
+            worker_role: ("public", "ola_private", "ola_auth", "ola_worker"),
+            "ola_auth_owner": ("ola_private", "ola_auth"),
+            "ola_worker_owner": ("ola_worker",),
+            "ola_context_owner": ("ola_private",),
+        }
+        for role_name, schemas in schema_usage.items():
+            for schema_name in schemas:
+                if not conn.execute(
+                    text("SELECT has_schema_privilege(:role_name, :schema_name, 'USAGE')"),
+                    {"role_name": role_name, "schema_name": schema_name},
+                ).scalar_one():
+                    raise RuntimeError(f"{role_name} lacks USAGE on {schema_name} schema")
 
         membership_rows = conn.execute(
             text("""
