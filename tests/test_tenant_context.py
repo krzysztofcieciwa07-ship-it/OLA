@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from app.tenant_context import (
