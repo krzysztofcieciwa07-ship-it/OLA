@@ -78,7 +78,12 @@ def _ensure_policy(conn, table_name, tenant_column):
 def _verify_definer(conn, signature, expected_owner):
     row = conn.execute(
         text("""
-            SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig
+            SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig,
+                   EXISTS (
+                       SELECT 1
+                       FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+                       WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+                   ) AS public_execute
             FROM pg_proc p
             WHERE p.oid = to_regprocedure(:signature)
         """),
@@ -86,6 +91,8 @@ def _verify_definer(conn, signature, expected_owner):
     ).one_or_none()
     if row is None or row[0] != expected_owner or row[1] is not True:
         raise RuntimeError(f"{signature} must be SECURITY DEFINER owned by {expected_owner}")
+    if row[3] is True:
+        raise RuntimeError(f"{signature} must not grant EXECUTE to PUBLIC")
     settings = row[2] or []
     if not any("search_path=pg_catalog" in str(setting).replace(" ", "") for setting in settings):
         raise RuntimeError(f"{signature} must pin search_path to pg_catalog")
