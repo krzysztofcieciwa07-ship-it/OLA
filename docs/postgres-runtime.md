@@ -255,3 +255,20 @@ now returns 503 after worker-token verification; reconciliation runs only from
 database identity. Exact job-to-tenant resolution remains available to the
 API runtime because the protected internal paid-order execution endpoint needs
 that single-row capability.
+
+
+Before the final RLS command, provide both actual service connection URLs
+(they must authenticate as the named least-privilege roles):
+
+```sh
+export OLA_DATABASE_RUNTIME_URL='postgresql://ola_runtime:...@host:5432/ola'
+export OLA_DATABASE_WORKER_URL='postgresql://ola_worker_runtime:...@host:5432/ola'
+export OLA_DATABASE_RUNTIME_ROLE='ola_runtime'
+export OLA_DATABASE_WORKER_ROLE='ola_worker_runtime'
+```
+
+The command verifies both URLs before migration, checks role attributes,
+API-key table denial and scanner separation, then verifies that both service
+roles see zero checkout rows without a signed tenant context after FORCE RLS.
+A wrong URL, role mismatch, inherited privilege, or missing worker capability
+halts the command before any policy change.
