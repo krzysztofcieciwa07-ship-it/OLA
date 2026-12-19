@@ -218,6 +218,8 @@ def migrate_tenant_wide_rls(
             ("ola_worker.pending_job_ids(bigint, integer, integer)", "ola_worker_owner"),
             ("ola_worker.revolut_order_candidates(text, integer)", "ola_worker_owner"),
             ("ola_worker.pending_revolut_refund_events(integer)", "ola_worker_owner"),
+            ("public.ola_advance_evidence_chain_mode()", "ola_evidence_owner"),
+            ("public.ola_reject_evidence_version_downgrade()", "ola_evidence_owner"),
         ):
             _verify_definer(conn, signature, owner_name)
 
@@ -367,16 +369,22 @@ def migrate_tenant_wide_rls(
             raise RuntimeError(
                 f"public table inventory changed; classify before RLS (unexpected={unexpected}, missing={missing})"
             )
-        public_definers = conn.execute(
-            text("""
-                SELECT p.oid::regprocedure::text
-                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                WHERE n.nspname = 'public' AND p.prosecdef
-            """)
-        ).scalars().all()
-        if public_definers:
+        public_definers = set(
+            conn.execute(
+                text("""
+                    SELECT p.proname
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = 'public' AND p.prosecdef
+                """)
+            ).scalars().all()
+        )
+        expected_public_definers = {
+            "ola_advance_evidence_chain_mode",
+            "ola_reject_evidence_version_downgrade",
+        }
+        if public_definers != expected_public_definers:
             raise RuntimeError(
-                f"unclassified SECURITY DEFINER functions in public schema: {sorted(public_definers)}"
+                f"public SECURITY DEFINER inventory changed: {sorted(public_definers)}"
             )
 
         for table_name in _ALL_TABLES:
@@ -399,10 +407,11 @@ def migrate_tenant_wide_rls(
                 SELECT
                     (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_context_owner'),
                     (SELECT rolsuper OR NOT rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_auth_owner'),
-                    (SELECT rolsuper OR NOT rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_worker_owner')
+                    (SELECT rolsuper OR NOT rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_worker_owner'),
+                    (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_evidence_owner')
             """)
         ).one()
-        if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
+        if any(value is not False for value in owner_roles):
             raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
         all_public_tables = _ALL_TABLES + ("ola_schema_migrations",)
         privileges = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
