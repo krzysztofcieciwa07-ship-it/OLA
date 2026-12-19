@@ -205,6 +205,16 @@ def migrate_tenant_wide_rls(
         ).one()
         if any(membership_rows):
             raise RuntimeError("runtime and worker roles must not inherit migration or SECURITY DEFINER owner roles")
+        for role_name in (runtime_role, worker_role):
+            memberships = conn.execute(
+                text("""
+                    SELECT count(*) FROM pg_auth_members
+                    WHERE member = (SELECT oid FROM pg_roles WHERE rolname = :role_name)
+                """),
+                {"role_name": role_name},
+            ).scalar_one()
+            if memberships:
+                raise RuntimeError(f"{role_name} must not inherit privileges through role memberships")
         inherited_bypass = conn.execute(
             text("""
                 SELECT count(*)
