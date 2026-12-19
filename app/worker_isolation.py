@@ -306,7 +306,7 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
                 text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
                 {"table_name": "public." + table_name},
             ).scalar_one():
-                raise RuntimeError("ola_worker_owner must not read application tables other than the execution queue")
+                raise RuntimeError("ola_worker_owner must not read application tables outside its job/order/refund scanners")
 
         if conn.execute(
             text("SELECT has_table_privilege(:role, 'public.api_keys', 'SELECT')"),
