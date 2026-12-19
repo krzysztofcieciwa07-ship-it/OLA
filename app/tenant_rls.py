@@ -387,15 +387,15 @@ def migrate_tenant_wide_rls(
         public_definers = set(
             conn.execute(
                 text("""
-                    SELECT p.proname
+                    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = 'public' AND p.prosecdef
                 """)
             ).scalars().all()
         )
         expected_public_definers = {
-            "ola_advance_evidence_chain_mode",
-            "ola_reject_evidence_version_downgrade",
+            "ola_advance_evidence_chain_mode()",
+            "ola_reject_evidence_version_downgrade()",
         }
         if public_definers != expected_public_definers:
             raise RuntimeError(
