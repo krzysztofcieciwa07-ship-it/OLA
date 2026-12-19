@@ -229,13 +229,33 @@ def migrate_tenant_wide_rls(
                     {"role": role_name, "privilege": privilege},
                 ).scalar_one():
                     raise RuntimeError(f"{role_name} must not have direct privileges on api_keys")
-        for role_name in (runtime_role, worker_role):
+        runtime_expected_privileges = {
+            "tenants": {"SELECT", "INSERT"},
+            "api_keys": set(),
+            "checkout_orders": {"SELECT", "INSERT", "UPDATE"},
+            "checkout_order_controls": {"SELECT", "INSERT", "UPDATE"},
+            "checkout_execution_jobs": {"SELECT", "INSERT", "UPDATE"},
+            "checkout_report_reviews": {"SELECT", "INSERT", "UPDATE"},
+            "evidence_records": {"SELECT", "INSERT"},
+            "ola_evidence_chain_modes": {"SELECT"},
+            "stripe_events": {"SELECT", "INSERT", "UPDATE"},
+            "revolut_events": {"SELECT", "INSERT", "UPDATE"},
+            "ola_schema_migrations": set(),
+        }
+        for table_name, expected in runtime_expected_privileges.items():
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
-                if conn.execute(
-                    text("SELECT has_table_privilege(:role, 'public.ola_schema_migrations', :privilege)"),
-                    {"role": role_name, "privilege": privilege},
-                ).scalar_one():
-                    raise RuntimeError(f"{role_name} must not access ola_schema_migrations")
+                actual = conn.execute(
+                    text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
+                    {
+                        "role": runtime_role,
+                        "table_name": "public." + table_name,
+                        "privilege": privilege,
+                    },
+                ).scalar_one()
+                if actual != (privilege in expected):
+                    raise RuntimeError(
+                        f"runtime role privilege mismatch for {privilege} on public.{table_name}"
+                    )
 
         for table_name in _ALL_TABLES:
             table = conn.execute(
