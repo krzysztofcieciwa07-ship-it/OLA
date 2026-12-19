@@ -13,7 +13,7 @@ from sqlalchemy import select, func, text
 from sqlalchemy.exc import IntegrityError
 from .runtime_provenance import runtime_source_commit
 from .database import Base, engine, SessionLocal, append_evidence_atomic, begin_write_transaction, prepare_runtime_schema, verify_postgres_schema, verify_sqlite_evidence_guards
-from .tenant_context import set_current_tenant, reset_current_tenant
+from .tenant_context import current_tenant_id, set_current_tenant, reset_current_tenant
 from .models import Tenant, ApiKey, EvidenceRecord, CheckoutOrder, CheckoutOrderControl, CheckoutExecutionJob
 from .api_key_hashing import api_key_fingerprint
 from .hashchain import canonical_json
@@ -89,8 +89,16 @@ def identity_from_key(raw_key, *, required_role: str | None = None):
                 detail=f"API key role {required_role!r} is required for this operation",
             )
         # The tenant is selected from the verified API-key resolver, never
-        # from request-controlled tenant input. Session hooks bind it to each
-        # subsequent PostgreSQL transaction with an HMAC the RLS verifier checks.
+        # from request-controlled tenant input. A request may not authenticate
+        # as a second tenant after its first identity has been established.
+        current_tenant = current_tenant_id()
+        if current_tenant is not None and current_tenant != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="request cannot switch tenant identity after authentication",
+            )
+        # Session hooks bind the identity to each PostgreSQL transaction with
+        # an HMAC that the RLS verifier checks.
         set_current_tenant(tenant_id)
         return tenant_id, key_id
 
