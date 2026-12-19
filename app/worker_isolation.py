@@ -211,12 +211,12 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             CREATE OR REPLACE FUNCTION ola_worker.revolut_order_candidates(
                 p_only_provider_order_id TEXT, p_limit INTEGER
             )
-            RETURNS TABLE (provider_order_id TEXT, order_id TEXT, tenant_id TEXT, order_status TEXT)
+            RETURNS TABLE (provider_order_id TEXT, order_id TEXT, order_status TEXT)
             LANGUAGE SQL
             SECURITY DEFINER
             SET search_path = pg_catalog
             AS $ola$
-                SELECT o.provider_order_id::TEXT, o.id::TEXT, o.tenant_id::TEXT, o.status::TEXT
+                SELECT o.provider_order_id::TEXT, o.id::TEXT, o.status::TEXT
                 FROM public.checkout_orders AS o
                 WHERE o.payment_provider = 'revolut'
                   AND o.provider_order_id IS NOT NULL
