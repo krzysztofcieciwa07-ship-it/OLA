@@ -269,6 +269,23 @@ def migrate_tenant_wide_rls(
                         f"runtime role privilege mismatch for {privilege} on public.{table_name}"
                     )
 
+        actual_public_tables = set(
+            conn.execute(
+                text("""
+                    SELECT c.relname
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+                """)
+            ).scalars().all()
+        )
+        expected_public_tables = set(_ALL_TABLES) | {"ola_schema_migrations"}
+        if actual_public_tables != expected_public_tables:
+            unexpected = sorted(actual_public_tables - expected_public_tables)
+            missing = sorted(expected_public_tables - actual_public_tables)
+            raise RuntimeError(
+                f"public table inventory changed; classify before RLS (unexpected={unexpected}, missing={missing})"
+            )
+
         for table_name in _ALL_TABLES:
             table = conn.execute(
                 text("""
