@@ -244,7 +244,7 @@ def migrate_tenant_wide_rls(
         ).one()
         if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
             raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
-        for table_name in _ALL_TABLES:
+        for table_name in _ALL_TABLES + ("ola_schema_migrations",):
             if conn.execute(
                 text("SELECT has_table_privilege('ola_context_owner', :table_name, 'SELECT')"),
                 {"table_name": "public." + table_name},
@@ -267,6 +267,13 @@ def migrate_tenant_wide_rls(
                 {"table_name": "public." + table_name},
             ).scalar_one():
                 raise RuntimeError(f"ola_worker_owner has excess SELECT on public.{table_name}")
+        for table_name in ("checkout_execution_jobs", "checkout_orders", "revolut_events"):
+            for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                if conn.execute(
+                    text("SELECT has_table_privilege('ola_worker_owner', :table_name, :privilege)"),
+                    {"table_name": "public." + table_name, "privilege": privilege},
+                ).scalar_one():
+                    raise RuntimeError("ola_worker_owner must be read-only on its narrow queue tables")
         for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
             if conn.execute(
                 text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', :privilege)"),
