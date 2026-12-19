@@ -557,6 +557,7 @@ def migrate_tenant_wide_rls(
         "migration": _MIGRATION_VERSION,
         "runtime_role": runtime_role,
         "worker_role": worker_role,
+        "verifier_tenant_id": str(test_tenant),
         "rls_enabled": True,
         "tables": list(_ALL_TABLES),
     }
