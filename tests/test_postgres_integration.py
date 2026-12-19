@@ -85,6 +85,18 @@ def postgres_db(monkeypatch):
         database.verify_postgres_human_gate_schema(runtime_engine)
         yield database, runtime_engine, migration_engine, admin_engine, runtime_role, schema
 
+    finally:
+        if runtime_engine is not None:
+            runtime_engine.dispose()
+        migration_engine.dispose()
+        with admin_engine.begin() as conn:
+            # Drop the isolated schema first: security regression tests may
+            # deliberately transfer a trigger function to the runtime role.
+            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
+            conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
+        admin_engine.dispose()
+
 def test_postgres_migration_limits_v5_chain_mode_privileges(postgres_db):
     _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
     with runtime_engine.connect() as conn:
@@ -98,17 +110,6 @@ def test_postgres_migration_limits_v5_chain_mode_privileges(postgres_db):
     assert tuple(privileges) == (True, False, False, False, False)
 
 
-    finally:
-        if runtime_engine is not None:
-            runtime_engine.dispose()
-        migration_engine.dispose()
-        with admin_engine.begin() as conn:
-            # Drop the isolated schema first: security regression tests may
-            # deliberately transfer a trigger function to the runtime role.
-            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-            conn.exec_driver_sql(f'DROP OWNED BY "{runtime_role}"')
-            conn.exec_driver_sql(f'DROP ROLE IF EXISTS "{runtime_role}"')
-        admin_engine.dispose()
 
 
 
