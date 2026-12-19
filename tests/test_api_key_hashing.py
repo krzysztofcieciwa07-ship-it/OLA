@@ -8,6 +8,7 @@ from app.api_key_hashing import api_key_fingerprint
 from app.database import SessionLocal
 from app.main import identity_from_key
 from app.models import ApiKey, Tenant
+from app.tenant_context import tenant_context_scope
 
 
 def test_hash_is_keyed_and_not_raw_sha256(monkeypatch):
@@ -100,3 +101,34 @@ def test_scrypt_slot_released_on_hash_error(monkeypatch):
     with pytest.raises(RuntimeError, match="cryptographic failure"):
         hashing.api_key_fingerprint("candidate")
     assert slots.released is True
+
+
+def test_api_request_cannot_switch_tenant_after_authentication(monkeypatch):
+    monkeypatch.setenv("OLA_API_KEY_PEPPER", "test-only-secret-0123456789abcdef-abcdefgh")
+    tenant_a = str(uuid.uuid4())
+    tenant_b = str(uuid.uuid4())
+    key_a = "tenant-a-key-" + uuid.uuid4().hex
+    key_b = "tenant-b-key-" + uuid.uuid4().hex
+    with SessionLocal() as db:
+        db.add_all([
+            Tenant(id=tenant_a, name="request-tenant-a"),
+            Tenant(id=tenant_b, name="request-tenant-b"),
+        ])
+        db.commit()
+        db.add_all([
+            ApiKey(
+                id=str(uuid.uuid4()), tenant_id=tenant_a,
+                key_hash=api_key_fingerprint(key_a), role="tenant",
+            ),
+            ApiKey(
+                id=str(uuid.uuid4()), tenant_id=tenant_b,
+                key_hash=api_key_fingerprint(key_b), role="tenant",
+            ),
+        ])
+        db.commit()
+
+    with tenant_context_scope(None):
+        assert identity_from_key(key_a)[0] == tenant_a
+        with pytest.raises(HTTPException) as exc:
+            identity_from_key(key_b)
+        assert exc.value.status_code == 403
