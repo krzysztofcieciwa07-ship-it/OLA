@@ -30,6 +30,12 @@ new explicit migration.
 The API and worker must use `OLA_DATABASE_URL` with a separate runtime role.
 Grant only the required DML privileges. In particular, `evidence_records`
 should grant `SELECT, INSERT` to the runtime role, not `UPDATE`, `DELETE` or `TRUNCATE`.
+
+The migration function defaults its `runtime_role` argument to `ola_runtime` and
+revokes all direct privileges on `ola_evidence_chain_modes` before granting
+`SELECT` only. That table is internal anti-downgrade state; writes are performed
+only by its `SECURITY DEFINER` trigger functions. The runtime role must exist
+before the migration runs. Integration tests pass an isolated role name.
 The application verifies required tables and trigger presence on startup and
 fails closed if they are missing. The migration role must not be used as the
 runtime credential.
