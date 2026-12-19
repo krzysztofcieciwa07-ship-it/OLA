@@ -22,7 +22,8 @@ def postgres_db(monkeypatch):
 
     admin_engine = create_engine(POSTGRES_URL, pool_pre_ping=True)
     schema = "ola_test_" + uuid.uuid4().hex
-    runtime_role = "ola_runtime"
+    runtime_role = "ola_rt_" + uuid.uuid4().hex[:12]
+    monkeypatch.setenv("OLA_DATABASE_RUNTIME_ROLE", runtime_role)
     with admin_engine.begin() as conn:
         conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
         conn.exec_driver_sql(f'CREATE ROLE "{runtime_role}" NOLOGIN')
