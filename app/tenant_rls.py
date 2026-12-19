@@ -237,9 +237,9 @@ def migrate_tenant_wide_rls(
         owner_roles = conn.execute(
             text("""
                 SELECT
-                    (SELECT rolsuper OR rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname='ola_context_owner'),
-                    (SELECT rolsuper OR NOT rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname='ola_auth_owner'),
-                    (SELECT rolsuper OR NOT rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname='ola_worker_owner')
+                    (SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_context_owner'),
+                    (SELECT rolsuper OR NOT rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_auth_owner'),
+                    (SELECT rolsuper OR NOT rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin FROM pg_roles WHERE rolname='ola_worker_owner')
             """)
         ).one()
         if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
