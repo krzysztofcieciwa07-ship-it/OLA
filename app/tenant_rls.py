@@ -219,14 +219,13 @@ def migrate_tenant_wide_rls(
             {"worker_role": worker_role, "runtime_role": runtime_role},
         ).scalar_one():
             raise RuntimeError("worker role must not inherit API runtime privileges")
-        if conn.execute(
-            text("""
-                SELECT has_table_privilege(:runtime_role, 'public.api_keys', 'SELECT')
-                    OR has_table_privilege(:worker_role, 'public.api_keys', 'SELECT')
-            """),
-            {"runtime_role": runtime_role, "worker_role": worker_role},
-        ).scalar_one():
-            raise RuntimeError("runtime and worker roles must not have direct SELECT on api_keys")
+        for role_name in (runtime_role, worker_role):
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                if conn.execute(
+                    text("SELECT has_table_privilege(:role, 'public.api_keys', :privilege)"),
+                    {"role": role_name, "privilege": privilege},
+                ).scalar_one():
+                    raise RuntimeError(f"{role_name} must not have direct privileges on api_keys")
         for role_name in (runtime_role, worker_role):
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
                 if conn.execute(
@@ -408,6 +407,34 @@ def migrate_tenant_wide_rls(
         # Worker DML is granted only after FORCE RLS is active; row visibility is
         # then constrained by the same signed tenant policy as the API runtime.
         conn.exec_driver_sql("GRANT USAGE ON SCHEMA public TO " + worker_role)
+        # The worker may touch only its documented tenant-scoped data path.
+        worker_denied_tables = (
+            "api_keys", "checkout_report_reviews", "ola_evidence_chain_modes",
+            "stripe_events", "ola_schema_migrations",
+        )
+        for table_name in worker_denied_tables:
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                if conn.execute(
+                    text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
+                    {
+                        "role": worker_role,
+                        "table_name": "public." + table_name,
+                        "privilege": privilege,
+                    },
+                ).scalar_one():
+                    raise RuntimeError(f"worker role has excess privileges on public.{table_name}")
+        for table_name in ("checkout_orders", "checkout_order_controls",
+                           "checkout_execution_jobs", "evidence_records", "revolut_events"):
+            for privilege in ("DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                if conn.execute(
+                    text("SELECT has_table_privilege(:role, :table_name, :privilege)"),
+                    {
+                        "role": worker_role,
+                        "table_name": "public." + table_name,
+                        "privilege": privilege,
+                    },
+                ).scalar_one():
+                    raise RuntimeError(f"worker role has excess {privilege} on public.{table_name}")
         conn.exec_driver_sql(
             "GRANT SELECT, INSERT, UPDATE ON public.checkout_orders, "
             "public.checkout_order_controls, public.checkout_execution_jobs, "
