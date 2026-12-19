@@ -284,55 +284,45 @@ def migrate_tenant_wide_rls(
         ).one()
         if owner_roles[0] is not False or owner_roles[1] is not False or owner_roles[2] is not False:
             raise RuntimeError("SECURITY DEFINER owner roles have unsafe attributes")
-        for table_name in _ALL_TABLES + ("ola_schema_migrations",):
-            if conn.execute(
-                text("SELECT has_table_privilege('ola_context_owner', :table_name, 'SELECT')"),
-                {"table_name": "public." + table_name},
-            ).scalar_one():
-                raise RuntimeError("ola_context_owner must not read application tables")
-
-        for table_name in ("tenants", "api_keys", "checkout_orders", "checkout_order_controls",
-                           "checkout_execution_jobs", "checkout_report_reviews",
-                           "evidence_records", "ola_evidence_chain_modes",
-                           "stripe_events", "revolut_events", "ola_schema_migrations"):
-            if table_name in {"checkout_execution_jobs", "checkout_orders", "revolut_events"}:
-                allowed = conn.execute(
-                    text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
-                    {"table_name": "public." + table_name},
-                ).scalar_one()
-                if not allowed:
-                    raise RuntimeError(f"ola_worker_owner is missing narrow SELECT on public.{table_name}")
-            elif conn.execute(
-                text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
-                {"table_name": "public." + table_name},
-            ).scalar_one():
-                raise RuntimeError(f"ola_worker_owner has excess SELECT on public.{table_name}")
-        for table_name in ("checkout_execution_jobs", "checkout_orders", "revolut_events"):
-            for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+        all_public_tables = _ALL_TABLES + ("ola_schema_migrations",)
+        privileges = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+        for table_name in all_public_tables:
+            for privilege in privileges:
                 if conn.execute(
-                    text("SELECT has_table_privilege('ola_worker_owner', :table_name, :privilege)"),
+                    text("SELECT has_table_privilege('ola_context_owner', :table_name, :privilege)"),
                     {"table_name": "public." + table_name, "privilege": privilege},
                 ).scalar_one():
-                    raise RuntimeError("ola_worker_owner must be read-only on its narrow queue tables")
-        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
-            if conn.execute(
-                text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', :privilege)"),
-                {"privilege": privilege},
-            ).scalar_one():
-                raise RuntimeError("ola_auth_owner must remain read-only on api_keys")
-        if not conn.execute(
-            text("SELECT has_table_privilege('ola_auth_owner', 'public.api_keys', 'SELECT')")
-        ).scalar_one():
-            raise RuntimeError("ola_auth_owner is missing SELECT on api_keys")
-        for table_name in ("tenants", "checkout_orders", "checkout_order_controls",
-                           "checkout_execution_jobs", "checkout_report_reviews",
-                           "evidence_records", "ola_evidence_chain_modes",
-                           "stripe_events", "revolut_events", "ola_schema_migrations"):
-            if conn.execute(
-                text("SELECT has_table_privilege('ola_auth_owner', :table_name, 'SELECT')"),
-                {"table_name": "public." + table_name},
-            ).scalar_one():
-                raise RuntimeError(f"ola_auth_owner has excess SELECT on public.{table_name}")
+                    raise RuntimeError("ola_context_owner must not access application tables")
+
+        worker_owner_expected = {
+            "checkout_execution_jobs": {"SELECT"},
+            "checkout_orders": {"SELECT"},
+            "revolut_events": {"SELECT"},
+        }
+        for table_name in all_public_tables:
+            expected = worker_owner_expected.get(table_name, set())
+            for privilege in privileges:
+                actual = conn.execute(
+                    text("SELECT has_table_privilege('ola_worker_owner', :table_name, :privilege)"),
+                    {"table_name": "public." + table_name, "privilege": privilege},
+                ).scalar_one()
+                if actual != (privilege in expected):
+                    raise RuntimeError(
+                        f"ola_worker_owner privilege mismatch for {privilege} on public.{table_name}"
+                    )
+
+        auth_owner_expected = {"api_keys": {"SELECT"}}
+        for table_name in all_public_tables:
+            expected = auth_owner_expected.get(table_name, set())
+            for privilege in privileges:
+                actual = conn.execute(
+                    text("SELECT has_table_privilege('ola_auth_owner', :table_name, :privilege)"),
+                    {"table_name": "public." + table_name, "privilege": privilege},
+                ).scalar_one()
+                if actual != (privilege in expected):
+                    raise RuntimeError(
+                        f"ola_auth_owner privilege mismatch for {privilege} on public.{table_name}"
+                    )
 
         # Every tenant reference must be present and resolve to an existing tenant.
         for table_name in _TENANT_TABLES:
