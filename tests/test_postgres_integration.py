@@ -35,7 +35,7 @@ def postgres_db(monkeypatch):
     )
     runtime_engine = None
     try:
-        database.migrate_postgres_schema(migration_engine)
+        database.migrate_postgres_schema(migration_engine, runtime_role=runtime_role)
         with admin_engine.begin() as conn:
             conn.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{runtime_role}"')
             conn.exec_driver_sql(
@@ -62,12 +62,6 @@ def postgres_db(monkeypatch):
             conn.exec_driver_sql(
                 f'GRANT SELECT ON TABLE "{schema}".ola_schema_migrations TO "{runtime_role}"'
             )
-            conn.exec_driver_sql(
-                f'REVOKE ALL ON TABLE "{schema}".ola_evidence_chain_modes FROM "{runtime_role}"'
-            )
-            conn.exec_driver_sql(
-                f'GRANT SELECT ON TABLE "{schema}".ola_evidence_chain_modes TO "{runtime_role}"'
-            )
 
         runtime_engine = create_engine(
             POSTGRES_URL,
@@ -90,6 +84,20 @@ def postgres_db(monkeypatch):
         database.verify_postgres_schema(runtime_engine)
         database.verify_postgres_human_gate_schema(runtime_engine)
         yield database, runtime_engine, migration_engine, admin_engine, runtime_role, schema
+
+def test_postgres_migration_limits_v5_chain_mode_privileges(postgres_db):
+    _database, runtime_engine, _migration_engine, _admin_engine, _runtime_role, _schema = postgres_db
+    with runtime_engine.connect() as conn:
+        privileges = conn.exec_driver_sql("""
+            SELECT has_table_privilege(current_user, 'ola_evidence_chain_modes', 'SELECT'),
+                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'INSERT'),
+                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'UPDATE'),
+                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'DELETE'),
+                   has_table_privilege(current_user, 'ola_evidence_chain_modes', 'TRUNCATE')
+        """).one()
+    assert tuple(privileges) == (True, False, False, False, False)
+
+
     finally:
         if runtime_engine is not None:
             runtime_engine.dispose()
