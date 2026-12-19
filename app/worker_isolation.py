@@ -283,6 +283,7 @@ def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worke
             "ola_evidence_chain_modes",
             "stripe_events",
             "api_keys",
+            "ola_schema_migrations",
         ):
             if conn.execute(
                 text("SELECT has_table_privilege('ola_worker_owner', :table_name, 'SELECT')"),
