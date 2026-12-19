@@ -212,6 +212,15 @@ def migrate_tenant_wide_rls(
             # only the two service roles that can insert evidence receive it.
             conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + signature + " TO " + runtime_role)
             conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION " + signature + " TO " + worker_role)
+        conn.exec_driver_sql(
+            "REVOKE ALL ON FUNCTION public.ola_reject_evidence_mutation() FROM PUBLIC"
+        )
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION public.ola_reject_evidence_mutation() TO " + runtime_role
+        )
+        conn.exec_driver_sql(
+            "GRANT EXECUTE ON FUNCTION public.ola_reject_evidence_mutation() TO " + worker_role
+        )
 
         for signature, owner_name in (
             ("ola_private.trusted_tenant_id()", "ola_context_owner"),
