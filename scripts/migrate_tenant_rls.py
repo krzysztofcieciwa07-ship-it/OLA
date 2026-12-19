@@ -61,10 +61,8 @@ def _verify_service_engine(engine, expected_role: str, *, worker: bool) -> None:
         job_resolver = conn.execute(
             text("SELECT has_function_privilege(current_user, 'ola_worker.resolve_job_tenant(text)', 'EXECUTE')")
         ).scalar_one()
-        if worker and not job_resolver:
-            raise RuntimeError("worker URL cannot resolve exact job tenant")
-        if not worker and job_resolver:
-            raise RuntimeError("API runtime URL must not resolve cross-tenant job IDs")
+        if not job_resolver:
+            raise RuntimeError(f"service role {expected_role!r} cannot resolve an exact job tenant")
 
 
 def _verify_signed_tenant_access(engine, tenant_id: str, *, secret: str, key_id: str, role: str) -> None:
