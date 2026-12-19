@@ -317,6 +317,12 @@ def migrate_tenant_wide_rls(
         required_grants = required_grants + (
             ("ola_auth_owner", "ola_private.trusted_tenant_id()"),
             ("ola_evidence_owner", "ola_private.trusted_tenant_id()"),
+            (runtime_role, "ola_evidence.ola_advance_evidence_chain_mode()"),
+            (runtime_role, "ola_evidence.ola_reject_evidence_version_downgrade()"),
+            (worker_role, "ola_evidence.ola_advance_evidence_chain_mode()"),
+            (worker_role, "ola_evidence.ola_reject_evidence_version_downgrade()"),
+            (runtime_role, "public.ola_reject_evidence_mutation()"),
+            (worker_role, "public.ola_reject_evidence_mutation()"),
         )
         for role_name, signature in required_grants:
             if not conn.execute(
@@ -475,6 +481,23 @@ def migrate_tenant_wide_rls(
         if public_definers != expected_public_definers:
             raise RuntimeError(
                 f"public SECURITY DEFINER inventory changed: {sorted(public_definers)}"
+            )
+        evidence_definers = set(
+            conn.execute(
+                text("""
+                    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = 'ola_evidence' AND p.prosecdef
+                """)
+            ).scalars().all()
+        )
+        expected_evidence_definers = {
+            "ola_advance_evidence_chain_mode()",
+            "ola_reject_evidence_version_downgrade()",
+        }
+        if evidence_definers != expected_evidence_definers:
+            raise RuntimeError(
+                f"ola_evidence SECURITY DEFINER inventory changed: {sorted(evidence_definers)}"
             )
 
         for table_name in _ALL_TABLES:
