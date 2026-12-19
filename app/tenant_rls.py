@@ -134,8 +134,11 @@ def migrate_tenant_wide_rls(
             """)
         ).one()
         migration_role = str(migration_info[0])
-        if migration_role in {runtime_role, worker_role, "ola_context_owner", "ola_auth_owner", "ola_worker_owner"}:
-            raise RuntimeError("a dedicated migration role is required")
+        if (
+            not _ROLE_NAME.fullmatch(migration_role)
+            or migration_role in {runtime_role, worker_role, "ola_context_owner", "ola_auth_owner", "ola_worker_owner"}
+        ):
+            raise RuntimeError("a dedicated, safely named migration role is required")
         if not migration_info[1] and not migration_info[2]:
             raise RuntimeError("migration role must have CREATEROLE or SUPERUSER")
 
