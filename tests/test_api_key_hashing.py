@@ -111,8 +111,8 @@ def test_api_request_cannot_switch_tenant_after_authentication(monkeypatch):
     key_b = "tenant-b-key-" + uuid.uuid4().hex
     with SessionLocal() as db:
         db.add_all([
-            Tenant(id=tenant_a, name="request-tenant-a"),
-            Tenant(id=tenant_b, name="request-tenant-b"),
+            Tenant(id=tenant_a, name=f"request-tenant-a-{tenant_a}"),
+            Tenant(id=tenant_b, name=f"request-tenant-b-{tenant_b}"),
         ])
         db.commit()
         db.add_all([
