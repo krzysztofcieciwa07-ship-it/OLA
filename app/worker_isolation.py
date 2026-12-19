@@ -6,15 +6,6 @@ from sqlalchemy import text
 
 _ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _MIGRATION_VERSION = "ola_worker_queue_capability_v1"
-_TENANT_TABLES = (
-    "tenants",
-    "checkout_orders",
-    "checkout_order_controls",
-    "checkout_execution_jobs",
-    "checkout_report_reviews",
-    "evidence_records",
-    "ola_evidence_chain_modes",
-)
 
 
 def migrate_worker_queue_capabilities(bind, *, runtime_role="ola_runtime", worker_role="ola_worker_runtime"):
