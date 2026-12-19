@@ -191,6 +191,16 @@ def migrate_tenant_wide_rls(
                 {"role_name": role_name, "signature": signature},
             ).scalar_one():
                 raise RuntimeError(f"{role_name} lacks EXECUTE on {signature}")
+        for signature in (
+            "ola_worker.pending_job_ids(bigint, integer, integer)",
+            "ola_worker.revolut_order_candidates(text, integer)",
+            "ola_worker.pending_revolut_refund_events(integer)",
+        ):
+            if conn.execute(
+                text("SELECT has_function_privilege(:role_name, :signature, 'EXECUTE')"),
+                {"role_name": runtime_role, "signature": signature},
+            ).scalar_one():
+                raise RuntimeError(f"API runtime must not execute cross-tenant scanner {signature}")
         schema_usage = {
             runtime_role: ("public", "ola_private", "ola_auth", "ola_worker"),
             worker_role: ("public", "ola_private", "ola_auth", "ola_worker"),
