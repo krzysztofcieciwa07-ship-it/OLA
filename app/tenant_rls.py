@@ -174,7 +174,6 @@ def migrate_tenant_wide_rls(
             (runtime_role, "ola_private.trusted_tenant_id()"),
             (runtime_role, "ola_auth.resolve_api_key(text)"),
             (runtime_role, "ola_auth.api_key_identity_matches(text, text, text)"),
-            (runtime_role, "ola_worker.resolve_job_tenant(text)"),
             (worker_role, "ola_private.trusted_tenant_id()"),
             (worker_role, "ola_auth.api_key_identity_matches(text, text, text)"),
             (worker_role, "ola_worker.resolve_job_tenant(text)"),
@@ -192,6 +191,7 @@ def migrate_tenant_wide_rls(
             ).scalar_one():
                 raise RuntimeError(f"{role_name} lacks EXECUTE on {signature}")
         for signature in (
+            "ola_worker.resolve_job_tenant(text)",
             "ola_worker.pending_job_ids(bigint, integer, integer)",
             "ola_worker.revolut_order_candidates(text, integer)",
             "ola_worker.pending_revolut_refund_events(integer)",
