@@ -193,8 +193,8 @@ def migrate_tenant_wide_rls(
         # broad migration role onto a dedicated non-login, non-BYPASSRLS owner.
         conn.exec_driver_sql("GRANT ola_evidence_owner TO " + migration_role)
         conn.exec_driver_sql("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ola_evidence_owner")
-        conn.exec_driver_sql("REVOKE ALL ON SCHEMA public, ola_private FROM ola_evidence_owner")
-        conn.exec_driver_sql("GRANT USAGE ON SCHEMA public, ola_private TO ola_evidence_owner")
+        conn.exec_driver_sql("REVOKE ALL ON SCHEMA ola_private FROM ola_evidence_owner")
+        conn.exec_driver_sql("GRANT USAGE ON SCHEMA ola_private TO ola_evidence_owner")
         conn.exec_driver_sql(
             "GRANT EXECUTE ON FUNCTION ola_private.trusted_tenant_id() TO ola_evidence_owner"
         )
