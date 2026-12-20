@@ -30,6 +30,21 @@ new explicit migration.
 The API and worker must use `OLA_DATABASE_URL` with a separate runtime role.
 Grant only the required DML privileges. In particular, `evidence_records`
 should grant `SELECT, INSERT` to the runtime role, not `UPDATE`, `DELETE` or `TRUNCATE`.
+
+The migration uses `OLA_DATABASE_RUNTIME_ROLE` when set, otherwise it defaults
+to `ola_runtime`; the selected role must exist before migration. It revokes
+inherited/default
+direct grants and applies exact privileges to protected tables:
+- `evidence_records`: `SELECT, INSERT` only;
+- `ola_evidence_chain_modes`, `ola_schema_migrations`, and
+  `human_gate_memberships`: `SELECT` only;
+- `human_gate_approval_nonce_ledger`: `SELECT, INSERT` only.
+
+The V5 chain-mode state is updated only by its `SECURITY DEFINER` trigger
+functions. Human Gate membership and nonce tables retain their forced RLS
+policies. The integration fixture simulates broad default table grants before
+migration and verifies that the migration itself reduces these five tables to
+the exact runtime contract; it no longer repairs grants after migration.
 The application verifies required tables and trigger presence on startup and
 fails closed if they are missing. The migration role must not be used as the
 runtime credential.

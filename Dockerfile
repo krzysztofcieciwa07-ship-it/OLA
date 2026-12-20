@@ -164,6 +164,7 @@ COPY scripts/apply_main_ruleset.py \
      scripts/run_paid_order_worker.py \
      scripts/staging_rehearsal.py \
      scripts/staging_verify.py \
+     scripts/wait_for_postgres_schema.py \
      scripts/state_continuity_runtime.py \
      scripts/stress_runtime.py \
      scripts/verify_agent_runtime.py \
