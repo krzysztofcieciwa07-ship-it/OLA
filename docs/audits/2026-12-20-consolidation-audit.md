@@ -8,7 +8,7 @@ Repository: `krzysztofcieciwa07-ship-it/OLA`
 Audited source anchor: `c2184053e0a4ef09ad4e83335065a37e0cc5d894` (merge commit for PR #442)  
 Default branch: `main`
 
-The connected GitHub account exposes 40 owned repositories. OLA has 73 open PRs returned by the repository-scoped search; all returned entries are drafts. A wider search across accessible repository batches found one additional open PR in `quantum-ai-chatbot`. One batch of eight repositories could not be searched through the connector, so the account-wide PR count is not certified complete. OLA branch inventory spans multiple pages and contains many legacy, integration, security, revert, and experimental branch lines. No bulk branch deletion or PR merging was performed.
+The connected GitHub account exposes 40 owned repositories across two linked owner identities. The completed repository-scoped search found 75 open PRs: 73 in OLA (all drafts), one in `quantum-ai-chatbot` (draft), and one in `haikus-for-codespaces` (non-draft dependency update). The eight repositories initially rejected under the wrong owner namespace were re-queried under their actual owner; the corrected search returned the additional `haikus-for-codespaces` PR. No other open PRs were returned by the completed search. OLA branch inventory spans multiple pages and contains many legacy, integration, security, revert, and experimental branch lines. No bulk branch deletion or PR merging was performed.
 
 ## Mainline change and evidence
 
