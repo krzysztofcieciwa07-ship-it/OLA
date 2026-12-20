@@ -295,13 +295,8 @@ jobs:
         run: |
           docker inspect ola-e2e > docker-inspect.json 2>&1 || true
           docker logs ola-e2e > docker-runtime.log 2>&1 || true
-          printf '%s\\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
-          python scripts/create_runtime_evidence_manifest.py \\
-            --directory . \\
-            --output runtime-evidence-manifest.json \\
-            --commit "${OLA_SOURCE_SHA}" \\
-            --run-id "${GITHUB_RUN_ID}" \\
-            --openai-available "${OPENAI_AVAILABLE}"
+          printf '%s\n' "commit=\${OLA_SOURCE_SHA}" "run=\${GITHUB_RUN_ID}" > provenance.txt
+          python scripts/create_runtime_evidence_manifest.py --directory . --output runtime-evidence-manifest.json --commit "\${OLA_SOURCE_SHA}" --run-id "\${GITHUB_RUN_ID}" --openai-available "\${OPENAI_AVAILABLE}"
 
       - name: Upload runtime evidence
         if: always()
@@ -313,7 +308,7 @@ jobs:
             docker-runtime.log
             agent-runtime-proof.json
             business-invoice-proof.json
-            runtime-file-hashes.txt
+            runtime-evidence-manifest.json
             provenance.txt
           if-no-files-found: warn
 
