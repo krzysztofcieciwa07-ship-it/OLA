@@ -298,7 +298,7 @@ jobs:
           logs_status=success
           if ! docker inspect ola-e2e > docker-inspect.json 2>&1; then inspect_status=failed; fi
           if ! docker logs ola-e2e > docker-runtime.log 2>&1; then logs_status=failed; fi
-          printf '%s\\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
+          printf '%s\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
           INSPECT_STATUS="$inspect_status" LOGS_STATUS="$logs_status" python - <<'PY'
           import json, os
           with open("capture-status.json", "w", encoding="utf-8") as handle:
