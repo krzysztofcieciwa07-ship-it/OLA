@@ -323,6 +323,7 @@ jobs:
             business-invoice-proof.json
             runtime-evidence-manifest.json
             provenance.txt
+            capture-status.json
           if-no-files-found: warn
 
       - name: Stop deployment image
