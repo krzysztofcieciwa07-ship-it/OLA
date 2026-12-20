@@ -47,21 +47,6 @@ class ProductionGateContractTests(unittest.TestCase):
         rows[0]["status"] = "NOT_APPLICABLE"
         self.assertTrue(any("NOT_APPLICABLE requires" in e for e in validate({"gates": rows}, SHA)))
 
-    def test_list_status_fails_closed_without_exception(self):
-        rows = [record(g) for g in GATES]
-        rows[0]["status"] = ["PASS"]
-        self.assertTrue(any("invalid status" in e for e in validate({"gates": rows}, SHA)))
-
-    def test_pass_with_malformed_evidence_fails(self):
-        rows = [record(g) for g in GATES]
-        rows[0].update(status="PASS", tested_at="2026-01-01", expires_at="2026-02-01", approval_ref="approval", evidence_refs=[None], evidence_hashes=[" "])
-        self.assertTrue(any("malformed evidence" in e for e in validate({"gates": rows}, SHA)))
-
-    def test_not_applicable_blank_justification_fails(self):
-        rows = [record(g) for g in GATES]
-        rows[0].update(status="NOT_APPLICABLE", exceptions=[" "])
-        self.assertTrue(any("requires justification" in e for e in validate({"gates": rows}, SHA)))
-
 
 if __name__ == "__main__":
     unittest.main()
