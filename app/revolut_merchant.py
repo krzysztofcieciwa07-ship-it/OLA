@@ -33,10 +33,15 @@ from .models import (
     CheckoutExecutionJob, CheckoutOrder, CheckoutOrderControl,
     EvidenceRecord, RevolutEvent,
 )
+from .tenant_context import tenant_context_scope
 
 
 REVOLUT_API_VERSION = "2026-10-06"
 REVOLUT_SIGNATURE_TOLERANCE_MS = 300_000
+REFUND_DISCOVERY_LOOKBACK_SECONDS = 7 * 24 * 60 * 60
+REFUND_DISCOVERY_PAGE_SIZE = 100
+REFUND_DISCOVERY_MAX_REQUESTS = 16
+REFUND_DISCOVERY_MIN_WINDOW_MS = 1000
 _REVOLUT_HOSTS = {
     "sandbox": "sandbox-merchant.revolut.com",
     "production": "merchant.revolut.com",
@@ -590,6 +595,7 @@ def _process_revolut_refund_event(
     refund_order_id: str,
     refund_order: dict,
     first_seen_at: int | None = None,
+    expected_tenant_id: str | None = None,
 ) -> dict:
     """Apply a terminal refund notification to the original tenant-bound OLA order."""
     try:
@@ -1414,12 +1420,6 @@ def _process_revolut_refund_event(
             event_row.result_json = canonical_json(result)
             db.commit()
         return result
-
-
-    REFUND_DISCOVERY_LOOKBACK_SECONDS = 7 * 24 * 60 * 60
-    REFUND_DISCOVERY_PAGE_SIZE = 100
-    REFUND_DISCOVERY_MAX_REQUESTS = 16
-    REFUND_DISCOVERY_MIN_WINDOW_MS = 1000
 
 
 def _merchant_datetime_from_ms(timestamp_ms: int) -> str:
