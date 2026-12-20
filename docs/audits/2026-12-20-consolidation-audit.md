@@ -8,7 +8,7 @@ Repository: `krzysztofcieciwa07-ship-it/OLA`
 Audited source anchor: `c2184053e0a4ef09ad4e83335065a37e0cc5d894` (merge commit for PR #442)  
 Default branch: `main`
 
-The connected GitHub account exposes 40 owned repositories across two linked owner identities. The completed repository-scoped search found 75 open PRs: 73 in OLA (all drafts), one in `quantum-ai-chatbot` (draft), and one in `haikus-for-codespaces` (non-draft dependency update). The eight repositories initially rejected under the wrong owner namespace were re-queried under their actual owner; the corrected search returned the additional `haikus-for-codespaces` PR. No other open PRs were returned by the completed search. OLA branch inventory spans multiple pages and contains many legacy, integration, security, revert, and experimental branch lines. No bulk branch deletion or PR merging was performed.
+The connected GitHub context exposes 40 repositories under `krzys167-crypto`, plus two confirmed repositories under `krzysztofcieciwa07-ship-it` (`OLA` and `quantum-ai-chatbot`): at least 42 identified repositories across two owner identities. Repository-scoped searches returned 152 open PRs at the time of this update: 77 across the 40-repository `krzys167-crypto` inventory, and 75 across the second namespace (74 in canonical `krzysztofcieciwa07-ship-it/OLA`, including this documentation PR #443, plus one in `quantum-ai-chatbot`). The 40-repository inventory includes `krzys167-crypto/OLA`, which is explicitly a fork and has 10 open PRs of its own. These counts describe the repositories identified through the connected context; they are not a claim that every possible organization or collaborator repository was enumerated. OLA branch inventory spans multiple pages and contains many legacy, integration, security, revert, and experimental branch lines. No bulk branch deletion or PR merging was performed.
 
 ## Mainline change and evidence
 
@@ -41,11 +41,20 @@ This proves a bounded deterministic test-container flow, not production operatio
 ## Pull-request consolidation
 
 - **#442 — merged.** Evidence-manifest fix is on main. Review was self-approved; future production changes require independent review.
+- **Legacy fork `krzys167-crypto/OLA` — not canonical.** GitHub marks it as a fork; its `main` points to `d2dd11c8dd964d4c846bcab4e74b2d02b77a9f4a` (created 2026-10-28), materially behind the canonical non-fork repository. It has 10 open PRs. Do not treat its branch/PR set as part of the current release train; cherry-pick only individually reviewed changes after exact diff and provenance checks.
 - **#433 — open draft.** Exact-head workflow runs reported success, but the PR has no submitted reviews. Keep draft until independent review and exact-head checks are revalidated.
 - **#434 — open P0 security draft.** Latest head `d4e7f656a7db9b36557c0cc468089c41ac8f80c5`; base SHA `3090e9f4c108127e7cb1399a59293ede15e418bf` is behind the audited mainline. No workflow runs were returned for that exact head and no submitted reviews exist. Its manual RLS proof is limited to a disposable child branch with synthetic data; the actual Python migration command, DELETE isolation, full app integration, and independent security review remain unverified. Rebase and rerun before considering integration.
 - **#440 — open draft, not mergeable.** 577 commits and 204 changed files, based on `integration/release-guarded-flow-20261026`, not main. Do not merge as a single consolidation unit.
 - **#436 — open P0/security/release draft.** Revert candidate for the production-gate manifest change; requires explicit analysis against current main before any action.
 - **#40, #60, #64, #362, #368 and other integration/security drafts** remain separate candidates. Do not bulk-merge overlapping stacks. Compare each against main, identify shared dependencies, and select one canonical release train.
+
+## Repository identity and duplicate project surface
+
+There are two distinct repositories named OLA:
+- Canonical non-fork: `krzysztofcieciwa07-ship-it/OLA`, repository ID `1328264236`, main at `c2184053e0a4ef09ad4e83335065a37e0cc5d894`.
+- Legacy fork: `krzys167-crypto/OLA`, repository ID `1398910353`, `fork=true`, main at `d2dd11c8dd964d4c846bcab4e74b2d02b77a9f4a`.
+
+This split is a major source of operational ambiguity. Deployment, release evidence, and new PRs must target the canonical non-fork repository. The fork should remain untouched until its open changes are classified; do not bulk-sync or delete it.
 
 ## Deployment and database
 
