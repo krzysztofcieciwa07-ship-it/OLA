@@ -77,7 +77,7 @@ def main() -> int:
         openai_available=args.openai_available == "true",
     )
     output = Path(args.output)
-    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"status": manifest["status"], "output": str(output), "missing_required": manifest["missing_required"]}, sort_keys=True))
     return 0 if manifest["status"] != "INCOMPLETE" else 1
 
