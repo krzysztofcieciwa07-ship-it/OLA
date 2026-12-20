@@ -109,3 +109,13 @@ def test_manifest_rejects_provenance_identity_mismatch(tmp_path: Path):
     manifest = build_manifest(tmp_path, commit=COMMIT, run_id=RUN_ID, openai_available=False)
     assert manifest["status"] == "INCOMPLETE"
     assert manifest["checks"]["provenance.txt"]["reason"] == "PROVENANCE_IDENTITY_MISMATCH"
+
+
+def test_manifest_rejects_provenance_with_literal_backslash_newlines(tmp_path: Path):
+    write_valid_bundle(tmp_path)
+    (tmp_path / "provenance.txt").write_text(
+        f"commit={COMMIT}\\\\nrun={RUN_ID}\\\\n", encoding="utf-8"
+    )
+    manifest = build_manifest(tmp_path, commit=COMMIT, run_id=RUN_ID, openai_available=False)
+    assert manifest["status"] == "INCOMPLETE"
+    assert manifest["checks"]["provenance.txt"]["reason"] == "PROVENANCE_IDENTITY_MISMATCH"
