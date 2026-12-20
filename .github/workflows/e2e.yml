@@ -293,9 +293,22 @@ jobs:
       - name: Capture runtime proof artifact
         if: always()
         run: |
-          docker inspect ola-e2e > docker-inspect.json 2>&1 || true
-          docker logs ola-e2e > docker-runtime.log 2>&1 || true
-          printf '%s\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
+          set -u
+          inspect_status=success
+          logs_status=success
+          if ! docker inspect ola-e2e > docker-inspect.json 2>&1; then inspect_status=failed; fi
+          if ! docker logs ola-e2e > docker-runtime.log 2>&1; then logs_status=failed; fi
+          printf '%s\\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
+          INSPECT_STATUS="$inspect_status" LOGS_STATUS="$logs_status" python - <<'PY'
+          import json, os
+          with open("capture-status.json", "w", encoding="utf-8") as handle:
+              json.dump({
+                  "commit": os.environ["OLA_SOURCE_SHA"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+                  "docker_inspect": os.environ["INSPECT_STATUS"],
+                  "docker_logs": os.environ["LOGS_STATUS"],
+              }, handle, sort_keys=True)
+          PY
           python scripts/create_runtime_evidence_manifest.py --directory . --output runtime-evidence-manifest.json --commit "${OLA_SOURCE_SHA}" --run-id "${GITHUB_RUN_ID}" --openai-available "${OPENAI_AVAILABLE}"
 
       - name: Upload runtime evidence
@@ -310,6 +323,7 @@ jobs:
             business-invoice-proof.json
             runtime-evidence-manifest.json
             provenance.txt
+            capture-status.json
           if-no-files-found: warn
 
       - name: Stop deployment image
