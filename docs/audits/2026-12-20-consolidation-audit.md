@@ -14,7 +14,7 @@ The connected GitHub context exposes 40 repositories under `krzys167-crypto`, pl
 
 PR #442, “Fail closed on incomplete runtime evidence bundles”, was merged at `c2184053e0a4ef09ad4e83335065a37e0cc5d894`. It adds a runtime evidence manifest with SHA-256 hashes, distinguishes optional OpenAI credential skips from missing required artifacts, and fails closed on missing required evidence.
 
-PR #442 had one APPROVED review, submitted by the repository owner account itself. This is not an independent review and must not be treated as one.
+PR #442 had one APPROVED review, submitted by the repository owner account itself. This is not an independent review and must not be treated as one. GitHub's branch/commit metadata also reports the merge commit as unsigned (`verified=false`, reason `unsigned`). The successful CI runs do not repair that provenance/signature gap.
 
 GitHub Actions on the merge commit reported successful runs for the E2E gate, local staging rehearsal, supply-chain evidence gate, Python CI, production gate contract, PostgreSQL paid-order contract, runtime stress, provenance mutation, CodeQL, and related project gates.
 
