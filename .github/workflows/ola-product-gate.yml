@@ -23,7 +23,7 @@ jobs:
     env:
       OPENAI_AVAILABLE: ${{ secrets.OPENAI_API_KEY != '' }}
       OLA_LLM_MODE: deterministic
-      OLA_LLM_MODEL: gpt-5.6-luna
+      OLA_LLM_MODEL: gpt-6-luna
     steps:
       - name: Checkout exact PR head source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
