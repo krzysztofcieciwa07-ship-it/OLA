@@ -1837,7 +1837,7 @@ def test_revolut_order_list_discovery_fetches_full_refund_when_summary_omits_par
     assert detail_calls == [refund_order_id, seed["provider_order_id"]]
 
 
-def test_revolut_order_list_discovery_remembers_unbound_foreign_refund(monkeypatch):
+def test_revolut_order_list_discovery_ignores_unbound_foreign_refund_without_tenant_write(monkeypatch):
     _enable_webhook_secrets(monkeypatch, stub_discovery=False)
     now = int(time.time())
     _seed_order(state="PAID_PENDING_REVIEW")
@@ -1880,15 +1880,19 @@ def test_revolut_order_list_discovery_remembers_unbound_foreign_refund(monkeypat
         event = db.scalar(select(RevolutEvent).where(
             RevolutEvent.event_key == f"revolut:{refund_order_id}:REFUND_FINAL"
         ))
-    assert event is not None
-    assert event.status == "COMPLETED"
-    assert json.loads(event.result_json)["reason"] == "REFUND_NOT_BOUND_TO_OLA_ORDER"
+    # The provider order has no OLA tenant binding. Persisting it in the
+    # tenant-owned inbox would invent ownership and violate tenant isolation.
+    assert event is None
 
     second = revolut_merchant._discover_missing_revolut_refunds(
         now=now, limit=5, max_requests=16,
     )
-    assert second["results"] == []
-    assert detail_calls == [refund_order_id]
+    assert second["results"] == [{
+        "status": "IGNORED",
+        "provider_order_id": refund_order_id,
+        "source": "ORDER_LIST_RECONCILIATION",
+    }]
+    assert detail_calls == [refund_order_id, refund_order_id]
 
 
 @pytest.mark.parametrize("provider_state", ["processing", "authorised"])

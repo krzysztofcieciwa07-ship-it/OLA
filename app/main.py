@@ -693,7 +693,7 @@ def create_revolut_checkout_session(
         except Exception as exc:
             raise HTTPException(
                 status_code=503,
-                detail="Revolut order state is unavailable; checkout link reuse is blocked",
+                detail="Revolut order state is unavailable; payment link reuse is blocked",
             ) from exc
         if provider_state.get("status") in {"CHECKOUT_CANCELLED", "CHECKOUT_FAILED"}:
             raise HTTPException(

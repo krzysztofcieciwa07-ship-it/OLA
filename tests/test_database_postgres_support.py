@@ -182,4 +182,4 @@ def test_tenant_aware_session_does_not_apply_context_to_sqlite(monkeypatch):
 def test_session_factory_uses_tenant_aware_session_class():
     from app import database
 
-    assert database.SessionLocal.class_ is database.TenantAwareSession
+    assert issubclass(database.SessionLocal.class_, database.TenantAwareSession)

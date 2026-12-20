@@ -2203,6 +2203,22 @@ def process_revolut_event(payload: bytes, timestamp_header: str | None,
 
     metadata = provider_order.get("metadata")
     merchant_data = provider_order.get("merchant_order_data")
+    has_ola_metadata = isinstance(metadata, dict) and any(
+        key in metadata for key in ("tenant_id", "ola_order_id")
+    )
+    has_merchant_reference = (
+        isinstance(merchant_data, dict)
+        and isinstance(merchant_data.get("reference"), str)
+        and bool(merchant_data["reference"].strip())
+    )
+    has_webhook_reference = (
+        isinstance(raw_ext_ref, str) and bool(raw_ext_ref.strip())
+    )
+    # This Merchant account can serve other products. A fully unbound provider
+    # order is unrelated and must not be written to an OLA tenant inbox. Partial
+    # or malformed OLA binding still falls through to strict validation below.
+    if not has_ola_metadata and not has_merchant_reference and not has_webhook_reference:
+        return {"status": "IGNORED", "event_type": event_type}
     tenant_id = metadata.get("tenant_id") if isinstance(metadata, dict) else None
     ola_order_id = metadata.get("ola_order_id") if isinstance(metadata, dict) else None
     merchant_reference = merchant_data.get("reference") if isinstance(merchant_data, dict) else None
