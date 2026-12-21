@@ -13,10 +13,10 @@ on:
       - "tests/test_agent_runtime.py"
       - "tests/test_nina_chat_surface.py"
       - "tests/test_nina_run_endpoint_contract.py"
-      - "app/agent_runtime.py"
-      - "app/chat_runtime.py"
-      - "web/index.html"
+      - "app/**"
+      - "web/**"
       - "scripts/bootstrap_local_tenant.py"
+      - "scripts/verify_agent_runtime.py"
       - "tests/test_chat_runtime.py"
       - "tests/test_desktop_launcher_contract.py"
       - ".github/workflows/ola-workstation-installer-v2.yml"
@@ -31,10 +31,10 @@ on:
       - "tests/test_agent_runtime.py"
       - "tests/test_nina_chat_surface.py"
       - "tests/test_nina_run_endpoint_contract.py"
-      - "app/agent_runtime.py"
-      - "app/chat_runtime.py"
-      - "web/index.html"
+      - "app/**"
+      - "web/**"
       - "scripts/bootstrap_local_tenant.py"
+      - "scripts/verify_agent_runtime.py"
       - ".github/workflows/ola-workstation-installer-v2.yml"
       - "tests/test_workstation_source_guard.py"
       - "tests/test_chat_runtime.py"
@@ -118,7 +118,11 @@ jobs:
             # prevents a test artifact from being a runnable release binary.
             "OLA_RELEASE_SHA=0000000000000000000000000000000000000000" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
-          Write-Host "OLA_RELEASE_SHA_POLICY=VERIFIED"
+          if ($env:GITHUB_EVENT_NAME -eq "push") {
+            Write-Host "OLA_RELEASE_SHA_POLICY=SIGNED_MAIN_VERIFIED"
+          } else {
+            Write-Host "OLA_RELEASE_SHA_POLICY=PR_NON_RUNNABLE_PIN"
+          }
 
       - name: Build self-contained OLA desktop launcher
         shell: pwsh
