@@ -176,6 +176,56 @@ function Save-SourceTreeDigest([string]$Digest, [string]$CommitSha) {
     $script:Secrets.SourceTreeSha = $CommitSha
 }
 
+function Get-GitBlobSha1([string]$FilePath) {
+    $fileBytes = [System.IO.File]::ReadAllBytes($FilePath)
+    $header = [System.Text.Encoding]::ASCII.GetBytes("blob " + $fileBytes.Length)
+    $objectBytes = New-Object byte[] ($header.Length + 1 + $fileBytes.Length)
+    [Array]::Copy($header, 0, $objectBytes, 0, $header.Length)
+    $objectBytes[$header.Length] = 0
+    [Array]::Copy($fileBytes, 0, $objectBytes, $header.Length + 1, $fileBytes.Length)
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    try {
+        $digest = $sha1.ComputeHash($objectBytes)
+    } finally {
+        $sha1.Dispose()
+    }
+    return ([BitConverter]::ToString($digest)).Replace('-', '').ToLowerInvariant()
+}
+
+function Assert-SourceMatchesGitTree([string]$SourceRoot, [string]$TreeSha, [hashtable]$Headers) {
+    $treeUrl = "https://api.github.com/repos/$Repo/git/trees/$TreeSha?recursive=1"
+    $treeResponse = Invoke-RestMethod -Uri $treeUrl -Headers $Headers -TimeoutSec 60
+    if ($treeResponse.truncated -eq $true) {
+        throw "GitHub returned a truncated source tree; refusing an incomplete source verification."
+    }
+
+    $expected = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+    foreach ($entry in $treeResponse.tree) {
+        if ($entry.type -eq "blob") {
+            $expected.Add([string]$entry.path, [string]$entry.sha)
+        }
+    }
+
+    $localFiles = Get-ChildItem -Path $SourceRoot -File -Recurse -Force
+    foreach ($file in $localFiles) {
+        $relative = $file.FullName.Substring($SourceRoot.Length).TrimStart('\', '/').Replace('\', '/')
+        if (-not $expected.ContainsKey($relative)) {
+            throw "Downloaded source contains a file not present in the signed Git tree: $relative"
+        }
+        $actualBlobSha = Get-GitBlobSha1 $file.FullName
+        if ($actualBlobSha -ne $expected[$relative]) {
+            throw "Downloaded source file does not match the signed Git blob: $relative"
+        }
+        [void]$expected.Remove($relative)
+    }
+
+    if ($expected.Count -gt 0) {
+        $missing = $expected.Keys | Select-Object -First 1
+        throw "Downloaded source is missing a signed Git blob: $missing"
+    }
+    Write-Status "SHA-1 Git bloby wszystkich plików są zgodne z podpisanym drzewem $TreeSha."
+}
+
 function Get-VerifiedSource {
     $releaseSha = [string]$env:OLA_LAUNCHER_RELEASE_SHA
     if ($releaseSha -notmatch '^[0-9a-f]{40}$') {
@@ -247,6 +297,7 @@ function Get-VerifiedSource {
     New-Item -ItemType Directory -Force -Path $sourceParent | Out-Null
     Move-Item -Path $top.FullName -Destination $sourceRoot
     Remove-Item -Recurse -Force $extractRoot
+    Assert-SourceMatchesGitTree $sourceRoot ([string]$metadata.commit.tree.sha) $headers
     $treeDigest = Get-SourceTreeDigest $sourceRoot
     Save-SourceTreeDigest $treeDigest $releaseSha
     Set-Content -Path $SourceShaPath -Value $releaseSha -Encoding ASCII
