@@ -30,6 +30,8 @@ The API key, API-key pepper, and V4/V5 evidence key material are generated local
 
 %LOCALAPPDATA%\OLA-di-OS\secrets.dpapi.json
 
+The launcher log is stored separately at %LOCALAPPDATA%\OLA-di-OS\launcher.log (with one rotated backup). It does not include the raw API key or evidence key material.
+
 The raw API key is passed to the browser in a URL fragment. The page reads it into the password field and immediately removes the fragment from browser history. The key is not stored in localStorage.
 
 ## Controls
