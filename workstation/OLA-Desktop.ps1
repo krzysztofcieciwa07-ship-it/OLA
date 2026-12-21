@@ -1,0 +1,369 @@
+param()
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$Repo = "krzysztofcieciwa07-ship-it/OLA"
+$ExpectedAuthor = "krzys167-crypto"
+$Model = "qwen2.5:0.5b-instruct"
+$Port = 8000
+$DataRoot = Join-Path $env:LOCALAPPDATA "OLA-di-OS"
+$ProgramRoot = Join-Path $env:LOCALAPPDATA "Programs\OLA-di-OS"
+$InstalledExe = Join-Path $ProgramRoot "OLA-Desktop.exe"
+$SecretsPath = Join-Path $DataRoot "secrets.dpapi.json"
+$SourceShaPath = Join-Path $DataRoot "source.sha"
+$DesktopFolder = [Environment]::GetFolderPath("Desktop")
+$DesktopShortcut = Join-Path $DesktopFolder "OLA di-OS.lnk"
+$StopShortcut = Join-Path $DesktopFolder "OLA di-OS - Zatrzymaj.lnk"
+$Action = if ($env:OLA_DESKTOP_ACTION) { $env:OLA_DESKTOP_ACTION } else { "--open" }
+
+function Write-Status([string]$Message) {
+    Write-Output "[OLA] $Message"
+}
+
+function New-RandomHex([int]$ByteCount = 32) {
+    $bytes = New-Object byte[] $ByteCount
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return ([BitConverter]::ToString($bytes)).Replace("-", "").ToLowerInvariant()
+}
+
+function New-RandomBase64([int]$ByteCount = 32) {
+    $bytes = New-Object byte[] $ByteCount
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [Convert]::ToBase64String($bytes)
+}
+
+function Protect-LocalValue([string]$Value) {
+    $secure = ConvertTo-SecureString -String $Value -AsPlainText -Force
+    return ConvertFrom-SecureString -SecureString $secure
+}
+
+function Unprotect-LocalValue([string]$CipherText) {
+    $secure = ConvertTo-SecureString -String $CipherText
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+    } finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+        $secure.Dispose()
+    }
+}
+
+function Get-LocalSecrets {
+    if (Test-Path $SecretsPath) {
+        $record = Get-Content -Path $SecretsPath -Raw | ConvertFrom-Json
+        if ($record.schema -ne "ola-desktop-secrets/v1" -or
+            -not $record.api_key_protected -or
+            -not $record.pepper_protected -or
+            -not $record.v4_key_b64_protected -or
+            -not $record.v5_key_b64_protected -or
+            -not $record.tenant_id) {
+            throw "Local OLA secret record is malformed; refusing to replace it automatically."
+        }
+        return @{
+            ApiKey = Unprotect-LocalValue $record.api_key_protected
+            Pepper = Unprotect-LocalValue $record.pepper_protected
+            V4KeyB64 = Unprotect-LocalValue $record.v4_key_b64_protected
+            V5KeyB64 = Unprotect-LocalValue $record.v5_key_b64_protected
+            TenantId = [string]$record.tenant_id
+        }
+    }
+
+    $apiKey = New-RandomHex 32
+    $pepper = New-RandomHex 32
+    $v4KeyB64 = New-RandomBase64 32
+    $v5KeyB64 = New-RandomBase64 32
+    $tenantId = [guid]::NewGuid().ToString()
+    $record = [ordered]@{
+        schema = "ola-desktop-secrets/v1"
+        api_key_protected = Protect-LocalValue $apiKey
+        pepper_protected = Protect-LocalValue $pepper
+        v4_key_b64_protected = Protect-LocalValue $v4KeyB64
+        v5_key_b64_protected = Protect-LocalValue $v5KeyB64
+        tenant_id = $tenantId
+    }
+    New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+    $record | ConvertTo-Json -Depth 4 | Set-Content -Path $SecretsPath -Encoding UTF8
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $grant = $identity + ":(F)"
+    & icacls.exe $SecretsPath /inheritance:r /grant:r $grant | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -Force $SecretsPath -ErrorAction SilentlyContinue
+        throw "Could not restrict permissions on the local DPAPI secret file."
+    }
+    Write-Status "Utworzono lokalną tożsamość API; sekret jest chroniony przez DPAPI."
+    return @{
+        ApiKey = $apiKey
+        Pepper = $pepper
+        V4KeyB64 = $v4KeyB64
+        V5KeyB64 = $v5KeyB64
+        TenantId = $tenantId
+    }
+}
+
+function Ensure-Docker {
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        $candidate = Join-Path $env:ProgramFiles "Docker\Docker\resources\bin\docker.exe"
+        if (Test-Path $candidate) {
+            $env:PATH = (Split-Path $candidate) + [IO.Path]::PathSeparator + $env:PATH
+        } else {
+            throw "Docker CLI is not installed. Install Docker Desktop, then start OLA again."
+        }
+    }
+
+    $desktopExe = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
+    $ready = $false
+    for ($i = 0; $i -lt 3; $i++) {
+        & docker info --format "{{.ServerVersion}}" *> $null
+        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+        if ($i -eq 0 -and (Test-Path $desktopExe)) {
+            Write-Status "Uruchamiam Docker Desktop..."
+            Start-Process -FilePath $desktopExe | Out-Null
+        }
+        Start-Sleep -Seconds 5
+    }
+    if (-not $ready) {
+        for ($i = 0; $i -lt 36; $i++) {
+            & docker info --format "{{.ServerVersion}}" *> $null
+            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            Start-Sleep -Seconds 5
+        }
+    }
+    if (-not $ready) {
+        throw "Docker Desktop is installed but its engine did not become ready."
+    }
+
+    & docker compose version *> $null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Docker Compose v2 is required. Update Docker Desktop and retry."
+    }
+    Write-Status "Docker Engine i Compose są dostępne."
+}
+
+function Get-VerifiedSource {
+    if ((Test-Path $SourceShaPath)) {
+        $savedSha = (Get-Content $SourceShaPath -Raw).Trim()
+        if ($savedSha -match '^[0-9a-f]{40}$') {
+            $savedRoot = Join-Path (Join-Path $DataRoot "source") $savedSha
+            if (Test-Path (Join-Path $savedRoot "deploy\desktop\compose.yaml")) {
+                Write-Status "Używam przypiętego źródła OLA $savedSha."
+                return @{ Sha = $savedSha; Root = $savedRoot }
+            }
+        }
+        throw "Saved OLA source pin is malformed or its source directory is missing. Refusing silent recovery."
+    }
+
+    Write-Status "Pobieram metadane źródła OLA i sprawdzam podpis commita..."
+    $headers = @{
+        Accept = "application/vnd.github+json"
+        "X-GitHub-Api-Version" = "2022-11-28"
+        "User-Agent" = "OLA-di-OS-Desktop"
+    }
+    $metadataUrl = "https://api.github.com/repos/$Repo/commits/main"
+    $metadata = Invoke-RestMethod -Uri $metadataUrl -Headers $headers -TimeoutSec 30
+    $sha = [string]$metadata.sha
+    $author = [string]$metadata.author.login
+    $verification = $metadata.commit.verification
+    if ($sha -notmatch '^[0-9a-f]{40}$' -or
+        $author -ne $ExpectedAuthor -or
+        $verification.verified -ne $true -or
+        $verification.reason -ne "valid") {
+        throw "Current OLA main commit is not signed and verified by the expected repository author; installation is blocked."
+    }
+
+    $sourceRoot = Join-Path (Join-Path $DataRoot "source") $sha
+    if (-not (Test-Path (Join-Path $sourceRoot "deploy\desktop\compose.yaml"))) {
+        $downloads = Join-Path $DataRoot "downloads"
+        $extractRoot = Join-Path $DataRoot ("extract-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force -Path $downloads, $extractRoot | Out-Null
+        $archivePath = Join-Path $downloads "$sha.zip"
+        $archiveUrl = "https://api.github.com/repos/$Repo/zipball/$sha"
+        Write-Status "Pobieram dokładny, podpisany commit $sha..."
+        Invoke-WebRequest -Uri $archiveUrl -Headers $headers -OutFile $archivePath -UseBasicParsing -TimeoutSec 120
+        Expand-Archive -Path $archivePath -DestinationPath $extractRoot -Force
+        $top = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
+        if (-not $top -or -not (Test-Path (Join-Path $top.FullName "deploy\desktop\compose.yaml"))) {
+            throw "Downloaded source archive does not contain the expected OLA desktop Compose contract."
+        }
+        New-Item -ItemType Directory -Force -Path (Split-Path $sourceRoot) | Out-Null
+        Move-Item -Path $top.FullName -Destination $sourceRoot
+        Remove-Item -Recurse -Force $extractRoot
+    }
+    Set-Content -Path $SourceShaPath -Value $sha -Encoding ASCII
+    return @{ Sha = $sha; Root = $sourceRoot }
+}
+
+function Invoke-Compose([string[]]$ComposeArgs) {
+    $composeFile = Join-Path $script:SourceRoot "deploy\desktop\compose.yaml"
+    & docker compose -p "ola-dios" -f $composeFile --project-directory $script:SourceRoot @ComposeArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Docker Compose failed (exit $LASTEXITCODE): docker compose $($ComposeArgs -join ' ')"
+    }
+}
+
+function Ensure-DesktopShortcut {
+    New-Item -ItemType Directory -Force -Path $ProgramRoot | Out-Null
+    $sourceExe = $env:OLA_LAUNCHER_EXE
+    if (-not $sourceExe -or -not (Test-Path $sourceExe)) {
+        throw "The OLA desktop executable path was not supplied by its launcher."
+    }
+    $same = $false
+    if (Test-Path $InstalledExe) {
+        $same = ((Get-Item $InstalledExe).FullName -eq (Get-Item $sourceExe).FullName)
+    }
+    if (-not $same) {
+        Copy-Item -Path $sourceExe -Destination $InstalledExe -Force
+        Write-Status "Zainstalowano OLA-Desktop.exe w profilu bieżącego użytkownika."
+    }
+
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($DesktopShortcut)
+    $shortcut.TargetPath = $InstalledExe
+    $shortcut.Arguments = "--open"
+    $shortcut.WorkingDirectory = $ProgramRoot
+    $shortcut.Description = "Uruchom lokalne OLA di-OS"
+    $shortcut.IconLocation = "$InstalledExe,0"
+    $shortcut.Save()
+
+    $stop = $shell.CreateShortcut($StopShortcut)
+    $stop.TargetPath = $InstalledExe
+    $stop.Arguments = "--stop"
+    $stop.WorkingDirectory = $ProgramRoot
+    $stop.Description = "Zatrzymaj OLA di-OS bez usuwania danych"
+    $stop.IconLocation = "$InstalledExe,0"
+    $stop.Save()
+}
+
+function Open-Ola {
+    $url = "http://127.0.0.1:$Port/#api_key=$($script:Secrets.ApiKey)"
+    Start-Process -FilePath $url | Out-Null
+}
+
+try {
+    New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+
+    if ($Action -eq "--stop") {
+        Ensure-Docker
+        & docker stop ola-app ola-ollama *> $null
+        Write-Status "Zatrzymano OLA i Ollama. Dane oraz modele pozostają zachowane."
+        exit 0
+    }
+
+    Ensure-Docker
+    $script:Secrets = Get-LocalSecrets
+    $source = Get-VerifiedSource
+    $script:SourceRoot = $source.Root
+    $env:OLA_SOURCE_SHA = $source.Sha
+    $env:OLA_API_KEY_PEPPER = $script:Secrets.Pepper
+    $env:OLA_EVIDENCE_V4_KEYRING_JSON = (@{ "local-v4" = $script:Secrets.V4KeyB64 } | ConvertTo-Json -Compress)
+    $env:OLA_EVIDENCE_V5_KEYRING_JSON = (@{ "local-v5" = $script:Secrets.V5KeyB64 } | ConvertTo-Json -Compress)
+
+    Write-Status "Buduję/uruchamiam OLA i lokalny model $Model..."
+    Invoke-Compose @("up", "-d", "--build")
+
+    $modelList = & docker exec ola-ollama ollama list 2>&1
+    if ($LASTEXITCODE -ne 0 -or ($modelList -notmatch [regex]::Escape($Model))) {
+        Write-Status "Pobieram lokalny model $Model (pierwsze uruchomienie może potrwać dłużej)..."
+        & docker exec ola-ollama ollama pull $Model
+        if ($LASTEXITCODE -ne 0) { throw "Ollama could not download the pinned local model $Model." }
+    }
+
+    $ready = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        try {
+            $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 4
+            if ($health.core_status -eq "READY" -and
+                $health.source_commit -eq $source.Sha -and
+                @($health.failed_checks).Count -eq 0) {
+                $ready = $true
+                break
+            }
+        } catch { }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $ready) {
+        throw "OLA /readyz did not confirm READY for exact source SHA $($source.Sha)."
+    }
+    Write-Status "Backend OLA zgłasza READY dla commita $($source.Sha)."
+
+    $env:OLA_BOOTSTRAP_TENANT_ID = $script:Secrets.TenantId
+    $env:OLA_BOOTSTRAP_API_KEY = $script:Secrets.ApiKey
+    Invoke-Compose @(
+        "exec", "-T",
+        "-e", "OLA_BOOTSTRAP_TENANT_ID",
+        "-e", "OLA_BOOTSTRAP_API_KEY",
+        "ola", "python", "scripts/bootstrap_local_tenant.py"
+    )
+    Remove-Item Env:OLA_BOOTSTRAP_TENANT_ID -ErrorAction SilentlyContinue
+    Remove-Item Env:OLA_BOOTSTRAP_API_KEY -ErrorAction SilentlyContinue
+
+    $chatBody = @{
+        messages = @(@{ role = "user"; content = "Odpowiedz dokładnie: OLA_LOCAL_CHAT_READY" })
+    } | ConvertTo-Json -Depth 6
+    $headers = @{ "X-API-Key" = $script:Secrets.ApiKey }
+    $chat = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/chat" -Method Post -Headers $headers -ContentType "application/json" -Body $chatBody -TimeoutSec 90
+    if ($chat.status -ne "COMPLETED_UNVERIFIED" -or -not $chat.message -or $chat.provider -ne "ollama") {
+        throw "NINA local chat smoke test did not return COMPLETED_UNVERIFIED from Ollama."
+    }
+
+    $ninaTask = "Calculate 17 * 23 and return the exact verified result 391."
+    $ninaBody = @{
+        task = $ninaTask
+        requested_tools = @("safe_expression", "llm_agent")
+    } | ConvertTo-Json -Depth 6
+    $nina = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/nina-run" -Method Post -Headers $headers -ContentType "application/json" -Body $ninaBody -TimeoutSec 180
+    if ($nina.nina.status -ne "VERIFIED" -or
+        $nina.igor.status -ne "VERIFIED" -or
+        $nina.provenance.status -ne "VERIFIED" -or
+        $nina.replay_verification.status -ne "VERIFIED" -or
+        $nina.status_fields.HUMAN_GATE -ne "REVIEW" -or
+        $nina.human_gate.status -ne "BLOCK") {
+        throw "NINA/IGOR runtime smoke test did not return verified evidence with the Human Gate still blocked."
+    }
+
+    $verifyArgs = @(
+        "exec", "-T", "ola", "python", "scripts/verify_agent_runtime.py",
+        "--tenant-id", $script:Secrets.TenantId,
+        "--run-id", $nina.run_id,
+        "--expected-commit", $source.Sha,
+        "--expected-task", $ninaTask,
+        "--expected-result", "391",
+        "--expected-provider", "ollama",
+        "--expected-model", $Model,
+        "--expected-invocation-type", "real_llm"
+    )
+    Invoke-Compose $verifyArgs
+
+    $proof = [ordered]@{
+        schema = "ola-desktop-smoke/v1"
+        source_commit = $source.Sha
+        health = "VERIFIED"
+        readiness = "VERIFIED"
+        chat = "VERIFIED"
+        chat_provider = $chat.provider
+        chat_model = $chat.model
+        nina = "VERIFIED"
+        igor = "VERIFIED"
+        provenance = "VERIFIED"
+        replay = "VERIFIED"
+        human_gate = "REVIEW"
+        run_id = $nina.run_id
+        checked_at_utc = [DateTime]::UtcNow.ToString("o")
+    }
+    $proof | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $DataRoot "last-smoke-proof.json") -Encoding UTF8
+
+    Ensure-DesktopShortcut
+    Write-Status "NINA odpowiada przez lokalny Ollama. Otwieram panel OLA."
+    Open-Ola
+    Write-Status "OLA di-OS uruchomiona. Skrót znajduje się na pulpicie."
+    exit 0
+}
+catch {
+    $message = $_.Exception.Message
+    Write-Output "[BLOCKED] $message"
+    Write-Output "[INFO] Log i dane lokalne: $DataRoot"
+    exit 1
+}
