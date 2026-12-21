@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The desktop launcher starts the local OLA runtime and opens its web interface in the default browser. It is a local application, not a hosted SaaS endpoint.
+The desktop launcher starts the local OLA runtime and opens its web interface in a standalone Edge/Chrome app window when one of those browsers is installed; otherwise it uses the default browser. It is a local application, not a hosted SaaS endpoint.
 
 ## Runtime layout
 
