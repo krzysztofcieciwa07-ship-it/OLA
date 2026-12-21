@@ -97,14 +97,3 @@ jobs:
           Write-Host "OLA_DESKTOP_EXE=VERIFIED"
           Write-Host "OLA_DESKTOP_SHA256=$hash"
           Write-Host "OLA_DESKTOP_SIZE=$((Get-Item 'build-OLA-Desktop.exe').Length)"
-
-      - name: Upload Windows launcher artifact
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: OLA-Desktop-Windows-${{ github.event.pull_request.head.sha || github.sha }}
-          path: |
-            build-OLA-Desktop.exe
-            OLA-Desktop.sha256
-          if-no-files-found: error
-          retention-days: 30
