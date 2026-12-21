@@ -64,6 +64,6 @@ def test_workstation_verifier_selects_the_actual_run_evidence_directory():
 
 def test_workstation_readme_uses_the_real_script_path_and_states_its_scope():
     readme = (SCRIPT.parent / "README.md").read_text(encoding="utf-8")
-    assert ".\\\\workstation\\\\OLA-Workstation.ps1" in readme
+    assert ".\\workstation\\OLA-Workstation.ps1" in readme
     assert ".OLA-Workstation.ps1" not in readme
     assert "does not create a desktop shortcut" in readme.lower()
