@@ -1,14 +1,17 @@
-name: OLA Workstation Installer v2
+name: OLA Workstation Verification Kit
 
 on:
   push:
     branches: [main]
     paths:
       - "workstation/OLA-Workstation.ps1"
+      - "workstation/verify.ps1"
       - ".github/workflows/ola-workstation-installer-v2.yml"
+      - "tests/test_workstation_source_guard.py"
   pull_request:
     paths:
       - "workstation/OLA-Workstation.ps1"
+      - "workstation/verify.ps1"
       - ".github/workflows/ola-workstation-installer-v2.yml"
       - "tests/test_workstation_source_guard.py"
   workflow_dispatch:
@@ -17,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  build-installer:
+  build-verification-kit:
     runs-on: windows-latest
     steps:
       - name: Checkout source
@@ -34,29 +37,30 @@ jobs:
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SHA) {
             throw "Workstation source SHA mismatch"
           }
-          $tokens = $null
-          $parseErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "workstation/OLA-Workstation.ps1").Path,
-            [ref]$tokens,
-            [ref]$parseErrors
-          )
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | Format-List | Out-String | Write-Error
-            throw "Workstation PowerShell parse failed"
+          foreach ($script in @("workstation/OLA-Workstation.ps1", "workstation/verify.ps1")) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $script).Path,
+              [ref]$tokens,
+              [ref]$parseErrors
+            )
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | Format-List | Out-String | Write-Error
+              throw "PowerShell parse failed for $script"
+            }
           }
           Write-Host "POWERSHELL_PARSER=PASS"
 
-
-      - name: Prepare installer source
+      - name: Prepare verification-kit source
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path build/installer | Out-Null
-          Copy-Item workstation/OLA-Workstation.ps1 build/installer/OLA-Workstation.ps1
+          New-Item -ItemType Directory -Force -Path build/verification-kit | Out-Null
+          Copy-Item workstation/OLA-Workstation.ps1 build/verification-kit/OLA-Workstation.ps1
 
-      - name: Build native Windows installer
+      - name: Build native Windows verification executable
         shell: pwsh
-        working-directory: build/installer
+        working-directory: build/verification-kit
         run: |
           @'
           <Project Sdk="Microsoft.NET.Sdk">
@@ -67,20 +71,19 @@ jobs:
               <SelfContained>true</SelfContained>
               <PublishSingleFile>true</PublishSingleFile>
               <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-              <AssemblyName>OLA-Workstation-Installer-v2</AssemblyName>
-              <RootNamespace>OLA.Workstation.Installer</RootNamespace>
+              <AssemblyName>OLA-Workstation-Verification-Kit</AssemblyName>
+              <RootNamespace>OLA.Workstation.VerificationKit</RootNamespace>
             </PropertyGroup>
             <ItemGroup>
               <EmbeddedResource Include="OLA-Workstation.ps1" LogicalName="OLA-Workstation.ps1" />
             </ItemGroup>
           </Project>
-          '@ | Set-Content OLA-Workstation-Installer.csproj -Encoding UTF8
+          '@ | Set-Content OLA-Workstation-Verification-Kit.csproj -Encoding UTF8
 
           @'
           using System;
           using System.Diagnostics;
           using System.IO;
-          using System.Linq;
           using System.Reflection;
 
           internal static class Program
@@ -89,7 +92,7 @@ jobs:
               {
                   string tempRoot = Path.Combine(
                       Path.GetTempPath(),
-                      "OLA-Workstation-Installer-v2",
+                      "OLA-Workstation-Verification-Kit",
                       Guid.NewGuid().ToString("N"));
                   Directory.CreateDirectory(tempRoot);
 
@@ -103,17 +106,23 @@ jobs:
                       return 10;
                   }
 
-                  using FileStream target = File.Create(scriptPath);
-                  source.CopyTo(target);
+                  using (FileStream target = File.Create(scriptPath))
+                  {
+                      source.CopyTo(target);
+                  }
 
                   var psi = new ProcessStartInfo
                   {
                       FileName = "powershell.exe",
-                      Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\"",
-                      UseShellExecute = true,
-                      Verb = "runas",
+                      UseShellExecute = false,
                       WorkingDirectory = tempRoot
                   };
+                  psi.ArgumentList.Add("-NoLogo");
+                  psi.ArgumentList.Add("-NoProfile");
+                  psi.ArgumentList.Add("-ExecutionPolicy");
+                  psi.ArgumentList.Add("Bypass");
+                  psi.ArgumentList.Add("-File");
+                  psi.ArgumentList.Add(scriptPath);
 
                   try
                   {
@@ -135,33 +144,38 @@ jobs:
           }
           '@ | Set-Content Program.cs -Encoding UTF8
 
-          dotnet publish OLA-Workstation-Installer.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true
+          dotnet publish OLA-Workstation-Verification-Kit.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true
 
-          Copy-Item bin/Release/net8.0/win-x64/publish/OLA-Workstation-Installer-v2.exe ../OLA-Workstation-Installer-v2.exe
-          Get-FileHash ../OLA-Workstation-Installer-v2.exe -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash)  OLA-Workstation-Installer-v2.exe" } |
-            Set-Content ../OLA-Workstation-Installer-v2.sha256 -Encoding ASCII
+          Copy-Item bin/Release/net8.0/win-x64/publish/OLA-Workstation-Verification-Kit.exe ../OLA-Workstation-Verification-Kit.exe
+          Get-FileHash ../OLA-Workstation-Verification-Kit.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  OLA-Workstation-Verification-Kit.exe" } |
+            Set-Content ../OLA-Workstation-Verification-Kit.sha256 -Encoding ASCII
 
-      - name: Verify installer artifact
+      - name: Verify executable and fail-closed wrapper behaviour
         shell: pwsh
         run: |
-          $exe = "build/OLA-Workstation-Installer-v2.exe"
-          $hashFile = "build/OLA-Workstation-Installer-v2.sha256"
-          if (-not (Test-Path $exe)) { throw "Installer EXE was not produced." }
-          if ((Get-Item $exe).Length -lt 1000000) { throw "Installer EXE is unexpectedly small." }
+          $exe = "build/OLA-Workstation-Verification-Kit.exe"
+          $hashFile = "build/OLA-Workstation-Verification-Kit.sha256"
+          if (-not (Test-Path $exe)) { throw "Verification executable was not produced." }
+          if ((Get-Item $exe).Length -lt 1000000) { throw "Verification executable is unexpectedly small." }
           $expected = ((Get-Content $hashFile) -split "\s+")[0]
           $actual = (Get-FileHash $exe -Algorithm SHA256).Hash
           if ($expected -ne $actual) { throw "SHA-256 verification failed." }
-          Write-Host "INSTALLER_BUILD=VERIFIED"
-          Write-Host "INSTALLER_SHA256=$actual"
-          Write-Host "INSTALLER_SIZE=$((Get-Item $exe).Length)"
+          Remove-Item Env:OLA_WORKSTATION_SOURCE_SHA -ErrorAction SilentlyContinue
+          & $exe
+          $wrapperExitCode = $LASTEXITCODE
+          if ($wrapperExitCode -ne 23) { throw "Expected the wrapper to propagate fail-closed exit code 23, got $wrapperExitCode" }
+          Write-Host "VERIFICATION_KIT_BUILD=VERIFIED"
+          Write-Host "WRAPPER_EXECUTION=PASS"
+          Write-Host "VERIFICATION_KIT_SHA256=$actual"
+          Write-Host "VERIFICATION_KIT_SIZE=$((Get-Item $exe).Length)"
 
-      - name: Upload installer
+      - name: Upload verification kit
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: OLA-Workstation-Installer-v2
+          name: OLA-Workstation-Verification-Kit
           path: |
-            build/OLA-Workstation-Installer-v2.exe
-            build/OLA-Workstation-Installer-v2.sha256
+            build/OLA-Workstation-Verification-Kit.exe
+            build/OLA-Workstation-Verification-Kit.sha256
           if-no-files-found: error
           retention-days: 30
