@@ -1,0 +1,62 @@
+name: ola-dios
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.25
+    container_name: ola-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+    networks:
+      - ola-private
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  ola:
+    build:
+      context: .
+      args:
+        OLA_SOURCE_COMMIT: ${OLA_SOURCE_SHA:?OLA_SOURCE_SHA must be supplied by the launcher}
+    image: ola-dios:${OLA_SOURCE_SHA:?OLA_SOURCE_SHA must be supplied by the launcher}
+    container_name: ola-app
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLA_EG_DB_PATH: /data/ola.db
+      OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?OLA_API_KEY_PEPPER must be supplied by the launcher}
+      OLA_EVIDENCE_V4_KEYRING_JSON: ${OLA_EVIDENCE_V4_KEYRING_JSON:?OLA_EVIDENCE_V4_KEYRING_JSON must be supplied by the launcher}
+      OLA_EVIDENCE_V4_ACTIVE_KEY_ID: local-v4
+      OLA_EVIDENCE_V5_KEYRING_JSON: ${OLA_EVIDENCE_V5_KEYRING_JSON:?OLA_EVIDENCE_V5_KEYRING_JSON must be supplied by the launcher}
+      OLA_EVIDENCE_V5_ACTIVE_KEY_ID: local-v5
+      OLA_REQUIRE_BUILD_INFO: "1"
+      OLA_LLM_PROVIDER: ollama
+      OLA_LLM_MODE: required
+      OLA_LLM_MODEL: qwen2.5:0.5b-instruct
+      OLA_LLM_TIMEOUT: "60"
+      OLA_OLLAMA_NUM_PREDICT: "96"
+      OLA_OLLAMA_HTTP_ALLOWED_HOSTS: ollama
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: qwen2.5:0.5b-instruct
+      NINA_CHAT_PROVIDER: ollama
+      NINA_CHAT_MODEL: qwen2.5:0.5b-instruct
+      NINA_CHAT_TIMEOUT: "45"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ola-data:/data
+    networks:
+      - ola-private
+
+networks:
+  ola-private:
+    driver: bridge
+
+volumes:
+  ola-data:
+  ollama-data:
