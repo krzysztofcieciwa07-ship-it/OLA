@@ -144,7 +144,7 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     assert '--self-test' in program
 
 def test_desktop_compose_workflow_pulls_model_before_readiness_gate():
-    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-compose-e2e.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
     assert workflow.index("name: Pull the pinned local Ollama model") < workflow.index(
         "name: Verify OLA readiness for the exact source commit"
     )
