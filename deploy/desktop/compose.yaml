@@ -8,8 +8,8 @@ services:
     volumes:
       - ollama-data:/root/.ollama
     networks:
-      - ola-private
       - ollama-egress
+      - ola-private
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 5s
