@@ -71,6 +71,18 @@ jobs:
         run: |
           set -euo pipefail
           docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . up -d --build
+
+      - name: Pull the pinned local Ollama model
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ollama ollama pull qwen2.5:0.5b-instruct
+          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ollama ollama list
+
+      - name: Verify OLA readiness for the exact source commit
+        shell: bash
+        run: |
+          set -euo pipefail
           ready=false
           for i in $(seq 1 90); do
             if curl --fail --silent http://127.0.0.1:8000/readyz > readiness.json; then
@@ -91,13 +103,6 @@ jobs:
             docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . logs
             exit 1
           fi
-
-      - name: Pull the pinned local Ollama model
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ollama ollama pull qwen2.5:0.5b-instruct
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ollama ollama list
 
       - name: Bootstrap isolated local tenant
         shell: bash
