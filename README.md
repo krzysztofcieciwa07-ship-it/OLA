@@ -188,6 +188,12 @@ Before any production claim, independently verify at minimum:
 
 Until all required evidence is present, describe production readiness as `UNKNOWN`, `PARTIAL`, or `BLOCKED` as appropriate — never infer `VERIFIED` from documentation or workflow definitions.
 
+## Local desktop launcher (Windows)
+
+OLA includes a self-contained Windows desktop launcher that installs a desktop shortcut, verifies the signed GitHub source commit, builds the local Docker Compose runtime, starts the private Ollama service, and opens the local panel at `http://127.0.0.1:8000`. The launcher keeps API/evidence secrets DPAPI-protected and binds the UI only to loopback.
+
+See [docs/desktop-launcher.md](docs/desktop-launcher.md) for first-run behavior, local model scope, persistence, stop controls, and security boundaries. The default local bootstrap model is `qwen2.5:0.5b-instruct`; it is a small baseline model, not a claim of frontier-level answer quality. Human Gate remains fail-closed and the desktop launch does not authorize payments or external transfers.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before reporting vulnerabilities or preparing a release. Never commit API keys, Stripe secrets, signing keys, customer data, or production evidence containing sensitive information.
