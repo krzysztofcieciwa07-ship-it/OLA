@@ -67,3 +67,13 @@ def test_workstation_readme_uses_the_real_script_path_and_states_its_scope():
     assert ".\\workstation\\OLA-Workstation.ps1" in readme
     assert ".OLA-Workstation.ps1" not in readme
     assert "does not create a desktop shortcut" in readme.lower()
+
+
+def test_windows_verification_exe_releases_embedded_script_and_runs_without_elevation():
+    workflow = (SCRIPT.parents[1] / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    assert "OLA-Workstation-Verification-Kit.exe" in workflow
+    assert "using (FileStream target = File.Create(scriptPath))" in workflow
+    assert "UseShellExecute = false" in workflow
+    assert 'Verb = "runas"' not in workflow
+    assert 'psi.ArgumentList.Add("-File")' in workflow
+    assert "Expected the wrapper to propagate fail-closed exit code 23" in workflow
