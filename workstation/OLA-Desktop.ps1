@@ -325,7 +325,15 @@ try {
     New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
 
     if ($Action -eq "--stop") {
-        Ensure-Docker
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+            Write-Status "Docker nie jest uruchomiony; kontenery OLA są już zatrzymane."
+            exit 0
+        }
+        & docker info --format "{{.ServerVersion}}" *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Status "Docker Engine nie działa; kontenery OLA są już zatrzymane."
+            exit 0
+        }
         & docker stop ola-app ola-ollama *> $null
         Write-Status "Zatrzymano OLA i Ollama. Dane oraz modele pozostają zachowane."
         exit 0
