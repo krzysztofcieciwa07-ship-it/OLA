@@ -69,6 +69,7 @@ jobs:
               <TargetFramework>net8.0</TargetFramework>
               <RuntimeIdentifier>win-x64</RuntimeIdentifier>
               <SelfContained>true</SelfContained>
+              <Nullable>enable</Nullable>
               <PublishSingleFile>true</PublishSingleFile>
               <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
               <AssemblyName>OLA-Workstation-Verification-Kit</AssemblyName>
@@ -162,8 +163,8 @@ jobs:
           $actual = (Get-FileHash $exe -Algorithm SHA256).Hash
           if ($expected -ne $actual) { throw "SHA-256 verification failed." }
           Remove-Item Env:OLA_WORKSTATION_SOURCE_SHA -ErrorAction SilentlyContinue
-          & $exe
-          $wrapperExitCode = $LASTEXITCODE
+          $wrapperProcess = Start-Process -FilePath (Resolve-Path $exe).Path -Wait -PassThru -NoNewWindow
+          $wrapperExitCode = $wrapperProcess.ExitCode
           if ($wrapperExitCode -ne 23) { throw "Expected the wrapper to propagate fail-closed exit code 23, got $wrapperExitCode" }
           Write-Host "VERIFICATION_KIT_BUILD=VERIFIED"
           Write-Host "WRAPPER_EXECUTION=PASS"
