@@ -3,6 +3,7 @@ param()
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = "krzysztofcieciwa07-ship-it/OLA"
 $ExpectedAuthor = "krzys167-crypto"
@@ -68,6 +69,7 @@ function Get-LocalSecrets {
             Pepper = Unprotect-LocalValue $record.pepper_protected
             V4KeyB64 = Unprotect-LocalValue $record.v4_key_b64_protected
             V5KeyB64 = Unprotect-LocalValue $record.v5_key_b64_protected
+            SourceTreeDigest = if ($record.source_tree_digest_protected) { Unprotect-LocalValue $record.source_tree_digest_protected } else { "" }
             TenantId = [string]$record.tenant_id
         }
     }
@@ -100,6 +102,7 @@ function Get-LocalSecrets {
         Pepper = $pepper
         V4KeyB64 = $v4KeyB64
         V5KeyB64 = $v5KeyB64
+        SourceTreeDigest = ""
         TenantId = $tenantId
     }
 }
@@ -143,59 +146,98 @@ function Ensure-Docker {
     Write-Status "Docker Engine i Compose są dostępne."
 }
 
-function Get-VerifiedSource {
-    if ((Test-Path $SourceShaPath)) {
-        $savedSha = (Get-Content $SourceShaPath -Raw).Trim()
-        if ($savedSha -match '^[0-9a-f]{40}$') {
-            $savedRoot = Join-Path (Join-Path $DataRoot "source") $savedSha
-            if (Test-Path (Join-Path $savedRoot "deploy\desktop\compose.yaml")) {
-                Write-Status "Używam przypiętego źródła OLA $savedSha."
-                return @{ Sha = $savedSha; Root = $savedRoot }
-            }
-        }
-        throw "Saved OLA source pin is malformed or its source directory is missing. Refusing silent recovery."
+function Get-SourceTreeDigest([string]$SourceRoot) {
+    $builder = New-Object System.Text.StringBuilder
+    $files = Get-ChildItem -Path $SourceRoot -File -Recurse |
+        Sort-Object { $_.FullName.Substring($SourceRoot.Length).ToLowerInvariant() }
+    foreach ($file in $files) {
+        $relative = $file.FullName.Substring($SourceRoot.Length).TrimStart('\', '/').Replace('\', '/')
+        $fileHash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        [void]$builder.Append($relative).Append('|').Append($fileHash).Append([char]10)
     }
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($builder.ToString())
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash($bytes)
+    } finally {
+        $sha.Dispose()
+    }
+    return ([BitConverter]::ToString($digest)).Replace('-', '').ToLowerInvariant()
+}
 
-    Write-Status "Pobieram metadane źródła OLA i sprawdzam podpis commita..."
+function Save-SourceTreeDigest([string]$Digest) {
+    $record = Get-Content -Path $SecretsPath -Raw | ConvertFrom-Json
+    $record | Add-Member -NotePropertyName source_tree_digest_protected -NotePropertyValue (Protect-LocalValue $Digest) -Force
+    $record | ConvertTo-Json -Depth 4 | Set-Content -Path $SecretsPath -Encoding UTF8
+    $script:Secrets.SourceTreeDigest = $Digest
+}
+
+function Get-VerifiedSource {
     $headers = @{
         Accept = "application/vnd.github+json"
         "X-GitHub-Api-Version" = "2022-11-28"
         "User-Agent" = "OLA-di-OS-Desktop"
     }
-    $metadataUrl = "https://api.github.com/repos/$Repo/commits/main"
+
+    $savedSha = ""
+    if (Test-Path $SourceShaPath) {
+        $savedSha = (Get-Content $SourceShaPath -Raw).Trim()
+        if ($savedSha -notmatch '^[0-9a-f]{40}$') {
+            throw "Saved OLA source pin is malformed; refusing silent recovery."
+        }
+        $metadataUrl = "https://api.github.com/repos/$Repo/commits/$savedSha"
+    } else {
+        $metadataUrl = "https://api.github.com/repos/$Repo/commits/main"
+    }
+
+    Write-Status "Weryfikuję podpis źródła OLA w GitHub..."
     $metadata = Invoke-RestMethod -Uri $metadataUrl -Headers $headers -TimeoutSec 30
     $sha = [string]$metadata.sha
     $author = [string]$metadata.author.login
     $verification = $metadata.commit.verification
     if ($sha -notmatch '^[0-9a-f]{40}$' -or
+        ($savedSha -and $sha -ne $savedSha) -or
         $author -ne $ExpectedAuthor -or
         $verification.verified -ne $true -or
         $verification.reason -ne "valid") {
-        throw "Current OLA main commit is not signed and verified by the expected repository author; installation is blocked."
+        throw "OLA source commit is not signed and verified by the expected repository author; installation is blocked."
     }
 
     $sourceRoot = Join-Path (Join-Path $DataRoot "source") $sha
-    if (-not (Test-Path (Join-Path $sourceRoot "deploy\desktop\compose.yaml"))) {
-        $downloads = Join-Path $DataRoot "downloads"
-        $extractRoot = Join-Path $DataRoot ("extract-" + [guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory -Force -Path $downloads, $extractRoot | Out-Null
-        $archivePath = Join-Path $downloads "$sha.zip"
-        $archiveUrl = "https://api.github.com/repos/$Repo/zipball/$sha"
-        Write-Status "Pobieram dokładny, podpisany commit $sha..."
-        Invoke-WebRequest -Uri $archiveUrl -Headers $headers -OutFile $archivePath -UseBasicParsing -TimeoutSec 120
-        Expand-Archive -Path $archivePath -DestinationPath $extractRoot -Force
-        $top = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
-        if (-not $top -or -not (Test-Path (Join-Path $top.FullName "deploy\desktop\compose.yaml"))) {
-            throw "Downloaded source archive does not contain the expected OLA desktop Compose contract."
+    if (Test-Path (Join-Path $sourceRoot "deploy\desktop\compose.yaml")) {
+        $currentDigest = Get-SourceTreeDigest $sourceRoot
+        if (-not $script:Secrets.SourceTreeDigest -or $currentDigest -ne $script:Secrets.SourceTreeDigest) {
+            throw "Cached OLA source tree hash does not match the DPAPI-protected installation manifest."
         }
-        New-Item -ItemType Directory -Force -Path (Split-Path $sourceRoot) | Out-Null
-        Move-Item -Path $top.FullName -Destination $sourceRoot
-        Remove-Item -Recurse -Force $extractRoot
+        Write-Status "Podpis commita oraz skróty lokalnego drzewa źródeł są poprawne."
+        return @{ Sha = $sha; Root = $sourceRoot }
     }
+
+    if ($savedSha) {
+        throw "Pinned OLA source directory is missing or incomplete; refusing to build from an unverified replacement."
+    }
+
+    $downloads = Join-Path $DataRoot "downloads"
+    $extractRoot = Join-Path $DataRoot ("extract-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $downloads, $extractRoot | Out-Null
+    $archivePath = Join-Path $downloads "$sha.zip"
+    $archiveUrl = "https://api.github.com/repos/$Repo/zipball/$sha"
+    Write-Status "Pobieram dokładny, podpisany commit $sha..."
+    Invoke-WebRequest -Uri $archiveUrl -Headers $headers -OutFile $archivePath -UseBasicParsing -TimeoutSec 120
+    Expand-Archive -Path $archivePath -DestinationPath $extractRoot -Force
+    $top = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
+    if (-not $top -or -not (Test-Path (Join-Path $top.FullName "deploy\desktop\compose.yaml"))) {
+        throw "Downloaded source archive does not contain the expected OLA desktop Compose contract."
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path $sourceRoot) | Out-Null
+    Move-Item -Path $top.FullName -Destination $sourceRoot
+    Remove-Item -Recurse -Force $extractRoot
+    $treeDigest = Get-SourceTreeDigest $sourceRoot
+    Save-SourceTreeDigest $treeDigest
     Set-Content -Path $SourceShaPath -Value $sha -Encoding ASCII
+    Write-Status "Zapisano skrót drzewa źródeł i przypięty SHA."
     return @{ Sha = $sha; Root = $sourceRoot }
 }
-
 function Invoke-Compose([string[]]$ComposeArgs) {
     $composeFile = Join-Path $script:SourceRoot "deploy\desktop\compose.yaml"
     & docker compose -p "ola-dios" -f $composeFile --project-directory $script:SourceRoot @ComposeArgs
