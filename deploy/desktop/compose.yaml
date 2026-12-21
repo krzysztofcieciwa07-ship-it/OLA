@@ -9,6 +9,7 @@ services:
       - ollama-data:/root/.ollama
     networks:
       - ola-private
+      - ollama-egress
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 5s
@@ -55,6 +56,9 @@ services:
 
 networks:
   ola-private:
+    driver: bridge
+    internal: true
+  ollama-egress:
     driver: bridge
 
 volumes:
