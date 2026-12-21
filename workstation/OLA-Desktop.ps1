@@ -3,7 +3,6 @@ param()
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = "krzysztofcieciwa07-ship-it/OLA"
 $ExpectedAuthor = "krzys167-crypto"
@@ -462,26 +461,17 @@ try {
         throw "NINA/IGOR runtime smoke test did not return verified evidence with the Human Gate still blocked."
     }
 
-    $contextJson = @{
-        tenant_id = $script:Secrets.TenantId
-        run_id = $nina.run_id
-        task = $ninaTask
-    } | ConvertTo-Json -Compress
-    $contextB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($contextJson))
-    $contextCode = "import base64,pathlib; pathlib.Path('/data/ollama-proof-context.json').write_bytes(base64.b64decode('$contextB64'))"
-    Invoke-Compose @("exec", "-T", "ola", "python", "-c", $contextCode)
-
-    $env:EXPECTED_COMMIT = $source.Sha
     Invoke-Compose @(
-        "exec", "-T", "-e", "EXPECTED_COMMIT=$($source.Sha)",
-        "ola", "python", "scripts/verify_agent_runtime.py",
+        "exec", "-T", "ola", "python", "scripts/verify_agent_runtime.py",
+        "--tenant-id", $script:Secrets.TenantId,
+        "--run-id", $nina.run_id,
+        "--expected-commit", $source.Sha,
         "--expected-task", $ninaTask,
         "--expected-result", "391",
         "--expected-provider", "ollama",
         "--expected-model", $Model,
         "--expected-invocation-type", "real_llm"
     )
-    Remove-Item Env:EXPECTED_COMMIT -ErrorAction SilentlyContinue
 
     $proof = [ordered]@{
         schema = "ola-desktop-smoke/v1"
