@@ -70,6 +70,7 @@ function Get-LocalSecrets {
             V4KeyB64 = Unprotect-LocalValue $record.v4_key_b64_protected
             V5KeyB64 = Unprotect-LocalValue $record.v5_key_b64_protected
             SourceTreeDigest = if ($record.source_tree_digest_protected) { Unprotect-LocalValue $record.source_tree_digest_protected } else { "" }
+            SourceTreeSha = if ($record.source_tree_sha_protected) { Unprotect-LocalValue $record.source_tree_sha_protected } else { "" }
             TenantId = [string]$record.tenant_id
         }
     }
@@ -103,6 +104,7 @@ function Get-LocalSecrets {
         V4KeyB64 = $v4KeyB64
         V5KeyB64 = $v5KeyB64
         SourceTreeDigest = ""
+        SourceTreeSha = ""
         TenantId = $tenantId
     }
 }
@@ -165,18 +167,37 @@ function Get-SourceTreeDigest([string]$SourceRoot) {
     return ([BitConverter]::ToString($digest)).Replace('-', '').ToLowerInvariant()
 }
 
-function Save-SourceTreeDigest([string]$Digest) {
+function Save-SourceTreeDigest([string]$Digest, [string]$CommitSha) {
     $record = Get-Content -Path $SecretsPath -Raw | ConvertFrom-Json
     $record | Add-Member -NotePropertyName source_tree_digest_protected -NotePropertyValue (Protect-LocalValue $Digest) -Force
+    $record | Add-Member -NotePropertyName source_tree_sha_protected -NotePropertyValue (Protect-LocalValue $CommitSha) -Force
     $record | ConvertTo-Json -Depth 4 | Set-Content -Path $SecretsPath -Encoding UTF8
     $script:Secrets.SourceTreeDigest = $Digest
+    $script:Secrets.SourceTreeSha = $CommitSha
 }
 
 function Get-VerifiedSource {
+    $releaseSha = [string]$env:OLA_LAUNCHER_RELEASE_SHA
+    if ($releaseSha -notmatch '^[0-9a-f]{40}$') {
+        throw "The launcher does not contain a valid release source SHA."
+    }
+
     $headers = @{
         Accept = "application/vnd.github+json"
         "X-GitHub-Api-Version" = "2022-11-28"
         "User-Agent" = "OLA-di-OS-Desktop"
+    }
+    $metadataUrl = "https://api.github.com/repos/$Repo/commits/$releaseSha"
+    Write-Status "Weryfikuję podpis źródła OLA dla wydania $releaseSha..."
+    $metadata = Invoke-RestMethod -Uri $metadataUrl -Headers $headers -TimeoutSec 30
+    $sha = [string]$metadata.sha
+    $author = [string]$metadata.author.login
+    $verification = $metadata.commit.verification
+    if ($sha -ne $releaseSha -or
+        $author -ne $ExpectedAuthor -or
+        $verification.verified -ne $true -or
+        $verification.reason -ne "valid") {
+        throw "The embedded OLA release source is not signed and verified by the expected repository author; installation is blocked."
     }
 
     $savedSha = ""
@@ -185,58 +206,61 @@ function Get-VerifiedSource {
         if ($savedSha -notmatch '^[0-9a-f]{40}$') {
             throw "Saved OLA source pin is malformed; refusing silent recovery."
         }
-        $metadataUrl = "https://api.github.com/repos/$Repo/commits/$savedSha"
-    } else {
-        $metadataUrl = "https://api.github.com/repos/$Repo/commits/main"
     }
 
-    Write-Status "Weryfikuję podpis źródła OLA w GitHub..."
-    $metadata = Invoke-RestMethod -Uri $metadataUrl -Headers $headers -TimeoutSec 30
-    $sha = [string]$metadata.sha
-    $author = [string]$metadata.author.login
-    $verification = $metadata.commit.verification
-    if ($sha -notmatch '^[0-9a-f]{40}$' -or
-        ($savedSha -and $sha -ne $savedSha) -or
-        $author -ne $ExpectedAuthor -or
-        $verification.verified -ne $true -or
-        $verification.reason -ne "valid") {
-        throw "OLA source commit is not signed and verified by the expected repository author; installation is blocked."
-    }
-
-    $sourceRoot = Join-Path (Join-Path $DataRoot "source") $sha
-    if (Test-Path (Join-Path $sourceRoot "deploy\desktop\compose.yaml")) {
+    $sourceRoot = Join-Path (Join-Path $DataRoot "source") $releaseSha
+    if ((Test-Path (Join-Path $sourceRoot "deploy\desktop\compose.yaml")) -and
+        $script:Secrets.SourceTreeSha -eq $releaseSha -and
+        $script:Secrets.SourceTreeDigest) {
         $currentDigest = Get-SourceTreeDigest $sourceRoot
-        if (-not $script:Secrets.SourceTreeDigest -or $currentDigest -ne $script:Secrets.SourceTreeDigest) {
+        if ($currentDigest -ne $script:Secrets.SourceTreeDigest) {
             throw "Cached OLA source tree hash does not match the DPAPI-protected installation manifest."
         }
-        Write-Status "Podpis commita oraz skróty lokalnego drzewa źródeł są poprawne."
-        return @{ Sha = $sha; Root = $sourceRoot }
+        Set-Content -Path $SourceShaPath -Value $releaseSha -Encoding ASCII
+        if ($savedSha -and $savedSha -ne $releaseSha) {
+            $oldRoot = Join-Path (Join-Path $DataRoot "source") $savedSha
+            if ((Test-Path $oldRoot) -and $oldRoot -ne $sourceRoot) {
+                Remove-Item -Recurse -Force $oldRoot
+            }
+        }
+        Write-Status "Podpis wydania oraz skróty lokalnego drzewa źródeł są poprawne."
+        return @{ Sha = $releaseSha; Root = $sourceRoot }
     }
 
-    if ($savedSha) {
-        throw "Pinned OLA source directory is missing or incomplete; refusing to build from an unverified replacement."
+    if (Test-Path $sourceRoot) {
+        Remove-Item -Recurse -Force $sourceRoot
     }
 
     $downloads = Join-Path $DataRoot "downloads"
     $extractRoot = Join-Path $DataRoot ("extract-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $downloads, $extractRoot | Out-Null
-    $archivePath = Join-Path $downloads "$sha.zip"
-    $archiveUrl = "https://api.github.com/repos/$Repo/zipball/$sha"
-    Write-Status "Pobieram dokładny, podpisany commit $sha..."
+    $archivePath = Join-Path $downloads "$releaseSha.zip"
+    $archiveUrl = "https://api.github.com/repos/$Repo/zipball/$releaseSha"
+    Write-Status "Pobieram dokładny, podpisany commit $releaseSha..."
     Invoke-WebRequest -Uri $archiveUrl -Headers $headers -OutFile $archivePath -UseBasicParsing -TimeoutSec 120
     Expand-Archive -Path $archivePath -DestinationPath $extractRoot -Force
     $top = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
     if (-not $top -or -not (Test-Path (Join-Path $top.FullName "deploy\desktop\compose.yaml"))) {
         throw "Downloaded source archive does not contain the expected OLA desktop Compose contract."
     }
-    New-Item -ItemType Directory -Force -Path (Split-Path $sourceRoot) | Out-Null
+    $sourceParent = Split-Path $sourceRoot
+    New-Item -ItemType Directory -Force -Path $sourceParent | Out-Null
     Move-Item -Path $top.FullName -Destination $sourceRoot
     Remove-Item -Recurse -Force $extractRoot
     $treeDigest = Get-SourceTreeDigest $sourceRoot
-    Save-SourceTreeDigest $treeDigest
-    Set-Content -Path $SourceShaPath -Value $sha -Encoding ASCII
-    Write-Status "Zapisano skrót drzewa źródeł i przypięty SHA."
-    return @{ Sha = $sha; Root = $sourceRoot }
+    Save-SourceTreeDigest $treeDigest $releaseSha
+    Set-Content -Path $SourceShaPath -Value $releaseSha -Encoding ASCII
+
+    if ($savedSha -and $savedSha -ne $releaseSha) {
+        $oldRoot = Join-Path (Join-Path $DataRoot "source") $savedSha
+        if ((Test-Path $oldRoot) -and $oldRoot -ne $sourceRoot) {
+            Remove-Item -Recurse -Force $oldRoot
+        }
+        Write-Status "Zaktualizowano przypięte źródło OLA z $savedSha do $releaseSha."
+    } else {
+        Write-Status "Zapisano skrót drzewa źródeł i przypięty SHA."
+    }
+    return @{ Sha = $releaseSha; Root = $sourceRoot }
 }
 function Invoke-Compose([string[]]$ComposeArgs) {
     $composeFile = Join-Path $script:SourceRoot "deploy\desktop\compose.yaml"
