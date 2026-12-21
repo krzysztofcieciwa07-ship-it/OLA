@@ -152,7 +152,12 @@ function Ensure-Docker {
     if ($LASTEXITCODE -ne 0) {
         throw "Docker Compose v2 is required. Update Docker Desktop and retry."
     }
-    Write-Status "Docker Engine i Compose są dostępne."
+
+    $engineOsOutput = & docker info --format "{{.OSType}}" 2>&1
+    if ($LASTEXITCODE -ne 0 -or (($engineOsOutput -join "").Trim() -ne "linux")) {
+        throw "Docker Desktop must be switched to Linux containers. OLA and Ollama use Linux images."
+    }
+    Write-Status "Docker Engine (Linux containers) i Compose są dostępne."
 }
 
 function Get-SourceTreeDigest([string]$SourceRoot) {
