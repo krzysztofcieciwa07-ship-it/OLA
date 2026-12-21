@@ -61,6 +61,18 @@ footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px
 "use strict";
 const el = selector => document.querySelector(selector);
 const keyInput = el("#key"), taskInput = el("#input"), result = el("#result");
+
+// The desktop launcher passes a one-time API key in the URL fragment.
+// Fragments are not sent in HTTP requests; copy the key into the password field
+// and immediately remove it from browser history. The key is never persisted.
+const bootstrapFragment = new URLSearchParams(window.location.hash.slice(1));
+const bootstrapApiKey = bootstrapFragment.get("api_key");
+if (bootstrapApiKey && /^[0-9a-f]{64}$/i.test(bootstrapApiKey)) {
+  keyInput.value = bootstrapApiKey;
+}
+if (window.location.hash) {
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+}
 const chatButton = el("#chat-button"), runButton = el("#run-button"), evidenceButton = el("#evidence-button");
 let messages = [], activeEvidenceIds = [];
 
@@ -139,7 +151,7 @@ async function runNina() {
     const response = await fetch("/nina-run", {
       method:"POST",
       headers:{"Content-Type":"application/json", "X-API-Key":data.key},
-      body:JSON.stringify({task:data.task, requested_tools:["safe_expression"]})
+      body:JSON.stringify({task:data.task, requested_tools:["safe_expression","llm_agent"]})
     });
     const body = await readJson(response);
     clearResult();
