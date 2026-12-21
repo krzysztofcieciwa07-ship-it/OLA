@@ -1,0 +1,126 @@
+from pathlib import Path
+import ast
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_desktop_compose_is_local_only_and_uses_allowlisted_ollama():
+    compose = (ROOT / "deploy" / "desktop" / "compose.yaml").read_text(encoding="utf-8")
+    assert "ollama/ollama:0.40.25" in compose
+    assert "qwen2.5:0.5b-instruct" in compose
+    assert "context: ." in compose
+    assert "127.0.0.1:8000:8000" in compose
+    assert "OLA_OLLAMA_HTTP_ALLOWED_HOSTS: ollama" in compose
+    assert "NINA_CHAT_PROVIDER: ollama" in compose
+    assert "OLA_LLM_MODE: required" in compose
+    assert "11434:11434" not in compose
+    assert "OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?" in compose
+
+
+def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secrets():
+    launcher = (ROOT / "workstation" / "OLA-Desktop.ps1").read_text(encoding="utf-8")
+    assert "verification.verified -ne $true" in launcher
+    assert 'verification.reason -ne "valid"' in launcher
+    assert '$author -ne $ExpectedAuthor' in launcher
+    assert "Protect-LocalValue" in launcher
+    assert "ConvertFrom-SecureString" in launcher
+    assert "OLA-Desktop.exe" in launcher
+    assert "OLA di-OS.lnk" in launcher
+    assert "Start-Process -FilePath $url" in launcher
+    assert 'Verb = "runas"' not in launcher
+    assert "iex " not in launcher.lower()
+    assert "docker compose" in launcher
+
+
+def test_desktop_launcher_keeps_ollama_internal_and_checks_nina_igor():
+    launcher = (ROOT / "workstation" / "OLA-Desktop.ps1").read_text(encoding="utf-8")
+    assert 'Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz"' in launcher
+    assert '$nina.nina.status -ne "VERIFIED"' in launcher
+    assert '$nina.igor.status -ne "VERIFIED"' in launcher
+    assert '$nina.provenance.status -ne "VERIFIED"' in launcher
+    assert '$nina.replay_verification.status -ne "VERIFIED"' in launcher
+    assert '$nina.human_gate.status -ne "BLOCK"' in launcher
+    assert '"--expected-provider", "ollama"' in launcher
+    assert '"--expected-invocation-type", "real_llm"' in launcher
+
+
+def test_web_ui_bootstraps_api_key_from_fragment_and_removes_it_from_history():
+    page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert "new URLSearchParams(window.location.hash.slice(1))" in page
+    assert 'bootstrapFragment.get("api_key")' in page
+    assert "history.replaceState(null" in page
+    assert "localStorage.setItem" not in page
+    assert 'requested_tools:["safe_expression","llm_agent"]' in page
+
+
+def test_bootstrap_script_hashes_api_key_and_never_prints_raw_secret():
+    bootstrap = (ROOT / "scripts" / "bootstrap_local_tenant.py").read_text(encoding="utf-8")
+    assert "api_key_fingerprint(raw_key)" in bootstrap
+    assert "OLA_BOOTSTRAP_API_KEY" in bootstrap
+    assert '"api_key_created": True' in bootstrap
+    tree = ast.parse(bootstrap)
+    print_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "print"
+    ]
+    assert not any(
+        any(isinstance(child, ast.Name) and child.id == "raw_key" for child in ast.walk(argument))
+        for call in print_calls
+        for argument in call.args
+    )
+    assert "another tenant" in bootstrap
+
+
+def test_bootstrap_local_tenant_creates_idempotent_hashed_key(monkeypatch, capsys):
+    import uuid
+
+    from sqlalchemy import select
+
+    from app.api_key_hashing import api_key_fingerprint
+    from app.database import SessionLocal
+    from app.models import ApiKey, Tenant
+    from scripts.bootstrap_local_tenant import main
+
+    tenant_id = str(uuid.uuid4())
+    raw_key = "a" * 64
+    monkeypatch.setenv("OLA_BOOTSTRAP_TENANT_ID", tenant_id)
+    monkeypatch.setenv("OLA_BOOTSTRAP_API_KEY", raw_key)
+
+    assert main() == 0
+    output = capsys.readouterr().out
+    assert raw_key not in output
+
+    with SessionLocal() as db:
+        tenant = db.get(Tenant, tenant_id)
+        keys = db.scalars(
+            select(ApiKey).where(ApiKey.tenant_id == tenant_id)
+        ).all()
+    assert tenant is not None
+    assert len(keys) == 1
+    assert keys[0].key_hash == api_key_fingerprint(raw_key)
+    assert raw_key not in keys[0].key_hash
+
+    assert main() == 0
+    with SessionLocal() as db:
+        keys_after_retry = db.scalars(
+            select(ApiKey).where(ApiKey.tenant_id == tenant_id)
+        ).all()
+    assert len(keys_after_retry) == 1
+
+
+def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
+    project = (ROOT / "workstation" / "launcher" / "OLA-Desktop.csproj").read_text(encoding="utf-8")
+    program = (ROOT / "workstation" / "launcher" / "Program.cs").read_text(encoding="utf-8")
+    assert "<OutputType>WinExe</OutputType>" in project
+    assert "<TargetFramework>net8.0-windows</TargetFramework>" in project
+    assert "<SelfContained>true</SelfContained>" in project
+    assert 'LogicalName="OLA-Desktop.ps1"' in project
+    assert 'GetManifestResourceStream("OLA-Desktop.ps1")' in program
+    assert 'startInfo.Environment["OLA_LAUNCHER_EXE"]' in program
+    assert 'startInfo.Environment["OLA_DESKTOP_ACTION"]' in program
+    assert "UseShellExecute = false" in program
+    assert 'Verb = "runas"' not in program
+    assert '--self-test' in program
