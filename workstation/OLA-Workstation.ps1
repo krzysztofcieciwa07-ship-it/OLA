@@ -54,10 +54,10 @@ if ($LASTEXITCODE -ne 0) {
 Write-Gate "SOURCE_PIN" "VERIFIED" $actual
 "repository=$RepoUrl" | Set-Content (Join-Path $EvidenceDir "source.txt")
 "commit=$actual" | Add-Content (Join-Path $EvidenceDir "source.txt")
-docker build --tag $Image $RepoDir | Tee-Object -FilePath (Join-Path $EvidenceDir "docker-build.log")
+docker build --build-arg "OLA_SOURCE_COMMIT=$SourceCommit" --tag $Image $RepoDir | Tee-Object -FilePath (Join-Path $EvidenceDir "docker-build.log")
 if ($LASTEXITCODE -ne 0) { Write-Gate "IMAGE_BUILD" "BLOCKED" "Docker build failed"; exit 40 }
 Write-Gate "IMAGE_BUILD" "VERIFIED" $Image
-docker run --rm $Image python -m pytest -q | Tee-Object -FilePath (Join-Path $EvidenceDir "pytest.txt")
+docker run --rm --mount "type=bind,source=$RepoDir,target=/workspace" --workdir /workspace python:3.12.16-slim sh -lc "python -m pip install --no-cache-dir -r requirements.txt && python -m pytest -q tests && PYTHONPATH=. python -m pytest -q contract_tests" | Tee-Object -FilePath (Join-Path $EvidenceDir "pytest.txt")
 if ($LASTEXITCODE -ne 0) { Write-Gate "PYTEST" "BLOCKED" "pytest failed"; exit 50 }
 Write-Gate "PYTEST" "VERIFIED" "pytest passed"
 docker rm -f $Container 2>$null | Out-Null
@@ -69,6 +69,25 @@ for ($i=0; $i -lt 30; $i++) {
 }
 if (-not $healthy) { docker logs $Container | Set-Content (Join-Path $EvidenceDir "runtime.log"); Write-Gate "RUNTIME_HEALTH" "BLOCKED" "health failed"; docker rm -f $Container | Out-Null; exit 60 }
 Write-Gate "RUNTIME_HEALTH" "VERIFIED" "health endpoint"
+$ready = $null
+try {
+  $ready = Invoke-RestMethod "http://127.0.0.1:$Port/readyz" -TimeoutSec 5
+} catch {
+  docker logs $Container | Set-Content (Join-Path $EvidenceDir "runtime.log")
+  Write-Gate "RUNTIME_READINESS" "BLOCKED" "readiness endpoint did not return READY"
+  docker rm -f $Container | Out-Null
+  exit 61
+}
+$failedChecks = @($ready.failed_checks)
+if ($ready.core_status -ne "READY" -or $ready.source_commit -ne $SourceCommit -or $failedChecks.Count -gt 0) {
+  $ready | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $EvidenceDir "readiness.json")
+  Write-Gate "RUNTIME_READINESS" "BLOCKED" "source-bound readiness failed"
+  docker logs $Container | Set-Content (Join-Path $EvidenceDir "runtime.log")
+  docker rm -f $Container | Out-Null
+  exit 62
+}
+$ready | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $EvidenceDir "readiness.json")
+Write-Gate "RUNTIME_READINESS" "VERIFIED" "readyz source commit and core checks"
 $rawKey = ([guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N"))
 $tenantId = [guid]::NewGuid().ToString()
 docker exec $Container python -c "import hashlib,sqlite3,uuid; db=sqlite3.connect('/data/ola.db'); tid='$tenantId'; key='$rawKey'; db.execute('INSERT INTO tenants(id,name) VALUES (?,?)',(tid,'ola-workstation')); db.execute('INSERT INTO api_keys(id,tenant_id,key_hash,role) VALUES (?,?,?,?)',(str(uuid.uuid4()),tid,__import__('app.api_key_hashing',fromlist=['api_key_fingerprint']).api_key_fingerprint(key),'tenant')); db.commit(); db.close()" | Out-Null
@@ -85,7 +104,7 @@ $tamperExit = 0
 docker exec $Container python -c "import sqlite3; db=sqlite3.connect('/data/ola.db'); r=db.execute('select id from evidence_records where tenant_id=? order by seq desc limit 1',('$tenantId',)).fetchone(); db.execute('update evidence_records set payload_json=payload_json where id=?',(r[0],)); db.commit()" 2> (Join-Path $EvidenceDir "tamper-error.txt"); $tamperExit = $LASTEXITCODE
 if ($tamperExit -eq 0) { Write-Gate "APPEND_ONLY_TAMPER" "BLOCKED" "mutation accepted"; docker rm -f $Container | Out-Null; exit 90 }
 Write-Gate "APPEND_ONLY_TAMPER" "VERIFIED" "append-only trigger rejected mutation"
-$manifest = @{ schema="ola-workstation-evidence/v1"; source_commit=$SourceCommit; final_status="READY"; gates=@{ prerequisites="VERIFIED"; source_pin="VERIFIED"; image_build="VERIFIED"; pytest="VERIFIED"; runtime_health="VERIFIED"; agent_runtime="VERIFIED"; independent_verify="VERIFIED"; append_only_tamper="VERIFIED" } }
+$manifest = @{ schema="ola-workstation-evidence/v1"; source_commit=$SourceCommit; final_status="READY"; gates=@{ prerequisites="VERIFIED"; source_pin="VERIFIED"; image_build="VERIFIED"; pytest="VERIFIED"; runtime_health="VERIFIED"; runtime_readiness="VERIFIED"; agent_runtime="VERIFIED"; independent_verify="VERIFIED"; append_only_tamper="VERIFIED" } }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $EvidenceDir "MANIFEST.json")
 Get-ChildItem $EvidenceDir -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | ForEach-Object { Get-FileHash $_.FullName -Algorithm SHA256 } | ForEach-Object { "$($_.Hash)  $($_.Path)" } | Set-Content (Join-Path $EvidenceDir "SHA256SUMS.txt")
 Write-Gate "WORKSTATION" "READY" "all local gates passed"
