@@ -175,3 +175,11 @@ def test_desktop_compose_e2e_publishes_success_proof_for_pull_requests():
     assert "github.event_name == 'push'" not in proof_step
     assert "ola-desktop-runtime-proof.json" in proof_step
 
+def test_desktop_compose_e2e_keyring_ids_match_compose_active_key_ids():
+    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    compose = (ROOT / "deploy" / "desktop" / "compose.yaml").read_text(encoding="utf-8")
+    for suffix in ("V4", "V5"):
+        key_id = f"local-v{suffix[1:]}"
+        assert f'"{key_id}"' in workflow
+        assert f"OLA_EVIDENCE_{suffix}_ACTIVE_KEY_ID: {key_id}" in compose
+
