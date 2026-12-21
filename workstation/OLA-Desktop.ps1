@@ -13,13 +13,21 @@ $ProgramRoot = Join-Path $env:LOCALAPPDATA "Programs\OLA-di-OS"
 $InstalledExe = Join-Path $ProgramRoot "OLA-Desktop.exe"
 $SecretsPath = Join-Path $DataRoot "secrets.dpapi.json"
 $SourceShaPath = Join-Path $DataRoot "source.sha"
+$LauncherLogPath = Join-Path $DataRoot "launcher.log"
 $DesktopFolder = [Environment]::GetFolderPath("Desktop")
 $DesktopShortcut = Join-Path $DesktopFolder "OLA di-OS.lnk"
 $StopShortcut = Join-Path $DesktopFolder "OLA di-OS - Zatrzymaj.lnk"
 $Action = if ($env:OLA_DESKTOP_ACTION) { $env:OLA_DESKTOP_ACTION } else { "--open" }
 
 function Write-Status([string]$Message) {
-    Write-Output "[OLA] $Message"
+    $line = "[OLA] $Message"
+    Write-Output $line
+    try {
+        $timestamp = [DateTime]::UtcNow.ToString("o")
+        Add-Content -LiteralPath $LauncherLogPath -Value "$timestamp $line" -Encoding UTF8
+    } catch {
+        Write-Output "[WARN] Could not persist launcher log."
+    }
 }
 
 function New-RandomHex([int]$ByteCount = 32) {
@@ -373,6 +381,11 @@ function Open-Ola {
 
 try {
     New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+    if ((Test-Path $LauncherLogPath) -and (Get-Item $LauncherLogPath).Length -gt 1048576) {
+        $backupLog = "$LauncherLogPath.1"
+        Remove-Item -LiteralPath $backupLog -Force -ErrorAction SilentlyContinue
+        Move-Item -LiteralPath $LauncherLogPath -Destination $backupLog -Force
+    }
 
     if ($Action -eq "--stop") {
         if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
@@ -393,6 +406,7 @@ try {
     $script:Secrets = Get-LocalSecrets
     $source = Get-VerifiedSource
     $script:SourceRoot = $source.Root
+    Ensure-DesktopShortcut
     $env:OLA_SOURCE_SHA = $source.Sha
     $env:OLA_API_KEY_PEPPER = $script:Secrets.Pepper
     $env:OLA_EVIDENCE_V4_KEYRING_JSON = (@{ "local-v4" = $script:Secrets.V4KeyB64 } | ConvertTo-Json -Compress)
@@ -491,7 +505,6 @@ try {
     }
     $proof | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $DataRoot "last-smoke-proof.json") -Encoding UTF8
 
-    Ensure-DesktopShortcut
     Write-Status "NINA odpowiada przez lokalny Ollama. Otwieram panel OLA."
     Open-Ola
     Write-Status "OLA di-OS uruchomiona. Skrót znajduje się na pulpicie."
@@ -500,6 +513,10 @@ try {
 catch {
     $message = $_.Exception.Message
     Write-Output "[BLOCKED] $message"
+    try {
+        $timestamp = [DateTime]::UtcNow.ToString("o")
+        Add-Content -LiteralPath $LauncherLogPath -Value "$timestamp [BLOCKED] $message" -Encoding UTF8
+    } catch { }
     Write-Output "[INFO] Log i dane lokalne: $DataRoot"
     exit 1
 }
