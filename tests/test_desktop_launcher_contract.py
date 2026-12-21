@@ -123,7 +123,11 @@ def test_bootstrap_local_tenant_creates_idempotent_hashed_key(monkeypatch, capsy
     assert keys[0].key_hash == api_key_fingerprint(raw_key)
     assert raw_key not in keys[0].key_hash
 
+    assert '"api_key_created": true' in output
+
     assert main() == 0
+    retry_output = capsys.readouterr().out
+    assert '"api_key_created": false' in retry_output
     with SessionLocal() as db:
         keys_after_retry = db.scalars(
             select(ApiKey).where(ApiKey.tenant_id == tenant_id)
