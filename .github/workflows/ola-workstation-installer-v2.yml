@@ -191,8 +191,8 @@ jobs:
           echo "::add-mask::$v4"
           echo "::add-mask::$v5"
           echo "OLA_API_KEY_PEPPER=$pepper" >> "$GITHUB_ENV"
-          echo "OLA_EVIDENCE_V4_KEYRING_JSON={\"ci-desktop-v4\":\"$v4\"}" >> "$GITHUB_ENV"
-          echo "OLA_EVIDENCE_V5_KEYRING_JSON={\"ci-desktop-v5\":\"$v5\"}" >> "$GITHUB_ENV"
+          echo "OLA_EVIDENCE_V4_KEYRING_JSON={\"local-v4\":\"$v4\"}" >> "$GITHUB_ENV"
+          echo "OLA_EVIDENCE_V5_KEYRING_JSON={\"local-v5\":\"$v5\"}" >> "$GITHUB_ENV"
 
       - name: Validate Docker Compose contract
         shell: bash
