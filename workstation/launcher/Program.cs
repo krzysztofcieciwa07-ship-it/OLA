@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
@@ -7,6 +8,17 @@ namespace OLA.Desktop;
 
 internal static class Program
 {
+    private static bool TryGetReleaseSha(out string releaseSha)
+    {
+        releaseSha = Assembly.GetExecutingAssembly()
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "OLAReleaseSha")?.Value ?? string.Empty;
+        return releaseSha.Length == 40
+            && releaseSha.All(character =>
+                (character >= '0' && character <= '9')
+                || (character >= 'a' && character <= 'f'));
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -14,7 +26,7 @@ internal static class Program
         {
             using Stream? stream = Assembly.GetExecutingAssembly()
                 .GetManifestResourceStream("OLA-Desktop.ps1");
-            Environment.ExitCode = stream is null ? 10 : 0;
+            Environment.ExitCode = stream is null || !TryGetReleaseSha(out _) ? 10 : 0;
             return;
         }
 
@@ -127,6 +139,9 @@ internal sealed class LauncherForm : Form
                 ?? Process.GetCurrentProcess().MainModule?.FileName
                 ?? throw new InvalidOperationException("Could not identify the launcher executable.");
 
+            if (!TryGetReleaseSha(out var releaseSha))
+                throw new InvalidOperationException("The launcher is missing a pinned 40-character release source SHA.");
+
             var startInfo = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
@@ -144,6 +159,7 @@ internal sealed class LauncherForm : Form
             startInfo.ArgumentList.Add("-File");
             startInfo.ArgumentList.Add(scriptPath);
             startInfo.Environment["OLA_LAUNCHER_EXE"] = executable;
+            startInfo.Environment["OLA_LAUNCHER_RELEASE_SHA"] = releaseSha;
             startInfo.Environment["OLA_DESKTOP_ACTION"] = _arguments.FirstOrDefault() ?? "--open";
 
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
