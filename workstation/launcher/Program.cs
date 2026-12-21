@@ -209,6 +209,17 @@ internal sealed class LauncherForm : Form
             _process.Dispose();
             _process = null;
         }
+        if (success)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = 1200 };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                timer.Dispose();
+                if (!IsDisposed) Close();
+            };
+            timer.Start();
+        }
         if (!string.IsNullOrEmpty(_tempRoot))
         {
             try { Directory.Delete(_tempRoot, recursive: true); }
