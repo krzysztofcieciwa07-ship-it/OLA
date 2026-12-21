@@ -19,8 +19,9 @@ The desktop launcher starts the local OLA runtime and opens its web interface in
 
 1. Install and start Docker Desktop.
 2. Run OLA-Desktop.exe.
-3. The launcher creates OLA di-OS and OLA di-OS - Zatrzymaj shortcuts on the Windows desktop.
-4. It verifies the signed source commit, downloads that exact source snapshot, builds the OLA image, starts Ollama, downloads the pinned model, initializes one local tenant/API key, checks /readyz, tests the chat endpoint, runs a NINA/IGOR evidence smoke test, and opens http://127.0.0.1:8000.
+3. The launcher verifies the signed source commit and downloads that exact source snapshot.
+4. Before starting containers, it installs OLA di-OS and OLA di-OS - Zatrzymaj shortcuts. The Stop shortcut is therefore available even if a later build, model download, or smoke test fails.
+5. It builds the OLA image, starts Ollama, downloads the pinned model, initializes one local tenant/API key, checks /readyz, tests the chat endpoint, runs a NINA/IGOR evidence smoke test, and opens http://127.0.0.1:8000.
 
 No OpenAI API key is required for the local bootstrap chat path.
 
