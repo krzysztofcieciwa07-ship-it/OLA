@@ -63,6 +63,11 @@ def test_web_ui_bootstraps_api_key_from_fragment_and_removes_it_from_history():
     assert 'requested_tools:["safe_expression","llm_agent"]' in page
 
 
+def test_runtime_image_contains_local_tenant_bootstrap():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "scripts/bootstrap_local_tenant.py" in dockerfile
+
+
 def test_bootstrap_script_hashes_api_key_and_never_prints_raw_secret():
     bootstrap = (ROOT / "scripts" / "bootstrap_local_tenant.py").read_text(encoding="utf-8")
     assert "api_key_fingerprint(raw_key)" in bootstrap
