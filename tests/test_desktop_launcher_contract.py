@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_desktop_compose_is_local_only_and_uses_allowlisted_ollama():
     compose = (ROOT / "deploy" / "desktop" / "compose.yaml").read_text(encoding="utf-8")
     assert "ollama/ollama:0.40.25" in compose
+    assert "@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d" in compose
     assert "qwen2.5:0.5b-instruct" in compose
     assert "context: ." in compose
     assert "127.0.0.1:8000:8000" in compose
