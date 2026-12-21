@@ -29,7 +29,8 @@ def main() -> int:
         existing = db.scalar(select(ApiKey).where(ApiKey.key_hash == key_hash))
         if existing is not None and existing.tenant_id != tenant_id:
             raise RuntimeError("bootstrap API key is already bound to another tenant")
-        if existing is None:
+        api_key_created = existing is None
+        if api_key_created:
             db.add(
                 ApiKey(
                     id=str(uuid.uuid4()),
@@ -40,7 +41,11 @@ def main() -> int:
             )
         db.commit()
 
-    print(json.dumps({"status": "VERIFIED", "tenant_id": tenant_id, "api_key_created": True}, sort_keys=True))
+    print(json.dumps({
+        "status": "VERIFIED",
+        "tenant_id": tenant_id,
+        "api_key_created": api_key_created,
+    }, sort_keys=True))
     return 0
 
 
