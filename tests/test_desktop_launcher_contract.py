@@ -16,6 +16,8 @@ def test_desktop_compose_is_local_only_and_uses_allowlisted_ollama():
     assert "OLA_LLM_MODE: required" in compose
     assert "11434:11434" not in compose
     assert "OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?" in compose
+    assert "OLA_EVIDENCE_V4_KEYRING_JSON" in compose
+    assert "OLA_EVIDENCE_V5_KEYRING_JSON" in compose
 
 
 def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secrets():
@@ -25,6 +27,10 @@ def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secre
     assert '$author -ne $ExpectedAuthor' in launcher
     assert "Protect-LocalValue" in launcher
     assert "ConvertFrom-SecureString" in launcher
+    assert "source_tree_digest_protected" in launcher
+    assert "Get-SourceTreeDigest" in launcher
+    assert "DPAPI-protected installation manifest" in launcher
+    assert "docker compose down --volumes" not in launcher
     assert "OLA-Desktop.exe" in launcher
     assert "OLA di-OS.lnk" in launcher
     assert "Start-Process -FilePath $url" in launcher
