@@ -17,7 +17,7 @@ The desktop launcher starts the local OLA runtime and opens its web interface in
 
 ## First launch
 
-1. Install and start Docker Desktop.
+1. Install and start Docker Desktop in Linux-container mode (not Windows-container mode).
 2. Run OLA-Desktop.exe.
 3. The launcher verifies the signed source commit and downloads that exact source snapshot.
 4. Before starting containers, it installs OLA di-OS and OLA di-OS - Zatrzymaj shortcuts. The Stop shortcut is therefore available even if a later build, model download, or smoke test fails.
