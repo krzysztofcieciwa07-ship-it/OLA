@@ -66,10 +66,37 @@ jobs:
           Write-Host "POWERSHELL_PARSER=PASS"
 
 
+      - name: Resolve signed release source SHA
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq "push") {
+            $headers = @{
+              Accept = "application/vnd.github+json"
+              Authorization = "Bearer $env:GH_TOKEN"
+              "X-GitHub-Api-Version" = "2022-11-28"
+              "User-Agent" = "OLA-di-OS-Desktop-CI"
+            }
+            $metadata = Invoke-RestMethod -Uri "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/$($env:EXPECTED_SHA)" -Headers $headers -TimeoutSec 30
+            if ($metadata.sha -ne $env:EXPECTED_SHA -or
+                $metadata.author.login -ne "krzys167-crypto" -or
+                $metadata.commit.verification.verified -ne $true -or
+                $metadata.commit.verification.reason -ne "valid") {
+              throw "Release source must be a GitHub-verified commit authored by krzys167-crypto."
+            }
+            "OLA_RELEASE_SHA=$($env:EXPECTED_SHA)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            # PR builds compile and self-test only; this deliberately invalid pin
+            # prevents a test artifact from being a runnable release binary.
+            "OLA_RELEASE_SHA=0000000000000000000000000000000000000000" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          Write-Host "OLA_RELEASE_SHA_POLICY=VERIFIED"
+
       - name: Build self-contained OLA desktop launcher
         shell: pwsh
         run: |
-          dotnet publish workstation/launcher/OLA-Desktop.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true
+          dotnet publish workstation/launcher/OLA-Desktop.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:OlaReleaseSha=$env:OLA_RELEASE_SHA
           $exe = "workstation/launcher/bin/Release/net8.0-windows/win-x64/publish/OLA-Desktop.exe"
           if (-not (Test-Path $exe)) { throw "OLA-Desktop.exe was not produced." }
           if ((Get-Item $exe).Length -lt 1000000) { throw "OLA-Desktop.exe is unexpectedly small." }
@@ -99,7 +126,8 @@ jobs:
           Write-Host "OLA_DESKTOP_SHA256=$hash"
           Write-Host "OLA_DESKTOP_SIZE=$((Get-Item 'build/OLA-Desktop.exe').Length)"
 
-      - name: Upload desktop launcher candidate
+      - name: Upload signed-main desktop launcher
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: OLA-Desktop-Windows-${{ github.event.pull_request.head.sha || github.sha }}
