@@ -148,7 +148,7 @@ function Ensure-Docker {
 
 function Get-SourceTreeDigest([string]$SourceRoot) {
     $builder = New-Object System.Text.StringBuilder
-    $files = Get-ChildItem -Path $SourceRoot -File -Recurse |
+    $files = Get-ChildItem -Path $SourceRoot -File -Recurse -Force |
         Sort-Object { $_.FullName.Substring($SourceRoot.Length).ToLowerInvariant() }
     foreach ($file in $files) {
         $relative = $file.FullName.Substring($SourceRoot.Length).TrimStart('\', '/').Replace('\', '/')
