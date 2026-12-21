@@ -390,7 +390,7 @@ try {
 
     $env:EXPECTED_COMMIT = $source.Sha
     Invoke-Compose @(
-        "exec", "-T", "-e", "EXPECTED_COMMIT",
+        "exec", "-T", "-e", "EXPECTED_COMMIT=$($source.Sha)",
         "ola", "python", "scripts/verify_agent_runtime.py",
         "--expected-task", $ninaTask,
         "--expected-result", "391",
