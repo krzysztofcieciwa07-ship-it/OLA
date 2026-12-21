@@ -142,3 +142,18 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     assert "UseShellExecute = false" in program
     assert 'Verb = "runas"' not in program
     assert '--self-test' in program
+
+def test_desktop_compose_workflow_pulls_model_before_readiness_gate():
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-compose-e2e.yml").read_text(encoding="utf-8")
+    assert workflow.index("name: Pull the pinned local Ollama model") < workflow.index(
+        "name: Verify OLA readiness for the exact source commit"
+    )
+
+
+def test_windows_release_workflow_passes_expected_sha_to_release_verification():
+    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    release_step = workflow.split("name: Resolve signed release source SHA", 1)[1].split(
+        "name: Build self-contained OLA desktop launcher", 1
+    )[0]
+    assert "EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in release_step
+
