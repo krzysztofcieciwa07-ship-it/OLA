@@ -21,7 +21,7 @@ This repository is the canonical OLA runtime source. A successful test or CI wor
 - **Language:** Python 3.11+ (the Docker image currently uses Python 3.13).
 - **API:** FastAPI, served by Uvicorn.
 - **Persistence:** SQLAlchemy with SQLite for the current application database.
-- **Runtime packaging:** Docker on Debian 13 slim, running as an unprivileged user.
+- **Runtime packaging:** Docker on Alpine 3.24, with a source-built CPython 3.13 runtime running as an unprivileged user.
 - **Testing:** pytest and HTTPX.
 - **Payments:** Stripe Checkout plus an isolated Revolut Merchant API adapter with signed webhooks and optional Ed25519 API request signing.
 - **CI/CD and assurance:** GitHub Actions, CodeQL, runtime tests, and provenance/evidence workflows.
