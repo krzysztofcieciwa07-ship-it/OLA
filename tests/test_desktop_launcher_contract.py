@@ -15,6 +15,8 @@ def test_desktop_compose_is_local_only_and_uses_allowlisted_ollama():
     assert "NINA_CHAT_PROVIDER: ollama" in compose
     assert "OLA_LLM_MODE: required" in compose
     assert "11434:11434" not in compose
+    assert "internal: true" in compose
+    assert "ollama-egress" in compose
     assert "OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?" in compose
     assert "OLA_EVIDENCE_V4_KEYRING_JSON" in compose
     assert "OLA_EVIDENCE_V5_KEYRING_JSON" in compose
