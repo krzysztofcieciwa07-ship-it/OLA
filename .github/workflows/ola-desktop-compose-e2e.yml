@@ -4,9 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "app/agent_runtime.py"
-      - "app/chat_runtime.py"
-      - "web/index.html"
+      - "app/**"
+      - "web/**"
       - "deploy/desktop/**"
       - "scripts/bootstrap_local_tenant.py"
       - "scripts/verify_agent_runtime.py"
@@ -16,9 +15,8 @@ on:
   push:
     branches: [main]
     paths:
-      - "app/agent_runtime.py"
-      - "app/chat_runtime.py"
-      - "web/index.html"
+      - "app/**"
+      - "web/**"
       - "deploy/desktop/**"
       - "scripts/bootstrap_local_tenant.py"
       - "scripts/verify_agent_runtime.py"
