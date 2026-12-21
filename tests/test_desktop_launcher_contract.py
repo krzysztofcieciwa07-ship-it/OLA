@@ -43,6 +43,7 @@ def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secre
     assert "docker compose" in launcher
     assert 'docker info --format "{{.OSType}}"' in launcher
     assert 'must be switched to Linux containers' in launcher
+    assert "Linux-container mode (not Windows-container mode)" in (ROOT / "docs" / "desktop-launcher.md").read_text(encoding="utf-8")
     assert '$LauncherLogPath = Join-Path $DataRoot "launcher.log"' in launcher
     assert "Add-Content -LiteralPath $LauncherLogPath" in launcher
     runtime_shortcut_call = launcher.index("    Ensure-DesktopShortcut\n", launcher.index("try {"))
