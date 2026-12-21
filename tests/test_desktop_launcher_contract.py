@@ -41,6 +41,8 @@ def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secre
     assert 'Verb = "runas"' not in launcher
     assert "iex " not in launcher.lower()
     assert "docker compose" in launcher
+    assert 'docker info --format "{{.OSType}}"' in launcher
+    assert 'must be switched to Linux containers' in launcher
     assert '$LauncherLogPath = Join-Path $DataRoot "launcher.log"' in launcher
     assert "Add-Content -LiteralPath $LauncherLogPath" in launcher
     runtime_shortcut_call = launcher.index("    Ensure-DesktopShortcut\n", launcher.index("try {"))
