@@ -52,4 +52,4 @@ The launcher never uses docker compose down --volumes on the user's machine. Rem
 
 ## Updates
 
-The installed launcher pins the exact signed source commit used for the local runtime and checks a DPAPI-protected source-tree digest before rebuilding. It does not silently follow mutable source changes; a newer launcher/source release must be installed as a deliberate update.
+Each Windows launcher build embeds the exact source commit SHA. On first install or deliberate update, the launcher verifies the GitHub commit signature and expected author, fetches the signed Git tree, recomputes every Git blob SHA-1 from the downloaded archive, and rejects any missing, extra, or mismatched file. It then stores a DPAPI-protected SHA-256 source-tree manifest. Ordinary starts verify that local manifest without contacting GitHub; a newer signed launcher release is required for a deliberate source update.
