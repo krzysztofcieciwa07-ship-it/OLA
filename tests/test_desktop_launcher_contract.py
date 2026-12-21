@@ -31,6 +31,7 @@ def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secre
     assert "ConvertFrom-SecureString" in launcher
     assert "source_tree_digest_protected" in launcher
     assert "Get-SourceTreeDigest" in launcher
+    assert "Get-ChildItem -Path $SourceRoot -File -Recurse -Force" in launcher
     assert "DPAPI-protected installation manifest" in launcher
     assert "docker compose down --volumes" not in launcher
     assert "OLA-Desktop.exe" in launcher
