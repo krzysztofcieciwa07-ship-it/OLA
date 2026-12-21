@@ -405,7 +405,7 @@ try {
         source_commit = $source.Sha
         health = "VERIFIED"
         readiness = "VERIFIED"
-        chat = "VERIFIED"
+        chat = "COMPLETED_UNVERIFIED"
         chat_provider = $chat.provider
         chat_model = $chat.model
         nina = "VERIFIED"
