@@ -166,3 +166,12 @@ def test_windows_release_workflow_passes_expected_sha_to_release_verification():
     )[0]
     assert "EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in release_step
 
+def test_desktop_compose_e2e_publishes_success_proof_for_pull_requests():
+    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    proof_step = workflow.split("name: Upload desktop runtime proof", 1)[1].split(
+        "name: Capture runtime logs on failure", 1
+    )[0]
+    assert "if: success()" in proof_step
+    assert "github.event_name == 'push'" not in proof_step
+    assert "ola-desktop-runtime-proof.json" in proof_step
+
