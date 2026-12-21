@@ -1,0 +1,47 @@
+# OLA di-OS Desktop Launcher (Windows)
+
+## Purpose
+
+The desktop launcher starts the local OLA runtime and opens its web interface in the default browser. It is a local application, not a hosted SaaS endpoint.
+
+## Runtime layout
+
+- OLA-Desktop.exe is a self-contained .NET 8 Windows executable. It embeds workstation/OLA-Desktop.ps1 and displays launch progress.
+- The launcher verifies that the current main commit is signed and verified by GitHub, and that the commit author is the expected repository owner before downloading the exact SHA archive.
+- Docker Compose builds the OLA API image from that exact source SHA.
+- Ollama runs as a private Compose service. Its API port is not published to the host.
+- The OLA API is published only on 127.0.0.1:8000.
+- The local model is qwen2.5:0.5b-instruct; it is a deliberately small CPU-compatible bootstrap model and can be replaced with a stronger model later.
+- SQLite data and Ollama model files persist in the ola-data and ollama-data Docker volumes.
+
+## First launch
+
+1. Install and start Docker Desktop.
+2. Run OLA-Desktop.exe.
+3. The launcher creates OLA di-OS and OLA di-OS - Zatrzymaj shortcuts on the Windows desktop.
+4. It verifies the signed source commit, downloads that exact source snapshot, builds the OLA image, starts Ollama, downloads the pinned model, initializes one local tenant/API key, checks /readyz, tests the chat endpoint, runs a NINA/IGOR evidence smoke test, and opens http://127.0.0.1:8000.
+
+No OpenAI API key is required for the local bootstrap chat path.
+
+## Local credentials
+
+The API key, API-key pepper, and V4/V5 evidence key material are generated locally. The launcher stores them as DPAPI-protected values in:
+
+%LOCALAPPDATA%\OLA-di-OS\secrets.dpapi.json
+
+The raw API key is passed to the browser in a URL fragment. The page reads it into the password field and immediately removes the fragment from browser history. The key is not stored in localStorage.
+
+## Controls
+
+- OLA di-OS starts the containers (if needed) and opens the local panel.
+- OLA di-OS - Zatrzymaj stops the OLA and Ollama containers without deleting data or model volumes.
+
+The launcher never uses docker compose down --volumes on the user's machine. Removing the launcher does not imply deleting application data.
+
+## Security boundaries
+
+- No container ports other than OLA's loopback-bound HTTP port 8000 are published.
+- The Ollama HTTP URL is permitted only for the exact internal Docker hostname ollama and port 11434.
+- Human Gate remains fail-closed. The launch smoke test verifies that the decision remains REVIEW; it does not approve execution, deployment, payments, or transfers.
+- The local smoke test is an operational bootstrap check, not a production certification.
+- The small Qwen model is a baseline runtime provider. Its answer quality is not represented as equivalent to a larger hosted model.
