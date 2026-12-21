@@ -281,6 +281,19 @@ function Ensure-DesktopShortcut {
 
 function Open-Ola {
     $url = "http://127.0.0.1:$Port/#api_key=$($script:Secrets.ApiKey)"
+    $programFilesX86 = [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
+    $browserCandidates = @(
+        (Join-Path $programFilesX86 "Microsoft\Edge\Application\msedge.exe"),
+        (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"),
+        (Join-Path $programFilesX86 "Google\Chrome\Application\chrome.exe"),
+        (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe")
+    )
+    foreach ($browser in $browserCandidates) {
+        if ($browser -and (Test-Path $browser)) {
+            Start-Process -FilePath $browser -ArgumentList @("--app=$url", "--no-first-run") | Out-Null
+            return
+        }
+    }
     Start-Process -FilePath $url | Out-Null
 }
 
