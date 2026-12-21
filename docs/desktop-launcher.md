@@ -11,6 +11,7 @@ The desktop launcher starts the local OLA runtime and opens its web interface in
 - Docker Compose builds the OLA API image from that exact source SHA.
 - Ollama runs as a private Compose service. Its API port is not published to the host.
 - The OLA API is published only on 127.0.0.1:8000.
+- The OLA service is attached only to an internal Docker network with no external egress; Ollama also attaches to a separate egress network for the initial model pull.
 - The local model is qwen2.5:0.5b-instruct; it is a deliberately small CPU-compatible bootstrap model and can be replaced with a stronger model later.
 - SQLite data and Ollama model files persist in the ola-data and ollama-data Docker volumes.
 
@@ -42,6 +43,11 @@ The launcher never uses docker compose down --volumes on the user's machine. Rem
 
 - No container ports other than OLA's loopback-bound HTTP port 8000 are published.
 - The Ollama HTTP URL is permitted only for the exact internal Docker hostname ollama and port 11434.
+- Raw chat responses are marked COMPLETED_UNVERIFIED; model output is not treated as an independently verified result.
 - Human Gate remains fail-closed. The launch smoke test verifies that the decision remains REVIEW; it does not approve execution, deployment, payments, or transfers.
 - The local smoke test is an operational bootstrap check, not a production certification.
 - The small Qwen model is a baseline runtime provider. Its answer quality is not represented as equivalent to a larger hosted model.
+
+## Updates
+
+The installed launcher pins the exact signed source commit used for the local runtime and checks a DPAPI-protected source-tree digest before rebuilding. It does not silently follow mutable source changes; a newer launcher/source release must be installed as a deliberate update.
