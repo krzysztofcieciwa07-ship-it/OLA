@@ -1,3 +1,5 @@
+import io
+import json
 import uuid
 
 import httpx
@@ -110,3 +112,27 @@ def test_ollama_chat_blocks_malformed_provider_payload(monkeypatch):
 
     assert result["status"] == "BLOCK"
     assert result["reason"] == "Ollama response contained no message text"
+
+
+
+def test_openai_chat_preserves_the_current_default_model(monkeypatch):
+    tenant_id = _tenant()
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append((json.loads(request.data), timeout))
+        return io.BytesIO(b'{"output_text":"Model default verified","output":[]}')
+
+    monkeypatch.delenv("NINA_CHAT_PROVIDER", raising=False)
+    monkeypatch.delenv("NINA_CHAT_MODEL", raising=False)
+    monkeypatch.delenv("OLA_LLM_MODEL", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-api-key")
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    result = chat(tenant_id, [{"role": "user", "content": "Test"}])
+
+    assert result["status"] == "COMPLETED_UNVERIFIED"
+    assert result["provider"] == "openai"
+    assert calls[0][0]["model"] == "gpt-6-luna"
+    assert calls[0][1] == 45
