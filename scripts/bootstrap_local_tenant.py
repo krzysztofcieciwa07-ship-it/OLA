@@ -41,10 +41,7 @@ def main() -> int:
             )
         db.commit()
 
-    print(json.dumps({
-        "status": "VERIFIED",
-        "api_key_created": api_key_created,
-    }, sort_keys=True))
+    print(json.dumps({"status": "VERIFIED"}, sort_keys=True))
     return 0
 
 
