@@ -151,6 +151,8 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     assert 'startInfo.Environment["OLA_LAUNCHER_RELEASE_SHA"]' in program
     assert 'startInfo.Environment["OLA_DESKTOP_ACTION"]' in program
     assert "OLAReleaseSha" in project
+    assert "internal static bool TryGetReleaseSha" in program
+    assert "Program.TryGetReleaseSha(out var releaseSha)" in program
     assert "UseShellExecute = false" in program
     assert 'Verb = "runas"' not in program
     assert '--self-test' in program
