@@ -1,51 +1,26 @@
-name: OLA Desktop Launcher
+name: OLA Workstation Verification Kit
 
 on:
   push:
     branches: [main]
     paths:
       - "workstation/OLA-Workstation.ps1"
-      - "workstation/OLA-Desktop.ps1"
-      - "workstation/launcher/**"
-      - "deploy/desktop/**"
-      - "Dockerfile"
-      - "requirements.txt"
-      - "tests/test_agent_runtime.py"
-      - "tests/test_nina_chat_surface.py"
-      - "tests/test_nina_run_endpoint_contract.py"
-      - "app/**"
-      - "web/**"
-      - "scripts/bootstrap_local_tenant.py"
-      - "scripts/verify_agent_runtime.py"
-      - "tests/test_chat_runtime.py"
-      - "tests/test_desktop_launcher_contract.py"
+      - "workstation/verify.ps1"
       - ".github/workflows/ola-workstation-installer-v2.yml"
+      - "tests/test_workstation_source_guard.py"
   pull_request:
     paths:
       - "workstation/OLA-Workstation.ps1"
-      - "workstation/OLA-Desktop.ps1"
-      - "workstation/launcher/**"
-      - "deploy/desktop/**"
-      - "Dockerfile"
-      - "requirements.txt"
-      - "tests/test_agent_runtime.py"
-      - "tests/test_nina_chat_surface.py"
-      - "tests/test_nina_run_endpoint_contract.py"
-      - "app/**"
-      - "web/**"
-      - "scripts/bootstrap_local_tenant.py"
-      - "scripts/verify_agent_runtime.py"
+      - "workstation/verify.ps1"
       - ".github/workflows/ola-workstation-installer-v2.yml"
       - "tests/test_workstation_source_guard.py"
-      - "tests/test_chat_runtime.py"
-      - "tests/test_desktop_launcher_contract.py"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build-desktop-launcher:
+  build-verification-kit:
     runs-on: windows-latest
     steps:
       - name: Checkout source
@@ -53,22 +28,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-
-      - name: Set up Python runtime tests
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - name: Install runtime test dependencies
-        shell: pwsh
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-
-      - name: Run runtime and desktop launcher tests
-        shell: pwsh
-        run: |
-          python -m pytest -q tests/test_agent_runtime.py tests/test_chat_runtime.py tests/test_nina_chat_surface.py tests/test_nina_run_endpoint_contract.py tests/test_desktop_launcher_contract.py
 
       - name: Verify exact source and PowerShell syntax
         shell: pwsh
@@ -78,303 +37,146 @@ jobs:
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SHA) {
             throw "Workstation source SHA mismatch"
           }
-          $tokens = $null
-          $parseErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "workstation/OLA-Workstation.ps1").Path,
-            [ref]$tokens,
-            [ref]$parseErrors
-          )
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | Format-List | Out-String | Write-Error
-            throw "Workstation PowerShell parse failed"
+          foreach ($script in @("workstation/OLA-Workstation.ps1", "workstation/verify.ps1")) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $script).Path,
+              [ref]$tokens,
+              [ref]$parseErrors
+            )
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | Format-List | Out-String | Write-Error
+              throw "PowerShell parse failed for $script"
+            }
           }
           Write-Host "POWERSHELL_PARSER=PASS"
 
-
-      - name: Verify desktop PowerShell syntax in Windows PowerShell 5.1
-        shell: powershell
-        run: |
-          if ($PSVersionTable.PSVersion.Major -ne 5) {
-            throw "This parser check must run under Windows PowerShell 5.1."
-          }
-          $tokens = $null
-          $parseErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "workstation/OLA-Desktop.ps1").Path,
-            [ref]$tokens,
-            [ref]$parseErrors
-          )
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | Format-List | Out-String | Write-Error
-            throw "OLA desktop PowerShell 5.1 parser failed"
-          }
-          Write-Host "WINDOWS_POWERSHELL_5_1=PASS"
-
-      - name: Resolve signed release source SHA
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if ($env:GITHUB_EVENT_NAME -eq "push") {
-            $headers = @{
-              Accept = "application/vnd.github+json"
-              Authorization = "Bearer $env:GH_TOKEN"
-              "X-GitHub-Api-Version" = "2022-11-28"
-              "User-Agent" = "OLA-di-OS-Desktop-CI"
-            }
-            $metadata = Invoke-RestMethod -Uri "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/$($env:EXPECTED_SHA)" -Headers $headers -TimeoutSec 30
-            if ($metadata.sha -ne $env:EXPECTED_SHA -or
-                $metadata.author.login -ne "krzys167-crypto" -or
-                $metadata.commit.verification.verified -ne $true -or
-                $metadata.commit.verification.reason -ne "valid") {
-              throw "Release source must be a GitHub-verified commit authored by krzys167-crypto."
-            }
-            "OLA_RELEASE_SHA=$($env:EXPECTED_SHA)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          } else {
-            # PR builds compile and self-test only; this deliberately invalid pin
-            # prevents a test artifact from being a runnable release binary.
-            "OLA_RELEASE_SHA=0000000000000000000000000000000000000000" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          }
-          if ($env:GITHUB_EVENT_NAME -eq "push") {
-            Write-Host "OLA_RELEASE_SHA_POLICY=SIGNED_MAIN_VERIFIED"
-          } else {
-            Write-Host "OLA_RELEASE_SHA_POLICY=PR_NON_RUNNABLE_PIN"
-          }
-
-      - name: Build self-contained OLA desktop launcher
+      - name: Prepare verification-kit source
         shell: pwsh
         run: |
-          dotnet publish workstation/launcher/OLA-Desktop.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:OlaReleaseSha=$env:OLA_RELEASE_SHA
-          $exe = "workstation/launcher/bin/Release/net8.0-windows/win-x64/publish/OLA-Desktop.exe"
-          if (-not (Test-Path $exe)) { throw "OLA-Desktop.exe was not produced." }
-          if ((Get-Item $exe).Length -lt 1000000) { throw "OLA-Desktop.exe is unexpectedly small." }
-          New-Item -ItemType Directory -Force -Path build | Out-Null
-          Copy-Item $exe "build/OLA-Desktop.exe" -Force
+          New-Item -ItemType Directory -Force -Path build/verification-kit | Out-Null
+          Copy-Item workstation/OLA-Workstation.ps1 build/verification-kit/OLA-Workstation.ps1
 
-      - name: Verify the embedded launcher script and executable
+      - name: Build native Windows verification executable
+        shell: pwsh
+        working-directory: build/verification-kit
+        run: |
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net8.0</TargetFramework>
+              <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+              <SelfContained>true</SelfContained>
+              <Nullable>enable</Nullable>
+              <PublishSingleFile>true</PublishSingleFile>
+              <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+              <AssemblyName>OLA-Workstation-Verification-Kit</AssemblyName>
+              <RootNamespace>OLA.Workstation.VerificationKit</RootNamespace>
+            </PropertyGroup>
+            <ItemGroup>
+              <EmbeddedResource Include="OLA-Workstation.ps1" LogicalName="OLA-Workstation.ps1" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content OLA-Workstation-Verification-Kit.csproj -Encoding UTF8
+
+          @'
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Reflection;
+
+          internal static class Program
+          {
+              static int Main()
+              {
+                  string tempRoot = Path.Combine(
+                      Path.GetTempPath(),
+                      "OLA-Workstation-Verification-Kit",
+                      Guid.NewGuid().ToString("N"));
+                  Directory.CreateDirectory(tempRoot);
+
+                  string scriptPath = Path.Combine(tempRoot, "OLA-Workstation.ps1");
+                  using Stream? source = Assembly.GetExecutingAssembly()
+                      .GetManifestResourceStream("OLA-Workstation.ps1");
+
+                  if (source is null)
+                  {
+                      Console.Error.WriteLine("Embedded workstation script is missing.");
+                      return 10;
+                  }
+
+                  using (FileStream target = File.Create(scriptPath))
+                  {
+                      source.CopyTo(target);
+                  }
+
+                  var psi = new ProcessStartInfo
+                  {
+                      FileName = "powershell.exe",
+                      UseShellExecute = false,
+                      WorkingDirectory = tempRoot
+                  };
+                  psi.ArgumentList.Add("-NoLogo");
+                  psi.ArgumentList.Add("-NoProfile");
+                  psi.ArgumentList.Add("-ExecutionPolicy");
+                  psi.ArgumentList.Add("Bypass");
+                  psi.ArgumentList.Add("-File");
+                  psi.ArgumentList.Add(scriptPath);
+
+                  try
+                  {
+                      using Process? process = Process.Start(psi);
+                      if (process is null)
+                      {
+                          Console.Error.WriteLine("Could not start PowerShell.");
+                          return 11;
+                      }
+                      process.WaitForExit();
+                      return process.ExitCode;
+                  }
+                  catch (Exception ex)
+                  {
+                      Console.Error.WriteLine(ex.Message);
+                      return 12;
+                  }
+              }
+          }
+          '@ | Set-Content Program.cs -Encoding UTF8
+
+          dotnet publish OLA-Workstation-Verification-Kit.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true
+
+          Copy-Item bin/Release/net8.0/win-x64/publish/OLA-Workstation-Verification-Kit.exe ../OLA-Workstation-Verification-Kit.exe
+          Get-FileHash ../OLA-Workstation-Verification-Kit.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  OLA-Workstation-Verification-Kit.exe" } |
+            Set-Content ../OLA-Workstation-Verification-Kit.sha256 -Encoding ASCII
+
+      - name: Verify executable and fail-closed wrapper behaviour
         shell: pwsh
         run: |
-          $tokens = $null
-          $parseErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "workstation/OLA-Desktop.ps1").Path,
-            [ref]$tokens,
-            [ref]$parseErrors
-          )
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | Format-List | Out-String | Write-Error
-            throw "OLA desktop PowerShell parser failed"
-          }
-          $process = Start-Process -FilePath (Resolve-Path "build/OLA-Desktop.exe").Path -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
-          if ($process.ExitCode -ne 0) { throw "OLA-Desktop.exe self-test failed: $($process.ExitCode)" }
-          $hash = (Get-FileHash "build/OLA-Desktop.exe" -Algorithm SHA256).Hash
-          "$hash  OLA-Desktop.exe" | Set-Content "build/OLA-Desktop.sha256" -Encoding ASCII
-          Write-Host "OLA_DESKTOP_POWERSHELL=PASS"
-          Write-Host "OLA_DESKTOP_EXE=VERIFIED"
-          Write-Host "OLA_DESKTOP_SHA256=$hash"
-          Write-Host "OLA_DESKTOP_SIZE=$((Get-Item 'build/OLA-Desktop.exe').Length)"
+          $exe = "build/OLA-Workstation-Verification-Kit.exe"
+          $hashFile = "build/OLA-Workstation-Verification-Kit.sha256"
+          if (-not (Test-Path $exe)) { throw "Verification executable was not produced." }
+          if ((Get-Item $exe).Length -lt 1000000) { throw "Verification executable is unexpectedly small." }
+          $expected = ((Get-Content $hashFile) -split "\s+")[0]
+          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash
+          if ($expected -ne $actual) { throw "SHA-256 verification failed." }
+          Remove-Item Env:OLA_WORKSTATION_SOURCE_SHA -ErrorAction SilentlyContinue
+          $wrapperProcess = Start-Process -FilePath (Resolve-Path $exe).Path -Wait -PassThru -NoNewWindow
+          $wrapperExitCode = $wrapperProcess.ExitCode
+          if ($wrapperExitCode -ne 23) { throw "Expected the wrapper to propagate fail-closed exit code 23, got $wrapperExitCode" }
+          Write-Host "VERIFICATION_KIT_BUILD=VERIFIED"
+          Write-Host "WRAPPER_EXECUTION=PASS"
+          Write-Host "VERIFICATION_KIT_SHA256=$actual"
+          Write-Host "VERIFICATION_KIT_SIZE=$((Get-Item $exe).Length)"
 
-      - name: Upload signed-main desktop launcher
-        if: github.event_name == 'push'
+      - name: Upload verification kit
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: OLA-Desktop-Windows-${{ github.event.pull_request.head.sha || github.sha }}
+          name: OLA-Workstation-Verification-Kit
           path: |
-            build/OLA-Desktop.exe
-            build/OLA-Desktop.sha256
+            build/OLA-Workstation-Verification-Kit.exe
+            build/OLA-Workstation-Verification-Kit.sha256
           if-no-files-found: error
           retention-days: 30
-
-  desktop-compose-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      OLA_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-
-      - name: Create per-run runtime secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          pepper="$(openssl rand -hex 32)"
-          v4="$(openssl rand -base64 32)"
-          v5="$(openssl rand -base64 32)"
-          echo "::add-mask::$pepper"
-          echo "::add-mask::$v4"
-          echo "::add-mask::$v5"
-          echo "OLA_API_KEY_PEPPER=$pepper" >> "$GITHUB_ENV"
-          printf 'OLA_EVIDENCE_V4_KEYRING_JSON={"local-v4":"%s"}\n' "$v4" >> "$GITHUB_ENV"
-          printf 'OLA_EVIDENCE_V5_KEYRING_JSON={"local-v5":"%s"}\n' "$v5" >> "$GITHUB_ENV"
-
-      - name: Validate Docker Compose contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import base64, json, os
-          for version in ("V4", "V5"):
-              key_id = f"local-v{version[1:]}"
-              keyring = json.loads(os.environ[f"OLA_EVIDENCE_{version}_KEYRING_JSON"])
-              assert set(keyring) == {key_id}, (version, keyring.keys())
-              material = base64.b64decode(keyring[key_id], validate=True)
-              assert len(material) >= 32, (version, len(material))
-          print("OLA_DESKTOP_KEYRINGS=VERIFIED")
-          PY
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . config --quiet
-          grep -q '127.0.0.1:8000:8000' deploy/desktop/compose.yaml
-          ! grep -q '11434:11434' deploy/desktop/compose.yaml
-          grep -q 'internal: true' deploy/desktop/compose.yaml
-          echo "OLA_DESKTOP_COMPOSE_CONTRACT=VERIFIED"
-
-      - name: Build and start the local OLA and Ollama stack
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . up -d --build
-
-      - name: Pull the pinned local Ollama model
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ollama ollama pull qwen2.5:0.5b-instruct
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ollama ollama list
-
-      - name: Verify OLA readiness for the exact source commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          ready=false
-          for i in $(seq 1 90); do
-            if curl --fail --silent http://127.0.0.1:8000/readyz > readiness.json; then
-              python - <<'PY'
-          import json, os
-          body=json.load(open("readiness.json",encoding="utf-8"))
-          assert body["core_status"] == "READY", body
-          assert body["source_commit"] == os.environ["OLA_SOURCE_SHA"], body
-          assert body["failed_checks"] == [], body
-          print("OLA_DESKTOP_READINESS=VERIFIED")
-          PY
-              ready=true
-              break
-            fi
-            sleep 2
-          done
-          if [ "$ready" != true ]; then
-            docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . logs
-            exit 1
-          fi
-
-      - name: Bootstrap isolated local tenant
-        shell: bash
-        run: |
-          set -euo pipefail
-          tenant_id="$(python -c 'import uuid; print(uuid.uuid4())')"
-          api_key="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-          echo "::add-mask::$api_key"
-          echo "OLA_DESKTOP_TEST_TENANT=$tenant_id" >> "$GITHUB_ENV"
-          echo "OLA_DESKTOP_TEST_API_KEY=$api_key" >> "$GITHUB_ENV"
-          export OLA_BOOTSTRAP_TENANT_ID="$tenant_id"
-          export OLA_BOOTSTRAP_API_KEY="$api_key"
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T -e OLA_BOOTSTRAP_TENANT_ID -e OLA_BOOTSTRAP_API_KEY ola python scripts/bootstrap_local_tenant.py
-
-      - name: Verify chat, NINA, IGOR, provenance, replay and Human Gate
-        shell: bash
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import json, os, urllib.request
-          base="http://127.0.0.1:8000"
-          headers={"X-API-Key":os.environ["OLA_DESKTOP_TEST_API_KEY"],"Content-Type":"application/json"}
-          def post(path, body, timeout=180):
-              request=urllib.request.Request(base+path,data=json.dumps(body).encode("utf-8"),headers=headers,method="POST")
-              with urllib.request.urlopen(request,timeout=timeout) as response:
-                  return json.load(response)
-          chat=post("/chat",{"messages":[{"role":"user","content":"Reply exactly with OLA_LOCAL_CHAT_READY."}]},timeout=90)
-          assert chat["status"] == "COMPLETED_UNVERIFIED", chat
-          assert chat["provider"] == "ollama", chat
-          assert chat["model"] == "qwen2.5:0.5b-instruct", chat
-          assert isinstance(chat["message"],str) and chat["message"].strip(), chat
-          task="Calculate 17 * 23 and return the exact verified result 391."
-          result=post("/nina-run",{"task":task,"requested_tools":["safe_expression","llm_agent"]},timeout=300)
-          assert result["nina"]["status"] == "VERIFIED", result
-          assert result["igor"]["status"] == "VERIFIED", result
-          assert result["provenance"]["status"] == "VERIFIED", result
-          assert result["replay_verification"]["status"] == "VERIFIED", result
-          assert result["policy"]["status"] == "VERIFIED", result
-          assert result["human_gate"]["status"] == "BLOCK", result
-          assert result["status_fields"]["HUMAN_GATE"] == "REVIEW", result
-          assert result["status"] == "REVIEW", result
-          proof={
-            "schema":"ola-desktop-runtime-proof/v1",
-            "source_commit":os.environ["OLA_SOURCE_SHA"],
-            "chat_status":chat["status"],
-            "chat_provider":chat["provider"],
-            "chat_model":chat["model"],
-            "nina_status":result["nina"]["status"],
-            "igor_status":result["igor"]["status"],
-            "provenance_status":result["provenance"]["status"],
-            "replay_status":result["replay_verification"]["status"],
-            "policy_status":result["policy"]["status"],
-            "human_gate_status":result["human_gate"]["status"],
-            "final_status":result["status"],
-            "run_id":result["run_id"],
-            "tenant_id":os.environ["OLA_DESKTOP_TEST_TENANT"],
-            "task":task
-          }
-          with open("ola-desktop-runtime-proof.json","w",encoding="utf-8") as file:
-              json.dump(proof,file,sort_keys=True,indent=2)
-          print(json.dumps(proof,sort_keys=True))
-          PY
-
-      - name: Independently verify the six-agent evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ola \
-            python scripts/verify_agent_runtime.py \
-              --tenant-id "$OLA_DESKTOP_TEST_TENANT" \
-              --run-id "$(python -c 'import json; print(json.load(open("ola-desktop-runtime-proof.json"))["run_id"])')" \
-              --expected-commit "$OLA_SOURCE_SHA" \
-              --expected-task "Calculate 17 * 23 and return the exact verified result 391." \
-              --expected-result "391" \
-              --expected-provider ollama \
-              --expected-model qwen2.5:0.5b-instruct \
-              --expected-invocation-type real_llm
-
-      - name: Upload desktop runtime proof
-        if: success()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: OLA-Desktop-Compose-E2E-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ola-desktop-runtime-proof.json
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Capture runtime logs on failure
-        if: failure()
-        shell: bash
-        run: |
-          set +e
-          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . logs > ola-desktop-compose-failure.log 2>&1
-          cat ola-desktop-compose-failure.log
-
-      - name: Upload failure logs
-        if: failure() && github.event_name == 'push'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: OLA-Desktop-Compose-Failure-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ola-desktop-compose-failure.log
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Stop local stack
-        if: always()
-        shell: bash
-        run: docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . down --volumes
