@@ -402,8 +402,18 @@ try {
             Write-Status "Docker Engine nie działa; kontenery OLA są już zatrzymane."
             exit 0
         }
-        & docker stop ola-app ola-ollama *> $null
-        Write-Status "Zatrzymano OLA i Ollama. Dane oraz modele pozostają zachowane."
+        $runningContainers = @(& docker ps --format "{{.Names}}" 2>$null)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Docker could not list running containers while stopping OLA."
+        }
+        $containersToStop = @($runningContainers | Where-Object { $_ -in @("ola-app", "ola-ollama") })
+        if ($containersToStop.Count -gt 0) {
+            & docker stop @containersToStop *> $null
+            if ($LASTEXITCODE -ne 0) {
+                throw "Docker could not stop the OLA containers."
+            }
+        }
+        Write-Status "OLA i Ollama są zatrzymane. Dane oraz modele pozostają zachowane."
         exit 0
     }
 
@@ -421,7 +431,9 @@ try {
     Invoke-Compose @("up", "-d", "--build")
 
     $modelList = & docker exec ola-ollama ollama list 2>&1
-    if ($LASTEXITCODE -ne 0 -or ($modelList -notmatch [regex]::Escape($Model))) {
+    $modelListExitCode = $LASTEXITCODE
+    $hasModel = @($modelList | Where-Object { $_ -match [regex]::Escape($Model) }).Count -gt 0
+    if ($modelListExitCode -ne 0 -or -not $hasModel) {
         Write-Status "Pobieram lokalny model $Model (pierwsze uruchomienie może potrwać dłużej)..."
         & docker exec ola-ollama ollama pull $Model
         if ($LASTEXITCODE -ne 0) { throw "Ollama could not download the pinned local model $Model." }
