@@ -273,6 +273,8 @@ def test_desktop_startup_readiness_waits_longer_than_observed_cold_start():
     workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     assert "$readyDeadline = (Get-Date).AddMinutes(6)" in launcher
     assert "deadline=$((SECONDS + 360))" in workflow
+    assert "--noproxy '*'" in workflow
+    assert "docker port ola-app" in workflow
 
 
 def test_chat_endpoint_sanitizes_block_reason_from_provider(monkeypatch):
