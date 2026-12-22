@@ -83,7 +83,7 @@ def test_bootstrap_script_hashes_api_key_and_never_prints_raw_secret():
     bootstrap = (ROOT / "scripts" / "bootstrap_local_tenant.py").read_text(encoding="utf-8")
     assert "api_key_fingerprint(raw_key)" in bootstrap
     assert "OLA_BOOTSTRAP_API_KEY" in bootstrap
-    assert '"api_key_created": True' in bootstrap
+    assert '"api_key_created": api_key_created' in bootstrap
     tree = ast.parse(bootstrap)
     print_calls = [
         node for node in ast.walk(tree)
