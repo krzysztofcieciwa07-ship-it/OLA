@@ -37,6 +37,8 @@ internal static class Program
 
 internal sealed class LauncherForm : Form
 {
+    private const int MaxLogCharacters = 120_000;
+
     private readonly TextBox _log = new()
     {
         Multiline = true,
@@ -191,6 +193,17 @@ internal sealed class LauncherForm : Form
             return;
         }
         _log.AppendText(line + Environment.NewLine);
+        if (_log.TextLength > MaxLogCharacters)
+        {
+            var overflow = _log.TextLength - MaxLogCharacters;
+            var currentText = _log.Text;
+            var nextLine = currentText.IndexOf('\n', overflow);
+            var removeLength = nextLine >= 0 ? nextLine + 1 : overflow;
+            _log.Select(0, removeLength);
+            _log.SelectedText = string.Empty;
+        }
+        _log.SelectionStart = _log.TextLength;
+        _log.ScrollToCaret();
     }
 
     private void OnProcessExited()
