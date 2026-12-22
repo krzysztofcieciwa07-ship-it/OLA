@@ -376,7 +376,11 @@ def chat_endpoint(body: dict, x_api_key: str | None = Header(default=None)):
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"} or not isinstance(item.get("content"), str):
             raise HTTPException(status_code=400, detail="invalid message")
         clean.append({"role": item["role"], "content": item["content"]})
-    return chat(tenant_id, clean)
+    try:
+        return chat(tenant_id, clean)
+    except Exception:
+        # Keep unexpected provider/storage failures out of client responses.
+        raise HTTPException(status_code=503, detail="chat runtime unavailable") from None
 
 
 @app.post("/checkout")
