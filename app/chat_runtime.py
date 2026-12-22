@@ -132,7 +132,7 @@ def chat(tenant_id: str, messages: list[dict[str, str]]) -> dict[str, Any]:
     provider = os.getenv("NINA_CHAT_PROVIDER", "openai").strip().lower()
     model = os.getenv(
         "NINA_CHAT_MODEL",
-        os.getenv("OLA_LLM_MODEL", os.getenv("OLLAMA_MODEL", "gpt-5.6-luna")),
+        os.getenv("OLA_LLM_MODEL", os.getenv("OLLAMA_MODEL", "gpt-6-luna")),
     ).strip()
     if not model:
         return {"status": "BLOCK", "reason": "NINA_CHAT_MODEL must be explicitly configured"}
