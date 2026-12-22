@@ -256,7 +256,10 @@ jobs:
         run: |
           set -euo pipefail
           ready=false
-          for i in $(seq 1 180); do
+          deadline=$((SECONDS + 360))
+          attempt=0
+          while (( SECONDS < deadline )); do
+            attempt=$((attempt + 1))
             status_code="$(curl --silent --output readiness.json --write-out '%{http_code}' --connect-timeout 2 --max-time 5 http://127.0.0.1:8000/readyz || true)"
             if [ "$status_code" = "200" ]; then
               python - <<'PY'
@@ -278,13 +281,13 @@ jobs:
               cat readiness.json
               exit 1
             fi
-            if (( i % 30 == 0 )); then
-              echo "Waiting for OLA API startup: attempt $i/180"
+            if (( attempt % 15 == 0 )); then
+              echo "Waiting for OLA API startup: attempt $attempt; deadline in $((deadline - SECONDS))s"
             fi
             sleep 2
           done
           if [ "$ready" != true ]; then
-            echo "::error::OLA API did not become reachable within the 6-minute cold-start window."
+            echo "::error::OLA API did not become reachable within the 6-minute wall-clock deadline."
             docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . logs
             exit 1
           fi
