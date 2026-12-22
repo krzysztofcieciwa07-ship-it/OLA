@@ -440,7 +440,7 @@ try {
     }
 
     $ready = $false
-    for ($i = 0; $i -lt 60; $i++) {
+    for ($i = 0; $i -lt 180; $i++) {
         try {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 4
             if ($health.core_status -eq "READY" -and
