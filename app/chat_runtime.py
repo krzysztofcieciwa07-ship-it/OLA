@@ -36,8 +36,8 @@ def _chat_with_ollama(
     base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
     try:
         base_url = _validate_ollama_base_url(base_url)
-    except RuntimeError as exc:
-        return {"status": "BLOCK", "reason": str(exc)}
+    except RuntimeError:
+        return {"status": "BLOCK", "reason": "Ollama provider configuration is invalid"}
 
     import httpx
 
