@@ -23,7 +23,7 @@ jobs:
     env:
       OPENAI_AVAILABLE: ${{ secrets.OPENAI_API_KEY != '' }}
       OLA_LLM_MODE: deterministic
-      OLA_LLM_MODEL: gpt-5.6-luna
+      OLA_LLM_MODEL: gpt-6-luna
     steps:
       - name: Checkout exact PR head source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +74,17 @@ jobs:
           set -euo pipefail
           curl --fail --silent http://127.0.0.1:8000/ | grep -q "NINA"
           curl --fail --silent http://127.0.0.1:8000/ | grep -q "X-API-Key"
+      - name: Require and validate OpenAI credential for first-party runtime gate
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY" || { echo "::error::OPENAI_API_KEY is required for first-party runtime validation"; exit 1; }
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://api.openai.com/v1/models -H "Authorization: Bearer ${OPENAI_API_KEY}")"
+          test "$status" = "200" || { echo "::error::OpenAI credential validation failed (HTTP ${status})"; exit 1; }
+          echo "OPENAI_CREDENTIAL_VALIDATION=PASS"
+
       - name: Verify real six-agent runtime
         if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:

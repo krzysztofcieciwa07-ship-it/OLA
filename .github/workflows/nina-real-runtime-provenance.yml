@@ -30,7 +30,7 @@ jobs:
       OPENAI_AVAILABLE: ${{ secrets.OPENAI_API_KEY != '' }}
       EXPECTED_COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       OLA_LLM_MODE: required
-      OLA_LLM_MODEL: gpt-5.6-luna
+      OLA_LLM_MODEL: gpt-6-luna
     steps:
       - name: Checkout exact source commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +53,17 @@ jobs:
             echo "REAL_OPENAI_CREDENTIAL=SKIPPED — Ollama is the AUTO provider"
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Require and validate OpenAI credential for first-party runtime gate
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY" || { echo "::error::OPENAI_API_KEY is required for first-party runtime validation"; exit 1; }
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://api.openai.com/v1/models -H "Authorization: Bearer ${OPENAI_API_KEY}")"
+          test "$status" = "200" || { echo "::error::OpenAI credential validation failed (HTTP ${status})"; exit 1; }
+          echo "OPENAI_CREDENTIAL_VALIDATION=PASS"
 
       - name: Setup Python
         if: ${{ env.OPENAI_AVAILABLE == 'true' }}
@@ -134,7 +145,7 @@ jobs:
           import hashlib,json,os
           d=json.load(open("runtime-proof.json")); expected=os.environ["EXPECTED_COMMIT"]
           assert d["status"]=="VERIFIED" and d["commit"]==expected and d["hash_chain"]=="PASS" and d["independent_verifier"]=="PASS" and d["human_gate"]=="PENDING"
-          assert d["provider"]=="openai" and d["model"]=="gpt-5.6-luna" and d["invocation_type"]=="real_llm"
+          assert d["provider"]=="openai" and d["model"]=="gpt-6-luna" and d["invocation_type"]=="real_llm"
           assert d["llm_invocations"]==6 and len(d["response_ids"])==6 and all(d["response_ids"])
           print("INDEPENDENT_ARTIFACT=VERIFIED")
           print("REAL_OPENAI_LLM=VERIFIED")
