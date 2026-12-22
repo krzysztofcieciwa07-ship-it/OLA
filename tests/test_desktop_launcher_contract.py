@@ -158,21 +158,21 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     assert '--self-test' in program
 
 def test_desktop_compose_workflow_pulls_model_before_readiness_gate():
-    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     assert workflow.index("name: Pull the pinned local Ollama model") < workflow.index(
         "name: Verify OLA readiness for the exact source commit"
     )
 
 
 def test_windows_release_workflow_passes_expected_sha_to_release_verification():
-    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     release_step = workflow.split("name: Resolve signed release source SHA", 1)[1].split(
         "name: Build self-contained OLA desktop launcher", 1
     )[0]
     assert "EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in release_step
 
 def test_desktop_compose_e2e_publishes_success_proof_for_pull_requests():
-    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     proof_step = workflow.split("name: Upload desktop runtime proof", 1)[1].split(
         "name: Capture runtime logs on failure", 1
     )[0]
@@ -181,7 +181,7 @@ def test_desktop_compose_e2e_publishes_success_proof_for_pull_requests():
     assert "ola-desktop-runtime-proof.json" in proof_step
 
 def test_desktop_compose_e2e_keyring_ids_match_compose_active_key_ids():
-    workflow = (ROOT / ".github" / "workflows" / "ola-workstation-installer-v2.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     compose = (ROOT / "deploy" / "desktop" / "compose.yaml").read_text(encoding="utf-8")
     for suffix in ("V4", "V5"):
         key_id = f"local-v{suffix[1:]}"
