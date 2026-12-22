@@ -1,0 +1,87 @@
+name: OLA Windows Native Smoke
+
+on:
+  push:
+    branches:
+      - ci/ola-windows-native-smoke
+
+permissions:
+  contents: read
+
+jobs:
+  windows-native-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify native Windows and PowerShell 5.1 runtime
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "workstation/OLA-Desktop.ps1").Path,
+            [ref]$tokens,
+            [ref]$parseErrors
+          )
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | Format-List | Out-String | Write-Error
+            throw "Windows PowerShell 5.1 parser rejected OLA-Desktop.ps1"
+          }
+          Write-Host "WINDOWS_POWERSHELL_51=PASS"
+          dotnet --list-sdks
+          if (-not (dotnet --list-sdks | Select-String '^8\.')) {
+            throw ".NET 8 SDK is not installed on this Windows runner."
+          }
+
+      - name: Build self-contained Windows executable
+        shell: powershell
+        run: |
+          dotnet publish workstation/launcher/OLA-Desktop.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:OlaReleaseSha=0000000000000000000000000000000000000000
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+          $exe = "workstation/launcher/bin/Release/net8.0-windows/win-x64/publish/OLA-Desktop.exe"
+          if (-not (Test-Path $exe)) { throw "OLA-Desktop.exe was not produced." }
+          if ((Get-Item $exe).Length -lt 1000000) { throw "OLA-Desktop.exe is unexpectedly small." }
+          Write-Host "WINDOWS_EXE_BUILD=PASS"
+
+      - name: Execute the native Windows EXE self-test
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path "workstation/launcher/bin/Release/net8.0-windows/win-x64/publish/OLA-Desktop.exe").Path
+          $process = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+          if ($process.ExitCode -ne 0) {
+            throw "Native Windows executable self-test failed: $($process.ExitCode)"
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $proof = [ordered]@{
+            schema = "ola-windows-native-smoke/v1"
+            source_commit = $env:GITHUB_SHA
+            runner_os = $env:RUNNER_OS
+            powershell = $PSVersionTable.PSVersion.ToString()
+            executable = "OLA-Desktop.exe"
+            executable_size = (Get-Item $exe).Length
+            executable_sha256 = $hash
+            embedded_script_self_test = "PASS"
+            windows_exe_execution = "PASS"
+          }
+          $proof | ConvertTo-Json -Depth 4 | Set-Content "ola-windows-native-smoke-proof.json" -Encoding UTF8
+          Write-Host "WINDOWS_EXE_SELF_TEST=PASS"
+          Write-Host "WINDOWS_EXE_SHA256=$hash"
+          Write-Host "WINDOWS_EXE_SIZE=$((Get-Item $exe).Length)"
+
+      - name: Upload Windows native smoke proof
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: OLA-Windows-Native-Smoke-${{ github.sha }}
+          path: ola-windows-native-smoke-proof.json
+          if-no-files-found: error
+          retention-days: 14
