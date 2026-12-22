@@ -92,6 +92,25 @@ jobs:
           Write-Host "POWERSHELL_PARSER=PASS"
 
 
+      - name: Verify desktop PowerShell syntax in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "This parser check must run under Windows PowerShell 5.1."
+          }
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "workstation/OLA-Desktop.ps1").Path,
+            [ref]$tokens,
+            [ref]$parseErrors
+          )
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | Format-List | Out-String | Write-Error
+            throw "OLA desktop PowerShell 5.1 parser failed"
+          }
+          Write-Host "WINDOWS_POWERSHELL_5_1=PASS"
+
       - name: Resolve signed release source SHA
         shell: pwsh
         env:
@@ -191,13 +210,23 @@ jobs:
           echo "::add-mask::$v4"
           echo "::add-mask::$v5"
           echo "OLA_API_KEY_PEPPER=$pepper" >> "$GITHUB_ENV"
-          echo "OLA_EVIDENCE_V4_KEYRING_JSON={\"local-v4\":\"$v4\"}" >> "$GITHUB_ENV"
-          echo "OLA_EVIDENCE_V5_KEYRING_JSON={\"local-v5\":\"$v5\"}" >> "$GITHUB_ENV"
+          printf 'OLA_EVIDENCE_V4_KEYRING_JSON={"local-v4":"%s"}\n' "$v4" >> "$GITHUB_ENV"
+          printf 'OLA_EVIDENCE_V5_KEYRING_JSON={"local-v5":"%s"}\n' "$v5" >> "$GITHUB_ENV"
 
       - name: Validate Docker Compose contract
         shell: bash
         run: |
           set -euo pipefail
+          python - <<'PY'
+          import base64, json, os
+          for version in ("V4", "V5"):
+              key_id = f"local-v{version[1:]}"
+              keyring = json.loads(os.environ[f"OLA_EVIDENCE_{version}_KEYRING_JSON"])
+              assert set(keyring) == {key_id}, (version, keyring.keys())
+              material = base64.b64decode(keyring[key_id], validate=True)
+              assert len(material) >= 32, (version, len(material))
+          print("OLA_DESKTOP_KEYRINGS=VERIFIED")
+          PY
           docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . config --quiet
           grep -q '127.0.0.1:8000:8000' deploy/desktop/compose.yaml
           ! grep -q '11434:11434' deploy/desktop/compose.yaml
