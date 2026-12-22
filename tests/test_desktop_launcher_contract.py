@@ -262,7 +262,7 @@ def test_openai_optional_workflows_skip_credential_validation_when_unavailable()
         step = workflow.split(
             "name: Require and validate OpenAI credential for first-party runtime gate",
             1,
-        )[1].split("\\n      - name:", 1)[0]
+        )[1].split(chr(10) + "      - name:", 1)[0]
         assert "if: ${{ env.OPENAI_AVAILABLE == 'true' }}" in step
 
 
