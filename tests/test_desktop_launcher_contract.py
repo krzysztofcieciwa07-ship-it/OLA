@@ -27,7 +27,8 @@ def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secre
     launcher = (ROOT / "workstation" / "OLA-Desktop.ps1").read_text(encoding="utf-8")
     assert "verification.verified -ne $true" in launcher
     assert 'verification.reason -ne "valid"' in launcher
-    assert '$author -ne $ExpectedAuthor' in launcher
+    assert '$author -notin $ExpectedAuthors' in launcher
+    assert '$ExpectedAuthors = @("krzys167-crypto", "krzysztofcieciwa07-ship-it")' in launcher
     assert "Protect-LocalValue" in launcher
     assert "ConvertFrom-SecureString" in launcher
     assert "source_tree_digest_protected" in launcher
@@ -174,6 +175,7 @@ def test_windows_release_workflow_passes_expected_sha_to_release_verification():
         "name: Build self-contained OLA desktop launcher", 1
     )[0]
     assert "EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in release_step
+    assert '$metadata.author.login -notin @("krzys167-crypto", "krzysztofcieciwa07-ship-it")' in release_step
 
 def test_desktop_compose_e2e_publishes_success_proof_for_pull_requests():
     workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
