@@ -5,7 +5,7 @@ Set-StrictMode -Version Latest
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = "krzysztofcieciwa07-ship-it/OLA"
-$ExpectedAuthor = "krzys167-crypto"
+$ExpectedAuthors = @("krzys167-crypto", "krzysztofcieciwa07-ship-it")
 $Model = "qwen2.5:0.5b-instruct"
 $Port = 8000
 $DataRoot = Join-Path $env:LOCALAPPDATA "OLA-di-OS"
@@ -256,7 +256,7 @@ function Get-VerifiedSource {
     $author = [string]$metadata.author.login
     $verification = $metadata.commit.verification
     if ($sha -ne $releaseSha -or
-        $author -ne $ExpectedAuthor -or
+        $author -notin $ExpectedAuthors -or
         $verification.verified -ne $true -or
         $verification.reason -ne "valid") {
         throw "The embedded OLA release source is not signed and verified by the expected repository author; installation is blocked."
