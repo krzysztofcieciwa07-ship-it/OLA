@@ -205,3 +205,11 @@ def test_desktop_model_detection_is_idempotent_and_stop_checks_docker_results():
     assert '$containersToStop = @($runningContainers | Where-Object { $_ -in @("ola-app", "ola-ollama") })' in launcher
     assert "if ($LASTEXITCODE -ne 0) {" in launcher
     assert "Docker could not stop the OLA containers." in launcher
+
+
+def test_windows_launcher_bounds_the_interactive_log_buffer():
+    program = (ROOT / "workstation" / "launcher" / "Program.cs").read_text(encoding="utf-8")
+    assert "MaxLogCharacters = 120_000" in program
+    assert "_log.TextLength > MaxLogCharacters" in program
+    assert "_log.SelectedText = string.Empty" in program
+    assert "_log.ScrollToCaret()" in program
