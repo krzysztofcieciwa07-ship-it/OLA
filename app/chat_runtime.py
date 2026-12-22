@@ -36,8 +36,16 @@ def _chat_with_ollama(
     base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
     try:
         base_url = _validate_ollama_base_url(base_url)
-    except RuntimeError:
-        return {"status": "BLOCK", "reason": "Ollama provider configuration is invalid"}
+    except RuntimeError as exc:
+        # Preserve the policy category without returning raw exception text.
+        detail = str(exc).lower()
+        if "port" in detail:
+            reason = "Ollama provider port is not allowlisted"
+        elif "allowlist" in detail or "approved" in detail or "host" in detail:
+            reason = "Ollama provider host is not allowlisted"
+        else:
+            reason = "Ollama provider configuration is invalid"
+        return {"status": "BLOCK", "reason": reason}
 
     import httpx
 
