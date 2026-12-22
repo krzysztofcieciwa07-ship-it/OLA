@@ -256,8 +256,9 @@ jobs:
         run: |
           set -euo pipefail
           ready=false
-          for i in $(seq 1 90); do
-            if curl --fail --silent http://127.0.0.1:8000/readyz > readiness.json; then
+          for i in $(seq 1 180); do
+            status_code="$(curl --silent --output readiness.json --write-out '%{http_code}' --connect-timeout 2 --max-time 5 http://127.0.0.1:8000/readyz || true)"
+            if [ "$status_code" = "200" ]; then
               python - <<'PY'
           import json, os
           body=json.load(open("readiness.json",encoding="utf-8"))
@@ -268,10 +269,22 @@ jobs:
           PY
               ready=true
               break
+            elif [ "$status_code" = "503" ]; then
+              echo "::error::OLA /readyz is responding but reports BLOCKED:"
+              cat readiness.json
+              exit 1
+            elif [ -n "$status_code" ] && [ "$status_code" != "000" ]; then
+              echo "::error::Unexpected OLA /readyz HTTP status: $status_code"
+              cat readiness.json
+              exit 1
+            fi
+            if (( i % 30 == 0 )); then
+              echo "Waiting for OLA API startup: attempt $i/180"
             fi
             sleep 2
           done
           if [ "$ready" != true ]; then
+            echo "::error::OLA API did not become reachable within the 6-minute cold-start window."
             docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . logs
             exit 1
           fi
