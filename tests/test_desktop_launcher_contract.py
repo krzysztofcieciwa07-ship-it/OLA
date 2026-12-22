@@ -58,6 +58,7 @@ def test_desktop_launcher_keeps_ollama_internal_and_checks_nina_igor():
     assert '$nina.igor.status -ne "VERIFIED"' in launcher
     assert '$nina.provenance.status -ne "VERIFIED"' in launcher
     assert '$nina.replay_verification.status -ne "VERIFIED"' in launcher
+    assert '$nina.policy.status -ne "VERIFIED"' in launcher
     assert '$nina.human_gate.status -ne "BLOCK"' in launcher
     assert '"--expected-provider", "ollama"' in launcher
     assert '"--expected-invocation-type", "real_llm"' in launcher
