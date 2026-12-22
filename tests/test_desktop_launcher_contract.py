@@ -213,3 +213,61 @@ def test_windows_launcher_bounds_the_interactive_log_buffer():
     assert "_log.TextLength > MaxLogCharacters" in program
     assert "_log.SelectedText = string.Empty" in program
     assert "_log.ScrollToCaret()" in program
+
+
+def test_bootstrap_output_does_not_log_tenant_identifier(monkeypatch, capsys):
+    import uuid
+
+    tenant_id = str(uuid.uuid4())
+    monkeypatch.setenv("OLA_BOOTSTRAP_TENANT_ID", tenant_id)
+    monkeypatch.setenv("OLA_BOOTSTRAP_API_KEY", "b" * 64)
+
+    from scripts.bootstrap_local_tenant import main
+
+    assert main() == 0
+    output = capsys.readouterr().out
+    assert tenant_id not in output
+
+
+def test_chat_endpoint_sanitizes_unhandled_runtime_errors(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module, "tenant_from_key", lambda _raw_key: "tenant-fixture")
+
+    def fail_with_sensitive_detail(_tenant_id, _messages):
+        raise RuntimeError("private filesystem path and internal stack detail")
+
+    monkeypatch.setattr(main_module, "chat", fail_with_sensitive_detail)
+    with pytest.raises(HTTPException) as raised:
+        main_module.chat_endpoint(
+            {"messages": [{"role": "user", "content": "hello"}]},
+            "fixture-api-key",
+        )
+
+    assert raised.value.status_code == 503
+    assert raised.value.detail == "chat runtime unavailable"
+    assert "private filesystem path" not in str(raised.value)
+
+
+def test_openai_optional_workflows_skip_credential_validation_when_unavailable():
+    workflow_paths = [
+        ROOT / ".github" / "workflows" / "nina-real-runtime-provenance.yml",
+        ROOT / ".github" / "workflows" / "e2e.yml",
+        ROOT / ".github" / "workflows" / "ola-product-gate.yml",
+    ]
+    for path in workflow_paths:
+        workflow = path.read_text(encoding="utf-8")
+        step = workflow.split(
+            "name: Require and validate OpenAI credential for first-party runtime gate",
+            1,
+        )[1].split("\\n      - name:", 1)[0]
+        assert "if: ${{ env.OPENAI_AVAILABLE == 'true' }}" in step
+
+
+def test_desktop_startup_readiness_waits_longer_than_observed_cold_start():
+    launcher = (ROOT / "workstation" / "OLA-Desktop.ps1").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
+    assert "$i -lt 180" in launcher
+    assert "for i in $(seq 1 180)" in workflow
