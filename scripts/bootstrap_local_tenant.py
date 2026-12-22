@@ -43,7 +43,6 @@ def main() -> int:
 
     print(json.dumps({
         "status": "VERIFIED",
-        "tenant_id": tenant_id,
         "api_key_created": api_key_created,
     }, sort_keys=True))
     return 0
