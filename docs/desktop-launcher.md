@@ -56,6 +56,8 @@ The launcher never uses docker compose down --volumes on the user's machine. Rem
 
 ## Security boundaries
 
+- Release commits must have a valid GitHub-verified signature and an author login in the explicit allowlist: `krzys167-crypto` or `krzysztofcieciwa07-ship-it`.
+
 - No container ports other than OLA's loopback-bound HTTP port 8000 are published.
 - The Ollama HTTP URL is permitted only for the exact internal Docker hostname ollama and port 11434.
 - Raw chat responses are marked COMPLETED_UNVERIFIED; model output is not treated as an independently verified result.
