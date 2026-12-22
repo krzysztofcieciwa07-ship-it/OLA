@@ -40,7 +40,7 @@ footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px
 </div></section>
 <section class="workspace" aria-label="Praca z zespołem"><div>
   <h2>Przekaż zadanie</h2><p class="hint">Rozmowa to nie wykonanie. Praca równoległa wymaga aktywnej bramy i rzeczywistego dostawcy LLM.</p>
-  <form id="task-form"><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" placeholder="X-API-Key" required>
+  <form id="task-form"><label for="key">Klucz API OLA</label><input id="key" type="password" autocomplete="off" placeholder="X-API-Key" required spellcheck="false">
   <p class="hint">Klucz nie jest zapisywany w pamięci trwałej przeglądarki. Nie wklejaj sekretów do polecenia.</p>
   <label for="input">Polecenie</label><textarea id="input" maxlength="2000" placeholder="Przeanalizuj, zweryfikuj źródła i przedstaw rezultat" required></textarea>
   <div class="actions"><button type="submit" id="chat-button">Rozmawiaj z NINĄ</button><button type="button" id="run-button" class="primary">Uruchom przez NINĘ</button></div></form>
@@ -61,6 +61,18 @@ footer{font-size:12px;color:#8993ae;margin-top:22px}aside button{margin-top:18px
 "use strict";
 const el = selector => document.querySelector(selector);
 const keyInput = el("#key"), taskInput = el("#input"), result = el("#result");
+
+// The desktop launcher passes a one-time API key in the URL fragment.
+// Fragments are not sent in HTTP requests; copy the key into the password field
+// and immediately remove it from browser history. The key is never persisted.
+const bootstrapFragment = new URLSearchParams(window.location.hash.slice(1));
+const bootstrapApiKey = bootstrapFragment.get("api_key");
+if (bootstrapApiKey && /^[0-9a-f]{64}$/i.test(bootstrapApiKey)) {
+  keyInput.value = bootstrapApiKey;
+}
+if (window.location.hash) {
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+}
 const chatButton = el("#chat-button"), runButton = el("#run-button"), evidenceButton = el("#evidence-button");
 let messages = [], activeEvidenceIds = [];
 
@@ -139,7 +151,7 @@ async function runNina() {
     const response = await fetch("/nina-run", {
       method:"POST",
       headers:{"Content-Type":"application/json", "X-API-Key":data.key},
-      body:JSON.stringify({task:data.task, requested_tools:["safe_expression"]})
+      body:JSON.stringify({task:data.task, requested_tools:["safe_expression","llm_agent"]})
     });
     const body = await readJson(response);
     clearResult();
