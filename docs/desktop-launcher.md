@@ -13,11 +13,14 @@ The desktop launcher starts the local OLA runtime and opens its web interface in
 - TCP port 8000 on loopback must be available to the OLA container. The local panel is bound only to 127.0.0.1.
 - Edge or Chrome is used for the app-style browser window when installed; otherwise the default browser is opened.
 
-The launcher checks Docker CLI/Compose availability and Linux-container mode. It does not install Docker Desktop, configure WSL 2, enable virtualization, or change Windows security settings.
+The launcher checks Docker CLI/Compose availability and Linux-container mode. 
+**Windows publisher warning:** the current EXE is not Authenticode-signed. Windows SmartScreen may therefore show an unknown-publisher or reputation warning after download. The SHA-256 file verifies file integrity but does not authenticate the publisher. A frictionless public release requires an Authenticode code-signing certificate and a signing step in the release workflow.
+
+It does not install Docker Desktop, configure WSL 2, enable virtualization, or change Windows security settings.
 
 ## Runtime layout
 
-- OLA-Desktop.exe is a self-contained .NET 8 Windows executable. It embeds workstation/OLA-Desktop.ps1 and displays launch progress.
+- OLA-Desktop.exe is a self-contained .NET 10 Windows executable. It embeds workstation/OLA-Desktop.ps1 and displays launch progress.
 - The launcher verifies that the current main commit is signed and verified by GitHub, and that the commit author is the expected repository owner before downloading the exact SHA archive.
 - Docker Compose builds the OLA API image from that exact source SHA.
 - Ollama runs as a private Compose service. Its API port is not published to the host.
