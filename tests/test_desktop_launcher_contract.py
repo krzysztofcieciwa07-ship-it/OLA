@@ -144,7 +144,7 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     project = (ROOT / "workstation" / "launcher" / "OLA-Desktop.csproj").read_text(encoding="utf-8")
     program = (ROOT / "workstation" / "launcher" / "Program.cs").read_text(encoding="utf-8")
     assert "<OutputType>WinExe</OutputType>" in project
-    assert "<TargetFramework>net8.0-windows</TargetFramework>" in project
+    assert "<TargetFramework>net10.0-windows</TargetFramework>" in project
     assert "<SelfContained>true</SelfContained>" in project
     assert 'LogicalName="OLA-Desktop.ps1"' in project
     assert 'GetManifestResourceStream("OLA-Desktop.ps1")' in program
@@ -155,7 +155,7 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     assert "OLAReleaseSha" in project
     workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     assert "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73" in workflow
-    assert 'dotnet-version: "8.0.x"' in workflow
+    assert 'dotnet-version: "10.0.x"' in workflow
     assert "internal static bool TryGetReleaseSha" in program
     assert "Program.TryGetReleaseSha(out var releaseSha)" in program
     assert "UseShellExecute = false" in program
