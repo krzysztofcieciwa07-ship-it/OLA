@@ -1,5 +1,8 @@
 from pathlib import Path
 import ast
+import os
+import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,9 +51,30 @@ def test_desktop_host_port_is_published_by_hardened_proxy_not_internal_backend()
 def test_desktop_compose_workflow_checks_publisher_binding_and_no_egress():
     workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     assert "docker port ola-publisher 8080/tcp" in workflow
-    assert "docker port ola-publisher 8080/tcp" in workflow
+    assert "docker port ola-app" in workflow
     assert "OLA_APP_EGRESS=BLOCKED" in workflow
     assert "OLA_PUBLISHER_EGRESS=BLOCKED" in workflow
+
+
+
+def test_bootstrap_script_imports_app_when_run_outside_repository(tmp_path):
+    script = ROOT / "scripts" / "bootstrap_local_tenant.py"
+    env = os.environ.copy()
+    env.pop("OLA_BOOTSTRAP_TENANT_ID", None)
+    env.pop("OLA_BOOTSTRAP_API_KEY", None)
+
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+    assert result.returncode != 0
+    assert "OLA_BOOTSTRAP_TENANT_ID and OLA_BOOTSTRAP_API_KEY are required" in result.stderr
+    assert "ModuleNotFoundError" not in result.stderr
 
 
 def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secrets():
