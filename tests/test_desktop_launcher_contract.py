@@ -152,6 +152,9 @@ def test_windows_launcher_is_self_contained_and_embeds_the_startup_script():
     assert 'startInfo.Environment["OLA_LAUNCHER_RELEASE_SHA"]' in program
     assert 'startInfo.Environment["OLA_DESKTOP_ACTION"]' in program
     assert "OLAReleaseSha" in project
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
+    assert "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73" in workflow
+    assert 'dotnet-version: "8.0.x"' in workflow
     assert "internal static bool TryGetReleaseSha" in program
     assert "Program.TryGetReleaseSha(out var releaseSha)" in program
     assert "UseShellExecute = false" in program
