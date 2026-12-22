@@ -128,11 +128,11 @@ def test_bootstrap_local_tenant_creates_idempotent_hashed_key(monkeypatch, capsy
     assert keys[0].key_hash == api_key_fingerprint(raw_key)
     assert raw_key not in keys[0].key_hash
 
-    assert '"api_key_created": true' in output
+    assert '"api_key_created"' not in output
 
     assert main() == 0
     retry_output = capsys.readouterr().out
-    assert '"api_key_created": false' in retry_output
+    assert '"api_key_created"' not in retry_output
     with SessionLocal() as db:
         keys_after_retry = db.scalars(
             select(ApiKey).where(ApiKey.tenant_id == tenant_id)
@@ -227,6 +227,8 @@ def test_bootstrap_output_does_not_log_tenant_identifier(monkeypatch, capsys):
     assert main() == 0
     output = capsys.readouterr().out
     assert tenant_id not in output
+    assert "api_key_created" not in output
+    assert "b" * 64 not in output
 
 
 def test_chat_endpoint_sanitizes_unhandled_runtime_errors(monkeypatch):
@@ -271,3 +273,37 @@ def test_desktop_startup_readiness_waits_longer_than_observed_cold_start():
     workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
     assert "$i -lt 180" in launcher
     assert "for i in $(seq 1 180)" in workflow
+
+
+def test_chat_endpoint_sanitizes_block_reason_from_provider(monkeypatch):
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module, "tenant_from_key", lambda _raw_key: "tenant-fixture")
+    monkeypatch.setattr(
+        main_module,
+        "chat",
+        lambda _tenant_id, _messages: {
+            "status": "BLOCK",
+            "reason": "private stack trace and filesystem path",
+        },
+    )
+    result = main_module.chat_endpoint(
+        {"messages": [{"role": "user", "content": "hello"}]},
+        "fixture-api-key",
+    )
+    assert result == {"status": "BLOCK", "reason": "chat provider unavailable"}
+
+
+def test_ollama_chat_sanitizes_configuration_exception(monkeypatch):
+    import app.agent_runtime as agent_runtime
+    from app.chat_runtime import _chat_with_ollama
+
+    def fail_with_sensitive_detail(_base_url):
+        raise RuntimeError("private filesystem path and internal stack detail")
+
+    monkeypatch.setattr(agent_runtime, "_validate_ollama_base_url", fail_with_sensitive_detail)
+    result = _chat_with_ollama("tenant-fixture", [], "local-model")
+    assert result == {
+        "status": "BLOCK",
+        "reason": "Ollama provider configuration is invalid",
+    }
