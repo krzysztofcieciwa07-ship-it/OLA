@@ -233,7 +233,10 @@ jobs:
           print("OLA_DESKTOP_KEYRINGS=VERIFIED")
           PY
           docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . config --quiet
-          grep -q '127.0.0.1:8000:8000' deploy/desktop/compose.yaml
+          grep -q '127.0.0.1:8000:8080' deploy/desktop/compose.yaml
+          grep -q 'nginx/nginx-unprivileged:1.30.6-alpine@sha256:ea4fd7ab5a8dc6348c18240bd3546f355f8373cd8f112580f7d8bd8ff5a74772' deploy/desktop/compose.yaml
+          grep -q 'com.docker.network.bridge.enable_ip_masquerade: "false"' deploy/desktop/compose.yaml
+          grep -q 'proxy_pass http://ola:8000;' deploy/desktop/nginx.conf
           ! grep -q '11434:11434' deploy/desktop/compose.yaml
           grep -q 'internal: true' deploy/desktop/compose.yaml
           echo "OLA_DESKTOP_COMPOSE_CONTRACT=VERIFIED"
@@ -256,6 +259,17 @@ jobs:
         run: |
           set -euo pipefail
           ready=false
+          published_port="$(docker port ola-publisher 8080/tcp || true)"
+          if [ "$published_port" != "127.0.0.1:8000" ]; then
+            echo "::error::Unexpected OLA publisher binding: $published_port"
+            docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . ps
+            exit 1
+          fi
+          app_ports="$(docker port ola-app || true)"
+          if [ -n "$app_ports" ]; then
+            echo "::error::OLA backend must not publish a host port: $app_ports"
+            exit 1
+          fi
           deadline=$((SECONDS + 360))
           attempt=0
           while (( SECONDS < deadline )); do
@@ -289,12 +303,32 @@ jobs:
           if [ "$ready" != true ]; then
             echo "::error::OLA API did not become reachable within the 6-minute wall-clock deadline."
             docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . ps
-            docker port ola-app || true
-            docker inspect --format '{{json .NetworkSettings.Ports}}' ola-app || true
+            docker port ola-publisher 8080/tcp || true
+            docker inspect --format '{{json .NetworkSettings.Ports}}' ola-publisher || true
             curl --noproxy '*' --verbose --max-time 5 http://127.0.0.1:8000/health || true
             docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . logs
             exit 1
           fi
+
+      - name: Verify backend and publisher have no Internet egress
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ola python - <<'PY'
+          import urllib.request
+          try:
+              urllib.request.urlopen("https://example.com", timeout=3)
+          except Exception as exc:
+              print("OLA_APP_EGRESS=BLOCKED", type(exc).__name__)
+          else:
+              raise SystemExit("OLA_APP_EGRESS=UNEXPECTEDLY_ALLOWED")
+          PY
+          docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ola-publisher sh -c 'command -v wget >/dev/null'
+          if docker compose -p ola-desktop-e2e -f deploy/desktop/compose.yaml --project-directory . exec -T ola-publisher sh -c 'wget -T 3 -qO- https://example.com >/dev/null 2>&1'; then
+            echo "::error::OLA publisher unexpectedly has Internet egress."
+            exit 1
+          fi
+          echo "OLA_PUBLISHER_EGRESS=BLOCKED"
 
       - name: Bootstrap isolated local tenant
         shell: bash

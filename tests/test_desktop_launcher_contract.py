@@ -11,7 +11,7 @@ def test_desktop_compose_is_local_only_and_uses_allowlisted_ollama():
     assert "@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d" in compose
     assert "qwen2.5:0.5b-instruct" in compose
     assert "context: ." in compose
-    assert "127.0.0.1:8000:8000" in compose
+    assert "127.0.0.1:8000:8080" in compose
     assert "OLA_OLLAMA_HTTP_ALLOWED_HOSTS: ollama" in compose
     assert "NINA_CHAT_PROVIDER: ollama" in compose
     assert "OLA_LLM_MODE: required" in compose
@@ -21,6 +21,36 @@ def test_desktop_compose_is_local_only_and_uses_allowlisted_ollama():
     assert "OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?" in compose
     assert "OLA_EVIDENCE_V4_KEYRING_JSON" in compose
     assert "OLA_EVIDENCE_V5_KEYRING_JSON" in compose
+
+
+
+
+def test_desktop_host_port_is_published_by_hardened_proxy_not_internal_backend():
+    compose = (ROOT / "deploy" / "desktop" / "compose.yaml").read_text(encoding="utf-8")
+    proxy = (ROOT / "deploy" / "desktop" / "nginx.conf").read_text(encoding="utf-8")
+    app_service = compose.split("\n  ola:\n", 1)[1].split("\n  ola-publisher:\n", 1)[0]
+    publisher_service = compose.split("\n  ola-publisher:\n", 1)[1].split("\nnetworks:\n", 1)[0]
+
+    assert "ports:" not in app_service
+    assert "internal: true" in compose
+    assert 'com.docker.network.bridge.enable_ip_masquerade: "false"' in compose
+    assert "127.0.0.1:8000:8080" in publisher_service
+    assert "nginx/nginx-unprivileged:1.30.6-alpine@sha256:ea4fd7ab5a8dc6348c18240bd3546f355f8373cd8f112580f7d8bd8ff5a74772" in publisher_service
+    assert "read_only: true" in publisher_service
+    assert "no-new-privileges:true" in publisher_service
+    assert "cap_drop:" in publisher_service and "ALL" in publisher_service
+    assert "ola-private" in publisher_service and "ola-publish" in publisher_service
+    assert "listen 8080;" in proxy
+    assert "proxy_pass http://ola:8000;" in proxy
+    assert "proxy_buffering off;" in proxy
+
+
+def test_desktop_compose_workflow_checks_publisher_binding_and_no_egress():
+    workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
+    assert "docker port ola-publisher 8080/tcp" in workflow
+    assert "docker port ola-publisher 8080/tcp" in workflow
+    assert "OLA_APP_EGRESS=BLOCKED" in workflow
+    assert "OLA_PUBLISHER_EGRESS=BLOCKED" in workflow
 
 
 def test_desktop_launcher_requires_signed_verified_source_and_stores_dpapi_secrets():
