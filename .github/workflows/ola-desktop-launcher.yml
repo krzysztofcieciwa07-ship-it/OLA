@@ -131,7 +131,7 @@ jobs:
             }
             $metadata = Invoke-RestMethod -Uri "https://api.github.com/repos/krzysztofcieciwa07-ship-it/OLA/commits/$($env:EXPECTED_SHA)" -Headers $headers -TimeoutSec 30
             if ($metadata.sha -ne $env:EXPECTED_SHA -or
-                $metadata.author.login -ne "krzys167-crypto" -or
+                $metadata.author.login -notin @("krzys167-crypto", "krzysztofcieciwa07-ship-it") -or
                 $metadata.commit.verification.verified -ne $true -or
                 $metadata.commit.verification.reason -ne "valid") {
               throw "Release source must be a GitHub-verified commit authored by krzys167-crypto."
