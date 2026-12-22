@@ -192,3 +192,14 @@ def test_desktop_compose_e2e_keyring_ids_match_compose_active_key_ids():
         assert f'"{key_id}"' in workflow
         assert f"OLA_EVIDENCE_{suffix}_ACTIVE_KEY_ID: {key_id}" in compose
 
+
+
+def test_desktop_model_detection_is_idempotent_and_stop_checks_docker_results():
+    launcher = (ROOT / "workstation" / "OLA-Desktop.ps1").read_text(encoding="utf-8")
+    assert "$modelListExitCode = $LASTEXITCODE" in launcher
+    assert "$hasModel = @($modelList | Where-Object" in launcher
+    assert "if ($modelListExitCode -ne 0 -or -not $hasModel)" in launcher
+    assert '$runningContainers = @(& docker ps --format "{{.Names}}" 2>$null)' in launcher
+    assert '$containersToStop = @($runningContainers | Where-Object { $_ -in @("ola-app", "ola-ollama") })' in launcher
+    assert "if ($LASTEXITCODE -ne 0) {" in launcher
+    assert "Docker could not stop the OLA containers." in launcher
