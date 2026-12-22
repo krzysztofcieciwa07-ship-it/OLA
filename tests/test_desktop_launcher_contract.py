@@ -271,8 +271,8 @@ def test_openai_optional_workflows_skip_credential_validation_when_unavailable()
 def test_desktop_startup_readiness_waits_longer_than_observed_cold_start():
     launcher = (ROOT / "workstation" / "OLA-Desktop.ps1").read_text(encoding="utf-8")
     workflow = (ROOT / ".github" / "workflows" / "ola-desktop-launcher.yml").read_text(encoding="utf-8")
-    assert "$i -lt 180" in launcher
-    assert "for i in $(seq 1 180)" in workflow
+    assert "$readyDeadline = (Get-Date).AddMinutes(6)" in launcher
+    assert "deadline=$((SECONDS + 360))" in workflow
 
 
 def test_chat_endpoint_sanitizes_block_reason_from_provider(monkeypatch):
