@@ -8,7 +8,7 @@ namespace OLA.Desktop;
 
 internal static class Program
 {
-    private static bool TryGetReleaseSha(out string releaseSha)
+    internal static bool TryGetReleaseSha(out string releaseSha)
     {
         releaseSha = Assembly.GetExecutingAssembly()
             .GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -139,7 +139,7 @@ internal sealed class LauncherForm : Form
                 ?? Process.GetCurrentProcess().MainModule?.FileName
                 ?? throw new InvalidOperationException("Could not identify the launcher executable.");
 
-            if (!TryGetReleaseSha(out var releaseSha))
+            if (!Program.TryGetReleaseSha(out var releaseSha))
                 throw new InvalidOperationException("The launcher is missing a pinned 40-character release source SHA.");
 
             var startInfo = new ProcessStartInfo
