@@ -475,6 +475,7 @@ try {
         $nina.igor.status -ne "VERIFIED" -or
         $nina.provenance.status -ne "VERIFIED" -or
         $nina.replay_verification.status -ne "VERIFIED" -or
+        $nina.policy.status -ne "VERIFIED" -or
         $nina.status_fields.HUMAN_GATE -ne "REVIEW" -or
         $nina.human_gate.status -ne "BLOCK") {
         throw "NINA/IGOR runtime smoke test did not return verified evidence with the Human Gate still blocked."
@@ -504,6 +505,7 @@ try {
         igor = "VERIFIED"
         provenance = "VERIFIED"
         replay = "VERIFIED"
+        policy = "VERIFIED"
         human_gate = "REVIEW"
         run_id = $nina.run_id
         checked_at_utc = [DateTime]::UtcNow.ToString("o")
