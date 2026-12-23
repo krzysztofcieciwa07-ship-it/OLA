@@ -27,5 +27,5 @@ The caller must set `execution_target` from trusted execution-layer code, not fr
 Run from the repository root:
 
 ```bash
-pytest -q tests/test_ola_trader_bot_lock.py tests/test_trader_execution_guard.py
+python -m pytest -q tests/test_ola_trader_bot_lock.py tests/test_trader_execution_guard.py
 ```
