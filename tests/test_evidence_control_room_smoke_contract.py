@@ -4,6 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy" / "evidence-control-room" / "compose.yaml"
+NGINX = ROOT / "deploy" / "evidence-control-room" / "nginx.conf"
 PREPARE = ROOT / "scripts" / "prepare_evidence_control_room.ps1"
 SMOKE = ROOT / "scripts" / "evidence_control_room_smoke.py"
 
@@ -14,10 +15,11 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
         source = COMPOSE.read_text(encoding="utf-8")
         for required in (
             "ollama/ollama:0.40.24",
+            "nginx/nginx-unprivileged:1.30.6-alpine",
             "OLA_RUNTIME_COMMIT",
             "ECR_RUNTIME_COMMIT",
             'network_mode: "service:ollama-test"',
-            '      - "127.0.0.1:18081:8000"',
+            '      - "127.0.0.1:18081:8080"',
             "ola-ecr-test-data:/data",
             "internal: true",
             "OLA_LLM_PROVIDER: ollama",
@@ -26,10 +28,16 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "OLA_EVIDENCE_V4_KEYRING_JSON",
             "OLA_EVIDENCE_V5_KEYRING_JSON",
             "OLA_API_KEY_PEPPER",
+            "publisher-test:",
             'restart: "no"',
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
+
+        ollama_section = source.split("  ollama-test:", 1)[1].split("  ola-test:", 1)[0]
+        publisher_section = source.split("  publisher-test:", 1)[1].split("networks:", 1)[0]
+        self.assertNotIn("ports:", ollama_section)
+        self.assertIn('      - "127.0.0.1:18081:8080"', publisher_section)
 
         for forbidden in (
             "ola-app",
@@ -40,6 +48,14 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
+
+    def test_publisher_reverse_proxies_the_app_on_the_private_network(self):
+        self.assertTrue(NGINX.is_file(), "isolated reverse proxy config is missing")
+        source = NGINX.read_text(encoding="utf-8")
+        self.assertIn("listen 8080;", source)
+        self.assertIn("proxy_pass http://ollama-test:8000;", source)
+        self.assertNotIn("https://", source)
+        self.assertNotIn("127.0.0.1:8000", source)
 
     def test_preparation_script_copies_and_verifies_model_without_echoing_secrets(self):
         self.assertTrue(PREPARE.is_file(), "isolated preparation script is missing")
@@ -85,6 +101,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "Human Gate",
             "NOT_AUTHORIZED",
             "artifacts",
+            "attempt_id",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
