@@ -102,6 +102,8 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb",
             "org.opencontainers.image.revision",
             "ip route show default",
+            "routeGuardLogText = $routeGuardLog -join",
+            '$routeGuardLogText -notmatch "DEFAULT_ROUTE_REMOVAL_VERIFIED"',
             "1.1.1.1",
             "127.0.0.1:18081",
         ):

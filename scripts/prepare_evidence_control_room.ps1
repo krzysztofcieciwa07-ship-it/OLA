@@ -173,7 +173,11 @@ try {
             $routeGuardStatus = & docker inspect $routeGuardId --format "{{.State.Status}}"
             $routeGuardExit = & docker inspect $routeGuardId --format "{{.State.ExitCode}}"
             $routeGuardLog = & docker logs $routeGuardId 2>&1
-            if ($LASTEXITCODE -ne 0 -or $routeGuardStatus.Trim() -ne "exited" -or $routeGuardExit.Trim() -ne "0" -or ($routeGuardLog -notmatch "DEFAULT_ROUTE_REMOVAL_VERIFIED")) {
+            $routeGuardLogText = $routeGuardLog -join " "
+Write-Output ("ROUTE_GUARD_STATUS=" + $routeGuardStatus.Trim())
+Write-Output ("ROUTE_GUARD_EXIT=" + $routeGuardExit.Trim())
+Write-Output ("ROUTE_GUARD_LOG=" + (($routeGuardLog -join " | ").Trim()))
+            if ($LASTEXITCODE -ne 0 -or $routeGuardStatus.Trim() -ne "exited" -or $routeGuardExit.Trim() -ne "0" -or ($routeGuardLogText -notmatch "DEFAULT_ROUTE_REMOVAL_VERIFIED")) {
                 throw "Publisher route-guard did not complete successfully."
             }
 
