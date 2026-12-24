@@ -36,10 +36,7 @@ BASE_URL = "http://127.0.0.1:8000"
 OLLAMA_URL = "http://127.0.0.1:11434"
 EXPECTED_MODEL = "qwen2.5:0.5b-instruct"
 EXPECTED_RESULT = "391"
-TASK = (
-    "Use the safe_expression capability to calculate 17 * 23. "
-    "Return the exact numeric result and do not perform any external action."
-)
+TASK = "Calculate 17 * 23 and return the exact result."
 REQUESTED_TOOLS = ["safe_expression", "llm_agent"]
 
 

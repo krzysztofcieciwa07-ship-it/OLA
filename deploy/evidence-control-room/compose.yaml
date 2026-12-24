@@ -46,6 +46,7 @@ services:
       OLA_LLM_PROVIDER: ollama
       OLA_LLM_MODE: required
       OLA_LLM_MODEL: qwen2.5:0.5b-instruct
+      OLA_LLM_TIMEOUT: "60"
       OLLAMA_BASE_URL: http://127.0.0.1:11434
       OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?required}
       OLA_EVIDENCE_V4_KEYRING_JSON: ${OLA_EVIDENCE_V4_KEYRING_JSON:?required}

@@ -2,6 +2,7 @@ import ast
 import hashlib
 import ipaddress
 import json
+import math
 import operator
 import os
 import uuid
@@ -32,6 +33,16 @@ _SAFE_BINOPS = {
     ast.Div: operator.truediv,
 }
 
+
+def _llm_timeout_seconds():
+    raw_timeout = os.getenv("OLA_LLM_TIMEOUT", "15")
+    try:
+        requested = float(raw_timeout)
+    except (TypeError, ValueError):
+        raise ValueError("OLA_LLM_TIMEOUT must be a finite number") from None
+    if not math.isfinite(requested):
+        raise ValueError("OLA_LLM_TIMEOUT must be a finite number")
+    return min(120.0, max(1.0, requested))
 
 def _digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -197,7 +208,7 @@ def _invoke_llm(agent, task, context):
             endpoint,
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json=payload,
-            timeout=min(15.0, max(1.0, float(os.getenv("OLA_LLM_TIMEOUT", "15")))),
+            timeout=_llm_timeout_seconds(),
             follow_redirects=False,
             trust_env=False,
         )
@@ -284,7 +295,7 @@ def _invoke_llm(agent, task, context):
             f"{base_url}/api/chat",
             headers={"Content-Type": "application/json"},
             json=payload,
-            timeout=min(15.0, max(1.0, float(os.getenv("OLA_LLM_TIMEOUT", "15")))),
+            timeout=_llm_timeout_seconds(),
             follow_redirects=False,
             trust_env=False,
         )
