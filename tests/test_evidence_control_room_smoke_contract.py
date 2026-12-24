@@ -103,6 +103,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "NOT_AUTHORIZED",
             "artifacts",
             "attempt_id",
+            "runtime_summary",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)

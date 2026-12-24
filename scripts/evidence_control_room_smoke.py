@@ -303,9 +303,35 @@ def main() -> int:
             {"task": TASK, "requested_tools": REQUESTED_TOOLS},
             api_key,
         )
+        nina = body.get("nina") or {}
+        igor = body.get("igor") or {}
+        provenance = body.get("provenance") or {}
+        replay = body.get("replay_verification") or {}
+        decision = body.get("decision_report") or {}
+        human_gate = body.get("human_gate") or {}
+        receipt["run_id"] = body.get("run_id")
+        receipt["runtime_summary"] = {
+            "status": body.get("status"),
+            "nina": {key: nina.get(key) for key in ("status", "decision", "reason", "error")},
+            "igor": {key: igor.get(key) for key in ("status", "reason", "checks")},
+            "provenance": {
+                "status": provenance.get("status"),
+                "provider": provenance.get("provider"),
+                "model": provenance.get("model"),
+                "invocation_type": provenance.get("invocation_type"),
+                "llm_invocations": provenance.get("llm_invocations"),
+                "response_id_count": len(provenance.get("response_ids") or []),
+            },
+            "replay": {key: replay.get(key) for key in ("status", "reason")},
+            "human_gate": {key: human_gate.get(key) for key in ("status", "reason")},
+            "status_fields": body.get("status_fields"),
+            "decision_report": {
+                "evidence_id_count": len(decision.get("evidence_ids") or []),
+                "report_sha256": decision.get("report_sha256"),
+            },
+        }
         run_id, contract = validate_run_response(body)
         receipt["run_id"] = run_id
-        receipt["run_response"] = body
         receipt["checks"].update(contract["checks"])
 
         records, provenance_record = retrieve_run_evidence(
