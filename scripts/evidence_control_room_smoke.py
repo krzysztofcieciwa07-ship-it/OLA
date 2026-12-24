@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Real local-LLM preflight for the isolated OLA Evidence Control Room runtime.
+
+This process creates one ephemeral tenant/API key inside the isolated database,
+uses the API key only for HTTP headers, and writes sanitized proof artifacts.
+It never prints or persists the raw API key or HMAC keyring material.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import quote
+import uuid
+from datetime import datetime, timezone
+
+
+APP_ROOT = Path("/app")
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from sqlalchemy import select  # noqa: E402
+
+from app.api_key_hashing import api_key_fingerprint  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.igor_evidence_verifier import verify_chain  # noqa: E402
+from app.models import ApiKey, EvidenceRecord, Tenant  # noqa: E402
+
+
+BASE_URL = "http://127.0.0.1:8000"
+OLLAMA_URL = "http://127.0.0.1:11434"
+EXPECTED_MODEL = "qwen2.5:0.5b-instruct"
+EXPECTED_RESULT = "391"
+TASK = (
+    "Use the safe_expression capability to calculate 17 * 23. "
+    "Return the exact numeric result and do not perform any external action."
+)
+REQUESTED_TOOLS = ["safe_expression", "llm_agent"]
+
+
+class PreflightError(RuntimeError):
+    pass
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def read_json(path: str, *, timeout: float = 10.0) -> dict:
+    request = urllib.request.Request(path, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            value = json.loads(response.read())
+    except (OSError, TimeoutError, ValueError, urllib.error.URLError) as exc:
+        raise PreflightError("required local service did not return valid JSON") from exc
+    if not isinstance(value, dict):
+        raise PreflightError("local service response must be a JSON object")
+    return value
+
+
+def post_json(path: str, payload: dict, api_key: str, *, timeout: float = 240.0) -> dict:
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        path,
+        data=body,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "X-API-Key": api_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            value = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        # Do not echo request headers or body. Server detail is bounded and may
+        # not contain secrets, but keep the artifact reason generic.
+        raise PreflightError(f"NINA endpoint rejected the preflight with HTTP {exc.code}") from None
+    except (OSError, TimeoutError, ValueError, urllib.error.URLError):
+        raise PreflightError("NINA preflight request failed or timed out; run state must be checked") from None
+    if not isinstance(value, dict):
+        raise PreflightError("NINA endpoint response must be a JSON object")
+    return value
+
+
+def get_authenticated_json(path: str, api_key: str) -> dict:
+    request = urllib.request.Request(
+        path,
+        headers={"Accept": "application/json", "X-API-Key": api_key},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20.0) as response:
+            value = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        raise PreflightError(f"authenticated evidence retrieval failed with HTTP {exc.code}") from None
+    except (OSError, TimeoutError, ValueError, urllib.error.URLError):
+        raise PreflightError("authenticated evidence retrieval did not complete") from None
+    if not isinstance(value, dict):
+        raise PreflightError("evidence endpoint response must be a JSON object")
+    return value
+
+
+def wait_for_ollama(timeout_seconds: int = 180) -> dict:
+    deadline = time.monotonic() + timeout_seconds
+    last_error = "not ready"
+    while time.monotonic() < deadline:
+        try:
+            tags = read_json(OLLAMA_URL + "/api/tags", timeout=5.0)
+            models = tags.get("models")
+            if not isinstance(models, list):
+                raise PreflightError("Ollama model inventory is malformed")
+            names = {
+                item.get("name")
+                for item in models
+                if isinstance(item, dict) and isinstance(item.get("name"), str)
+            }
+            if EXPECTED_MODEL in names:
+                return {"status": "READY", "model": EXPECTED_MODEL}
+            last_error = "expected model tag is not present"
+        except PreflightError as exc:
+            last_error = str(exc)
+        time.sleep(2)
+    raise PreflightError("isolated Ollama did not become ready with the expected model: " + last_error)
+
+
+def create_ephemeral_identity() -> tuple[str, str]:
+    tenant_id = str(uuid.uuid4())
+    raw_key = "ecr-preflight-" + secrets.token_urlsafe(36)
+    with SessionLocal() as db:
+        db.add(Tenant(id=tenant_id, name="ecr-preflight-" + tenant_id))
+        db.add(
+            ApiKey(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                key_hash=api_key_fingerprint(raw_key),
+                role="tenant",
+            )
+        )
+        db.commit()
+    return tenant_id, raw_key
+
+
+def load_full_tenant_chain(tenant_id: str) -> list[dict]:
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(EvidenceRecord)
+            .where(EvidenceRecord.tenant_id == tenant_id)
+            .order_by(EvidenceRecord.seq.asc())
+        ).all()
+        return [
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "seq": row.seq,
+                "record_type": row.record_type,
+                "payload_json": row.payload_json,
+                "prev_hash": row.prev_hash,
+                "record_hash": row.record_hash,
+            }
+            for row in rows
+        ]
+
+
+def validate_run_response(body: dict) -> tuple[str, dict]:
+    run_id = body.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        raise PreflightError("NINA response did not contain a run_id")
+
+    nina = body.get("nina") or {}
+    igor = body.get("igor") or {}
+    provenance = body.get("provenance") or {}
+    replay = body.get("replay_verification") or {}
+    status_fields = body.get("status_fields") or {}
+    decision = body.get("decision_report") or {}
+
+    checks = {
+        "nina": nina.get("status") == "VERIFIED",
+        "igor": igor.get("status") == "VERIFIED",
+        "provenance": provenance.get("status") == "VERIFIED",
+        "replay": replay.get("status") == "VERIFIED",
+        "provider": provenance.get("provider") == "ollama",
+        "model": provenance.get("model") == EXPECTED_MODEL,
+        "invocation_type": provenance.get("invocation_type") == "real_llm",
+        "llm_invocations": provenance.get("llm_invocations") == 6,
+        "response_ids": len(provenance.get("response_ids") or []) == 6,
+        "human_gate_review": status_fields.get("HUMAN_GATE") == "REVIEW",
+        "execution_not_promoted": status_fields.get("EXECUTION_ALLOWED") in {"REVIEW", "BLOCK"},
+        "human_gate_blocked": (body.get("human_gate") or {}).get("status") == "BLOCK",
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    if failed:
+        raise PreflightError("NINA/IGOR contract checks failed: " + ", ".join(failed))
+
+    evidence_ids = decision.get("evidence_ids")
+    if not isinstance(evidence_ids, list) or not evidence_ids:
+        raise PreflightError("decision report contains no evidence IDs")
+    if any(not isinstance(item, str) or not item for item in evidence_ids):
+        raise PreflightError("decision report contains malformed evidence IDs")
+    if len(set(evidence_ids)) != len(evidence_ids):
+        raise PreflightError("decision report contains duplicate evidence IDs")
+
+    return run_id, {"checks": checks, "evidence_ids": evidence_ids}
+
+
+def retrieve_run_evidence(evidence_ids: list[str], tenant_id: str, run_id: str, api_key: str) -> tuple[list[dict], dict]:
+    records = []
+    provenance_record = None
+    seen = set()
+    for evidence_id in evidence_ids:
+        record = get_authenticated_json(
+            BASE_URL + "/evidence/" + quote(evidence_id, safe=""),
+            api_key,
+        )
+        if record.get("id") != evidence_id:
+            raise PreflightError("evidence endpoint returned a different record ID")
+        if record.get("tenant_id") != tenant_id:
+            raise PreflightError("evidence record crossed the tenant boundary")
+        seq = record.get("seq")
+        if type(seq) is not int or seq < 0:
+            raise PreflightError("evidence sequence value is invalid")
+        for field in ("prev_hash", "record_hash"):
+            value = record.get(field)
+            if not isinstance(value, str) or len(value) != 64:
+                raise PreflightError("evidence hash field is malformed")
+        if evidence_id in seen:
+            raise PreflightError("duplicate evidence record returned")
+        seen.add(evidence_id)
+
+        payload = record.get("payload")
+        if not isinstance(payload, dict) or payload.get("run_id") != run_id:
+            raise PreflightError("evidence record does not bind to the expected run")
+        if record.get("record_type") == "provenance.runtime":
+            if provenance_record is not None:
+                raise PreflightError("run has multiple provenance.runtime records")
+            provenance_record = record
+        records.append(record)
+
+    if seen != set(evidence_ids):
+        raise PreflightError("evidence ID coverage is incomplete")
+    if provenance_record is None:
+        raise PreflightError("run evidence is missing provenance.runtime")
+    result = (provenance_record.get("payload") or {}).get("result")
+    if str(result).strip() != EXPECTED_RESULT:
+        raise PreflightError("safe_expression result does not match the independently expected value")
+    return records, provenance_record
+
+
+def main() -> int:
+    artifacts = Path(os.environ.get("ECR_ARTIFACTS", "/artifacts"))
+    artifacts.mkdir(parents=True, exist_ok=True)
+    artifact_path = artifacts / "preflight-run.json"
+    baseline_path = artifacts / "baseline.json"
+    started_at = utc_now()
+    receipt: dict = {
+        "schema": "ola.evidence-control-room.preflight/v1",
+        "status": "BLOCKED",
+        "started_at": started_at,
+        "completed_at": None,
+        "environment": "ISOLATED_LOCAL_TEST_ONLY",
+        "external_actions": "NOT_AUTHORIZED",
+        "human_gate_note": "Human Gate remains REVIEW/BLOCK; this preflight cannot approve promotion.",
+        "requested_tools": REQUESTED_TOOLS,
+        "run_id": None,
+        "checks": {},
+        "evidence_records": [],
+    }
+    api_key = None
+    try:
+        health = read_json(BASE_URL + "/health")
+        readiness = read_json(BASE_URL + "/readyz")
+        if health.get("status") != "ok":
+            raise PreflightError("isolated OLA health check did not pass")
+        if readiness.get("core_status") != "READY":
+            raise PreflightError("isolated OLA CORE is not READY")
+        if readiness.get("system_acceptance") != "NOT_VERIFIED":
+            raise PreflightError("unexpected whole-system acceptance state")
+        receipt["source_commit"] = readiness.get("source_commit")
+        baseline = {
+            "schema": "ola.evidence-control-room.baseline/v1",
+            "observed_at": utc_now(),
+            "environment": "ISOLATED_LOCAL_TEST_ONLY",
+            "health": health,
+            "readiness": readiness,
+            "ollama": wait_for_ollama(),
+            "requested_capabilities": REQUESTED_TOOLS,
+            "external_actions": "NOT_AUTHORIZED",
+        "human_gate_note": "Human Gate remains REVIEW/BLOCK; this preflight cannot approve promotion.",
+        }
+        baseline_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        tenant_id, api_key = create_ephemeral_identity()
+        receipt["tenant_id"] = tenant_id
+        body = post_json(
+            BASE_URL + "/nina-run",
+            {"task": TASK, "requested_tools": REQUESTED_TOOLS},
+            api_key,
+        )
+        run_id, contract = validate_run_response(body)
+        receipt["run_id"] = run_id
+        receipt["run_response"] = body
+        receipt["checks"].update(contract["checks"])
+
+        records, provenance_record = retrieve_run_evidence(
+            contract["evidence_ids"], tenant_id, run_id, api_key
+        )
+        receipt["evidence_records"] = records
+        receipt["result"] = str((provenance_record.get("payload") or {}).get("result"))
+        receipt["evidence_count"] = len(records)
+        receipt["evidence_ids"] = contract["evidence_ids"]
+        receipt["checks"]["evidence_retrieval"] = True
+        receipt["checks"]["exact_run_binding"] = True
+        receipt["checks"]["external_actions_not_authorized"] = True
+
+        full_chain = load_full_tenant_chain(tenant_id)
+        if not full_chain:
+            raise PreflightError("isolated tenant ledger is empty")
+        chain_ok, chain_reason = verify_chain(full_chain, os.environ)
+        chain_receipt = {
+            "status": "VERIFIED" if chain_ok else "BLOCK",
+            "reason": chain_reason,
+            "record_count": len(full_chain),
+            "first_seq": full_chain[0]["seq"],
+            "last_seq": full_chain[-1]["seq"],
+            "tip_hash": full_chain[-1]["record_hash"],
+            "tenant_id": tenant_id,
+            "run_id": run_id,
+            "source_commit": readiness.get("source_commit"),
+        }
+        receipt["independent_chain_verification"] = chain_receipt
+        if not chain_ok:
+            raise PreflightError("independent full-tenant IGOR chain verification failed")
+
+        receipt["status"] = "PASS"
+        receipt["completed_at"] = utc_now()
+        serialized = json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2)
+        if api_key and api_key in serialized:
+            raise PreflightError("secret-leak guard detected an API key in the proof payload")
+        artifact_path.write_text(serialized + "\n", encoding="utf-8")
+        print(json.dumps({
+            "status": "PASS",
+            "run_id": run_id,
+            "result": receipt["result"],
+            "provider": (body.get("provenance") or {}).get("provider"),
+            "model": (body.get("provenance") or {}).get("model"),
+            "llm_invocations": (body.get("provenance") or {}).get("llm_invocations"),
+            "evidence_count": len(records),
+            "independent_chain": chain_receipt["status"],
+            "artifact": artifact_path.name,
+        }, sort_keys=True))
+        return 0
+    except Exception as exc:
+        # Keep the error useful without serializing request headers or secrets.
+        receipt["status"] = "BLOCKED"
+        receipt["completed_at"] = utc_now()
+        receipt["error_type"] = type(exc).__name__
+        receipt["error"] = str(exc)[:500]
+        serialized = json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2)
+        if api_key:
+            serialized = serialized.replace(api_key, "[REDACTED]")
+        artifact_path.write_text(serialized + "\n", encoding="utf-8")
+        print(json.dumps({
+            "status": "BLOCKED",
+            "error_type": type(exc).__name__,
+            "error": str(exc)[:300],
+            "artifact": artifact_path.name,
+        }, sort_keys=True))
+        return 1
+    finally:
+        # Best-effort zeroing of the Python string reference before exit.
+        api_key = None
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

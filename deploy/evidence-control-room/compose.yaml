@@ -1,0 +1,83 @@
+name: ola-ecr-test
+
+services:
+  ollama-test:
+    image: ollama/ollama:0.40.24
+    command: ["serve"]
+    environment:
+      OLLAMA_HOST: "127.0.0.1:11434"
+      OLLAMA_KEEP_ALIVE: "5m"
+    ports:
+      - "127.0.0.1:18081:8000"
+    volumes:
+      - type: bind
+        source: ${ECR_MODEL_STORE:?required}
+        target: /root/.ollama/models
+        read_only: true
+    networks:
+      - ecr-private
+    tmpfs:
+      - /tmp:rw,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  ola-test:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        OLA_SOURCE_COMMIT: ${ECR_RUNTIME_COMMIT:?required}
+    image: "ola-ecr-test:${ECR_RUNTIME_COMMIT:?required}"
+    network_mode: "service:ollama-test"
+    depends_on:
+      ollama-test:
+        condition: service_healthy
+    environment:
+      OLA_EG_DB_PATH: /data/ola.db
+      OLA_LLM_PROVIDER: ollama
+      OLA_LLM_MODE: required
+      OLA_LLM_MODEL: qwen2.5:0.5b-instruct
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      OLA_API_KEY_PEPPER: ${OLA_API_KEY_PEPPER:?required}
+      OLA_EVIDENCE_V4_KEYRING_JSON: ${OLA_EVIDENCE_V4_KEYRING_JSON:?required}
+      OLA_EVIDENCE_V4_ACTIVE_KEY_ID: ${OLA_EVIDENCE_V4_ACTIVE_KEY_ID:?required}
+      OLA_EVIDENCE_V5_KEYRING_JSON: ${OLA_EVIDENCE_V5_KEYRING_JSON:?required}
+      OLA_EVIDENCE_V5_ACTIVE_KEY_ID: ${OLA_EVIDENCE_V5_ACTIVE_KEY_ID:?required}
+      OLA_REQUIRE_BUILD_INFO: "1"
+      OLA_BUILD_EXPECTED_SHA: ${ECR_RUNTIME_COMMIT:?required}
+      OLA_RUNTIME_COMMIT: ${ECR_RUNTIME_COMMIT:?required}
+      REVOLUT_ENVIRONMENT: sandbox
+      REVOLUT_LIVE_PAYMENTS_ENABLED: "false"
+      STRIPE_LIVE_PAYMENTS_ENABLED: "false"
+    volumes:
+      - ola-ecr-test-data:/data
+      - type: bind
+        source: ${ECR_ARTIFACTS:?required}
+        target: /artifacts
+      - type: bind
+        source: ${ECR_WORKSPACE:?required}
+        target: /workspace
+        read_only: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: "no"
+
+networks:
+  ecr-private:
+    internal: true
+
+volumes:
+  ola-ecr-test-data:

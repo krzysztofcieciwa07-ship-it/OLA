@@ -1,0 +1,95 @@
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "deploy" / "evidence-control-room" / "compose.yaml"
+PREPARE = ROOT / "scripts" / "prepare_evidence_control_room.ps1"
+SMOKE = ROOT / "scripts" / "evidence_control_room_smoke.py"
+
+
+class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
+    def test_isolated_compose_uses_private_test_services_and_loopback_only(self):
+        self.assertTrue(COMPOSE.is_file(), "isolated Compose file is missing")
+        source = COMPOSE.read_text(encoding="utf-8")
+        for required in (
+            "ollama/ollama:0.40.24",
+            "OLA_RUNTIME_COMMIT",
+            "ECR_RUNTIME_COMMIT",
+            'network_mode: "service:ollama-test"',
+            '      - "127.0.0.1:18081:8000"',
+            "ola-ecr-test-data:/data",
+            "internal: true",
+            "OLA_LLM_PROVIDER: ollama",
+            "OLA_LLM_MODE: required",
+            "qwen2.5:0.5b-instruct",
+            "OLA_EVIDENCE_V4_KEYRING_JSON",
+            "OLA_EVIDENCE_V5_KEYRING_JSON",
+            "OLA_API_KEY_PEPPER",
+            'restart: "no"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+
+        for forbidden in (
+            "ola-app",
+            "ola-publisher",
+            "ola-ollama",
+            "D:\\OLA\\Runtime\\control-panel",
+            "env_file:",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_preparation_script_copies_and_verifies_model_without_echoing_secrets(self):
+        self.assertTrue(PREPARE.is_file(), "isolated preparation script is missing")
+        source = PREPARE.read_text(encoding="utf-8")
+        for required in (
+            "manifests-v2",
+            "qwen2.5",
+            "0.5b-instruct",
+            "Get-FileHash",
+            "SHA256",
+            "RandomNumberGenerator",
+            "OLA_API_KEY_PEPPER",
+            "OLA_EVIDENCE_V4_KEYRING_JSON",
+            "OLA_EVIDENCE_V5_KEYRING_JSON",
+            "docker compose",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+        self.assertNotRegex(
+            source,
+            r"(?i)Write-Output\\s+\\$env:(?:OLA_API_KEY_PEPPER|OLA_EVIDENCE_V[45]_KEYRING_JSON)",
+        )
+
+    def test_smoke_harness_performs_real_llm_preflight_and_preserves_receipts(self):
+        self.assertTrue(SMOKE.is_file(), "isolated smoke harness is missing")
+        source = SMOKE.read_text(encoding="utf-8")
+        for required in (
+            "SessionLocal",
+            "api_key_fingerprint",
+            "/nina-run",
+            "/evidence/",
+            "safe_expression",
+            "llm_agent",
+            "qwen2.5:0.5b-instruct",
+            "real_llm",
+            "response_ids",
+            "decision_report",
+            "verify_chain",
+            "391",
+            "Human Gate",
+            "NOT_AUTHORIZED",
+            "artifacts",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+        self.assertNotRegex(
+            source,
+            r"(?i)(?:print|write_text|write_bytes)\\([^\\n]*api_key[^\\n]*\\)",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
