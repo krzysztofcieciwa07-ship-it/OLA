@@ -21,7 +21,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             'network_mode: "service:ollama-test"',
             '      - "127.0.0.1:18081:8080"',
             "ola-ecr-test-data:/data",
-            "internal: true",
+            'com.docker.network.bridge.enable_ip_masquerade: "false"',
             "OLA_LLM_PROVIDER: ollama",
             "OLA_LLM_MODE: required",
             "qwen2.5:0.5b-instruct",
@@ -37,6 +37,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
         ollama_section = source.split("  ollama-test:", 1)[1].split("  ola-test:", 1)[0]
         publisher_section = source.split("  publisher-test:", 1)[1].split("networks:", 1)[0]
         self.assertNotIn("ports:", ollama_section)
+        self.assertNotIn("internal: true", source)
         self.assertIn('      - "127.0.0.1:18081:8080"', publisher_section)
 
         for forbidden in (
