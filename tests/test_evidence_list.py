@@ -164,3 +164,34 @@ def test_public_evidence_endpoint_rejects_v5_reserved_metadata_before_append():
     assert response.status_code == 400
     assert response.json()["detail"] == "reserved evidence metadata"
     assert _record_count(tenant_id) == before
+
+
+def test_evidence_detail_preserves_exact_payload_json_and_tenant_boundary():
+    tenant_a, key_a = _tenant_with_key()
+    tenant_b, key_b = _tenant_with_key()
+    created = _create_evidence(key_a, "control_room.exact_payload", 391)
+
+    with SessionLocal() as db:
+        stored = db.query(EvidenceRecord).filter_by(
+            id=created["id"],
+            tenant_id=tenant_a,
+        ).one()
+        exact_payload_json = stored.payload_json
+
+    response = CLIENT.get(
+        f"/evidence/{created['id']}",
+        headers={"X-API-Key": key_a},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["payload_json"] == exact_payload_json
+    assert body["payload"] == __import__("json").loads(exact_payload_json)
+    assert body["id"] == created["id"]
+    assert body["tenant_id"] == tenant_a
+    assert body["record_hash"] == created["record_hash"]
+
+    assert CLIENT.get(f"/evidence/{created['id']}").status_code == 401
+    assert CLIENT.get(
+        f"/evidence/{created['id']}",
+        headers={"X-API-Key": key_b},
+    ).status_code == 404
