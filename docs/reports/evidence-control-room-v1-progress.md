@@ -68,3 +68,16 @@
 **Current technical sub-scope:** API payload preservation, same-origin panel delivery, and evidence-bundle logic are implemented and covered by passing tests.
 
 **Overall Evidence Control Room v1:** IN PROGRESS / NOT ACCEPTED. Do not mark production-ready. Continue with a fresh isolated NINA preflight, five-run acceptance, manual browser/accessibility verification, and a reviewable PASS/NO-GO report.
+
+
+## 2026-12-24 — final acceptance update
+
+The runtime and evidence acceptance now includes **two independent batches of five fresh runs**, for **10/10 unique PASS results** on source commit `35df73455f0c2bbcc524a901af2ac6dcf60cee39`. All ten runs recorded result 391, six Ollama invocations and six response IDs, NINA/IGOR/replay VERIFIED, independent chain VERIFIED and nine evidence records. Human Gate remained REVIEW and external actions remained NOT_AUTHORIZED.
+
+Ten evidence JSON bundles and ten verification reports were created. Every unchanged bundle verified; every deliberately modified copy was rejected; all exported file hashes matched their reports. Secret-pattern scan returned zero matches.
+
+Two network proofs independently recorded route-guard exit 0, no default routes, and blocked TCP egress to 1.1.1.1:443 from both app and publisher namespaces. Test containers, volumes and networks were removed. Production containers remained healthy; production was not modified.
+
+The machine-readable 10-run record is in `docs/reports/evidence-control-room-v1-acceptance.json`; the full report is `docs/reports/evidence-control-room-v1-acceptance.md`.
+
+**Remaining release gates:** manual interactive browser/keyboard/screen-reader/mobile acceptance, code review, and a separate human release decision. This technical PASS does not authorize merge or production deployment. The exported SHA-256 manifests are unsigned checksums, not digital signatures. Agent process isolation and semantic correctness of every capability remain unestablished.

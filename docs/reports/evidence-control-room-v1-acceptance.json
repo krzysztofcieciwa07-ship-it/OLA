@@ -1,0 +1,204 @@
+{
+  "schema": "ola.ecr.technical-acceptance/v1",
+  "date": "2026-12-24",
+  "repository": "krzysztofcieciwa07-ship-it/OLA",
+  "branch": "feat/ola-evidence-control-room-v1-20261224",
+  "tested_source_commit": "35df73455f0c2bbcc524a901af2ac6dcf60cee39",
+  "status": "PASS",
+  "total_runs": 10,
+  "unique_run_ids": 10,
+  "batches": [
+    {
+      "observed_at_utc": "2026-12-24T01:39:03.7522003Z",
+      "summary_file": "acceptance-summary-134735a3305f47d89a2efa9ff148fb26.json",
+      "network_proof_file": "network-proof-0b9dac7c8d184a0c8f80d083622e420c.json",
+      "run_ids": [
+        "5574e692-94f5-421e-94b2-ce8b8547f265",
+        "03af81bc-3e02-4bf2-a73a-96a727aed536",
+        "d8238e3f-5324-4de1-9674-ad978a98a337",
+        "5c44f4c9-88ef-4731-82e2-5613bc07f7ca",
+        "a7b23e8c-2fa2-4076-bdd9-7c8e97af98f8"
+      ]
+    },
+    {
+      "observed_at_utc": "2026-12-24T01:49:18.3295860Z",
+      "summary_file": "acceptance-summary-34b2e5ef3a0f462aa90dffa16349f150.json",
+      "network_proof_file": "network-proof-1c912199929a4fefb1f0e8ff340e8f74.json",
+      "run_ids": [
+        "bc4b2af1-a6d9-4041-995d-d2c6099238e5",
+        "674ac330-4d57-4e6a-8f98-d4a61f5c0d0d",
+        "3990174d-3fa8-4c51-86e9-345c7a5e6179",
+        "437b1e91-0f9c-4091-8a96-a086f7cc2d8f",
+        "a801942d-808b-465b-a71f-60ae24d8552a"
+      ]
+    }
+  ],
+  "run_contract": {
+    "result": "391",
+    "provider": "ollama",
+    "model": "qwen2.5:0.5b-instruct",
+    "llm_invocations": 6,
+    "response_id_count": 6,
+    "nina": "VERIFIED",
+    "igor": "VERIFIED",
+    "replay": "VERIFIED",
+    "independent_chain": "VERIFIED",
+    "evidence_count": 9,
+    "human_gate": "REVIEW",
+    "execution_allowed": "REVIEW",
+    "external_actions": "NOT_AUTHORIZED"
+  },
+  "exports": [
+    {
+      "run_id": "5574e692-94f5-421e-94b2-ce8b8547f265",
+      "manifest_digest": "9f518ce6cb92270639bbbe76d2657642e973f3712d9869bd7e4d026bff808f5e",
+      "file_sha256": "2cc3a73e68f12a93de18193c29063271724604cf95e5736e20e38912c8530c94",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "03af81bc-3e02-4bf2-a73a-96a727aed536",
+      "manifest_digest": "63973b6ac4327d562c05c6a8d74043454afcba28c514bb8844b5620a7ee45aa0",
+      "file_sha256": "3a96c0282337857de4c0a06da254bf2e96de17bb019bab5555b1d3b1643bdf4b",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "d8238e3f-5324-4de1-9674-ad978a98a337",
+      "manifest_digest": "70ab0b028eb770ed8cddade111190141ba0aeee618a516e11545b16ab2edeffe",
+      "file_sha256": "e0345f5c7c23743bf4a7c9e063eaefb069d219682a5276561d002dbf381d9e9f",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "5c44f4c9-88ef-4731-82e2-5613bc07f7ca",
+      "manifest_digest": "7c9250e85c95bbb6dbd673cc32800fa328e0a6a4678c4e7ed89e844ad117a325",
+      "file_sha256": "2d477dc73fb5f83e027a6330eab7e0ef3b1c6c35ee01a519fc4f24cbd1e5e9ff",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "a7b23e8c-2fa2-4076-bdd9-7c8e97af98f8",
+      "manifest_digest": "2c43e55b319c71c3cbf633b44815b5b6c8f2f3e0582c80cb112fce414b1b8751",
+      "file_sha256": "92ff8c719011dfb0d088631a5f8e0e7bdef95f9f4385c2e0030ffd283715847a",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "bc4b2af1-a6d9-4041-995d-d2c6099238e5",
+      "manifest_digest": "3c783c96eb74cddb6a28cd83ab1f38675df9b03090177305b33e96a509d8c66e",
+      "file_sha256": "ffe6f0a45cba2ba82711ed1477b49a43aa1c868ba3131a0b6a23bd9787000213",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "674ac330-4d57-4e6a-8f98-d4a61f5c0d0d",
+      "manifest_digest": "27fc8006285f006a5eac55f3383637461dcefdd0df05570a59304eb25b622cc8",
+      "file_sha256": "63c0a8ef20dfe5d420af8d87591cda81801c151fe243e106b8ad85f527fe21e0",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "3990174d-3fa8-4c51-86e9-345c7a5e6179",
+      "manifest_digest": "495acdcc7b2bc07f31dc2aeb63539cb4975ff8b07bb3a916fc1db9527d7b2313",
+      "file_sha256": "8a1ec2124a217450d496707089de895bb7c90e21e94d7f3eb50da6b13c5072df",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "437b1e91-0f9c-4091-8a96-a086f7cc2d8f",
+      "manifest_digest": "a17242b10a4fbc6f70e6d3faf6cc018912b5b98dea03c2e8b4ed201e7ec69c64",
+      "file_sha256": "b8eb16efa112499504c6d6d0f38222034778ef6e143e21b6bc813e37862beb47",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    },
+    {
+      "run_id": "a801942d-808b-465b-a71f-60ae24d8552a",
+      "manifest_digest": "300c8d8d96428d4c19a6b43c6f94818bc953239c0c0ac7de119d9747198a16fa",
+      "file_sha256": "b58b70f6de5206b9620373cc09281efdb6ea0338e6d64c616f070dcd66452056",
+      "evidence_count": 9,
+      "unchanged_bundle": "VERIFIED",
+      "tampered_bundle": "REJECTED"
+    }
+  ],
+  "export_integrity": {
+    "total_bundles": 10,
+    "total_verification_reports": 10,
+    "unchanged_bundle": "VERIFIED",
+    "tampered_bundle": "REJECTED",
+    "manifest_authenticity": "UNSIGNED_CHECKSUM_ONLY",
+    "raw_payloads_per_bundle": 9,
+    "secret_pattern_matches": 0
+  },
+  "network_proofs": [
+    {
+      "route_guard_exit_code": 0,
+      "publisher_default_route_present": false,
+      "app_default_route_present": false,
+      "publisher_public_egress": "BLOCKED",
+      "app_public_egress": "BLOCKED",
+      "tested_destination": "1.1.1.1:443",
+      "host_listener": "127.0.0.1:18081"
+    },
+    {
+      "route_guard_exit_code": 0,
+      "publisher_default_route_present": false,
+      "app_default_route_present": false,
+      "publisher_public_egress": "BLOCKED",
+      "app_public_egress": "BLOCKED",
+      "tested_destination": "1.1.1.1:443",
+      "host_listener": "127.0.0.1:18081"
+    }
+  ],
+  "panel_assets": [
+    {
+      "path": "web/index.html",
+      "bytes": 6511,
+      "sha256": "111ef186a452bbd068193e792222e1b4342de6669b5ff637a9022d0d2f16583e"
+    },
+    {
+      "path": "web/evidence-control-room.css",
+      "bytes": 5776,
+      "sha256": "3d149a245be0577f799fadbb99c8a9c39aff18edefd9fe57c302f7b5b7800b9b"
+    },
+    {
+      "path": "web/evidence-control-room.mjs",
+      "bytes": 17942,
+      "sha256": "5a3a4a5e9800cdb046c431abbe7ba7821ff998da91c12412522772624b024c3a"
+    }
+  ],
+  "verification": {
+    "node_bundle_tests": "6/6 PASS",
+    "python_runtime_contract_tests": "8/8 PASS",
+    "fastapi_integration_tests": "12/12 PASS",
+    "focused_regression_suite": "PASS",
+    "powershell_syntax": "PASS",
+    "python_ast": "PASS",
+    "compose_validation": "PASS"
+  },
+  "cleanup": {
+    "test_containers_remaining": 0,
+    "test_volumes_remaining": 0,
+    "test_networks_remaining": 0,
+    "production_app": "healthy",
+    "production_ollama": "healthy",
+    "production_publisher": "healthy",
+    "production_modified": false
+  },
+  "open_gates": [
+    "Manual keyboard/screen-reader/mobile browser acceptance remains open.",
+    "Independent agent process isolation is not established; execution boundary remains in_process.",
+    "Human Gate remains REVIEW/BLOCK; external actions are NOT_AUTHORIZED.",
+    "No merge or production deployment is authorized."
+  ],
+  "production_release_authorized": false
+}
