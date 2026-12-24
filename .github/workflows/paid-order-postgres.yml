@@ -4,19 +4,31 @@ on:
   pull_request:
     paths:
       - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
+      - "scripts/**"
+      - "tests/**"
+      - "migrations/**"
+      - "alembic/**"
+      - "**/*.sql"
       - "requirements.txt"
+      - "requirements-contracts.txt"
+      - "pyproject.toml"
+      - "poetry.lock"
+      - "uv.lock"
       - ".github/workflows/paid-order-postgres.yml"
   push:
     branches: [main]
     paths:
       - "app/**"
-      - "scripts/migrate_postgres.py"
-      - "tests/test_database_postgres_support.py"
-      - "tests/test_postgres_integration.py"
+      - "scripts/**"
+      - "tests/**"
+      - "migrations/**"
+      - "alembic/**"
+      - "**/*.sql"
       - "requirements.txt"
+      - "requirements-contracts.txt"
+      - "pyproject.toml"
+      - "poetry.lock"
+      - "uv.lock"
       - ".github/workflows/paid-order-postgres.yml"
 
 permissions:

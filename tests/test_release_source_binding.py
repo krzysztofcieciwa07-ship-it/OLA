@@ -44,12 +44,67 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         for gate in (
             "Evidence Cryptography V4 Contract",
             "Evidence Cryptography V5 Contract",
-            "OLA paid-order PostgreSQL contract",
             "Python package CI",
             "OLA Local Staging Rehearsal",
         ):
             with self.subTest(gate=gate):
                 self.assertIn('"' + gate + '"', required)
+        self.assertNotIn('"OLA paid-order PostgreSQL contract"', required)
+
+    def test_revolut_webhook_discovery_stub_matches_production_response_contract(self):
+        content = (ROOT / "tests/test_revolut_webhook.py").read_text(encoding="utf-8")
+        for field in (
+            '"scan_error_codes": []',
+            '"refund_candidates": 0',
+            '"payment_candidates": 0',
+            '"terminal_candidates": 0',
+            '"discovered_refunds": 0',
+            '"discovered_payments": 0',
+            '"discovered_terminal_payments": 0',
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, content)
+
+    def test_postgres_contract_producer_triggers_match_payment_scope_classifier(self):
+        workflow = (ROOT / ".github/workflows/paid-order-postgres.yml").read_text(encoding="utf-8")
+        for path_pattern in (
+            '      - "app/**"',
+            '      - "scripts/**"',
+            '      - "tests/**"',
+            '      - "migrations/**"',
+            '      - "alembic/**"',
+            '      - "**/*.sql"',
+            '      - "requirements.txt"',
+            '      - "requirements-contracts.txt"',
+            '      - "pyproject.toml"',
+            '      - "poetry.lock"',
+            '      - "uv.lock"',
+        ):
+            with self.subTest(path_pattern=path_pattern):
+                self.assertEqual(workflow.count(path_pattern), 2)
+
+    def test_postgres_gate_is_scope_aware_and_fails_closed_for_unknowns(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("python scripts/release_gate_scope.py changed-files.txt", workflow)
+        self.assertIn('if postgres_scope == "REQUIRED":', workflow)
+        self.assertIn('"status": "not_applicable"', workflow)
+        self.assertIn('run.get("status") not in {"completed", "not_applicable"}', workflow)
+        self.assertIn('POSTGRES_GATE_SCOPE="REQUIRED"', workflow)
+        self.assertIn("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", workflow)
+        self.assertIn('"status") == "not_applicable"', workflow)
+        self.assertIn("changed-files.txt", workflow)
+        self.assertIn("postgres-gate-scope.txt", workflow)
+
+    def test_release_gate_verifies_spdx_23_predicate_separately(self):
+        workflow = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")
+        verify = 'gh attestation verify evidence/ola-release-image.tar --repo "$GITHUB_REPOSITORY" --predicate-type "https://spdx.dev/Document/v2.3"'
+        self.assertIn(verify, workflow)
+        self.assertIn('sbom = statements("sbom-attestation-verification.json")', workflow)
+        self.assertIn('spdx = "https://spdx.dev/Document/v2.3"', workflow)
+        self.assertIn('require(sbom, spdx, "RELEASE_IMAGE_SPDX_SBOM")', workflow)
+        self.assertNotIn('spdx = "https://spdx.dev/Document"', workflow)
+        self.assertIn("sbom-attestation-verification.json", workflow)
+
 
 
 
@@ -67,7 +122,7 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         self.assertIn('"target_sha": target_sha', content)
         self.assertIn('run.get("head_sha") != target_sha', content)
         self.assertIn("mismatched_source", content)
-        self.assertIn("ALL_REQUIRED_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
+        self.assertIn("ALL_APPLICABLE_EXACT_SOURCE_EVIDENCE_GATES=SUCCESS", content)
 
     def test_release_manifest_never_calls_green_ci_production_verified(self):
         content = (ROOT / ".github/workflows/final-production-gate.yml").read_text(encoding="utf-8")

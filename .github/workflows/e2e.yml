@@ -57,7 +57,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OLA_LLM_MODE: ${{ env.OPENAI_AVAILABLE == 'true' && 'required' || 'deterministic' }}
-          OLA_LLM_MODEL: ${{ env.OPENAI_AVAILABLE == 'true' && 'gpt-5.6-luna' || 'deterministic-runtime-v1' }}
+          OLA_LLM_MODEL: ${{ env.OPENAI_AVAILABLE == 'true' && 'gpt-6-luna' || 'deterministic-runtime-v1' }}
         run: |
           docker run --detach --rm -e OLA_API_KEY_PEPPER="$OLA_API_KEY_PEPPER" -e OLA_EVIDENCE_V4_KEYRING_JSON="$OLA_EVIDENCE_V4_KEYRING_JSON" -e OLA_EVIDENCE_V4_ACTIVE_KEY_ID="$OLA_EVIDENCE_V4_ACTIVE_KEY_ID" --name ola-e2e --publish 8000:8000 -e STRIPE_WEBHOOK_SECRET="whsec_ci_ola" -e OLA_STRIPE_TENANT_ID="00000000-0000-0000-0000-000000000001" -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" -e OLA_RUNTIME_COMMIT="${OLA_SOURCE_SHA}" ola:${OLA_SOURCE_SHA}
           for i in $(seq 1 30); do
@@ -106,12 +106,23 @@ jobs:
           print(json.dumps({"gate":"INDEPENDENT_RUNTIME_E2E","status":"VERIFIED","container_health":"PASS","http_audit":"PASS","evidence_count":len(rows),"hash_chain":"PASS","result_ids_match_db":True,"commit":os.environ["EXPECTED_COMMIT"]}, sort_keys=True))
           PY
 
+      - name: Require and validate OpenAI credential for first-party runtime gate
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY" || { echo "::error::OPENAI_API_KEY is required for first-party runtime validation"; exit 1; }
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://api.openai.com/v1/models -H "Authorization: Bearer ${OPENAI_API_KEY}")"
+          test "$status" = "200" || { echo "::error::OpenAI credential validation failed (HTTP ${status})"; exit 1; }
+          echo "OPENAI_CREDENTIAL_VALIDATION=PASS"
+
       - name: Real OpenAI LLM six-agent E2E
         if: ${{ env.OPENAI_AVAILABLE == 'true' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OLA_LLM_MODE: required
-          OLA_LLM_MODEL: gpt-5.6-luna
+          OLA_LLM_MODEL: gpt-6-luna
         run: |
           set -euo pipefail
           docker exec -i -e OPENAI_API_KEY="$OPENAI_API_KEY" -e OLA_LLM_MODE="$OLA_LLM_MODE" -e OLA_LLM_MODEL="$OLA_LLM_MODEL" ola-e2e python - <<'PY'
@@ -145,7 +156,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OLA_LLM_MODE: required
-          OLA_LLM_MODEL: gpt-5.6-luna
+          OLA_LLM_MODEL: gpt-6-luna
           EXPECTED_COMMIT: ${{ env.OLA_SOURCE_SHA }}
           EXPECTED_TASK: Calculate 17 * 23 and return the verified result.
           EXPECTED_RESULT: "391"
@@ -293,11 +304,23 @@ jobs:
       - name: Capture runtime proof artifact
         if: always()
         run: |
-          docker inspect ola-e2e > docker-inspect.json 2>&1 || true
-          docker logs ola-e2e > docker-runtime.log 2>&1 || true
-          sha256sum docker-inspect.json docker-runtime.log agent-runtime-proof.json business-invoice-proof.json > runtime-file-hashes.txt || true
+          set -u
+          inspect_status=success
+          logs_status=success
+          if ! docker inspect ola-e2e > docker-inspect.json 2>&1; then inspect_status=failed; fi
+          if ! docker logs ola-e2e > docker-runtime.log 2>&1; then logs_status=failed; fi
           printf '%s\n' "commit=${OLA_SOURCE_SHA}" "run=${GITHUB_RUN_ID}" > provenance.txt
-          sha256sum provenance.txt >> runtime-file-hashes.txt || true
+          INSPECT_STATUS="$inspect_status" LOGS_STATUS="$logs_status" python - <<'PY'
+          import json, os
+          with open("capture-status.json", "w", encoding="utf-8") as handle:
+              json.dump({
+                  "commit": os.environ["OLA_SOURCE_SHA"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+                  "docker_inspect": os.environ["INSPECT_STATUS"],
+                  "docker_logs": os.environ["LOGS_STATUS"],
+              }, handle, sort_keys=True)
+          PY
+          python scripts/create_runtime_evidence_manifest.py --directory . --output runtime-evidence-manifest.json --commit "${OLA_SOURCE_SHA}" --run-id "${GITHUB_RUN_ID}" --openai-available "${OPENAI_AVAILABLE}"
 
       - name: Upload runtime evidence
         if: always()
@@ -309,8 +332,9 @@ jobs:
             docker-runtime.log
             agent-runtime-proof.json
             business-invoice-proof.json
-            runtime-file-hashes.txt
+            runtime-evidence-manifest.json
             provenance.txt
+            capture-status.json
           if-no-files-found: warn
 
       - name: Stop deployment image
