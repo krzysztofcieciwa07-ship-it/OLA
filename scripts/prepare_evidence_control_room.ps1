@@ -192,13 +192,13 @@ Write-Output ("ROUTE_GUARD_LOG=" + (($routeGuardLog -join " | ").Trim()))
                 throw "Application/model network unexpectedly has a default route."
             }
 
-            $egressProbe = 'import socket,sys; s=socket.socket(); s.settimeout(4); rc=s.connect_ex(("1.1.1.1",443)); s.close(); print("EGRESS_BLOCKED" if rc != 0 else "EGRESS_REACHABLE"); sys.exit(1 if rc == 0 else 0)'
-            $publisherEgress = & docker compose -p $project -f $compose exec -T publisher-netns /opt/venv/bin/python -c $egressProbe
-            if ($LASTEXITCODE -ne 0 -or ($publisherEgress -notmatch "EGRESS_BLOCKED")) {
+            $egressProbe = "/workspace/scripts/check_ecr_egress.py"
+            $publisherEgress = & docker compose -p $project -f $compose exec -T publisher-netns /opt/venv/bin/python $egressProbe
+            if ($LASTEXITCODE -ne 0 -or (($publisherEgress -join " ") -notmatch "EGRESS_BLOCKED")) {
                 throw "Publisher namespace can still reach a public IP; refusing live preflight."
             }
-            $appEgress = & docker compose -p $project -f $compose exec -T ola-test python -c $egressProbe
-            if ($LASTEXITCODE -ne 0 -or ($appEgress -notmatch "EGRESS_BLOCKED")) {
+            $appEgress = & docker compose -p $project -f $compose exec -T ola-test /opt/venv/bin/python $egressProbe
+            if ($LASTEXITCODE -ne 0 -or (($appEgress -join " ") -notmatch "EGRESS_BLOCKED")) {
                 throw "Application/model namespace can still reach a public IP; refusing live preflight."
             }
 

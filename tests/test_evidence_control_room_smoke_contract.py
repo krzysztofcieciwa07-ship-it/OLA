@@ -7,6 +7,7 @@ COMPOSE = ROOT / "deploy" / "evidence-control-room" / "compose.yaml"
 NGINX = ROOT / "deploy" / "evidence-control-room" / "nginx.conf"
 PREPARE = ROOT / "scripts" / "prepare_evidence_control_room.ps1"
 SMOKE = ROOT / "scripts" / "evidence_control_room_smoke.py"
+EGRESS_SCRIPT = ROOT / "scripts" / "check_ecr_egress.py"
 
 
 class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
@@ -102,6 +103,8 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb",
             "org.opencontainers.image.revision",
             "ip route show default",
+            "check_ecr_egress.py",
+            "EGRESS_BLOCKED",
             "routeGuardLogText = $routeGuardLog -join",
             '$routeGuardLogText -notmatch "DEFAULT_ROUTE_REMOVAL_VERIFIED"',
             "1.1.1.1",
@@ -114,6 +117,15 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             r"(?i)Write-Output\s+\$env:(?:OLA_API_KEY_PEPPER|OLA_EVIDENCE_V[45]_KEYRING_JSON)",
         )
 
+
+    def test_egress_probe_is_direct_tcp_and_fails_closed(self):
+        self.assertTrue(EGRESS_SCRIPT.is_file(), "network egress probe is missing")
+        source = EGRESS_SCRIPT.read_text(encoding="utf-8")
+        for required in ("connect_ex", "1.1.1.1", "443", "EGRESS_BLOCKED", "EGRESS_REACHABLE"):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+        self.assertIn("return 1", source)
+        self.assertIn("return 0", source)
     def test_smoke_harness_performs_real_llm_preflight_and_preserves_receipts(self):
         self.assertTrue(SMOKE.is_file(), "isolated smoke harness is missing")
         source = SMOKE.read_text(encoding="utf-8")
