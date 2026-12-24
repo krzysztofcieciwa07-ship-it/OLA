@@ -84,3 +84,12 @@ def test_control_room_html_has_no_inline_script_or_browser_storage():
     assert "revokeobjecturl" in script
     assert "link.download" in script
     assert "blob" in script
+
+    assert 'id="llm-count"' in page
+    assert 'id="replay-scope"' in page
+    assert 'id="verification-details"' in page
+    assert "response_ids" in script
+    assert "replay_limitations" in script
+    assert "innerhtml" not in script
+    assert "http://" not in script
+    assert "https://" not in script

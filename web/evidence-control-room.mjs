@@ -98,6 +98,17 @@ export function buildEvidenceBundle({ runResponse, evidenceRecords, exportedAt =
   const replay = runResponse.replay_verification || {};
   const humanGate = runResponse.human_gate || {};
   const statusFields = runResponse.status_fields || {};
+  const provenanceEvidence = validated.ordered.find(
+    (record) => record.record_type === "provenance.runtime"
+  );
+  let provenancePayload = {};
+  if (provenanceEvidence) {
+    try {
+      provenancePayload = JSON.parse(provenanceEvidence.payload_json);
+    } catch {
+      throw new Error("provenance.runtime payload is malformed");
+    }
+  }
 
   const bundle = {
     schema: "ola.evidence-bundle/v1",
@@ -105,8 +116,8 @@ export function buildEvidenceBundle({ runResponse, evidenceRecords, exportedAt =
     run: {
       id: validated.runId,
       tenant_id: validated.tenantId,
-      task: runResponse.task || runResponse.task_text || null,
-      source_commit: provenance.source_commit || provenance.runtime_commit || provenance.commit || runResponse.source_commit || null,
+      task: runResponse.task || runResponse.task_text || provenancePayload.task || null,
+      source_commit: provenance.source_commit || provenance.runtime_commit || provenance.commit || runResponse.source_commit || provenancePayload.source_commit || provenancePayload.commit || null,
       provider: provenance.provider || null,
       model: provenance.model || null,
       invocation_type: provenance.invocation_type || null,
@@ -163,6 +174,8 @@ export async function verifyEvidenceBundle(text, cryptoProvider = globalThis.cry
     const envelope = JSON.parse(text);
     if (!envelope || !envelope.bundle || !envelope.manifest) return { valid: false, reason: "missing bundle or manifest" };
     if (envelope.manifest.algorithm !== "SHA-256") return { valid: false, reason: "unsupported digest algorithm" };
+    if (envelope.manifest.canonicalization !== "OLA_CANONICAL_JSON_SORTED_KEYS_UTF8_V1") return { valid: false, reason: "unsupported canonicalization" };
+    if (envelope.manifest.authenticity !== "UNSIGNED_CHECKSUM_ONLY") return { valid: false, reason: "unknown authenticity declaration" };
     const subtle = requireSubtle(cryptoProvider);
     const canonical = canonicalJson(envelope.bundle);
     const actual = hex(await subtle.digest("SHA-256", new TextEncoder().encode(canonical)));
@@ -266,6 +279,18 @@ function renderRun(runResponse, evidenceRecords) {
   $("#run-id").textContent = runResponse.run_id || "—";
   $("#evidence-count").textContent = String(runResponse.decision_report?.evidence_ids?.length || 0);
   $("#provider-state").textContent = [provenance.provider, provenance.model].filter(Boolean).join(" / ") || "—";
+  $("#llm-count").textContent = String(provenance.llm_invocations ?? provenance.response_ids?.length ?? 0);
+  $("#replay-scope").textContent = runResponse.replay_verification?.scope || "—";
+  $("#verification-details").textContent = JSON.stringify({
+    source_commit: provenance.source_commit || provenance.runtime_commit || provenance.commit || runResponse.source_commit || null,
+    provider: provenance.provider || null,
+    model: provenance.model || null,
+    invocation_type: provenance.invocation_type || null,
+    response_ids: Array.isArray(provenance.response_ids) ? provenance.response_ids : [],
+    igor_checks: runResponse.igor?.checks || null,
+    replay_scope: runResponse.replay_verification?.scope || null,
+    replay_limitations: runResponse.replay_verification?.not_established || runResponse.replay_verification?.limitations || [],
+  }, null, 2);
 
   const provenanceRecord = evidenceRecords.find((record) => record.record_type === "provenance.runtime");
   let result = "result not returned";

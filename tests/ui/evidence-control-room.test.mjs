@@ -48,11 +48,11 @@ function fixture() {
       id,
       tenant_id: "tenant-1",
       seq,
-      record_type: seq === 1 ? "run.start" : "provenance.runtime",
+      record_type: seq === 0 ? "run.start" : "provenance.runtime",
       payload_json,
       payload,
-      prev_hash: hash(seq === 1 ? "0" : "1"),
-      record_hash: hash(seq === 1 ? "2" : "3"),
+      prev_hash: hash(seq === 0 ? "0" : "1"),
+      record_hash: hash(seq === 0 ? "2" : "3"),
     };
   };
   return {
@@ -85,6 +85,27 @@ test("bundle preserves exact payloads, run metadata, verification and tenant bin
   assert.equal(bundle.verification.external_actions, "NOT_AUTHORIZED");
   assert.equal(bundle.evidence[0].payload_json, evidenceRecords[0].payload_json);
   assert.equal(bundle.evidence[1].payload_json, evidenceRecords[1].payload_json);
+});
+
+test("bundle derives source commit and task from provenance.runtime when response omits them", () => {
+  const { runResponse, evidenceRecords } = fixture();
+  delete runResponse.task;
+  delete runResponse.task_text;
+  delete runResponse.source_commit;
+  delete runResponse.provenance.source_commit;
+  delete runResponse.provenance.commit;
+  evidenceRecords[1].record_type = "provenance.runtime";
+  evidenceRecords[1].payload = {
+    run_id: "run-391",
+    result: "391",
+    source_commit: "b".repeat(40),
+    task: "recovered from provenance",
+  };
+  evidenceRecords[1].payload_json = JSON.stringify(evidenceRecords[1].payload);
+
+  const bundle = buildEvidenceBundle({ runResponse, evidenceRecords });
+  assert.equal(bundle.run.source_commit, "b".repeat(40));
+  assert.equal(bundle.run.task, "recovered from provenance");
 });
 
 test("bundle fails closed on missing, duplicate, extra or wrong-run evidence", () => {
@@ -154,4 +175,26 @@ test("manifest rejects missing, invalid and unsupported digests", async () => {
     manifest: { algorithm: "MD5", digest: hash("a") },
   }), webcrypto);
   assert.equal(unsupported.valid, false);
+
+  const wrongCanonicalization = await verifyEvidenceBundle(JSON.stringify({
+    bundle: {},
+    manifest: {
+      algorithm: "SHA-256",
+      digest: hash("a"),
+      canonicalization: "RFC8259",
+      authenticity: "UNSIGNED_CHECKSUM_ONLY",
+    },
+  }), webcrypto);
+  assert.equal(wrongCanonicalization.valid, false);
+
+  const fakeAuthenticity = await verifyEvidenceBundle(JSON.stringify({
+    bundle: {},
+    manifest: {
+      algorithm: "SHA-256",
+      digest: hash("a"),
+      canonicalization: "OLA_CANONICAL_JSON_SORTED_KEYS_UTF8_V1",
+      authenticity: "DIGITALLY_SIGNED",
+    },
+  }), webcrypto);
+  assert.equal(fakeAuthenticity.valid, false);
 });

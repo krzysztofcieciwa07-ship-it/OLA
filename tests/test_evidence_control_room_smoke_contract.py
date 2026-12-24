@@ -7,6 +7,7 @@ COMPOSE = ROOT / "deploy" / "evidence-control-room" / "compose.yaml"
 NGINX = ROOT / "deploy" / "evidence-control-room" / "nginx.conf"
 PREPARE = ROOT / "scripts" / "prepare_evidence_control_room.ps1"
 SMOKE = ROOT / "scripts" / "evidence_control_room_smoke.py"
+EXPORT = ROOT / "scripts" / "export_evidence_bundle.mjs"
 EGRESS_SCRIPT = ROOT / "scripts" / "check_ecr_egress.py"
 
 
@@ -154,6 +155,10 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "run_evidence_diagnostics",
             "summarize_run_evidence",
             "execution_error",
+            "verify_ui_assets",
+            "panel_assets",
+            "ui_run_response",
+            "sha256",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
@@ -162,6 +167,44 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             source,
             r"(?i)(?:print|write_text|write_bytes)\([^\n]*api_key[^\n]*\)",
         )
+
+
+    def test_bundle_exporter_uses_real_receipt_and_tamper_checks(self):
+        self.assertTrue(EXPORT.is_file(), "evidence bundle exporter is missing")
+        source = EXPORT.read_text(encoding="utf-8")
+        for required in (
+            "buildEvidenceBundle",
+            "serializeEvidenceBundle",
+            "verifyEvidenceBundle",
+            "ui_run_response",
+            "evidence_records",
+            "manifest_authenticity",
+            "signature_note",
+            "tampered_bundle",
+            'flag: "wx"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+    def test_acceptance_orchestrator_requires_five_unique_fresh_runs(self):
+        source = PREPARE.read_text(encoding="utf-8")
+        for required in (
+            "[ValidateRange(1, 5)]",
+            "$AcceptanceRuns",
+            'ECR_RUN_KIND=',
+            "acceptance-summary-",
+            "unique_run_ids",
+            "required_runs = $AcceptanceRuns",
+            "pass_count = $passCount",
+            "$runSummary.response_id_count -eq 6",
+            '$runSummary.nina -eq "VERIFIED"',
+            '$runSummary.igor -eq "VERIFIED"',
+            '$runSummary.replay -eq "VERIFIED"',
+            '$runSummary.independent_chain -eq "VERIFIED"',
+            '$runSummary.external_actions -eq "NOT_AUTHORIZED"',
+            '$acceptanceStatus = if ($allRunsPass) { "PASS" } else { "NO_GO" }',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
 
     def test_test_image_overlays_exact_branch_sources_on_verified_base_image(self):
         dockerfile = ROOT / "Dockerfile.ecr"

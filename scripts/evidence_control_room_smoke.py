@@ -7,6 +7,7 @@ It never prints or persists the raw API key or HMAC keyring material.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -289,16 +290,100 @@ def summarize_run_evidence(records: list[dict]) -> dict:
         "provenance": provenance,
     }
 
+def verify_ui_assets() -> dict:
+    web_root = Path(os.environ.get("ECR_WORKSPACE", "/workspace")) / "web"
+    assets = {
+        "/": ("index.html", "text/html"),
+        "/evidence-control-room.mjs": ("evidence-control-room.mjs", "application/javascript"),
+        "/evidence-control-room.css": ("evidence-control-room.css", "text/css"),
+    }
+    proof = {}
+    for route, (filename, expected_type) in assets.items():
+        local_path = web_root / filename
+        if not local_path.is_file():
+            raise PreflightError("tracked control-room asset is missing: " + filename)
+        expected = local_path.read_bytes()
+        request = urllib.request.Request(
+            BASE_URL + route,
+            headers={"Accept": expected_type},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15.0) as response:
+                served = response.read(1_000_001)
+                headers = response.headers
+                status = response.status
+        except (OSError, TimeoutError, urllib.error.URLError):
+            raise PreflightError("control-room asset route did not return successfully: " + route) from None
+        if status != 200 or len(served) > 1_000_000 or served != expected:
+            raise PreflightError("served control-room asset differs from the tracked file: " + route)
+        if not headers.get("Content-Type", "").startswith(expected_type):
+            raise PreflightError("control-room asset has the wrong content type: " + route)
+        if headers.get("Cache-Control") != "no-store, private":
+            raise PreflightError("control-room asset is not no-store: " + route)
+        if headers.get("X-Content-Type-Options") != "nosniff":
+            raise PreflightError("control-room asset lacks nosniff: " + route)
+        if headers.get("Referrer-Policy") != "no-referrer":
+            raise PreflightError("control-room asset has an unsafe referrer policy: " + route)
+        if headers.get("Cross-Origin-Resource-Policy") != "same-origin":
+            raise PreflightError("control-room asset lacks same-origin resource policy: " + route)
+        if route == "/":
+            csp = headers.get("Content-Security-Policy", "")
+            for required_policy in (
+                "default-src 'none'",
+                "script-src 'self'",
+                "connect-src 'self'",
+                "frame-ancestors 'none'",
+                "base-uri 'none'",
+            ):
+                if required_policy not in csp:
+                    raise PreflightError("control-room root has an incomplete CSP")
+        digest = hashlib.sha256(served).hexdigest()
+        proof[route] = {
+            "file": filename,
+            "sha256": digest,
+            "bytes": len(served),
+            "http_status": status,
+        }
+
+    html = (web_root / "index.html").read_bytes().lower()
+    module = (web_root / "evidence-control-room.mjs").read_bytes().lower()
+    if b"<script>" in html or b'type="module"' not in html:
+        raise PreflightError("control-room HTML contains inline JavaScript or lacks the module entrypoint")
+    for forbidden in (b"localstorage", b"sessionstorage", b"document.cookie", b"innerhtml"):
+        if forbidden in module:
+            raise PreflightError("control-room module violates a browser secret/rendering constraint")
+    if b"credentials: " + b'"omit"' not in module:
+        raise PreflightError("control-room module does not omit browser credentials")
+    if b"http://" in module or b"https://" in module:
+        raise PreflightError("control-room module contains an external network URL")
+    css = (web_root / "evidence-control-room.css").read_bytes().lower()
+    if b"url(http://" in css or b"url(https://" in css:
+        raise PreflightError("control-room stylesheet contains an external asset URL")
+    return proof
+
+
 def main() -> int:
     artifacts = Path(os.environ.get("ECR_ARTIFACTS", "/artifacts"))
     artifacts.mkdir(parents=True, exist_ok=True)
     attempt_id = str(uuid.uuid4())
-    artifact_path = artifacts / ("preflight-" + attempt_id + ".json")
-    baseline_path = artifacts / ("baseline-" + attempt_id + ".json")
+    run_kind = os.environ.get("ECR_RUN_KIND", "preflight").strip().lower()
+    run_index = os.environ.get("ECR_RUN_INDEX", "1").strip()
+    if run_kind not in {"preflight", "acceptance"} or not run_index.isdigit():
+        raise PreflightError("invalid isolated run label")
+    prefix = ("acceptance-run-" + run_index) if run_kind == "acceptance" else "preflight"
+    receipt_schema = (
+        "ola.evidence-control-room.acceptance-run/v1"
+        if run_kind == "acceptance"
+        else "ola.evidence-control-room.preflight/v1"
+    )
+    artifact_path = artifacts / (prefix + "-" + attempt_id + ".json")
+    baseline_path = artifacts / (prefix + "-baseline-" + attempt_id + ".json")
     started_at = utc_now()
     receipt: dict = {
-        "schema": "ola.evidence-control-room.preflight/v1",
+        "schema": receipt_schema,
         "status": "BLOCKED",
+        "run_kind": run_kind,
+        "run_index": int(run_index),
         "attempt_id": attempt_id,
         "started_at": started_at,
         "completed_at": None,
@@ -321,6 +406,7 @@ def main() -> int:
         if readiness.get("system_acceptance") != "NOT_VERIFIED":
             raise PreflightError("unexpected whole-system acceptance state")
         receipt["source_commit"] = readiness.get("source_commit")
+        receipt["panel_assets"] = verify_ui_assets()
         baseline = {
             "schema": "ola.evidence-control-room.baseline/v1",
             "observed_at": utc_now(),
@@ -341,6 +427,18 @@ def main() -> int:
             {"task": TASK, "requested_tools": REQUESTED_TOOLS},
             api_key,
         )
+        receipt["ui_run_response"] = {
+            "task": TASK,
+            **{
+                key: body.get(key)
+                for key in (
+                    "run_id", "task_text", "status", "nina", "igor",
+                    "provenance", "replay_verification", "policy", "human_gate",
+                    "status_fields", "decision_report",
+                )
+                if key in body
+            },
+        }
         nina = body.get("nina") or {}
         igor = body.get("igor") or {}
         provenance = body.get("provenance") or {}
@@ -436,6 +534,13 @@ def main() -> int:
             "provider": (body.get("provenance") or {}).get("provider"),
             "model": (body.get("provenance") or {}).get("model"),
             "llm_invocations": (body.get("provenance") or {}).get("llm_invocations"),
+            "response_id_count": len((body.get("provenance") or {}).get("response_ids") or []),
+            "nina": (body.get("nina") or {}).get("status"),
+            "igor": (body.get("igor") or {}).get("status"),
+            "replay": (body.get("replay_verification") or {}).get("status"),
+            "human_gate": ((body.get("status_fields") or {}).get("HUMAN_GATE") or "REVIEW"),
+            "execution_allowed": ((body.get("status_fields") or {}).get("EXECUTION_ALLOWED") or "REVIEW"),
+            "external_actions": "NOT_AUTHORIZED",
             "evidence_count": len(records),
             "independent_chain": chain_receipt["status"],
             "artifact": artifact_path.name,

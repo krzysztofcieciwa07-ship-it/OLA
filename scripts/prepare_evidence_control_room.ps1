@@ -2,6 +2,8 @@
 param(
     [switch]$ValidateOnly,
     [switch]$Run,
+    [ValidateRange(1, 5)]
+    [int]$AcceptanceRuns = 1,
     [string]$CommitSha = "b3221a3e2da00daeb6d22a4c88f9202d9e7585bb"
 )
 
@@ -239,13 +241,156 @@ Write-Output ("ROUTE_GUARD_LOG=" + (($routeGuardLog -join " | ").Trim()))
                 throw "Isolated runtime failed its source-bound readiness probe."
             }
 
-            $smoke = & docker compose -p $project -f $compose exec -T --workdir /workspace ola-test python scripts/evidence_control_room_smoke.py 2>&1
-            $smokeExit = $LASTEXITCODE
-            foreach ($line in $smoke) {
-                Write-Output $line
+            $runRecords = @()
+            $runKind = if ($AcceptanceRuns -gt 1) { "acceptance" } else { "preflight" }
+            for ($runNumber = 1; $runNumber -le $AcceptanceRuns; $runNumber++) {
+                Write-Output ("RUN_ATTEMPT=" + $runNumber + "/" + $AcceptanceRuns)
+                $smoke = & docker compose -p $project -f $compose exec -T -e ("ECR_RUN_KIND=" + $runKind) -e ("ECR_RUN_INDEX=" + $runNumber) --workdir /workspace ola-test python scripts/evidence_control_room_smoke.py 2>&1
+                $smokeExit = $LASTEXITCODE
+                foreach ($line in $smoke) {
+                    Write-Output $line
+                }
+
+                $summaryLine = $smoke | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^\s*\{.*\}\s*$' } | Select-Object -Last 1
+                $runSummary = $null
+                if ($summaryLine) {
+                    try {
+                        $runSummary = $summaryLine | ConvertFrom-Json
+                    }
+                    catch {
+                        $runSummary = $null
+                    }
+                }
+
+                $runStatus = "BLOCKED"
+                $runChecksPass = (
+                    $runSummary -and
+                    $runSummary.status -eq "PASS" -and
+                    $runSummary.run_id -and
+                    $runSummary.result -eq "391" -and
+                    $runSummary.provider -eq "ollama" -and
+                    $runSummary.model -eq "qwen2.5:0.5b-instruct" -and
+                    $runSummary.llm_invocations -eq 6 -and
+                    $runSummary.response_id_count -eq 6 -and
+                    $runSummary.nina -eq "VERIFIED" -and
+                    $runSummary.igor -eq "VERIFIED" -and
+                    $runSummary.replay -eq "VERIFIED" -and
+                    $runSummary.independent_chain -eq "VERIFIED" -and
+                    $runSummary.evidence_count -ge 1 -and
+                    $runSummary.human_gate -eq "REVIEW" -and
+                    $runSummary.execution_allowed -eq "REVIEW" -and
+                    $runSummary.external_actions -eq "NOT_AUTHORIZED"
+                )
+                if ($smokeExit -eq 0 -and $runChecksPass) {
+                    $runStatus = "PASS"
+                }
+                $runError = $null
+                if ($runStatus -ne "PASS") {
+                    if ($runSummary -and $runSummary.error) {
+                        $runError = [string]$runSummary.error
+                    }
+                    elseif ($runSummary -and $runSummary.error_type) {
+                        $runError = [string]$runSummary.error_type
+                    }
+                    else {
+                        $runError = "No successful machine-readable run receipt returned."
+                    }
+                }
+
+                $recordRunId = $null
+                $recordResult = $null
+                $recordProvider = $null
+                $recordModel = $null
+                $recordInvocations = $null
+                $recordResponseIds = $null
+                $recordNina = $null
+                $recordIgor = $null
+                $recordReplay = $null
+                $recordHumanGate = $null
+                $recordExecutionAllowed = $null
+                $recordExternalActions = $null
+                $recordEvidenceCount = $null
+                $recordChain = $null
+                $recordArtifact = $null
+                if ($runSummary) {
+                    $recordRunId = $runSummary.run_id
+                    $recordResult = $runSummary.result
+                    $recordProvider = $runSummary.provider
+                    $recordModel = $runSummary.model
+                    $recordInvocations = $runSummary.llm_invocations
+                    $recordResponseIds = $runSummary.response_id_count
+                    $recordNina = $runSummary.nina
+                    $recordIgor = $runSummary.igor
+                    $recordReplay = $runSummary.replay
+                    $recordHumanGate = $runSummary.human_gate
+                    $recordExecutionAllowed = $runSummary.execution_allowed
+                    $recordExternalActions = $runSummary.external_actions
+                    $recordEvidenceCount = $runSummary.evidence_count
+                    $recordChain = $runSummary.independent_chain
+                    $recordArtifact = $runSummary.artifact
+                }
+                $runRecords += [pscustomobject]@{
+                    run_index = $runNumber
+                    status = $runStatus
+                    run_id = $recordRunId
+                    result = $recordResult
+                    provider = $recordProvider
+                    model = $recordModel
+                    llm_invocations = $recordInvocations
+                    response_id_count = $recordResponseIds
+                    nina = $recordNina
+                    igor = $recordIgor
+                    replay = $recordReplay
+                    human_gate = $recordHumanGate
+                    execution_allowed = $recordExecutionAllowed
+                    external_actions = $recordExternalActions
+                    evidence_count = $recordEvidenceCount
+                    independent_chain = $recordChain
+                    artifact = $recordArtifact
+                    process_exit_code = $smokeExit
+                    error = $runError
+                }
             }
-            if ($smokeExit -ne 0) {
-                throw "Real-LLM preflight did not pass; see the sanitized smoke receipt."
+
+            $passCount = @($runRecords | Where-Object { $_.status -eq "PASS" }).Count
+            $runIds = @($runRecords | ForEach-Object { $_.run_id } | Where-Object { $_ })
+            $uniqueRunIds = (
+                $runIds.Count -eq $AcceptanceRuns -and
+                @($runIds | Select-Object -Unique).Count -eq $AcceptanceRuns
+            )
+            $allRunsPass = (
+                $runRecords.Count -eq $AcceptanceRuns -and
+                $passCount -eq $AcceptanceRuns -and
+                $uniqueRunIds
+            )
+            $acceptanceStatus = if ($allRunsPass) { "PASS" } else { "NO_GO" }
+            $acceptanceSummary = [ordered]@{
+                schema = "ola.ecr.acceptance-summary/v1"
+                status = $acceptanceStatus
+                observed_at_utc = [DateTime]::UtcNow.ToString("o")
+                source_commit = $CommitSha
+                provider = "ollama"
+                model = "qwen2.5:0.5b-instruct"
+                required_runs = $AcceptanceRuns
+                attempted_runs = $runRecords.Count
+                pass_count = $passCount
+                unique_run_ids = $uniqueRunIds
+                network_proof_file = $networkProofPath
+                external_actions = "NOT_AUTHORIZED"
+                human_gate = "REVIEW/BLOCK"
+                runs = $runRecords
+            }
+            $acceptanceSummaryPath = Join-Path $artifacts ("acceptance-summary-" + [Guid]::NewGuid().ToString("N") + ".json")
+            [IO.File]::WriteAllText(
+                $acceptanceSummaryPath,
+                ($acceptanceSummary | ConvertTo-Json -Depth 8),
+                [Text.UTF8Encoding]::new($false)
+            )
+            Write-Output ("ACCEPTANCE_SUMMARY_PATH=" + $acceptanceSummaryPath)
+            Write-Output ("ACCEPTANCE_STATUS=" + $acceptanceStatus)
+            Write-Output ("ACCEPTANCE_RUNS=" + $passCount + "/" + $AcceptanceRuns)
+            if (-not $allRunsPass) {
+                throw "Fresh-run acceptance did not pass; the NO_GO summary preserves every attempted run."
             }
         }
         finally {
@@ -254,10 +399,14 @@ Write-Output ("ROUTE_GUARD_LOG=" + (($routeGuardLog -join " | ").Trim()))
                 throw "Isolated Compose cleanup could not be verified."
             }
         }
+        $finalStatus = if ($AcceptanceRuns -gt 1) { "ACCEPTANCE_PASS" } else { "PREFLIGHT_PASS" }
         [pscustomobject]@{
-            status = "PREFLIGHT_PASS"
+            status = $finalStatus
             commit = $CommitSha
             model = "qwen2.5:0.5b-instruct"
+            requested_runs = $AcceptanceRuns
+            passed_runs = $passCount
+            acceptance_summary = $acceptanceSummaryPath
             verified_model_blobs = $verifiedBlobCount
             compose_cleanup = "VERIFIED"
             secrets_persisted = $false
