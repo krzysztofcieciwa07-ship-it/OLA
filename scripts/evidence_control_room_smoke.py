@@ -254,12 +254,14 @@ def retrieve_run_evidence(evidence_ids: list[str], tenant_id: str, run_id: str, 
 def main() -> int:
     artifacts = Path(os.environ.get("ECR_ARTIFACTS", "/artifacts"))
     artifacts.mkdir(parents=True, exist_ok=True)
-    artifact_path = artifacts / "preflight-run.json"
-    baseline_path = artifacts / "baseline.json"
+    attempt_id = str(uuid.uuid4())
+    artifact_path = artifacts / ("preflight-" + attempt_id + ".json")
+    baseline_path = artifacts / ("baseline-" + attempt_id + ".json")
     started_at = utc_now()
     receipt: dict = {
         "schema": "ola.evidence-control-room.preflight/v1",
         "status": "BLOCKED",
+        "attempt_id": attempt_id,
         "started_at": started_at,
         "completed_at": None,
         "environment": "ISOLATED_LOCAL_TEST_ONLY",

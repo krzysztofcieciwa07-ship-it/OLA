@@ -27,6 +27,18 @@ if (-not (Test-Path $sourceModels -PathType Container)) {
     throw "Local Ollama model store is unavailable."
 }
 
+$baseCommit = "b3221a3e2da00daeb6d22a4c88f9202d9e7585bb"
+$baseImage = "ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb"
+$baseLabelsJson = & docker image inspect $baseImage --format '{{json .Config.Labels}}'
+if ($LASTEXITCODE -ne 0) {
+    throw "The reviewed local OLA base image is unavailable."
+}
+$baseLabels = $baseLabelsJson | ConvertFrom-Json
+$baseRevision = $baseLabels.'org.opencontainers.image.revision'
+if ($LASTEXITCODE -ne 0 -or $baseRevision.Trim() -ne $baseCommit) {
+    throw "The local base image revision does not match the reviewed OLA source commit."
+}
+
 function Copy-VerifiedBlob {
     param([string]$Digest)
     if ($Digest -notmatch "^sha256:([0-9a-f]{64})$") {
@@ -206,7 +218,10 @@ try {
         [Array]::Clear($pepperBytes, 0, $pepperBytes.Length)
         [Array]::Clear($v4Bytes, 0, $v4Bytes.Length)
         [Array]::Clear($v5Bytes, 0, $v5Bytes.Length)
-        $rng.Dispose()
+        $v4Ring.Clear()
+        $v5Ring.Clear()
+        $v4Encoded = $null
+        $v5Encoded = $null
     }
 }
 finally {

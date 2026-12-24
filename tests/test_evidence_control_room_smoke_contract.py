@@ -55,12 +55,15 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "OLA_EVIDENCE_V4_KEYRING_JSON",
             "OLA_EVIDENCE_V5_KEYRING_JSON",
             "docker compose",
+            "docker image inspect",
+            "ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb",
+            "org.opencontainers.image.revision",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
         self.assertNotRegex(
             source,
-            r"(?i)Write-Output\\s+\\$env:(?:OLA_API_KEY_PEPPER|OLA_EVIDENCE_V[45]_KEYRING_JSON)",
+            r"(?i)Write-Output\s+\$env:(?:OLA_API_KEY_PEPPER|OLA_EVIDENCE_V[45]_KEYRING_JSON)",
         )
 
     def test_smoke_harness_performs_real_llm_preflight_and_preserves_receipts(self):
@@ -87,8 +90,26 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
                 self.assertIn(required, source)
         self.assertNotRegex(
             source,
-            r"(?i)(?:print|write_text|write_bytes)\\([^\\n]*api_key[^\\n]*\\)",
+            r"(?i)(?:print|write_text|write_bytes)\([^\n]*api_key[^\n]*\)",
         )
+
+    def test_test_image_overlays_exact_branch_sources_on_verified_base_image(self):
+        dockerfile = ROOT / "Dockerfile.ecr"
+        self.assertTrue(dockerfile.is_file(), "verified-base overlay Dockerfile is missing")
+        source = dockerfile.read_text(encoding="utf-8")
+        for required in (
+            "ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb",
+            "ARG OLA_SOURCE_COMMIT",
+            "org.opencontainers.image.revision",
+            "/app/ola-build-info.json",
+            "COPY app /app/app",
+            "COPY web /app/web",
+            "USER ola",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+        self.assertNotIn("python.org", source)
+        self.assertIn("dockerfile: Dockerfile.ecr", COMPOSE.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

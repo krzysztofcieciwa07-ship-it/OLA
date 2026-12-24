@@ -1,0 +1,26 @@
+ARG OLA_ECR_BASE_IMAGE=ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb
+FROM ${OLA_ECR_BASE_IMAGE}
+
+USER root
+WORKDIR /app
+
+ARG OLA_SOURCE_COMMIT
+LABEL org.opencontainers.image.revision=${OLA_SOURCE_COMMIT}
+
+RUN set -eu; \
+    [ -n "${OLA_SOURCE_COMMIT}" ]; \
+    [ "${#OLA_SOURCE_COMMIT}" -eq 40 ]; \
+    case "${OLA_SOURCE_COMMIT}" in *[!0-9a-f]*) exit 1 ;; esac; \
+    test -x /opt/venv/bin/python; \
+    chmod -R u+w /app; \
+    rm -rf /app/app /app/web /app/ola-build-info.json
+
+COPY app /app/app
+COPY web /app/web
+
+RUN set -eu; \
+    printf '{"schema":"ola-build-info/v1","source_commit":"%s"}' "${OLA_SOURCE_COMMIT}" > /app/ola-build-info.json; \
+    chown -R root:root /app; \
+    chmod -R a-w /app
+
+USER ola
