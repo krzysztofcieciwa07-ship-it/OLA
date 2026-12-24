@@ -166,6 +166,53 @@ try {
             }
             $started = $true
 
+            $routeGuardId = & docker compose -p $project -f $compose ps -a -q publisher-route-guard
+            if ($LASTEXITCODE -ne 0 -or -not $routeGuardId) {
+                throw "Publisher route-guard container was not created."
+            }
+            $routeGuardStatus = & docker inspect $routeGuardId --format "{{.State.Status}}"
+            $routeGuardExit = & docker inspect $routeGuardId --format "{{.State.ExitCode}}"
+            $routeGuardLog = & docker logs $routeGuardId 2>&1
+            if ($LASTEXITCODE -ne 0 -or $routeGuardStatus.Trim() -ne "exited" -or $routeGuardExit.Trim() -ne "0" -or ($routeGuardLog -notmatch "DEFAULT_ROUTE_REMOVAL_VERIFIED")) {
+                throw "Publisher route-guard did not complete successfully."
+            }
+
+            $publisherRoutes = & docker compose -p $project -f $compose exec -T publisher-netns /sbin/ip route show
+            $publisherDefaultRoutes = & docker compose -p $project -f $compose exec -T publisher-netns /sbin/ip route show default
+            if ($LASTEXITCODE -ne 0 -or ($publisherDefaultRoutes -match "(?m)^default")) {
+                throw "Publisher network namespace still has a default route."
+            }
+            $appRoutes = & docker compose -p $project -f $compose exec -T ola-test /sbin/ip route show
+            $appDefaultRoutes = & docker compose -p $project -f $compose exec -T ola-test /sbin/ip route show default
+            if ($LASTEXITCODE -ne 0 -or ($appDefaultRoutes -match "(?m)^default")) {
+                throw "Application/model network unexpectedly has a default route."
+            }
+
+            $egressProbe = 'import socket,sys; s=socket.socket(); s.settimeout(4); rc=s.connect_ex(("1.1.1.1",443)); s.close(); print("EGRESS_BLOCKED" if rc != 0 else "EGRESS_REACHABLE"); sys.exit(1 if rc == 0 else 0)'
+            $publisherEgress = & docker compose -p $project -f $compose exec -T publisher-netns /opt/venv/bin/python -c $egressProbe
+            if ($LASTEXITCODE -ne 0 -or ($publisherEgress -notmatch "EGRESS_BLOCKED")) {
+                throw "Publisher namespace can still reach a public IP; refusing live preflight."
+            }
+            $appEgress = & docker compose -p $project -f $compose exec -T ola-test python -c $egressProbe
+            if ($LASTEXITCODE -ne 0 -or ($appEgress -notmatch "EGRESS_BLOCKED")) {
+                throw "Application/model namespace can still reach a public IP; refusing live preflight."
+            }
+
+            $networkProof = [ordered]@{
+                schema = "ola.ecr.network-isolation/v1"
+                observed_at_utc = [DateTime]::UtcNow.ToString("o")
+                route_guard_status = $routeGuardStatus.Trim()
+                route_guard_exit_code = [int]$routeGuardExit.Trim()
+                publisher_default_route_present = $false
+                app_default_route_present = $false
+                publisher_public_egress = "BLOCKED"
+                app_public_egress = "BLOCKED"
+                tested_destination = "1.1.1.1:443"
+                host_listener = "127.0.0.1:18081"
+            }
+            $networkProofPath = Join-Path $artifacts ("network-proof-" + [Guid]::NewGuid().ToString("N") + ".json")
+            [IO.File]::WriteAllText($networkProofPath, ($networkProof | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+
             $ready = $false
             for ($attempt = 0; $attempt -lt 90; $attempt++) {
                 try {

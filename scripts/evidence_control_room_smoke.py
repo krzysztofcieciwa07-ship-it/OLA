@@ -245,11 +245,52 @@ def retrieve_run_evidence(evidence_ids: list[str], tenant_id: str, run_id: str, 
         raise PreflightError("evidence ID coverage is incomplete")
     if provenance_record is None:
         raise PreflightError("run evidence is missing provenance.runtime")
-    result = (provenance_record.get("payload") or {}).get("result")
-    if str(result).strip() != EXPECTED_RESULT:
-        raise PreflightError("safe_expression result does not match the independently expected value")
     return records, provenance_record
 
+
+def summarize_run_evidence(records: list[dict]) -> dict:
+    agents = []
+    execution_error = None
+    terminal = None
+    provenance = None
+    for record in records:
+        payload = record.get("payload") or {}
+        record_type = record.get("record_type")
+        if isinstance(record_type, str) and record_type.startswith("agent."):
+            agents.append({
+                "seq": record.get("seq"),
+                "agent": payload.get("agent"),
+                "status": payload.get("status"),
+                "provider": payload.get("provider"),
+                "model": payload.get("model"),
+                "invocation_type": payload.get("invocation_type"),
+                "response_id_present": bool(payload.get("response_id")),
+            })
+        elif record_type == "execution.run.error":
+            execution_error = {
+                "error_type": payload.get("error_type"),
+                "completed_agent_count": payload.get("completed_agent_count"),
+            }
+        elif record_type == "execution.run.end":
+            terminal = {
+                "status": payload.get("status"),
+                "completed_agent_count": payload.get("completed_agent_count"),
+            }
+        elif record_type == "provenance.runtime":
+            provenance = {
+                "provider": payload.get("provider"),
+                "model": payload.get("model"),
+                "invocation_type": payload.get("invocation_type"),
+                "llm_invocations": payload.get("llm_invocations"),
+                "response_id_count": len(payload.get("response_ids") or []),
+                "result_present": payload.get("result") is not None,
+            }
+    return {
+        "agents": agents,
+        "execution_error": execution_error,
+        "terminal": terminal,
+        "provenance": provenance,
+    }
 
 def main() -> int:
     artifacts = Path(os.environ.get("ECR_ARTIFACTS", "/artifacts"))
@@ -330,17 +371,38 @@ def main() -> int:
                 "report_sha256": decision.get("report_sha256"),
             },
         }
+        run_id = body.get("run_id")
+        preliminary_ids = (body.get("decision_report") or {}).get("evidence_ids")
+        if isinstance(run_id, str) and run_id and isinstance(preliminary_ids, list) and preliminary_ids:
+            records, provenance_record = retrieve_run_evidence(
+                preliminary_ids, tenant_id, run_id, api_key
+            )
+            receipt["evidence_records"] = records
+            receipt["evidence_ids"] = preliminary_ids
+            receipt["evidence_count"] = len(records)
+            receipt["run_evidence_diagnostics"] = summarize_run_evidence(records)
+
         run_id, contract = validate_run_response(body)
         receipt["run_id"] = run_id
         receipt["checks"].update(contract["checks"])
-
-        records, provenance_record = retrieve_run_evidence(
-            contract["evidence_ids"], tenant_id, run_id, api_key
-        )
-        receipt["evidence_records"] = records
-        receipt["result"] = str((provenance_record.get("payload") or {}).get("result"))
-        receipt["evidence_count"] = len(records)
-        receipt["evidence_ids"] = contract["evidence_ids"]
+        if not receipt["evidence_records"]:
+            records, provenance_record = retrieve_run_evidence(
+                contract["evidence_ids"], tenant_id, run_id, api_key
+            )
+            receipt["evidence_records"] = records
+            receipt["evidence_ids"] = contract["evidence_ids"]
+            receipt["evidence_count"] = len(records)
+            receipt["run_evidence_diagnostics"] = summarize_run_evidence(records)
+        else:
+            provenance_record = next(
+                (record for record in receipt["evidence_records"]
+                 if record.get("record_type") == "provenance.runtime"),
+                None,
+            )
+        result = (provenance_record.get("payload") or {}).get("result") if provenance_record else None
+        if str(result).strip() != EXPECTED_RESULT:
+            raise PreflightError("safe_expression result does not match the independently expected value")
+        receipt["result"] = str(result)
         receipt["checks"]["evidence_retrieval"] = True
         receipt["checks"]["exact_run_binding"] = True
         receipt["checks"]["external_actions_not_authorized"] = True

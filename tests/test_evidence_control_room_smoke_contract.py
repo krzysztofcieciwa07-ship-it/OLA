@@ -10,7 +10,7 @@ SMOKE = ROOT / "scripts" / "evidence_control_room_smoke.py"
 
 
 class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
-    def test_isolated_compose_uses_private_test_services_and_loopback_only(self):
+    def test_isolated_compose_uses_internal_app_network_and_route_guarded_publisher(self):
         self.assertTrue(COMPOSE.is_file(), "isolated Compose file is missing")
         source = COMPOSE.read_text(encoding="utf-8")
         for required in (
@@ -19,26 +19,51 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "OLA_RUNTIME_COMMIT",
             "ECR_RUNTIME_COMMIT",
             'network_mode: "service:ollama-test"',
-            '      - "127.0.0.1:18081:8080"',
             "ola-ecr-test-data:/data",
-            'com.docker.network.bridge.enable_ip_masquerade: "false"',
+            "subnet: 172.30.42.0/24",
+            "subnet: 172.31.42.0/24",
+            "publisher-netns:",
+            "publisher-route-guard:",
+            'network_mode: "service:publisher-netns"',
+            "ip route del default",
+            "DEFAULT_ROUTE_REMOVAL_VERIFIED",
+            "NET_ADMIN",
             "OLA_LLM_PROVIDER: ollama",
             "OLA_LLM_MODE: required",
             "qwen2.5:0.5b-instruct",
             "OLA_EVIDENCE_V4_KEYRING_JSON",
             "OLA_EVIDENCE_V5_KEYRING_JSON",
             "OLA_API_KEY_PEPPER",
-            "publisher-test:",
             'restart: "no"',
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
 
         ollama_section = source.split("  ollama-test:", 1)[1].split("  ola-test:", 1)[0]
-        publisher_section = source.split("  publisher-test:", 1)[1].split("networks:", 1)[0]
+        app_section = source.split("  ola-test:", 1)[1].split("  publisher-netns:", 1)[0]
+        namespace_section = source.split("  publisher-netns:", 1)[1].split("  publisher-route-guard:", 1)[0]
+        guard_section = source.split("  publisher-route-guard:", 1)[1].split("  publisher-test:", 1)[0]
+        publisher_section = source.split("  publisher-test:", 1)[1].split("\nnetworks:", 1)[0]
+
         self.assertNotIn("ports:", ollama_section)
-        self.assertNotIn("internal: true", source)
-        self.assertIn('      - "127.0.0.1:18081:8080"', publisher_section)
+        self.assertNotIn("ports:", app_section)
+        self.assertIn("ecr-private:", ollama_section)
+        self.assertIn("ipv4_address: 172.30.42.10", ollama_section)
+        self.assertIn('      - "127.0.0.1:18081:8080"', namespace_section)
+        self.assertIn("ecr-ingress:", namespace_section)
+        self.assertIn("ecr-private:", namespace_section)
+        self.assertIn("cap_add:", guard_section)
+        self.assertIn("NET_ADMIN", guard_section)
+        self.assertIn("ip route del default", guard_section)
+        self.assertIn('network_mode: "service:publisher-netns"', publisher_section)
+        self.assertNotIn("ports:", publisher_section)
+        self.assertNotIn("enable_ip_masquerade", source)
+
+        networks_section = source.rsplit("\nnetworks:\n", 1)[1]
+        private_network = networks_section.split("  ecr-private:", 1)[1].split("  ecr-ingress:", 1)[0]
+        ingress_network = networks_section.split("  ecr-ingress:", 1)[1]
+        self.assertIn("internal: true", private_network)
+        self.assertNotIn("internal: true", ingress_network)
 
         for forbidden in (
             "ola-app",
@@ -50,15 +75,16 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
-    def test_publisher_reverse_proxies_the_app_on_the_private_network(self):
+    def test_publisher_reverse_proxies_fixed_private_app_ip(self):
         self.assertTrue(NGINX.is_file(), "isolated reverse proxy config is missing")
         source = NGINX.read_text(encoding="utf-8")
         self.assertIn("listen 8080;", source)
-        self.assertIn("proxy_pass http://ollama-test:8000;", source)
+        self.assertIn("proxy_pass http://172.30.42.10:8000;", source)
+        self.assertNotIn("ollama-test:8000", source)
         self.assertNotIn("https://", source)
         self.assertNotIn("127.0.0.1:8000", source)
 
-    def test_preparation_script_copies_and_verifies_model_without_echoing_secrets(self):
+    def test_preparation_script_checks_ingress_and_public_egress_separately(self):
         self.assertTrue(PREPARE.is_file(), "isolated preparation script is missing")
         source = PREPARE.read_text(encoding="utf-8")
         for required in (
@@ -75,6 +101,9 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "docker image inspect",
             "ola-dios:b3221a3e2da00daeb6d22a4c88f9202d9e7585bb",
             "org.opencontainers.image.revision",
+            "ip route show default",
+            "1.1.1.1",
+            "127.0.0.1:18081",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
@@ -104,9 +133,13 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "artifacts",
             "attempt_id",
             "runtime_summary",
+            "run_evidence_diagnostics",
+            "summarize_run_evidence",
+            "execution_error",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
+        self.assertLess(source.index("preliminary_ids"), source.index("validate_run_response(body)"))
         self.assertNotRegex(
             source,
             r"(?i)(?:print|write_text|write_bytes)\([^\n]*api_key[^\n]*\)",
