@@ -25,6 +25,7 @@ def test_bounded_generation_is_forwarded_to_real_ollama_transport():
     assert args[0] == "http://127.0.0.1:11434/api/chat"
     assert kwargs["json"]["options"] == {"temperature": 0, "num_predict": 96}
     assert kwargs["json"]["stream"] is False
+    assert kwargs["timeout"] == 60.0
     assert result["provider"] == "ollama"
     assert result["invocation_type"] == "real_llm"
     assert result["response_id"] == "call-42"
@@ -72,3 +73,9 @@ def test_reused_nina_igor_workflow_sets_bounded_real_ollama_and_preserves_failur
     ):
         assert name in workflow
     assert 'assert body["human_gate"]["status"]=="BLOCK", body' in workflow
+
+def test_provider_timeout_is_bounded_at_120_seconds():
+    env = {**_BASE_ENV, "OLA_LLM_TIMEOUT": "600"}
+    with patch.dict("os.environ", env, clear=True), patch("httpx.post", return_value=_fake_response()) as post:
+        _invoke_llm("codeact", "Calculate 17 * 23", {})
+    assert post.call_args.kwargs["timeout"] == 120.0

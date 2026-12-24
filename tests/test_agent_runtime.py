@@ -133,6 +133,11 @@ def test_safe_expression_blocks_arithmetic_and_complexity_failures():
     assert "safe execution policy" in _safe_expression("1+" + "+".join(["1"] * 39))
 
 
+def test_safe_expression_demo_task_extracts_exact_arithmetic_result():
+    from app.agent_runtime import _safe_expression
+
+    assert _safe_expression("Calculate 17 * 23 and return the exact result.") == "391"
+
 def test_deterministic_mode_never_calls_external_provider(monkeypatch):
     import httpx
     from app.agent_runtime import _invoke_llm
