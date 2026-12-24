@@ -10,6 +10,6 @@ msgpack==1.2.3
 setuptools==84.1.0
 urllib3==2.8.1
 wheel==0.48.0
-psycopg[binary]==3.3.9
+psycopg[binary]==3.3.10
 PyJWT[crypto]==2.15.1
 cryptography==51.0.1
