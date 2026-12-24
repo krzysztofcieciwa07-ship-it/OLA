@@ -192,7 +192,7 @@ Write-Output ("ROUTE_GUARD_LOG=" + (($routeGuardLog -join " | ").Trim()))
                 throw "Application/model network unexpectedly has a default route."
             }
 
-            $egressProbe = "/workspace/scripts/check_ecr_egress.py"
+            $egressProbe = "/opt/ola-ecr/check_ecr_egress.py"
             $publisherEgress = & docker compose -p $project -f $compose exec -T publisher-netns /opt/venv/bin/python $egressProbe
             if ($LASTEXITCODE -ne 0 -or (($publisherEgress -join " ") -notmatch "EGRESS_BLOCKED")) {
                 throw "Publisher namespace can still reach a public IP; refusing live preflight."

@@ -13,14 +13,16 @@ RUN set -eu; \
     case "${OLA_SOURCE_COMMIT}" in *[!0-9a-f]*) exit 1 ;; esac; \
     test -x /opt/venv/bin/python; \
     chmod -R u+w /app; \
-    rm -rf /app/app /app/web /app/ola-build-info.json
+    mkdir -p /opt/ola-ecr; \
+    rm -rf /app/app /app/web /app/ola-build-info.json /opt/ola-ecr/check_ecr_egress.py
 
 COPY app /app/app
 COPY web /app/web
+COPY scripts/check_ecr_egress.py /opt/ola-ecr/check_ecr_egress.py
 
 RUN set -eu; \
     printf '{"schema":"ola-build-info/v1","source_commit":"%s"}' "${OLA_SOURCE_COMMIT}" > /app/ola-build-info.json; \
-    chown -R root:root /app; \
-    chmod -R a-w /app
+    chown -R root:root /app /opt/ola-ecr; \
+    chmod -R a-w /app /opt/ola-ecr
 
 USER ola

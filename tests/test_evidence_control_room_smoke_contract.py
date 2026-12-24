@@ -53,6 +53,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
         self.assertIn('      - "127.0.0.1:18081:8080"', namespace_section)
         self.assertIn("ecr-ingress:", namespace_section)
         self.assertIn("ecr-private:", namespace_section)
+        self.assertIn("image: \"ola-ecr-test:", namespace_section)
         self.assertIn("cap_add:", guard_section)
         self.assertIn("NET_ADMIN", guard_section)
         self.assertIn("ip route del default", guard_section)
@@ -104,6 +105,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "org.opencontainers.image.revision",
             "ip route show default",
             "check_ecr_egress.py",
+            "/opt/ola-ecr/check_ecr_egress.py",
             "EGRESS_BLOCKED",
             "routeGuardLogText = $routeGuardLog -join",
             '$routeGuardLogText -notmatch "DEFAULT_ROUTE_REMOVAL_VERIFIED"',
@@ -170,6 +172,7 @@ class EvidenceControlRoomRuntimeContractTests(unittest.TestCase):
             "/app/ola-build-info.json",
             "COPY app /app/app",
             "COPY web /app/web",
+            "COPY scripts/check_ecr_egress.py /opt/ola-ecr/check_ecr_egress.py",
             "USER ola",
         ):
             with self.subTest(required=required):
