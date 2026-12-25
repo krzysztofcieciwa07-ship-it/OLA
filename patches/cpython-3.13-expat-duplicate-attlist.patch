@@ -1,0 +1,23 @@
+diff --git a/Modules/expat/xmlparse.c b/Modules/expat/xmlparse.c
+--- a/Modules/expat/xmlparse.c
++++ b/Modules/expat/xmlparse.c
+@@ -1,12 +1,9 @@
+   DEFAULT_ATTRIBUTE *att;
+-  if (value || isId) {
+-    /* The handling of default attributes gets messed up if we have
+-       a default which duplicates a non-default. */
+-    NAMED *const nameFound
+-        = lookup(parser, &(type->defaultAttForName), attId->name, 0);
+-    if (nameFound)
+-      return 1;
+-    if (isId && ! type->idAtt && ! attId->xmlns)
+-      type->idAtt = attId;
+-  }
++  NAMED *const nameFound
++      = lookup(parser, &(type->defaultAttForName), attId->name, 0);
++  if (nameFound)
++    return 1;
++
++  if (isId && ! type->idAtt && ! attId->xmlns)
++    type->idAtt = attId;
+   if (type->nDefaultAtts == type->allocDefaultAtts) {
