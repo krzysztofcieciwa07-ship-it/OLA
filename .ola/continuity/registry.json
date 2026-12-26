@@ -361,31 +361,44 @@
           ".ola/continuity/registry.json"
         ],
         "state": "OPEN_DRAFT",
-        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; last observed exact-head matrix on 13f148b47bfafb079fcba47a4df40d92a567b67f: 17 success, 2 failure, 5 in progress; no full-matrix PASS; trusted signing and independent review remain outstanding.",
+        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; latest completed exact-head matrix before this registry update on ba024e19b96e4852d3243b39f90bb69cc0943b2e: 20 success, 4 failure, 0 in progress; failures are the optional OpenAI credential gate in NINA, E2E and Product Gate plus the downstream Final Production Gate; fix is in #459 but not integrated; no full-matrix PASS; trusted signing and independent review remain outstanding.",
         "scope": "single canonical continuity registry only",
         "latest_ci_observation": {
-          "observed_at_utc": "2026-12-26T04:22Z",
-          "tested_head_sha": "13f148b47bfafb079fcba47a4df40d92a567b67f",
+          "observed_at_utc": "2026-12-26T04:58:08Z",
+          "tested_head_sha": "ba024e19b96e4852d3243b39f90bb69cc0943b2e",
           "workflow_runs": 24,
-          "completed_success": 17,
-          "completed_failure": 2,
-          "in_progress": 5,
+          "completed_success": 20,
+          "completed_failure": 4,
+          "in_progress": 0,
           "failures": [
             {
-              "run": 51895304509,
-              "job": 160445976243,
+              "run": 51896608582,
+              "job": 160450132489,
               "gate": "Nina Real Runtime Provenance Gate (OpenAI optional)",
-              "cause": "OPENAI_AVAILABLE=false, but the workflow still requires OPENAI_API_KEY."
+              "cause": "OPENAI_AVAILABLE=false, but the credential-validation step still requires OPENAI_API_KEY; real runtime and independent IGOR jobs are skipped."
             },
             {
-              "run": 51895304576,
-              "job": 160445976220,
+              "run": 51896608578,
+              "job": 160450132232,
+              "gate": "OLA E2E Gate",
+              "cause": "Core pytest, README guarantee, image build and independent runtime E2E pass; the same OpenAI credential step fails, so real six-agent and controlled invoice proof steps are skipped and the runtime proof manifest is incomplete."
+            },
+            {
+              "run": 51896608601,
+              "job": 160450132275,
+              "gate": "OLA DI-OS Product Gate",
+              "cause": "Unit/contract tests, image build and product-surface verification pass; the optional OpenAI credential step fails and downstream real-agent checks are skipped."
+            },
+            {
+              "run": 51896608530,
+              "job": 160450132625,
               "gate": "OLA FINAL PRODUCTION GATE",
-              "cause": "Aggregator rejects the failed NINA gate and missing independent IGOR/12-hour evidence; not a release pass."
+              "cause": "Required-evidence aggregation rejects the upstream NINA/E2E/Product Gate failures; release-image and attestation steps remain skipped."
             }
           ],
           "prerequisite_pr": 459,
-          "prerequisite_fix": "Guard OpenAI credential validation with env.OPENAI_AVAILABLE == 'true'.",
+          "prerequisite_fix": "Guard optional OpenAI credential validation with env.OPENAI_AVAILABLE == 'true' in e2e.yml, nina-real-runtime-provenance.yml and ola-product-gate.yml.",
+          "prerequisite_observation": "PR #459 exact-head matrix: 25/25 workflow runs SUCCESS; OpenAI-only real-runtime checks are skipped when the credential is absent, not falsely reported as exercised.",
           "result": "NO_FULL_MATRIX_PASS"
         }
       },
@@ -420,12 +433,12 @@
           "#453 updates upload-sarif in a different workflow; both occurrences were included."
         ],
         "current_exact_head_ci": {
-          "observed_at_utc": "2026-12-26T04:22Z",
+          "observed_at_utc": "2026-12-26T04:58:08Z",
           "tested_head_sha": "688fe517ab1fc42b0d87dd1be162adc61e1b2d40",
           "workflow_runs": 25,
-          "completed_success": 20,
+          "completed_success": 21,
           "completed_failure": 4,
-          "in_progress": 1,
+          "in_progress": 0,
           "python_package": {
             "run": 51894852117,
             "conclusion": "success"
@@ -460,12 +473,7 @@
               "cause": "Aggregator rejects upstream NINA/E2E failures and incomplete IGOR/12-hour evidence."
             }
           ],
-          "in_progress_gates": [
-            {
-              "run": 51894852332,
-              "gate": "OLA 12h Autonomous Evidence Flow"
-            }
-          ],
+          "in_progress_gates": [],
           "owner_pr": 459,
           "fix": "PR #459 guards the optional OpenAI credential step in e2e.yml, nina-real-runtime-provenance.yml and ola-product-gate.yml. Its exact-head matrix completed 25/25 successfully, including E2E and controlled invoice proof.",
           "result": "NO_FULL_MATRIX_PASS"
