@@ -365,10 +365,6 @@ class ReleaseSourceBindingTest(unittest.TestCase):
         triggers = workflow[:trigger_end]
         self.assertNotIn("paths:", triggers)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     @staticmethod
     def _evaluate_github_workflow_condition(expression, values):
         """Evaluate the small, side-effect-free expression subset used by these gates."""
@@ -459,3 +455,5 @@ if __name__ == "__main__":
                             expected,
                         )
 
+if __name__ == "__main__":
+    unittest.main()
