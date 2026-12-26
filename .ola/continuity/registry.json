@@ -200,13 +200,17 @@
         "Railway production services and staging API/worker report offline.",
         "Staging services still point to source SHA 81a9156fe0070743e7ab7a621783f6e5499b3f4e, 33 commits behind current main at the audit snapshot; last recorded API and worker deployments failed on 2026-12-05.",
         "Default Neon staging has 10 public tables, 8 V2 evidence rows, no tenant RLS policies, and no Human Gate membership/nonce or Revolut inbox tables.",
-        "The current main migration is explicit and startup verification is fail-closed; do not make startup silently apply DDL."
+        "The current main migration is explicit and startup verification is fail-closed; do not make startup silently apply DDL.",
+        "The staging ola_migrator role has BYPASSRLS, CREATEROLE, CREATEDB and REPLICATION attributes (inherited role membership includes neon_superuser); this is a privileged migration identity and must never be used by the API/worker runtime.",
+        "Railway's API service lists OLA_DATABASE_MIGRATION_URL alongside OLA_DATABASE_URL and uses scripts/migrate_postgres.py as a pre-deploy command. Variable values are redacted; whether the migration DSN is exposed to the long-running app process has not been verified.",
+        "The current main database.py and the 2026-12-05 deployment database.py do not contain _assert_no_runtime_migration_url(); do not attribute past failed deployments to that check."
       ],
       "acceptance_conditions": [
         "Current main-bound staging source and build SHA are verified before deployment.",
         "Disposable child migration and rollback rehearsal pass with row counts, sequence/hash-chain continuity, policy/trigger/role read-back and restore evidence.",
         "Migration and runtime credentials are distinct and least-privilege; no broad privilege inheritance is present.",
-        "API and worker deploy separately, pass /readyz and worker identity/schema checks, and produce fresh source-bound runtime evidence."
+        "API and worker deploy separately, pass /readyz and worker identity/schema checks, and produce fresh source-bound runtime evidence.",
+        "Verify the Railway pre-deploy migration DSN is not available to the long-running API or worker process; retain separate ola_migrator, ola_runtime and ola_worker_runtime identities."
       ]
     },
     {
@@ -244,7 +248,7 @@
       "changed": false
     },
     "pull_request_backlog": {
-      "open_count": 78,
+      "open_count": 79,
       "superseded_closed": [
         {
           "pr": 447,
@@ -348,7 +352,19 @@
             "PR direction is main as head into integration/full-ola-dios-product-gate as base; not a candidate to merge into main"
           ]
         }
-      ]
+      ],
+      "continuity_pr": {
+        "number": 460,
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/460",
+        "branch": "maintenance/continuity-reconciliation-20261226",
+        "head_sha": "c1cec708e5e43da37dab2fd4243b8f457ac1d628",
+        "changed_files": [
+          ".ola/continuity/registry.json"
+        ],
+        "state": "OPEN_DRAFT",
+        "status": "JSON_READBACK_AND_TASK_SCHEMA_SELF_CHECK_PASS; exact-head CI pending",
+        "scope": "single canonical continuity registry only"
+      }
     },
     "runtime": {
       "railway": {
@@ -380,7 +396,19 @@
           "human_gate_memberships",
           "human_gate_approval_nonce_ledger",
           "revolut_events"
-        ]
+        ],
+        "migration_role": {
+          "name": "ola_migrator",
+          "rolbypassrls": true,
+          "rolcreaterole": true,
+          "rolcreatedb": true,
+          "rolreplication": true,
+          "rolcanlogin": true,
+          "role_membership": [
+            "neon_superuser"
+          ],
+          "disposition": "PRIVILEGED_MIGRATION_IDENTITY_ONLY; MUST NOT BE USED BY API OR WORKER RUNTIME"
+        }
       },
       "neon_manual_child_proof": {
         "project": "red-surf-47816548",
