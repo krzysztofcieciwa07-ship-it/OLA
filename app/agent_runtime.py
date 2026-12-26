@@ -222,6 +222,74 @@ def _invoke_llm(agent, task, context):
             "response_id": body.get("id"),
         }
 
+    if provider == "anthropic":
+        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError("OLA_LLM_MODE=required but ANTHROPIC_API_KEY is missing")
+        model = os.getenv("OLA_LLM_MODEL", "").strip()
+        if not model:
+            raise RuntimeError("OLA_LLM_MODEL must be explicitly configured when LLM mode is required")
+
+        api_version = os.getenv("ANTHROPIC_API_VERSION", "2026-10-21").strip()
+        version_parts = api_version.split("-")
+        if (len(version_parts) != 3
+                or [len(part) for part in version_parts] != [4, 2, 2]
+                or any(not part.isascii() or not part.isdecimal() for part in version_parts)):
+            raise ValueError("ANTHROPIC_API_VERSION must use YYYY-MM-DD format")
+
+        max_tokens_raw = os.getenv("OLA_ANTHROPIC_MAX_TOKENS", "1024").strip()
+        if (not max_tokens_raw.isascii() or not max_tokens_raw.isdecimal()
+                or not 1 <= int(max_tokens_raw) <= 8192):
+            raise ValueError("OLA_ANTHROPIC_MAX_TOKENS must be an integer from 1 to 8192")
+
+        response = httpx.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": api_version,
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "max_tokens": int(max_tokens_raw),
+                "system": system_message,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            timeout=min(15.0, max(1.0, float(os.getenv("OLA_LLM_TIMEOUT", "15")))),
+            follow_redirects=False,
+            trust_env=False,
+        )
+        response.raise_for_status()
+        body = response.json()
+        if not isinstance(body, dict):
+            raise RuntimeError("Anthropic response was not a JSON object")
+        content = body.get("content")
+        parts = [
+            block["text"]
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+            and block["text"]
+        ] if isinstance(content, list) else []
+        output = "\n".join(parts)
+        response_id = body.get("id")
+        response_model = body.get("model")
+        if not output:
+            raise RuntimeError("Anthropic response contained no output text")
+        if not isinstance(response_id, str) or not response_id:
+            raise RuntimeError("Anthropic response did not contain a message id")
+        if not isinstance(response_model, str) or not response_model:
+            raise RuntimeError("Anthropic response did not identify the model")
+        return {
+            "provider": "anthropic",
+            "model": response_model,
+            "invocation_type": "real_llm",
+            "prompt_digest": _digest(prompt),
+            "output": output,
+            "response_id": response_id,
+        }
+
     if provider == "ollama":
         model = os.getenv("OLA_LLM_MODEL", os.getenv("OLLAMA_MODEL", "qwen2.5:0.5b-instruct"))
         base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")

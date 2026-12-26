@@ -361,3 +361,109 @@ def test_ollama_remote_https_rejects_nonstandard_port(monkeypatch):
 
     with pytest.raises(RuntimeError, match="HTTPS port 443"):
         _invoke_llm("codeact", "calculate 1+1", {})
+
+
+def test_anthropic_runtime_uses_first_party_messages_api(monkeypatch):
+    import httpx
+    from app.agent_runtime import _invoke_llm
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "id": "msg-test-123",
+                "model": "claude-test-model",
+                "content": [
+                    {"type": "text", "text": "part one"},
+                    {"type": "tool_use", "id": "tool-test", "name": "not-executed", "input": {}},
+                    {"type": "text", "text": "part two"},
+                ],
+            }
+
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("ANTHROPIC_API_VERSION", "2026-10-21")
+    monkeypatch.setenv("OLA_ANTHROPIC_MAX_TOKENS", "2048")
+    monkeypatch.setenv("OLA_LLM_MODEL", "claude-test-model")
+
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    result = _invoke_llm("codeact", "calculate 1+1", {})
+
+    assert result == {
+        "provider": "anthropic",
+        "model": "claude-test-model",
+        "invocation_type": "real_llm",
+        "prompt_digest": result["prompt_digest"],
+        "output": "part one\\npart two",
+        "response_id": "msg-test-123",
+    }
+    assert len(result["prompt_digest"]) == 64
+    assert len(calls) == 1
+    url, kwargs = calls[0]
+    assert url == "https://api.anthropic.com/v1/messages"
+    assert kwargs["headers"]["x-api-key"] == "test-anthropic-key"
+    assert kwargs["headers"]["anthropic-version"] == "2026-10-21"
+    assert "Authorization" not in kwargs["headers"]
+    assert kwargs["json"]["model"] == "claude-test-model"
+    assert kwargs["json"]["max_tokens"] == 2048
+    assert kwargs["json"]["messages"] == [{"role": "user", "content": kwargs["json"]["messages"][0]["content"]}]
+    assert kwargs["json"]["system"]
+    assert kwargs["follow_redirects"] is False
+    assert kwargs["trust_env"] is False
+
+
+def test_anthropic_runtime_requires_api_key_and_explicit_model(monkeypatch):
+    import pytest
+    from app.agent_runtime import _invoke_llm
+
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("OLA_LLM_MODEL", "claude-test-model")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY is missing"):
+        _invoke_llm("codeact", "calculate 1+1", {})
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.delenv("OLA_LLM_MODEL", raising=False)
+    with pytest.raises(RuntimeError, match="OLA_LLM_MODEL must be explicitly configured"):
+        _invoke_llm("codeact", "calculate 1+1", {})
+
+
+def test_anthropic_runtime_rejects_unbounded_output_budget(monkeypatch):
+    import pytest
+    from app.agent_runtime import _invoke_llm
+
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("OLA_LLM_MODEL", "claude-test-model")
+    monkeypatch.setenv("OLA_ANTHROPIC_MAX_TOKENS", "8193")
+
+    with pytest.raises(ValueError, match="integer from 1 to 8192"):
+        _invoke_llm("codeact", "calculate 1+1", {})
+
+
+def test_anthropic_runtime_rejects_invalid_api_version(monkeypatch):
+    import pytest
+    from app.agent_runtime import _invoke_llm
+
+    monkeypatch.setenv("OLA_LLM_MODE", "required")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("OLA_LLM_MODEL", "claude-test-model")
+    monkeypatch.setenv("ANTHROPIC_API_VERSION", "latest")
+
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        _invoke_llm("codeact", "calculate 1+1", {})
+
