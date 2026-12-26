@@ -1,4 +1,5 @@
 """Fail-closed release-source contract for all mandatory scan producers."""
+import ast
 from pathlib import Path
 import unittest
 
@@ -367,4 +368,94 @@ class ReleaseSourceBindingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    @staticmethod
+    def _evaluate_github_workflow_condition(expression, values):
+        """Evaluate the small, side-effect-free expression subset used by these gates."""
+        expression = expression.strip()
+        if expression.startswith("${{") and expression.endswith("}}"):
+            expression = expression[3:-2].strip()
+        for token, value in sorted(values.items(), key=lambda item: len(item[0]), reverse=True):
+            expression = expression.replace(token, repr(value))
+        expression = expression.replace("&&", " and ").replace("||", " or ")
+        tree = ast.parse(expression, mode="eval")
+
+        def visit(node):
+            if isinstance(node, ast.Expression):
+                return visit(node.body)
+            if isinstance(node, ast.Constant):
+                return node.value
+            if isinstance(node, ast.BoolOp):
+                if isinstance(node.op, ast.And):
+                    for item in node.values:
+                        if not visit(item):
+                            return False
+                    return True
+                if isinstance(node.op, ast.Or):
+                    for item in node.values:
+                        if visit(item):
+                            return True
+                    return False
+            if isinstance(node, ast.Compare):
+                left = visit(node.left)
+                result = True
+                for operator, comparator in zip(node.ops, node.comparators):
+                    right = visit(comparator)
+                    if isinstance(operator, ast.Eq):
+                        result = result and left == right
+                    elif isinstance(operator, ast.NotEq):
+                        result = result and left != right
+                    else:
+                        raise AssertionError(f"Unsupported workflow operator: {type(operator).__name__}")
+                    left = right
+                return result
+            raise AssertionError(f"Unsupported workflow expression: {type(node).__name__}")
+
+        return bool(visit(tree))
+
+    def test_optional_openai_credential_check_runs_only_when_key_is_configured(self):
+        workflows = (
+            ".github/workflows/e2e.yml",
+            ".github/workflows/nina-real-runtime-provenance.yml",
+            ".github/workflows/ola-product-gate.yml",
+        )
+        cases = (
+            (False, "push", "owner/OLA", "owner/OLA", False),
+            (False, "pull_request", "owner/OLA", "owner/OLA", False),
+            (True, "push", "owner/OLA", "owner/OLA", True),
+            (True, "pull_request", "owner/OLA", "owner/OLA", True),
+            (True, "pull_request", "fork/OLA", "owner/OLA", False),
+        )
+        step_marker = "- name: Require and validate OpenAI credential for first-party runtime gate"
+        for filename in workflows:
+            with self.subTest(workflow=filename):
+                lines = (ROOT / filename).read_text(encoding="utf-8").splitlines()
+                step_indexes = [index for index, line in enumerate(lines) if line.strip() == step_marker]
+                self.assertEqual(len(step_indexes), 1)
+                if len(step_indexes) != 1:
+                    continue
+                condition_line = next(
+                    (line.strip() for line in lines[step_indexes[0] + 1:step_indexes[0] + 6]
+                     if line.strip().startswith("if:")),
+                    None,
+                )
+                self.assertIsNotNone(condition_line)
+                if condition_line is None:
+                    continue
+                expression = condition_line.split(":", 1)[1].strip()
+                for available, event, head_repo, repository, expected in cases:
+                    values = {
+                        "env.OPENAI_AVAILABLE": "true" if available else "false",
+                        "github.event_name": event,
+                        "github.event.pull_request.head.repo.full_name": head_repo,
+                        "github.repository": repository,
+                    }
+                    with self.subTest(
+                        available=available, event=event, head_repo=head_repo,
+                        repository=repository, expected=expected,
+                    ):
+                        self.assertEqual(
+                            self._evaluate_github_workflow_condition(expression, values),
+                            expected,
+                        )
 
