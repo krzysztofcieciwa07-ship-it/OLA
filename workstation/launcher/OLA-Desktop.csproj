@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>OLA-Desktop</AssemblyName>
+    <RootNamespace>OLA.Desktop</RootNamespace>
+    <Version>1.0.0</Version>
+    <OLAReleaseSha Condition="'$(OLAReleaseSha)' == ''">0000000000000000000000000000000000000000</OLAReleaseSha>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>OLAReleaseSha</_Parameter1>
+      <_Parameter2>$(OLAReleaseSha)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\OLA-Desktop.ps1" Link="OLA-Desktop.ps1" LogicalName="OLA-Desktop.ps1" />
+  </ItemGroup>
+</Project>

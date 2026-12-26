@@ -57,7 +57,17 @@ def _validate_ollama_base_url(base_url):
         if item.strip()
     }
     if parsed.scheme == "http" and not is_loopback:
-        raise RuntimeError("OLLAMA_BASE_URL requires loopback HTTP or an allowlisted HTTPS host")
+        internal_http_hosts = {
+            item.strip().lower().rstrip(".")
+            for item in os.getenv("OLA_OLLAMA_HTTP_ALLOWED_HOSTS", "").split(",")
+            if item.strip()
+        }
+        if host not in internal_http_hosts:
+            raise RuntimeError(
+                "OLLAMA_BASE_URL requires loopback HTTP or an allowlisted HTTPS host; internal HTTP requires an explicit Docker-host allowlist"
+            )
+        if port != 11434:
+            raise RuntimeError("allowlisted internal Ollama HTTP must use port 11434")
     if parsed.scheme == "https" and not is_loopback:
         if host not in allowed_hosts:
             raise RuntimeError("OLLAMA_BASE_URL requires loopback HTTP or an allowlisted HTTPS host")

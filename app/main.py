@@ -376,7 +376,33 @@ def chat_endpoint(body: dict, x_api_key: str | None = Header(default=None)):
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"} or not isinstance(item.get("content"), str):
             raise HTTPException(status_code=400, detail="invalid message")
         clean.append({"role": item["role"], "content": item["content"]})
-    return chat(tenant_id, clean)
+    try:
+        result = chat(tenant_id, clean)
+    except Exception:
+        # Keep unexpected provider/storage failures out of client responses.
+        raise HTTPException(status_code=503, detail="chat runtime unavailable") from None
+
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=503, detail="chat runtime unavailable")
+    if result.get("status") == "BLOCK":
+        return {"status": "BLOCK", "reason": "chat provider unavailable"}
+    if result.get("status") != "COMPLETED_UNVERIFIED":
+        raise HTTPException(status_code=503, detail="chat runtime returned an unsupported result")
+
+    message = result.get("message")
+    provider = result.get("provider")
+    model = result.get("model")
+    if (
+        not isinstance(message, str) or not message.strip()
+        or not isinstance(provider, str) or not isinstance(model, str)
+    ):
+        raise HTTPException(status_code=503, detail="chat runtime returned an invalid result")
+    return {
+        "status": "COMPLETED_UNVERIFIED",
+        "message": message,
+        "provider": provider,
+        "model": model,
+    }
 
 
 @app.post("/checkout")

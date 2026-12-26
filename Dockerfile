@@ -158,6 +158,7 @@ ENV PATH=/opt/venv/bin:/usr/local/bin:$PATH
 
 COPY app ./app
 COPY scripts/apply_main_ruleset.py \
+     scripts/bootstrap_local_tenant.py \
      scripts/check_codeql_sarif.py \
      scripts/migrate_postgres.py \
      scripts/project_continuity.py \
