@@ -52,6 +52,7 @@ The current source tree contains:
 - PostgreSQL schema DDL is an explicit migration step (`scripts/migrate_postgres.py`) using `OLA_DATABASE_MIGRATION_URL`. API and worker startup verify the migrated schema and append-only triggers but do not create PostgreSQL tables with runtime credentials.
 - PostgreSQL support has a dedicated real-server integration test and GitHub Actions workflow. It is not production-certified until that workflow has passed on the exact candidate SHA and operational backup, TLS, privileges, pooling, and failover checks are verified.
 - `pyproject.toml` metadata names the distribution `ola-evidence-graph` and declares FastAPI; `requirements.txt` supplies the pinned runtime/test dependencies used by the Docker build.
+- Agent-runtime LLM calls are disabled by default (`OLA_LLM_MODE=deterministic`). Explicitly enabling real calls requires `OLA_LLM_MODE=required`, a provider (`openai`, `ollama`, or `anthropic`) and an explicit `OLA_LLM_MODEL`. Anthropic uses `ANTHROPIC_API_KEY`, the first-party Messages API, API version `2026-10-21` by default, and a bounded output budget (`OLA_ANTHROPIC_MAX_TOKENS`, default 1024, maximum 8192). The separate `/chat` surface remains OpenAI-specific.
 
 ## Main application surfaces
 
