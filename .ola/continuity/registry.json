@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "OLA-DI-OS",
   "bootstrap_inventory_incomplete": true,
-  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation.",
+  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation. | 2026-12-26 refresh: main remains the authoritative source at 07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1; no main ref, runtime or Neon migration was changed. The open PR backlog was reclassified against live PR heads; two duplicate PRs were closed without deleting their branches. See latest_reconciliation and the three new blocked/partial acceptance tasks. | 2026-12-26T04:22Z CI follow-up: exact-head status recorded for #460 (17 success / 2 failure / 5 in progress) and #461 (20 success / 4 failure / 1 in progress); PR #459's corresponding 25/25 exact-head workflow matrix passed. No source PRs closed and no main/runtime/DB changes.",
   "source_repository": "https://github.com/krzysztofcieciwa07-ship-it/OLA",
   "tasks": [
     {
@@ -154,6 +154,531 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
       ],
       "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures."
+    },
+    {
+      "id": "OLA-TENANT-001",
+      "title": "Reconcile and implement one database-verifiable tenant isolation path on current main",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/434",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/244",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/237",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/233"
+      ],
+      "current_findings": [
+        "PR #434 is an HMAC/GUC trust model and is 69 commits behind current main; keep HOLD.",
+        "PR #244 records the database-verifiable API-key, worker-claim and Checkout-Session architecture, but it is closed/unmerged and stale; treat it as a source candidate, not an accepted implementation.",
+        "The default Neon staging branch has no tenant RLS policies and RLS is disabled on all 10 public tables.",
+        "The Neon child branch br-wispy-sun-bamgehdw has 10/10 manually applied ENABLE+FORCE RLS policies; this is not proof that the Python migration ran end-to-end."
+      ],
+      "acceptance_conditions": [
+        "One canonical architecture is chosen and documented in the implementation tests; no mixed HMAC and database-trusted authorization paths.",
+        "The integration branch is based on the exact current main SHA and preserves Human Gate plus Evidence V4/V5 contracts.",
+        "PostgreSQL 17 tests prove cross-tenant read/write denial, missing-context denial, replay denial, pooled-connection reuse, webhook ownership and worker claim isolation.",
+        "The real migration command is executed on a disposable Neon child branch and exact schema/policy/role/trigger state is independently read back."
+      ]
+    },
+    {
+      "id": "OLA-STAGING-001",
+      "title": "Restore Railway staging only after exact-main PostgreSQL migration rehearsal and runtime verification",
+      "priority": 0,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/459",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/434",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/migrate_postgres.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/wait_for_postgres_schema.py"
+      ],
+      "current_findings": [
+        "Railway production services and staging API/worker report offline.",
+        "Staging services still point to source SHA 81a9156fe0070743e7ab7a621783f6e5499b3f4e, 33 commits behind current main at the audit snapshot; last recorded API and worker deployments failed on 2026-12-05.",
+        "Default Neon staging has 10 public tables, 8 V2 evidence rows, no tenant RLS policies, and no Human Gate membership/nonce or Revolut inbox tables.",
+        "The current main migration is explicit and startup verification is fail-closed; do not make startup silently apply DDL.",
+        "The staging ola_migrator role has BYPASSRLS, CREATEROLE, CREATEDB and REPLICATION attributes (inherited role membership includes neon_superuser); this is a privileged migration identity and must never be used by the API/worker runtime.",
+        "Railway's API service lists OLA_DATABASE_MIGRATION_URL alongside OLA_DATABASE_URL and uses scripts/migrate_postgres.py as a pre-deploy command. Variable values are redacted; whether the migration DSN is exposed to the long-running app process has not been verified.",
+        "The current main database.py and the 2026-12-05 deployment database.py do not contain _assert_no_runtime_migration_url(); do not attribute past failed deployments to that check."
+      ],
+      "acceptance_conditions": [
+        "Current main-bound staging source and build SHA are verified before deployment.",
+        "Disposable child migration and rollback rehearsal pass with row counts, sequence/hash-chain continuity, policy/trigger/role read-back and restore evidence.",
+        "Migration and runtime credentials are distinct and least-privilege; no broad privilege inheritance is present.",
+        "API and worker deploy separately, pass /readyz and worker identity/schema checks, and produce fresh source-bound runtime evidence.",
+        "Verify the Railway pre-deploy migration DSN is not available to the long-running API or worker process; retain separate ola_migrator, ola_runtime and ola_worker_runtime identities."
+      ]
+    },
+    {
+      "id": "OLA-HUMAN-GATE-001",
+      "title": "Complete the real interactive OIDC, membership, signed approval and one-use nonce Human Gate",
+      "priority": 0,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/security/HUMAN_GATE_V1_RELEASE_BLOCK.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/366"
+      ],
+      "current_findings": [
+        "The current main-line contract explicitly keeps paid-order execution, report approval/delivery and NINA approval fail-closed until a real Human Gate is wired.",
+        "PR #368 contains a broad Signed Human Gate candidate but is 316 commits behind current main and has no current exact-head PR workflow evidence or independent approval.",
+        "No live OIDC/JWKS session, external Ed25519 signer/KMS, step-up session or real nonce-use acceptance was observed."
+      ],
+      "acceptance_conditions": [
+        "OIDC issuer/audience/JWKS verification and OLA-owned tenant-scoped membership/version/revocation checks are live.",
+        "A separately managed Ed25519 signing service and trusted public-key registry are configured; test-only signers are rejected in production.",
+        "Execution and customer-report approval actions have separate principals, challenge/expiry/nonce binding and atomic one-use consumption.",
+        "Current PostgreSQL migration and APIs pass positive/negative integration, replay, revocation and separation-of-duties tests.",
+        "A real interactive human acceptance test and independent security review are complete before lifting any fail-closed interlock."
+      ]
     }
-  ]
+  ],
+  "latest_reconciliation": {
+    "observed_at": "2026-12-26T06:03:00Z",
+    "main": {
+      "branch": "main",
+      "sha": "07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1",
+      "changed": false
+    },
+    "pull_request_backlog": {
+      "open_count": 80,
+      "superseded_closed": [
+        {
+          "pr": 447,
+          "superseded_by": 459,
+          "reason": "same controlled invoice proof workflow; #459 adds OPENAI_AVAILABLE guard so deterministic/Ollama CI does not validate an absent OpenAI key; historical branch retained"
+        },
+        {
+          "pr": 449,
+          "superseded_by": 450,
+          "reason": "all 15 changed paths are retained in #450; newer variant adds loopback-only publisher, backend port isolation, disabled masquerading, pinned unprivileged proxy, sanitized errors and bounded logs; historical branch retained"
+        }
+      ],
+      "workstreams": [
+        {
+          "name": "E2E and source gates",
+          "candidate_pr": 459,
+          "head_sha": "27dd918aae80bea61a5ac8cb7f0bd397270770e1",
+          "checks": "25 completed workflow runs; 25 success",
+          "status": "DRAFT_HOLD",
+          "limits": [
+            "release_attestation NOT_PERFORMED",
+            "human_gate NOT_APPROVED",
+            "four commits unsigned",
+            "no production deployment"
+          ]
+        },
+        {
+          "name": "Windows desktop launcher",
+          "candidate_pr": 450,
+          "head_sha": "165f3699cb9decf1ae6c14990d704605e171e568",
+          "checks": "25 completed workflow runs; 25 success",
+          "status": "DRAFT_HOLD",
+          "limits": [
+            "52 commits ahead / 3 behind current main",
+            "no independent human approval",
+            "commit signature/release attestation not accepted",
+            "no owner-local Windows runtime receipt"
+          ]
+        },
+        {
+          "name": "Tenant isolation",
+          "candidate_pr": 434,
+          "head_sha": "d4e7f656a7db9b36557c0cc468089c41ac8f80c5",
+          "status": "HOLD",
+          "limits": [
+            "HMAC/GUC trust model conflicts with database-verifiable context candidate",
+            "160 ahead / 69 behind current main",
+            "manual Neon child SQL proof only; Python migration not executed end-to-end"
+          ]
+        },
+        {
+          "name": "Signed Human Gate and V5",
+          "candidate_pr": 368,
+          "head_sha": "61def5947624b3b60cd6b898a0e0ff8931c40ba7",
+          "status": "HOLD",
+          "limits": [
+            "196 ahead / 316 behind current main",
+            "no exact-head pull_request workflow runs returned",
+            "no independent approval or live OIDC/signer/nonce acceptance"
+          ]
+        },
+        {
+          "name": "NINA isolated worker",
+          "candidate_prs": [
+            397,
+            398,
+            400
+          ],
+          "status": "PARALLEL_DIVERGED",
+          "limits": [
+            "#397 and #398 share a base but diverge 48/49 commits and 40+ files; do not merge both without a single combined diff review"
+          ]
+        },
+        {
+          "name": "Evidence V5 and release attestation",
+          "candidate_prs": [
+            359,
+            361,
+            362,
+            365
+          ],
+          "status": "STACKED_DRAFT",
+          "limits": [
+            "#365 describes an integrated candidate carrying #359/#361/#362; #365 is a dependency ancestor of #368; the full stack remains unapproved and stale relative to current main"
+          ]
+        },
+        {
+          "name": "Continuity invoice milestones",
+          "candidate_pr": 363,
+          "status": "HOLD",
+          "limits": [
+            "18 ahead / 381 behind current main",
+            "T1-T9-only scope is narrower than the currently authorized broader OLA di-OS recovery; retain as historical milestone evidence only"
+          ]
+        },
+        {
+          "name": "Reverse main synchronization",
+          "candidate_pr": 395,
+          "status": "NOT_FOR_MAIN",
+          "limits": [
+            "PR direction is main as head into integration/full-ola-dios-product-gate as base; not a candidate to merge into main"
+          ]
+        }
+      ],
+      "continuity_pr": {
+        "number": 460,
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/460",
+        "branch": "maintenance/continuity-reconciliation-20261226",
+        "changed_files": [
+          ".ola/continuity/registry.json"
+        ],
+        "state": "OPEN_DRAFT",
+        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check passed on the prior head; exact-head CI snapshot for 48818eb14c9c202b602d4f71d7361a80d1240f19: 24 completed workflow runs, 20 SUCCESS, 4 FAILURE, 0 IN_PROGRESS (observed 2026-12-26T06:03:00Z). The four failures are the known optional-OpenAI credential gate in NINA, E2E and Product Gate plus the downstream Final Production Gate. PR #459 contains the guard fix and passes 25/25 on its own exact head, but it is not integrated into main or this branch. This registry update creates a new head; its own exact-head checks are pending. Keep Draft; no full-matrix PASS, trusted signing, or independent review is claimed.",
+        "scope": "single canonical continuity registry only",
+        "latest_ci_observation": {
+          "observed_at_utc": "2026-12-26T06:03:00Z",
+          "tested_head_sha": "48818eb14c9c202b602d4f71d7361a80d1240f19",
+          "workflow_runs": 24,
+          "completed_success": 20,
+          "completed_failure": 4,
+          "in_progress": 0,
+          "failures": [
+            {
+              "run": 51899875499,
+              "job": 160460623249,
+              "gate": "Nina Real Runtime Provenance Gate (OpenAI optional)",
+              "cause": "The step 'Require and validate OpenAI credential for first-party runtime gate' fails although OPENAI_AVAILABLE=false; the independent IGOR job is skipped."
+            },
+            {
+              "run": 51899875470,
+              "job": 160460623217,
+              "gate": "OLA E2E Gate",
+              "cause": "The same optional OpenAI credential step fails; runtime proof capture then fails because the controlled runtime evidence stage did not run."
+            },
+            {
+              "run": 51899875397,
+              "job": 160460623125,
+              "gate": "OLA DI-OS Product Gate",
+              "cause": "The step 'Require and validate OpenAI credential for first-party runtime gate' fails although OPENAI_AVAILABLE=false."
+            },
+            {
+              "run": 51899875464,
+              "job": 160460623315,
+              "gate": "OLA FINAL PRODUCTION GATE",
+              "cause": "The required-evidence verification and final production manifest correctly reject the upstream failures; release attestation is skipped."
+            }
+          ],
+          "prerequisite_pr": 459,
+          "prerequisite_fix": "Guard optional OpenAI credential validation with env.OPENAI_AVAILABLE == 'true' in e2e.yml, nina-real-runtime-provenance.yml and ola-product-gate.yml.",
+          "prerequisite_observation": "PR #459 exact-head matrix: 25/25 workflow runs SUCCESS; OpenAI-only real-runtime checks are skipped when the credential is absent, not falsely reported as exercised.",
+          "result": "NO_FULL_MATRIX_PASS"
+        }
+      },
+      "dependency_refresh": {
+        "number": 461,
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/461",
+        "branch": "maintenance/dependency-refresh-20261226",
+        "head_sha": "688fe517ab1fc42b0d87dd1be162adc61e1b2d40",
+        "changed_files": [
+          "requirements.txt",
+          ".github/workflows/codeql.yml",
+          ".github/workflows/supply-chain-evidence.yml"
+        ],
+        "source_prs": [
+          411,
+          456,
+          451,
+          454,
+          453
+        ],
+        "included_updates": {
+          "sqlalchemy": "2.1.1 -> 2.1.10",
+          "psycopg": "3.3.9 -> 3.3.10",
+          "codeql_action": "v4.37.4 -> v4.39.7",
+          "action_commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+          "action_commit_signature": "GITHUB_VERIFIED"
+        },
+        "status": "OPEN_DRAFT; 3-file read-back and targeted checks passed; exact-head matrix on 688fe517ab1fc42b0d87dd1be162adc61e1b2d40: 25 completed workflow runs, 21 SUCCESS, 4 FAILURE, 0 IN_PROGRESS (observed 2026-12-26T06:03:00Z). Failed gates are the same optional-OpenAI prerequisite in NINA, E2E and Product Gate plus downstream Final Production Gate. PR #459 contains the prerequisite fix but is not integrated. Re-run this exact dependency candidate after #459 is integrated; keep source Dependabot PRs open and do not merge until exact-head checks, trusted signing and independent review are complete.",
+        "rationale": [
+          "#411 and #456 both edit requirements.txt; one combined path prevents competing contents commits.",
+          "#451 and #454 both edit .github/workflows/codeql.yml; the two separate action uses were updated together.",
+          "#453 updates upload-sarif in a different workflow; both occurrences were included."
+        ],
+        "current_exact_head_ci": {
+          "observed_at_utc": "2026-12-26T06:03:00Z",
+          "tested_head_sha": "688fe517ab1fc42b0d87dd1be162adc61e1b2d40",
+          "workflow_runs": 25,
+          "completed_success": 21,
+          "completed_failure": 4,
+          "in_progress": 0,
+          "python_package": {
+            "run": 51894852117,
+            "conclusion": "success"
+          },
+          "project_continuity_guard": {
+            "run": 51894852370,
+            "conclusion": "success"
+          },
+          "failures": [
+            {
+              "run": 51894852128,
+              "job": 160444511729,
+              "gate": "Nina Real Runtime Provenance Gate",
+              "cause": "OPENAI_AVAILABLE=false but the workflow still requires the absent OPENAI_API_KEY."
+            },
+            {
+              "run": 51894852151,
+              "job": 160444511780,
+              "gate": "OLA E2E Gate",
+              "cause": "The same credential-step failure skips the controlled invoice proof step; runtime evidence manifest then reports business-invoice-proof.json missing."
+            },
+            {
+              "run": 51894852109,
+              "job": 160444511243,
+              "gate": "OLA DI-OS Product Gate",
+              "cause": "OPENAI_AVAILABLE=false but the workflow still requires the absent OPENAI_API_KEY."
+            },
+            {
+              "run": 51894852090,
+              "job": 160444511365,
+              "gate": "OLA FINAL PRODUCTION GATE",
+              "cause": "Aggregator rejects upstream NINA/E2E failures and incomplete IGOR/12-hour evidence."
+            }
+          ],
+          "in_progress_gates": [],
+          "owner_pr": 459,
+          "fix": "PR #459 guards the optional OpenAI credential step in e2e.yml, nina-real-runtime-provenance.yml and ola-product-gate.yml. Its exact-head matrix completed 25/25 successfully, including E2E and controlled invoice proof.",
+          "result": "NO_FULL_MATRIX_PASS"
+        }
+      }
+    },
+    "runtime": {
+      "railway": {
+        "production": "OFFLINE",
+        "staging_api": "OFFLINE",
+        "staging_worker": "OFFLINE",
+        "staging_source_sha": "81a9156fe0070743e7ab7a621783f6e5499b3f4e",
+        "main_sha": "07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1",
+        "behind_main_commits": 33,
+        "last_recorded_failed_deployments": "2026-12-05"
+      },
+      "neon_default_staging": {
+        "project": "red-surf-47816548",
+        "branch": "br-long-silence-ba4v85h4",
+        "database": "ola_staging",
+        "public_tables": 10,
+        "tenant_rls_enabled_tables": 0,
+        "tenant_rls_forced_tables": 0,
+        "public_policies": 0,
+        "rows": {
+          "tenants": 1,
+          "api_keys": 1,
+          "evidence_records": 8,
+          "checkout_orders": 0,
+          "stripe_events": 0
+        },
+        "evidence_records_version": "V2",
+        "missing_tables": [
+          "human_gate_memberships",
+          "human_gate_approval_nonce_ledger",
+          "revolut_events"
+        ],
+        "migration_role": {
+          "name": "ola_migrator",
+          "rolbypassrls": true,
+          "rolcreaterole": true,
+          "rolcreatedb": true,
+          "rolreplication": true,
+          "rolcanlogin": true,
+          "role_membership": [
+            "neon_superuser"
+          ],
+          "disposition": "PRIVILEGED_MIGRATION_IDENTITY_ONLY; MUST NOT BE USED BY API OR WORKER RUNTIME"
+        }
+      },
+      "neon_manual_child_proof": {
+        "project": "red-surf-47816548",
+        "branch": "br-wispy-sun-bamgehdw",
+        "tenant_tables_with_rls_and_force": 10,
+        "tenant_policies": 10,
+        "status": "MANUAL_SQL_PROOF_ONLY",
+        "limits": [
+          "synthetic child branch",
+          "not the Python migration command",
+          "no staging parent or production RLS change"
+        ]
+      }
+    },
+    "architecture": {
+      "tenant_isolation_direction": "DATABASE_VERIFIABLE_AUTHENTICATION_CONTEXT",
+      "source_candidate_pr": 244,
+      "hmac_alternative_pr": 434,
+      "status": "NOT_INTEGRATED_ON_CURRENT_MAIN",
+      "human_gate": "FAIL_CLOSED",
+      "evidence_writer": "main append_evidence_atomic still calls append_evidence_v4_locked; V5 writer exists as a candidate but is not the active append path"
+    },
+    "deferred_domains": [
+      {
+        "name": "AFE ingress and Human Gate integration",
+        "prs": [
+          416
+        ],
+        "status": "HOLD",
+        "findings": [
+          "PR #416 is 285 commits / 58 paths and GitHub reports mergeable=false.",
+          "It carries AFE ingress, signed Human Gate membership/nonce, Evidence V5 and Vantage integration in one oversized stack.",
+          "No wholesale merge; recover AFE contract and tests independently after tenant/Human Gate architecture is settled."
+        ]
+      },
+      {
+        "name": "Vantage operator integration",
+        "prs": [
+          425,
+          426
+        ],
+        "status": "STACKED_HOLD",
+        "findings": [
+          "PR #425 is 64 commits / 29 paths, old main lineage, mergeable=false.",
+          "PR #426 is a two-file bounded-response fix stacked on #425, not a main-based standalone candidate.",
+          "Keep #426's response-size streaming control as a narrow recovery candidate; do not merge either branch wholesale."
+        ]
+      },
+      {
+        "name": "Command Center UI and event bridge",
+        "prs": [
+          392
+        ],
+        "status": "HOLD",
+        "findings": [
+          "PR #392 is 84 commits / 98 paths on an old main SHA and mergeable=false.",
+          "Changed paths include committed app/__pycache__/*.pyc files.",
+          "Remove generated bytecode and compare current UI/API contracts before recovering any source; do not rebuild or merge a second competing control center."
+        ]
+      },
+      {
+        "name": "Finance, sales and commercial surfaces",
+        "prs": [
+          388,
+          402,
+          406
+        ],
+        "status": "PRIVACY_AND_SCOPE_HOLD",
+        "findings": [
+          "PR #388 is a separate read-only Saldo finance context, 9 paths, stale base and mergeable=false; it must remain isolated until tenant isolation is proven.",
+          "PR #402 is a 16-file commercial/pilot documentation package that includes a first-lead register and prospect-research shortlist; review personal/contact data and claims before any publication.",
+          "PR #406 is a 127-commit / 42-path sales pipeline/frontend integration on an old main SHA and mergeable=false; no prospect/contact/session content was inspected or approved for recovery."
+        ]
+      },
+      {
+        "name": "Trading execution safety",
+        "prs": [
+          458
+        ],
+        "status": "CANDIDATE_NOT_INTEGRATED",
+        "findings": [
+          "PR #458 adds a POSIX fcntl process lock and fail-closed execution wrapper, but its own docs say it does not modify or integrate bot_v8.py or the actual order-submission path.",
+          "POSIX-only lock does not support native Windows; default /var/run lock path may not be writable in a non-root container.",
+          "OLA_LIVE_TRADING_LEGAL_REVIEW=APPROVED is an operator assertion, not independent legal review; trusted approval verifier remains an integration seam."
+        ],
+        "acceptance_conditions": [
+          "Bind lock and approval verifier into the real trusted order-submission path.",
+          "Prove startup, crash/restart, duplicate process, lock release, stale lock, target-platform and bypass-path behavior.",
+          "Keep live trading disabled until the real Human Gate is connected and independently verified."
+        ]
+      },
+      {
+        "name": "Legacy evidence, replay, watchdog and signature hardening",
+        "prs": [
+          79,
+          80,
+          84,
+          85,
+          89,
+          71
+        ],
+        "status": "HISTORICAL_SOURCE_CANDIDATES",
+        "findings": [
+          "These branches are based on October 2026 main SHAs and are not current-main merge candidates.",
+          "They contain narrow source candidates for evidence identity binding, IGOR mixed-provenance rejection, Human Gate validation, malformed replay-record rejection, signed commit/manifest gates and 12-hour watchdog behavior.",
+          "Preserve the unique tests and controls; compare them against the active Evidence V4/V5 and Human Gate contracts before reusing anything."
+        ]
+      },
+      {
+        "name": "Separate product/provider adapters",
+        "prs": [
+          61,
+          37,
+          238
+        ],
+        "status": "SEPARATE_INTEGRATION_SCOPE",
+        "findings": [
+          "PR #61 TRACEFORGE v0 is a separate reproducible knowledge vertical slice.",
+          "PR #37 Decision Fabric uses a Jev strategy adapter; PR #238 adds an OmniRoute inference gateway adapter.",
+          "Keep these as separate product/provider integrations; prove provider identity, egress, credential isolation, provenance, cost and tenant boundaries before connecting to the core."
+        ]
+      },
+      {
+        "name": "Invoice spike and customer report candidates",
+        "prs": [
+          375,
+          383,
+          384,
+          373,
+          374,
+          385
+        ],
+        "status": "PARTIAL_OR_DESIGN_ONLY",
+        "findings": [
+          "The T2-T5 invoice milestone branches contain useful implementation and design material but are not complete invoice.verify/customer-delivery acceptance.",
+          "Earlier exact-head reports recorded skipped independent IGOR checks, mocked subprocess verification, no approved original PDF/document_ref, and no real customer invoice or delivered report; refresh this evidence on exact current commits before changing task state.",
+          "PR #385 is a design-only encrypted PDF-store proposal; provider, region, KMS/HSM, retention and legal-hold decisions remain open.",
+          "Keep payment, Human Gate and customer delivery paths fail-closed."
+        ]
+      },
+      {
+        "name": "Legacy broad integrations and safety reverts",
+        "prs": [
+          76,
+          436,
+          439,
+          440
+        ],
+        "status": "HOLD_NO_WHOLESALE_MERGE",
+        "findings": [
+          "PR #76 is an old 183-commit / 78-path integration train; preserve unique CFR-18, TRACEFORGE and Decision Fabric material but do not merge wholesale.",
+          "PR #436 removes explicit status type validation, evidence_refs/evidence_hashes string validation and blank-justification checks from the Production Gate contract; it weakens fail-closed behavior and must not merge as-is.",
+          "PR #439 is a 12-commit / 77-path Hugging Face integration on an old main SHA and mergeable=false; recover only the provider adapter and tests after security/provenance review.",
+          "PR #440 is a 577-commit / 204-path revert on an integration branch, not a current-main candidate."
+        ]
+      }
+    ]
+  }
 }
