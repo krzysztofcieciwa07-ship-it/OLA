@@ -44,11 +44,6 @@ def test_wait_for_schema_fails_closed_after_timeout(monkeypatch):
     assert called == [True]
 
 
-@pytest.mark.parametrize(
-    "timeout,poll",
-    [(0, 1), (-1, 1), (1, 0), (1, -1)],
-)
-
 def test_wait_for_schema_allows_migrations_that_take_longer_than_two_minutes(monkeypatch):
     """Worker pre-deploy wait must outlast the observed 140-second staging migration."""
     barrier = load_barrier()
@@ -73,6 +68,11 @@ def test_wait_for_schema_allows_migrations_that_take_longer_than_two_minutes(mon
     assert clock[0] < 300.0
     assert attempts[0] > 60
 
+
+@pytest.mark.parametrize(
+    "timeout,poll",
+    [(0, 1), (-1, 1), (1, 0), (1, -1)],
+)
 def test_wait_for_schema_rejects_non_positive_bounds(timeout, poll):
     barrier = load_barrier()
     with pytest.raises(ValueError, match="must be positive"):
