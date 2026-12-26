@@ -399,15 +399,12 @@ def test_anthropic_runtime_uses_first_party_messages_api(monkeypatch):
 
     result = _invoke_llm("codeact", "calculate 1+1", {})
 
-    assert result == {
-        "provider": "anthropic",
-        "model": "claude-test-model",
-        "invocation_type": "real_llm",
-        "prompt_digest": result["prompt_digest"],
-        "output": "part one\npart two",
-        "response_id": "msg-test-123",
-    }
+    assert result["provider"] == "anthropic"
+    assert result["model"] == "claude-test-model"
+    assert result["invocation_type"] == "real_llm"
     assert len(result["prompt_digest"]) == 64
+    assert result["output"] == "part one\npart two"
+    assert result["response_id"] == "msg-test-123"
     assert len(calls) == 1
     url, kwargs = calls[0]
     assert url == "https://api.anthropic.com/v1/messages"
@@ -416,7 +413,9 @@ def test_anthropic_runtime_uses_first_party_messages_api(monkeypatch):
     assert "Authorization" not in kwargs["headers"]
     assert kwargs["json"]["model"] == "claude-test-model"
     assert kwargs["json"]["max_tokens"] == 2048
-    assert kwargs["json"]["messages"] == [{"role": "user", "content": kwargs["json"]["messages"][0]["content"]}]
+    assert len(kwargs["json"]["messages"]) == 1
+    assert kwargs["json"]["messages"][0]["role"] == "user"
+    assert "calculate 1+1" in kwargs["json"]["messages"][0]["content"]
     assert kwargs["json"]["system"]
     assert kwargs["follow_redirects"] is False
     assert kwargs["trust_env"] is False
