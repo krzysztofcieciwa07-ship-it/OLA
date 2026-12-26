@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "OLA-DI-OS",
   "bootstrap_inventory_incomplete": true,
-  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation.",
+  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation. 2026-12-14 follow-up: fresh main remains d3a2f13549c71f1ce705530ed4b30c5c191326e7. GitHub returned 62 open PRs: 47 target main and 15 target non-main integration branches. The first three branch-list pages each returned 100 refs (at least 300 branches observed; full branch pagination not exhausted). Issue #407 is the current repository boundary notice. This is still a partial inventory: do not infer completion from an absent entry, closed PR, CI success, or issue closure.",
   "source_repository": "https://github.com/krzysztofcieciwa07-ship-it/OLA",
   "tasks": [
     {
@@ -13,11 +13,13 @@
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install.",
+      "scope_note": "Core ledger, CLI, CI and ChatGPT Project instruction files already implemented on PR #108. Do NOT regenerate. Resolve 9/9 unsigned commits, obtain independent review, validate main protections and recheck final SHA before merge. ChatGPT Project instructions still require manual install. 2026-12-14 reconciliation: PR #108 is already merged (merge commit f0a568b61b26836e66b138fb5b8ee61f5dd112b0; merged 2026-11-24). The former note describing it as awaiting merge is stale. Keep this task BLOCKED until ChatGPT Project instructions are manually installed and independently verified; GitHub merge alone does not change ChatGPT Project settings. Follow-up 2026-12-14: corrected the stale ChatGPT Project handoff document in this same Draft PR. It no longer directs new chats to the historical feature branch used before PR #108; it now requires a fresh main SHA, registry from that exact main and evidence/PR inspection. The instructions still require manual paste/install in ChatGPT Project settings, which cannot be changed by a GitHub commit; therefore the task remains BLOCKED until that external manual setting is verified.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/39035789356",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/CHATGPT_PROJECT_INSTRUCTIONS.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/commit/f0a568b61b26836e66b138fb5b8ee61f5dd112b0",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/CHATGPT_PROJECT_INSTRUCTIONS.md"
       ]
     },
     {
@@ -28,11 +30,34 @@
       "verification": "PARTIAL",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Deep static audit 2026-10-17: 7 ZIPs (887 file entries), AI STUDIO tar (50), nested historical archive (348) examined; historical manifest 344/344 hashes and lengths independently confirmed; newer Drive candidate 200/200 source files SHA-256 + Git blob verified; 38 ADR001-stage4 identical files found in 2ca9d8f package. Candidate local commits 2ca9d8f and 978fc95 not found in queried GitHub repo. Physical Windows runtime untested. Remain: full Library pages, linked repositories, CI/branch ancestry and real ZBook proof. INVENTORY INCOMPLETE.",
+      "scope_note": "Deep static audit 2026-10-17: 7 ZIPs (887 file entries), AI STUDIO tar (50), nested historical archive (348) examined; historical manifest 344/344 hashes and lengths independently confirmed; newer Drive candidate 200/200 source files SHA-256 + Git blob verified; 38 ADR001-stage4 identical files found in 2ca9d8f package. Candidate local commits 2ca9d8f and 978fc95 not found in queried GitHub repo. Physical Windows runtime untested. Remain: full Library pages, linked repositories, CI/branch ancestry and real ZBook proof. INVENTORY INCOMPLETE. 2026-12-14 fresh repository snapshot: main HEAD d3a2f13549c71f1ce705530ed4b30c5c191326e7; registry blob a9ae358adcd2951b3dcf71b00d88ffa2019652c7; 61 open PRs returned by GitHub search. Main latest merge is #389. Main push run #48982691910: final-production job succeeded, but release-attestation failed with RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED and finalize-production-evidence failed because successful attestations were absent; Project Continuity Guard run #48982691933 passed. Newer candidates requiring reconciliation: #406 (DRAFT, main-based, 127 commits/42 files; no reviews; product gate failed because the served homepage did not contain the expected X-API-Key marker; final-production gate also failed on exact-source required gate evidence), #400 (DRAFT, stacked on the #374 branch; no reviews; governance preflight blocked because human-gate-approval.yml is disabled_manually), and #402 (DRAFT, docs-only commercial package; not a release candidate). This is a partial snapshot only: the 61-PR inventory and historical task ancestry are not yet fully reconciled. Do not mark DONE. Follow-up inventory 2026-12-14: 62 open PRs (47 base=main; 15 stacked on feature/integration bases). At least 300 branch refs observed in first three API pages; branch pagination not fully exhausted. The latest status/boundaries note is issue #407: SQLite remains default persistence, PostgreSQL requires exact-candidate/operational verification, Stripe is sandbox/test-only, and production/customer service is not established. PR #363 is a competing writer for the same `.ola/continuity/registry.json`: its branch is 65 commits behind current main, 18 ahead, and its only changed file is the canonical registry; it contains a separate T1-T9 master-plan structure based on a 2026-12-10 snapshot. Do not merge it over this task ledger; reconcile its useful milestone content separately and preserve the existing registry schema. PR #408 exact HEAD 495a7fe4484ed4a5307c7873a65650c56d9b2b97 completed 22/23 workflow checks successfully; final-production failed because the gate unconditionally required `OLA paid-order PostgreSQL contract` although that workflow is path-filtered and did not run for registry-only changes, and nested NINA/IGOR jobs were absent at the 30-minute polling deadline. The same 12h run's preflight, NINA/IGOR full flow, independent IGOR and classify jobs later completed successfully. This is a gate trigger/polling design defect, not evidence that the registry diff failed a content test. Full branch enumeration completed 2026-12-15: GitHub branch API pages 1-4 returned 332 branch refs total (100+100+100+32; page 5 empty). There are 62 open PRs: 47 target `main` and 15 target 12 non-main base branches. Comparing every branch name against all open PR head/base refs finds 268 non-main branches not referenced by any current open PR; eight groups contain duplicate branch tips (identical commit SHA under multiple names). These are inventory facts only: an unreferenced branch may preserve historical evidence, so no branch was deleted or marked safe to delete. The latest exact-main 12h AUTO evidence flow run 48982692017 succeeded; 24x7 Watchdog run 49259696395 also succeeded on 2026-12-14. The latest main FINAL PRODUCTION GATE run 48982691910 still failed, so runtime-flow success is not a release GO. Open-PR ancestry reconciliation completed for all 47 PRs whose base ref is `main`. Only four branches are true descendants of current `main` (`ahead, behind=0`): #368 (195 commits), #402 (40), #406 (127), #408 (6). Two other PRs report the current base SHA but are nevertheless divergent against current main: #392 (84 ahead / 341 behind) and #393 (160 ahead / 341 behind). The remaining 41 main-targeting PRs are divergent, with 65-433 commits behind current main. The 14 branches based on the 2026-12-10 SHA `dc01c8fa...` are 65 commits behind; the Oct 2026 groups are 341-433 commits behind. No direct bulk merge or rebase is justified; preserve unique source changes and compare selected files/patches only. Library cross-check continuation 2026-12-15: reviewed the existing OLA Library restart checkpoint and forensic archive indexes rather than re-hashing the previously audited 2026-11-16/21 archives. The full-source export `OLA-di-OS-full-source-a2a32da54c77c952a5b097ce0740c1b0b946b1eb.zip` was already fully inventoried in the 2026-11-21 checkpoint (4,874,855 B; SHA-256 `33e38fa851463ae212c566a761cb95070e266c28893a45473943732b7ff3f1ef`; 760 entries/652 files, CRC pass; no `.git`; embedded SHA not found as GitHub commit; PR #155 superseded by merged #189). The separate `OLA_DI_OS_ZRODLA_ARCHITEKTURA_DOKUMENTACJA.zip` had 344/344 internal manifest matches and 1,635 documentation records; archive/reference only, not runtime. Recovered Gateway/TraceForge audit already rejects wholesale import of the older Gateway packages; `ola-evidence-gateway-verified.tar.gz` is reconstructed/quarantined and must not be used as canonical source. These already-audited archives are not to be regenerated or downloaded again without a new, specific evidence gap. A selected-folder Library listing was refreshed, but the root list was paginated through its two visible pages only and is not a full recursive Library inventory; Dropbox is out of that listing. Historical 2026-11-21 checkpoint counts (1,843 total items/1,718 files/125 folders) must not be quoted as current inventory. PR #408 CI duplicate-run observation 2026-12-15: GitHub Actions query for exact HEAD `64c1ab19cd473f321a1a5f6c59da49f9000100d7` returned 47 run records: two separate `pull_request` batches with the same SHA/PR #408 created at 23:54:05Z and 23:55:26Z, plus one `push` Python package run. The later PR batch has its own independent run IDs; at observation it contained 4 completed SUCCESS (Continuity Guard, Nina TDD, Nina Igor, Evidence V5), 6 IN_PROGRESS, 12 QUEUED and 1 PENDING. Do not treat 47 run records as 47 distinct required controls or collapse different attempts; record exact run ID, event and timestamp. One prior final-production job #49421899843 remained in progress at gate polling; the later PR run #49424123705 was queued. The latest exact SHA therefore has not passed final production acceptance.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/19",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/continuity/SOURCE_ENVIRONMENT_DEDUP_AUDIT_2026-10-17.md"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/feat/project-continuity-ledger-20261017/docs/continuity/SOURCE_ENVIRONMENT_DEDUP_AUDIT_2026-10-17.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/389",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/406",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/400",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/402",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691910",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691933",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352355",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352291",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49156485186",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/407",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/363",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/408",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49307037118",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49307037125",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/branches/all",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982692017",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49259696395",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/392",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/393",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/189",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49424123705",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49421899843"
       ]
     },
     {
@@ -43,11 +68,28 @@
       "verification": "BLOCKED",
       "proof": null,
       "watched_files": {},
-      "scope_note": "Production GO blocked by missing signed commits, independent review and main protection despite 18/18 PR108 CI successes. This does not mean the whole system is down.",
+      "scope_note": "Production GO blocked by missing signed commits, independent review and main protection despite 18/18 PR108 CI successes. This does not mean the whole system is down. 2026-12-14 exact-main evidence: run #48982691910 is still a hard NO-GO. Source and image attestations were created, including an SBOM attestation, but independent verification did not find the required SPDX predicate and emitted RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED; final manifest generation then failed because release attestations were unsuccessful. Do not treat successful individual build/test gates as release authorization. Release blocker refresh 2026-12-14: issue #403 remains OPEN. The exact-main run 48982691910 created source, image and SBOM attestations, but independent verification failed with `RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED`, and final manifest generation failed closed. PR #391 contains a separate SPDX 2.3 predicate verification fix but is CLOSED without merge; PR #400 carries a similar strict fix but is draft and currently fails its governance preflight because `human-gate-approval.yml` is `disabled_manually`. Issues #292 (operator-facing signed Human Gate), #401 (public worker attestation) and #150 (effective branch governance) remain open. No production GO. Distinct failure classes now recorded (2026-12-15): on exact main SHA, run 48982691910 failed in independent SPDX attestation verification with `RELEASE_IMAGE_SPDX_SBOM_MISSING_OR_UNVERIFIED` (issue #403). On PR #408 exact HEAD, run 49322476050 failed earlier in required-gate polling: no required gate had completed with failure, but path-filtered `OLA paid-order PostgreSQL contract` was absent and nested `NINA Parallel DAG Gate`, independent IGOR and Evidence Aggregator had not completed before the 120x15s deadline. The same 12h run 49322476375 subsequently completed its NINA/IGOR/classify jobs successfully, after the final gate had timed out. On PR #400 exact HEAD, the release preflight separately blocked because `human-gate-approval.yml` is disabled_manually. Do not conflate these causes or weaken fail-closed checks. PR #408 exact HEAD `f45be5c8e415a454f66932c1b58873bee683ce77`: 23/24 Actions workflows have completed SUCCESS; `OLA FINAL PRODUCTION GATE` run #49421884720 remains in progress at job `Verify required evidence gates` (steps 1–5 passed; step 6 in progress; image build, export, Trivy and SBOM steps have not started). GitHub job-log retrieval currently returns BlobNotFound 404, so do not infer why it is still polling. This is not a final PASS and does not authorize merge. The `OLA Project Continuity Guard` passed on this HEAD. PR #408 later exact HEAD `444bcaf23a0e57cc99db5083edaec2035bd8acd5` started another 23-workflow pull_request batch (run records created at 2026-12-14T23:58:48Z); latest observed statuses were 22 queued, 1 in progress, with no final-production result yet. Do not transfer outcomes from older PR-head runs. 2026-12-15 exact PR #408 head 2023cf2da218c72cb04abbb384041789ffaaf634: 21/22 required exact-source workflow names had a completed SUCCESS run; the sole missing name was `OLA paid-order PostgreSQL contract`. The final-production run 49424868852 was still in progress at `Verify required evidence gates`; image build, Trivy and SBOM steps had not started. The exact-source 12h flow run 49424868696 completed preflight, NINA/Ollama full flow, independent IGOR and classify successfully; `attest-aggregate-evidence` was skipped and is not one of the nested jobs required by the final-gate collector. Root cause confirmed from `.github/workflows/paid-order-postgres.yml`: both pull_request and main push use path filters limited to application, PostgreSQL migration/tests, requirements and the workflow itself; PR #408 changes only `.ola/continuity/registry.json` and `docs/CHATGPT_PROJECT_INSTRUCTIONS.md`, so this test is intentionally not triggered. `.github/workflows/final-production-gate.yml` nevertheless lists it unconditionally in `required_exact`, making docs-only candidate runs wait then fail closed. This is a CI orchestration contract defect, not a PostgreSQL test failure. Do not mark the missing test PASS. Safe remediation options: remove the PostgreSQL workflow path filters so the exact-source contract always runs, or implement an explicit `NOT_APPLICABLE_EXACT_DIFF` classification bound to the exact base/head diff and trusted trigger path list. No workflow/code change was made during this audit; no merge or production action. The prior 21/22 result applies only to this exact HEAD; any later commit needs its own fresh CI.",
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/108",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691910",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/attestations/80276667",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/403",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/401",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/150",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/391",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/400",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49322476050",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49322476375",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49156485186",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49421884720",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/408",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49424868852",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49424868696",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/paid-order-postgres.yml",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/final-production-gate.yml"
       ]
     },
     {
@@ -60,9 +102,20 @@
       "watched_files": {},
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/70",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/65",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/rules/25853037",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/150",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/394",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/400",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/CODEOWNERS",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/296",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/397",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/408",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/402",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/406"
       ],
-      "scope_note": "Issue #70 still open; main protected=false and visible rulesets=[] on 2026-10-17. GitHub-connected branch-protection mutation not available. Do not equate 18 green workflows with secured main."
+      "scope_note": "Issue #70 still open; main protected=false and visible rulesets=[] on 2026-10-17. GitHub-connected branch-protection mutation not available. Do not equate 18 green workflows with secured main. 2026-12-14 ruleset refresh: one active repository ruleset #25853037 exists, but it contains only deletion and non_fast_forward rules; it does not demonstrate signed-commit enforcement, required reviews or required status checks. Direct branch-protection read returned HTTP 403 Resource not accessible by integration, so branch protection remains UNVERIFIED rather than confirmed absent. No governance settings were changed. Governance refresh 2026-12-14: historical issue #70 is closed, but the current replacement/acceptance issue #150 remains OPEN. Active ruleset #25853037 has only `deletion` and `non_fast_forward` rules, with no configured ref include; branch-protection read returned HTTP 403 to the connected integration, so effective main protections remain NOT_VERIFIED. PR #394 (ruleset handoff) is CLOSED without merge; PR #400's preflight finds `human-gate-approval.yml` in `disabled_manually` state. No repository settings were changed. Fresh governance check 2026-12-15: repository ruleset #25853037 is active but has `ref_name.include=[]` and only `deletion` plus `non_fast_forward` rules; no pull-request approval, CODEOWNERS-review or required-status-check rules are present in that ruleset. `current_user_can_bypass=never`. The branch-protection GET endpoint still returns 403 to the connected integration, so effective protection specifically on `main` remains NOT_VERIFIED. Current collaborator-permission API now reports `krzys167-crypto=write` (previous issue #296 snapshot said `read`; that historical permission note is stale). `.github/CODEOWNERS` still assigns all paths only to `@krzysztofcieciwa07-ship-it`, so the second write-enabled account is not currently a configured CODEOWNER. PR #397 and #400 are authored by the repository-owner account and have no submitted reviews; PR #408 is authored by `krzys167-crypto` and also has no reviews. PR #368 has one APPROVED review from the owner on a PR authored by `krzys167-crypto`, but this is not sufficient proof of independent human identity or effective required-review enforcement. PR #397 contains 48/48 unsigned commits; PR #400 contains 12/12 unsigned commits. No governance gate is closed. Commit-signature audit 2026-12-15: GitHub REST reports every commit unsigned on all four current-main-descendant PR branches inspected: #368 (195/195 unsigned across pages 1+2), #402 (40/40), #406 (127/127 across pages 1+2), and #408 (6/6). Therefore no direct descendant PR reviewed in this audit satisfies the trusted signed-commit condition. `krzys167-crypto` currently has repository `write` permission, but no configured CODEOWNERS mapping; owner-only CODEOWNERS remains unchanged. PR #368 has one APPROVED review by the owner account on a PR authored by the `krzys167-crypto` account; #397 and #400 (owner-authored) have zero reviews, and #408 has zero reviews. Login distinction alone is not independent-human identity evidence. Library governance cross-check 2026-12-15: `OLA-Main-Protection-Ruleset.json` is a historical proposed policy artifact (main target, required signatures, PR approval, status checks), not the active GitHub configuration. The live ruleset #25853037 remains the only API-visible ruleset and has not been reconciled to that proposal. `OLA-Signed-Restore-Owner.py` is not safe to run as-is: its `configure_ruleset()` deliberately aborts when any ruleset already exists; current repository already has #25853037. Do not execute it or overwrite the live ruleset; perform a scoped manual reconcile only after exact rule read-back and authorized owner/admin action. Latest PR #408 signature check at HEAD `444bcaf23a0e57cc99db5083edaec2035bd8acd5`: all 9/9 commits are GitHub-reported unsigned; PR still has zero submitted reviews. This supersedes the earlier 6/6 snapshot."
     },
     {
       "id": "OLA-EVIDENCE-002",
@@ -75,9 +128,14 @@
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/78",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/79",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/103"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/103",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/hashchain.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/database.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/evidence_writer.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/evidence_writer_v5.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/tests/test_evidence_writer_v5.py"
       ],
-      "scope_note": "Main app/hashchain.py is v1 and hashes tenant_id|seq|prev_hash|payload_json, excluding id and record_type. Prior proposed v2 work exists in PRs: recover and assess; do not reimplement blindly."
+      "scope_note": "Main app/hashchain.py is v1 and hashes tenant_id|seq|prev_hash|payload_json, excluding id and record_type. Prior proposed v2 work exists in PRs: recover and assess; do not reimplement blindly. Source refresh 2026-12-14: `app/hashchain.py` now implements domain-separated V2 and retains V1 read compatibility; V2 binds tenant, sequence, predecessor, record_type, producer and payload, but not the database record ID. The default persistence route is `app.database.append_evidence_atomic()` -> `app.evidence_writer.append_evidence_v4_locked()` (V4 is the active writer). A separate `app.evidence_writer_v5.append_evidence_v5_locked()` exists and signs the record ID, has dedicated contract/concurrency/no-downgrade tests, and is guarded by tenant V5 monotonic database triggers; however its docstring explicitly states it is opt-in and not wired into `append_evidence_atomic()` yet. Do not describe V5 as the default active writer or claim complete V5 cutover. Issue #78 is closed, but closure is not proof of ID-bound writer adoption."
     },
     {
       "id": "OLA-IGOR-002",
@@ -90,9 +148,15 @@
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/81",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/80",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/401",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/igor.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/app/igor_evidence_verifier.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/tests/test_igor_current_run_provenance_fail_closed.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982691880",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982692043"
       ],
-      "scope_note": "Issue #81 open; regression described; staging work in PR #80/#107. Verify target branch and do not call staged changes production fixed."
+      "scope_note": "Issue #81 open; regression described; staging work in PR #80/#107. Verify target branch and do not call staged changes production fixed. Source refresh 2026-12-14: issue #81 is closed. Current `app.igor.IgorVerifier` requires every current-run source-provenance record to match the expected commit and checks all invocation-bearing runtime records for the expected provider/model and `real_llm` invocation; task/result must be bound to the same source record. `tests/test_igor_current_run_provenance_fail_closed.py` has contradictory/missing commit, provider, model and invocation fixtures expecting BLOCK. On exact main SHA d3a2f135, `Nina Igor Gate` run 48982691880 and `Provenance Mutation Gate` run 48982692043 both succeeded. Keep this task PARTIAL until the watched-file/run evidence is independently reconciled; do not conflate this provenance fix with the separate isolated-worker attestation gap tracked by issue #401. Separate cryptographic-signature finding: the historical 2026-11-07 OIDC/customer-delivery design explicitly acknowledges that `igor.json` in the customer bundle is covered by the OLA issuer's Ed25519 manifest signature, not by a separate IGOR signing key. That allows a customer to verify issuer integrity of the claimed IGOR result, not an independently signed IGOR verdict. This is distinct from PR #368's external human approver Ed25519 signature, which authorizes a paid-order effect and does not sign IGOR's verdict. Do not collapse these into one generic 'Ed25519 passed' statement. A separate IGOR signing identity / independently verifiable verdict is still not established."
     },
     {
       "id": "OLA-RUNTIME-002",
@@ -105,9 +169,15 @@
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/state_continuity_runtime.py",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/.github/workflows/state-continuity.yml",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/20"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/20",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/401",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982692017",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/48982692035",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49259696395",
+        "https://replit.com/t/krzysztofs-workspace/repls/Ola",
+        "https://replit.com/t/krzysztofs-workspace/repls/Ollamaappzip-1"
       ],
-      "scope_note": "Code and CI workflow exist on main; deterministic local model explicitly used in state-continuity script. Do not rebuild checkpoints or claim they prove external LLM/real customer operations."
+      "scope_note": "Code and CI workflow exist on main; deterministic local model explicitly used in state-continuity script. Do not rebuild checkpoints or claim they prove external LLM/real customer operations. Runtime boundary refresh 2026-12-14: exact-main 12h flow run 48982692017 passed. However issue #401 documents that the full NINA/IGOR Ollama flow currently runs with `OLA_AGENT_EXECUTION_MODE=in_process`, while isolated-worker staging is validated in a separate workflow; no combined isolated-worker + independent IGOR proof is established. Preserve the distinction between six-role orchestration and six isolated OS processes/containers. Latest observed main-commit runtime evidence as of 2026-12-15: 12h autonomous flow on exact main SHA succeeded at run 48982692017; scheduled 24x7 Watchdog run 49259696395 succeeded on 2026-12-14. This proves those GitHub Actions jobs completed, not durable publicly hosted API health, full isolated-worker execution, or production customer availability. Issue #401 remains open for the in_process vs isolated_worker/IGOR attestation gap. Replit presence/deployment refresh 2026-12-15: Replit search returned existing editable apps `Ola` (repl `fe0b8232-be0c-421c-acc7-7521f0673df3`, last modified 2026-11-20T22:48:41Z) and `Ollama.app.zip (1)` (repl `204aff02-56b8-48b2-81ab-befa4eb4913a`, last modified 2026-11-15T18:17:49Z). Replit `get_publish_status` returned `found=false` for both, so neither has a detected public deployment. Workspace existence must not be presented as a live OLA runtime. No publish, update or code mutation was performed."
     },
     {
       "id": "OLA-AURORA-002",
@@ -119,9 +189,10 @@
       "watched_files": {},
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/106",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/407"
       ],
-      "scope_note": "UI/API integration scripts and live proof described in open draft PR #106 and carried into #107; no verified ZBook live deployment or main integration."
+      "scope_note": "UI/API integration scripts and live proof described in open draft PR #106 and carried into #107; no verified ZBook live deployment or main integration. Refresh 2026-12-14: PR #106 (AURORA ZBook API/Ollama integration) and PR #107 (integrated production closure) are both CLOSED without merge. Their branch contents must not be treated as main integration. No physical ZBook live runtime proof or verified AURORA deployment was found in the current repository evidence. ZBook package evidence refresh 2026-12-15: Library metadata snapshot 2026-10-28 lists `OLA-KANDYDAT-49282db-ZBook (1).zip` at 10,798,526 bytes (historical Library ID `libfile_bfea123c1fd88191b1e69d751768954e`). A related-name local-verification ZIP was listed in the forensic archive index as 13,397 bytes, SHA-256 `636a864ce74cf0470dc8527d0fd10f80076a25b09456bc2dbcfae5fcb0362229`, with only four members: `checks.json`, `README.txt`, `pytest.log`, `node.log` (no code or test files). The raw bytes/content of either specific candidate were not available from the current Library direct listing/search path in this session; the local-verification ZIP has therefore only an old static archive index, not a fresh rerun or verified physical-device trace. Do not infer this is a newer safe successor to ZBook installers v4-v9. Keep physical HP ZBook runtime UNVERIFIED; do not run the archived installer or launcher. The known old `RUN-OLA-ZBOOK-FORENSIC-v4.cmd` deletes its own `%USERPROFILE%\\\\OLA-ZBOOK-FORENSIC-RUN` directory before creating it and targets a historical source SHA, so it is not a current safe run instruction."
     },
     {
       "id": "OLA-REVENUE-002",
@@ -134,9 +205,13 @@
       "source_links": [
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/24",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/38",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/101"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/101",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/404",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/405",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/407",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/402"
       ],
-      "scope_note": "Real successful production payment not independently confirmed. Revenue pipeline issue open; no live payment claim."
+      "scope_note": "Real successful production payment not independently confirmed. Revenue pipeline issue open; no live payment claim. Commercial refresh 2026-12-14: issue #24 remains OPEN; issue #405 confirms legal supplier identity, CBE/VAT/e-invoicing and invoice path are not established. Issue #404 confirms no generic third-party evidence importer/source authentication and limits any first sale to a human-led readiness assessment. PR #402 is a DRAFT documentation package only; €490 is a hypothesis, not approved pricing or revenue. Issue #407 confirms Stripe remains sandbox/test-mode and no live payment/customer fulfillment is established."
     },
     {
       "id": "OLA-RELEASE-002",
@@ -151,9 +226,42 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/103",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/105",
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/106",
-        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/400",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/406",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/402",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49156485186",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352355",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/369",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/373",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/374",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/397",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/398",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/390",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/399",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/391",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/394",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/372",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/375",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/383",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/384",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/392",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/393",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49244352291",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/product/evidence-chain-verifier-20261214/web/index.html",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/product/evidence-chain-verifier-20261214/web/ola.js",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/product/evidence-chain-verifier-20261214/.github/workflows/ola-product-gate.yml",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/401",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49130970457",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/292",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/404",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/405",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49081167615",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/actions/runs/49322476050",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/issues/150"
       ],
-      "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures."
+      "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures. 2026-12-14 release candidate refresh: do not treat historical #102/#103/#105/#106/#107 as the only candidates. #400 is the current aggregate signed-report/worker/SPDX/ruleset draft but is stacked on the #374 feature branch and its governance preflight fails because human-gate-approval.yml is disabled_manually. #406 is an independent main-based workspace/evidence candidate; its product surface test and final-production evidence gate fail. #402 is a commercial documentation draft only. Reconcile dependencies, exact base/head SHAs, tests and review state before selecting a merge candidate; none of these three is merge-ready. Candidate topology refresh 2026-12-14: #400 is the latest aggregate signed-report/worker/SPDX/ruleset draft but targets the #374 feature branch, not main; it overlaps 43 changed paths with sibling worker draft #397 and 40 with #398, while #397 and #398 overlap 40 paths with each other. #390, #399, #391 and #394 are CLOSED without merge. The report stack is #368 -> #369 -> #373 -> #374 -> #400; sibling worker stacks #397/#398 are alternatives, not additive merge steps. Invoice stack is #372 -> #375 -> #383 -> #384. UI/runtime drafts #392 and #393 overlap 30 files; #406 overlaps 12 files with #392, 15 with #393 and 17 with #400. #406 is main-based but its exact-head product UI smoke fails (homepage response lacks expected `X-API-Key` marker) and its Final Production Gate fails; #402 is documentation-only. No single candidate is ready for merge. Select one integration line after exact diff/review, not by PR number or CI count. Clarification for PR #406 exact-head Product Gate run #49244352291: the gate failed at the static surface assertion because it greps the HTML response for the literal `X-API-Key`. In the same PR, `web/index.html` loads `/assets/ola.js` as an external script and `web/ola.js` sets `headers[\"X-API-Key\"] = key` for API requests. The failed assertion checks the wrong response body (HTML rather than the external JS/API behavior); it does not demonstrate that the browser API request omits the header. The gate should assert the external JS asset or perform a controlled HTTP request instead. Keep PR #406 unmergeable until this contract test is corrected and all exact-head checks pass. Candidate comparison deepened 2026-12-15: PR #397 has 26 exact-head workflow runs, all successful including Final Production Gate, but remains a Draft stacked on #374 rather than main; it has 48 commits and all 48 are unsigned, zero PR reviews, and its worker attestation verifier still depends on shared `OLA_AGENT_WORKER_CHANNEL_KEY` (issue #401), so independent public-key IGOR verification is not solved. Parent chain #368 -> #369 -> #373 -> #374 is also unmerged; #369 and #373 PostgreSQL path-filtered jobs were cancelled, while #374 later had its own PostgreSQL job pass. PR #400 is another Draft on #374; its 12 commits are all unsigned and it has zero reviews. Its Final Production Gate fails before release build because `human-gate-approval.yml` is `disabled_manually`, failing the mandatory governance workflow preflight. PR #398 has failures in real Ollama runtime, 12h flow, provenance mutation, provenance final and final production. No candidate can be promoted solely on CI; #397 is the cleanest exact-SHA CI result among these three, not a merge-ready or release-ready candidate. Current-main-descendant candidate check (2026-12-15): #368 is the foundational signed-Human-Gate branch (195 commits, 46 files), exact-main 25/25 CI PASS and one distinct-login APPROVED review, but all 195 commits are unsigned and issue #292's operator-facing signer/OIDC/staging acceptance remains open. #402 is docs-only (16 commercial files), 40/40 commits unsigned, and remains blocked by legal-supplier/invoice issue #405 and source-provenance issue #404. #406 touches 42 files including application/frontend/workflow code, is 127/127 commits unsigned, and exact-head Product Gate and Final Production Gate failed (the Product Gate has a false HTML-only X-API-Key assertion; still requires a corrected test and a clean exact-head rerun). #408 is documentation-only (two files), 6/6 commits unsigned; continuity guard passed but Final Production Gate failed on path-filtered/missing/nested-evidence polling. PRs #392 and #393 are not actual descendants of current main despite their base metadata matching current SHA: their graph comparisons show 341 commits behind. Do not select either as integration base without a separate recovery analysis. Human Gate stack assessment 2026-12-15: PR #368 is the existing implementation candidate for OIDC + tenant membership + signed external Ed25519 approval; do not generate a second Human Gate or OIDC identity module. Its `app/approval_identity.py` verifies RS256 issuer/audience/JWKS/expiry/issued-at/subject/tenant claims with bounded HTTPS host allowlist and JWKS size/cache; `app/approval_membership.py` resolves active tenant membership and role; `app/signed_approval_submission.py` makes a read-only challenge and verifies an externally signed envelope; `app/signed_approval_runtime.py` enforces key-to-principal binding, current membership version, source/policy/evidence tip/order/task/expiry and Human Gate at the effect boundary. UI `/human-gate` accepts a bearer token, displays the challenge payload plus canonical signing input/digest/expiry, and requires the operator to use a separately controlled Ed25519 signer. The signed envelope is not generated inside OLA. Contract tests cover wrong signer, invalid signature, revoked/changed membership, wrong session, stale auth_time, expired challenge, replay and atomic worker queue. However, the PostgreSQL integration test monkeypatches the OIDC verifier to a constructed `VerifiedSubject` and generates a temporary Ed25519 key inside the test; it does not prove a real IdP/JWKS/MFA session or live KMS/HSM/external signer. The browser workbench accepts a manually pasted OIDC bearer token; it does not implement a full browser Authorization Code + PKCE/state/nonce flow and the verifier has no expected OIDC nonce binding. Keep issue #292 open for configured IdP, real signer custody, PostgreSQL staging grants/migration/rehearsal, operator evidence capture and run.start→run.end acceptance. PR #368 is 195 commits ahead of current main, all 195 unsigned, Draft, and has one APPROVED review by owner login; exact CI at its old exact head was 25/25 success. Do not merge while signatures and effective governance remain unaccepted."
     }
   ]
 }
