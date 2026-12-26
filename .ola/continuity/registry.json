@@ -388,12 +388,33 @@
           "action_commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
           "action_commit_signature": "GITHUB_VERIFIED"
         },
-        "status": "OPEN_DRAFT; file read-back checks passed; exact-head CI pending; commit unsigned",
+        "status": "OPEN_DRAFT; file read-back passes; Python package CI and Project Continuity Guard pass; one unrelated baseline NINA/OpenAI-optional workflow fails; other workflows queued/in progress; commit unsigned",
         "rationale": [
           "#411 and #456 both edit requirements.txt; one combined path prevents competing contents commits.",
           "#451 and #454 both edit .github/workflows/codeql.yml; the two separate action uses were updated together.",
           "#453 updates upload-sarif in a different workflow; both occurrences were included."
-        ]
+        ],
+        "current_exact_head_ci": {
+          "observed_at": "2026-12-26",
+          "python_package": {
+            "run": 51894852117,
+            "conclusion": "success"
+          },
+          "project_continuity_guard": {
+            "run": 51894852370,
+            "conclusion": "success"
+          },
+          "nina_real_runtime_provenance": {
+            "run": 51894852128,
+            "conclusion": "failure",
+            "failed_job": "Require and validate OpenAI credential for first-party runtime gate",
+            "observed_openai_available": false,
+            "reason": "The existing main workflow executes OPENAI_API_KEY validation even when OPENAI_AVAILABLE=false and reports Ollama as AUTO provider.",
+            "owner_pr": 459,
+            "fix": "Guard credential validation with env.OPENAI_AVAILABLE == 'true'."
+          },
+          "remaining": "Queued or in progress at last read; no full-matrix pass."
+        }
       }
     },
     "runtime": {
