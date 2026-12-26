@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "OLA-DI-OS",
   "bootstrap_inventory_incomplete": true,
-  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation. | 2026-12-26 refresh: main remains the authoritative source at 07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1; no main ref, runtime or Neon migration was changed. The open PR backlog was reclassified against live PR heads; two duplicate PRs were closed without deleting their branches. See latest_reconciliation and the three new blocked/partial acceptance tasks.",
+  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation. | 2026-12-26 refresh: main remains the authoritative source at 07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1; no main ref, runtime or Neon migration was changed. The open PR backlog was reclassified against live PR heads; two duplicate PRs were closed without deleting their branches. See latest_reconciliation and the three new blocked/partial acceptance tasks. | 2026-12-26T04:22Z CI follow-up: exact-head status recorded for #460 (17 success / 2 failure / 5 in progress) and #461 (20 success / 4 failure / 1 in progress); PR #459's corresponding 25/25 exact-head workflow matrix passed. No source PRs closed and no main/runtime/DB changes.",
   "source_repository": "https://github.com/krzysztofcieciwa07-ship-it/OLA",
   "tasks": [
     {
@@ -361,8 +361,33 @@
           ".ola/continuity/registry.json"
         ],
         "state": "OPEN_DRAFT",
-        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; exact-head CI pending",
-        "scope": "single canonical continuity registry only"
+        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; last observed exact-head matrix on 13f148b47bfafb079fcba47a4df40d92a567b67f: 17 success, 2 failure, 5 in progress; no full-matrix PASS; trusted signing and independent review remain outstanding.",
+        "scope": "single canonical continuity registry only",
+        "latest_ci_observation": {
+          "observed_at_utc": "2026-12-26T04:22Z",
+          "tested_head_sha": "13f148b47bfafb079fcba47a4df40d92a567b67f",
+          "workflow_runs": 24,
+          "completed_success": 17,
+          "completed_failure": 2,
+          "in_progress": 5,
+          "failures": [
+            {
+              "run": 51895304509,
+              "job": 160445976243,
+              "gate": "Nina Real Runtime Provenance Gate (OpenAI optional)",
+              "cause": "OPENAI_AVAILABLE=false, but the workflow still requires OPENAI_API_KEY."
+            },
+            {
+              "run": 51895304576,
+              "job": 160445976220,
+              "gate": "OLA FINAL PRODUCTION GATE",
+              "cause": "Aggregator rejects the failed NINA gate and missing independent IGOR/12-hour evidence; not a release pass."
+            }
+          ],
+          "prerequisite_pr": 459,
+          "prerequisite_fix": "Guard OpenAI credential validation with env.OPENAI_AVAILABLE == 'true'.",
+          "result": "NO_FULL_MATRIX_PASS"
+        }
       },
       "dependency_refresh": {
         "number": 461,
@@ -388,14 +413,19 @@
           "action_commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
           "action_commit_signature": "GITHUB_VERIFIED"
         },
-        "status": "OPEN_DRAFT; file read-back passes; Python package CI and Project Continuity Guard pass; one unrelated baseline NINA/OpenAI-optional workflow fails; other workflows queued/in progress; commit unsigned",
+        "status": "OPEN_DRAFT; 3-file read-back and targeted checks pass; last observed exact-head matrix on 688fe517ab1fc42b0d87dd1be162adc61e1b2d40: 20 success, 4 failure, 1 in progress. Failures trace to the optional-OpenAI workflow defect already fixed in PR #459; the E2E invoice proof is skipped as a consequence. Do not close Dependabot sources or merge until #459 is integrated, all exact-head checks pass, trusted signing and independent review are complete.",
         "rationale": [
           "#411 and #456 both edit requirements.txt; one combined path prevents competing contents commits.",
           "#451 and #454 both edit .github/workflows/codeql.yml; the two separate action uses were updated together.",
           "#453 updates upload-sarif in a different workflow; both occurrences were included."
         ],
         "current_exact_head_ci": {
-          "observed_at": "2026-12-26",
+          "observed_at_utc": "2026-12-26T04:22Z",
+          "tested_head_sha": "688fe517ab1fc42b0d87dd1be162adc61e1b2d40",
+          "workflow_runs": 25,
+          "completed_success": 20,
+          "completed_failure": 4,
+          "in_progress": 1,
           "python_package": {
             "run": 51894852117,
             "conclusion": "success"
@@ -404,16 +434,41 @@
             "run": 51894852370,
             "conclusion": "success"
           },
-          "nina_real_runtime_provenance": {
-            "run": 51894852128,
-            "conclusion": "failure",
-            "failed_job": "Require and validate OpenAI credential for first-party runtime gate",
-            "observed_openai_available": false,
-            "reason": "The existing main workflow executes OPENAI_API_KEY validation even when OPENAI_AVAILABLE=false and reports Ollama as AUTO provider.",
-            "owner_pr": 459,
-            "fix": "Guard credential validation with env.OPENAI_AVAILABLE == 'true'."
-          },
-          "remaining": "Queued or in progress at last read; no full-matrix pass."
+          "failures": [
+            {
+              "run": 51894852128,
+              "job": 160444511729,
+              "gate": "Nina Real Runtime Provenance Gate",
+              "cause": "OPENAI_AVAILABLE=false but the workflow still requires the absent OPENAI_API_KEY."
+            },
+            {
+              "run": 51894852151,
+              "job": 160444511780,
+              "gate": "OLA E2E Gate",
+              "cause": "The same credential-step failure skips the controlled invoice proof step; runtime evidence manifest then reports business-invoice-proof.json missing."
+            },
+            {
+              "run": 51894852109,
+              "job": 160444511243,
+              "gate": "OLA DI-OS Product Gate",
+              "cause": "OPENAI_AVAILABLE=false but the workflow still requires the absent OPENAI_API_KEY."
+            },
+            {
+              "run": 51894852090,
+              "job": 160444511365,
+              "gate": "OLA FINAL PRODUCTION GATE",
+              "cause": "Aggregator rejects upstream NINA/E2E failures and incomplete IGOR/12-hour evidence."
+            }
+          ],
+          "in_progress_gates": [
+            {
+              "run": 51894852332,
+              "gate": "OLA 12h Autonomous Evidence Flow"
+            }
+          ],
+          "owner_pr": 459,
+          "fix": "PR #459 guards the optional OpenAI credential step in e2e.yml, nina-real-runtime-provenance.yml and ola-product-gate.yml. Its exact-head matrix completed 25/25 successfully, including E2E and controlled invoice proof.",
+          "result": "NO_FULL_MATRIX_PASS"
         }
       }
     },
