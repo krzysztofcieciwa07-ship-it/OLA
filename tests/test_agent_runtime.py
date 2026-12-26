@@ -404,7 +404,7 @@ def test_anthropic_runtime_uses_first_party_messages_api(monkeypatch):
         "model": "claude-test-model",
         "invocation_type": "real_llm",
         "prompt_digest": result["prompt_digest"],
-        "output": "part one\\npart two",
+        "output": "part one\npart two",
         "response_id": "msg-test-123",
     }
     assert len(result["prompt_digest"]) == 64
