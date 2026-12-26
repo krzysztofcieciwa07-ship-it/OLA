@@ -44,6 +44,31 @@ def test_wait_for_schema_fails_closed_after_timeout(monkeypatch):
     assert called == [True]
 
 
+def test_wait_for_schema_allows_migrations_that_take_longer_than_two_minutes(monkeypatch):
+    """Worker pre-deploy wait must outlast the observed 140-second staging migration."""
+    barrier = load_barrier()
+    assert barrier.DEFAULT_SCHEMA_WAIT_TIMEOUT_SECONDS == 300.0
+    clock = [0.0]
+    attempts = [0]
+
+    monkeypatch.setattr(barrier.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        barrier.time,
+        "sleep",
+        lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+
+    def verify():
+        attempts[0] += 1
+        if clock[0] < 180.0:
+            raise RuntimeError("API migration still running")
+
+    barrier.wait_for_schema(verify)
+    assert clock[0] >= 180.0
+    assert clock[0] < 300.0
+    assert attempts[0] > 60
+
+
 @pytest.mark.parametrize(
     "timeout,poll",
     [(0, 1), (-1, 1), (1, 0), (1, -1)],
