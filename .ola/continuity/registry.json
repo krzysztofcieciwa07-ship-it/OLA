@@ -241,7 +241,7 @@
     }
   ],
   "latest_reconciliation": {
-    "observed_at": "2026-12-26",
+    "observed_at": "2026-12-26T06:03:00Z",
     "main": {
       "branch": "main",
       "sha": "07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1",
@@ -361,39 +361,39 @@
           ".ola/continuity/registry.json"
         ],
         "state": "OPEN_DRAFT",
-        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; latest completed exact-head matrix before this registry update on ba024e19b96e4852d3243b39f90bb69cc0943b2e: 20 success, 4 failure, 0 in progress; failures are the optional OpenAI credential gate in NINA, E2E and Product Gate plus the downstream Final Production Gate; fix is in #459 but not integrated; no full-matrix PASS; trusted signing and independent review remain outstanding.",
+        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check passed on the prior head; exact-head CI snapshot for 48818eb14c9c202b602d4f71d7361a80d1240f19: 24 completed workflow runs, 20 SUCCESS, 4 FAILURE, 0 IN_PROGRESS (observed 2026-12-26T06:03:00Z). The four failures are the known optional-OpenAI credential gate in NINA, E2E and Product Gate plus the downstream Final Production Gate. PR #459 contains the guard fix and passes 25/25 on its own exact head, but it is not integrated into main or this branch. This registry update creates a new head; its own exact-head checks are pending. Keep Draft; no full-matrix PASS, trusted signing, or independent review is claimed.",
         "scope": "single canonical continuity registry only",
         "latest_ci_observation": {
-          "observed_at_utc": "2026-12-26T04:58:08Z",
-          "tested_head_sha": "ba024e19b96e4852d3243b39f90bb69cc0943b2e",
+          "observed_at_utc": "2026-12-26T06:03:00Z",
+          "tested_head_sha": "48818eb14c9c202b602d4f71d7361a80d1240f19",
           "workflow_runs": 24,
           "completed_success": 20,
           "completed_failure": 4,
           "in_progress": 0,
           "failures": [
             {
-              "run": 51896608582,
-              "job": 160450132489,
+              "run": 51899875499,
+              "job": 160460623249,
               "gate": "Nina Real Runtime Provenance Gate (OpenAI optional)",
-              "cause": "OPENAI_AVAILABLE=false, but the credential-validation step still requires OPENAI_API_KEY; real runtime and independent IGOR jobs are skipped."
+              "cause": "The step 'Require and validate OpenAI credential for first-party runtime gate' fails although OPENAI_AVAILABLE=false; the independent IGOR job is skipped."
             },
             {
-              "run": 51896608578,
-              "job": 160450132232,
+              "run": 51899875470,
+              "job": 160460623217,
               "gate": "OLA E2E Gate",
-              "cause": "Core pytest, README guarantee, image build and independent runtime E2E pass; the same OpenAI credential step fails, so real six-agent and controlled invoice proof steps are skipped and the runtime proof manifest is incomplete."
+              "cause": "The same optional OpenAI credential step fails; runtime proof capture then fails because the controlled runtime evidence stage did not run."
             },
             {
-              "run": 51896608601,
-              "job": 160450132275,
+              "run": 51899875397,
+              "job": 160460623125,
               "gate": "OLA DI-OS Product Gate",
-              "cause": "Unit/contract tests, image build and product-surface verification pass; the optional OpenAI credential step fails and downstream real-agent checks are skipped."
+              "cause": "The step 'Require and validate OpenAI credential for first-party runtime gate' fails although OPENAI_AVAILABLE=false."
             },
             {
-              "run": 51896608530,
-              "job": 160450132625,
+              "run": 51899875464,
+              "job": 160460623315,
               "gate": "OLA FINAL PRODUCTION GATE",
-              "cause": "Required-evidence aggregation rejects the upstream NINA/E2E/Product Gate failures; release-image and attestation steps remain skipped."
+              "cause": "The required-evidence verification and final production manifest correctly reject the upstream failures; release attestation is skipped."
             }
           ],
           "prerequisite_pr": 459,
@@ -426,14 +426,14 @@
           "action_commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
           "action_commit_signature": "GITHUB_VERIFIED"
         },
-        "status": "OPEN_DRAFT; 3-file read-back and targeted checks pass; last observed exact-head matrix on 688fe517ab1fc42b0d87dd1be162adc61e1b2d40: 20 success, 4 failure, 1 in progress. Failures trace to the optional-OpenAI workflow defect already fixed in PR #459; the E2E invoice proof is skipped as a consequence. Do not close Dependabot sources or merge until #459 is integrated, all exact-head checks pass, trusted signing and independent review are complete.",
+        "status": "OPEN_DRAFT; 3-file read-back and targeted checks passed; exact-head matrix on 688fe517ab1fc42b0d87dd1be162adc61e1b2d40: 25 completed workflow runs, 21 SUCCESS, 4 FAILURE, 0 IN_PROGRESS (observed 2026-12-26T06:03:00Z). Failed gates are the same optional-OpenAI prerequisite in NINA, E2E and Product Gate plus downstream Final Production Gate. PR #459 contains the prerequisite fix but is not integrated. Re-run this exact dependency candidate after #459 is integrated; keep source Dependabot PRs open and do not merge until exact-head checks, trusted signing and independent review are complete.",
         "rationale": [
           "#411 and #456 both edit requirements.txt; one combined path prevents competing contents commits.",
           "#451 and #454 both edit .github/workflows/codeql.yml; the two separate action uses were updated together.",
           "#453 updates upload-sarif in a different workflow; both occurrences were included."
         ],
         "current_exact_head_ci": {
-          "observed_at_utc": "2026-12-26T04:58:08Z",
+          "observed_at_utc": "2026-12-26T06:03:00Z",
           "tested_head_sha": "688fe517ab1fc42b0d87dd1be162adc61e1b2d40",
           "workflow_runs": 25,
           "completed_success": 21,
