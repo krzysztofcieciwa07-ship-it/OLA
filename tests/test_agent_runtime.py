@@ -466,3 +466,17 @@ def test_anthropic_runtime_rejects_invalid_api_version(monkeypatch):
     with pytest.raises(ValueError, match="YYYY-MM-DD"):
         _invoke_llm("codeact", "calculate 1+1", {})
 
+def test_anthropic_deterministic_mode_never_calls_external_provider(monkeypatch):
+    import httpx
+    from app.agent_runtime import _invoke_llm
+
+    monkeypatch.setenv("OLA_LLM_MODE", "deterministic")
+    monkeypatch.setenv("OLA_LLM_PROVIDER", "anthropic")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("deterministic mode must not make Anthropic requests")
+
+    monkeypatch.setattr(httpx, "post", forbidden)
+    assert _invoke_llm("codeact", "calculate 1+1", {}) is None
+
