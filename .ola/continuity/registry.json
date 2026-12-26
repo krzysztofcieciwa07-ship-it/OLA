@@ -357,12 +357,11 @@
         "number": 460,
         "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/460",
         "branch": "maintenance/continuity-reconciliation-20261226",
-        "head_sha": "c1cec708e5e43da37dab2fd4243b8f457ac1d628",
         "changed_files": [
           ".ola/continuity/registry.json"
         ],
         "state": "OPEN_DRAFT",
-        "status": "JSON_READBACK_AND_TASK_SCHEMA_SELF_CHECK_PASS; exact-head CI pending",
+        "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; exact-head CI pending",
         "scope": "single canonical continuity registry only"
       }
     },
