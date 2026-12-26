@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": "OLA-DI-OS",
   "bootstrap_inventory_incomplete": true,
-  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation.",
+  "notes": "BOOTSTRAP PARTIAL INVENTORY: selected 2026-10-17 public GitHub PR/Issue/main-code evidence indexed; full history is NOT reconciled. Open PR != absent functionality, CI success != production approval, and missing task != unfinished task. Check exact commit/target/source before any implementation. | 2026-12-26 refresh: main remains the authoritative source at 07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1; no main ref, runtime or Neon migration was changed. The open PR backlog was reclassified against live PR heads; two duplicate PRs were closed without deleting their branches. See latest_reconciliation and the three new blocked/partial acceptance tasks.",
   "source_repository": "https://github.com/krzysztofcieciwa07-ship-it/OLA",
   "tasks": [
     {
@@ -154,6 +154,254 @@
         "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/107"
       ],
       "scope_note": "Overlapping staged features, most unmerged and draft. Avoid creating separate duplicate replacement implementations; integration depends on review/signatures."
+    },
+    {
+      "id": "OLA-TENANT-001",
+      "title": "Reconcile and implement one database-verifiable tenant isolation path on current main",
+      "priority": 0,
+      "state": "IN_PROGRESS",
+      "verification": "PARTIAL",
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/434",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/244",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/237",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/233"
+      ],
+      "current_findings": [
+        "PR #434 is an HMAC/GUC trust model and is 69 commits behind current main; keep HOLD.",
+        "PR #244 records the database-verifiable API-key, worker-claim and Checkout-Session architecture, but it is closed/unmerged and stale; treat it as a source candidate, not an accepted implementation.",
+        "The default Neon staging branch has no tenant RLS policies and RLS is disabled on all 10 public tables.",
+        "The Neon child branch br-wispy-sun-bamgehdw has 10/10 manually applied ENABLE+FORCE RLS policies; this is not proof that the Python migration ran end-to-end."
+      ],
+      "acceptance_conditions": [
+        "One canonical architecture is chosen and documented in the implementation tests; no mixed HMAC and database-trusted authorization paths.",
+        "The integration branch is based on the exact current main SHA and preserves Human Gate plus Evidence V4/V5 contracts.",
+        "PostgreSQL 17 tests prove cross-tenant read/write denial, missing-context denial, replay denial, pooled-connection reuse, webhook ownership and worker claim isolation.",
+        "The real migration command is executed on a disposable Neon child branch and exact schema/policy/role/trigger state is independently read back."
+      ]
+    },
+    {
+      "id": "OLA-STAGING-001",
+      "title": "Restore Railway staging only after exact-main PostgreSQL migration rehearsal and runtime verification",
+      "priority": 0,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/459",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/434",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/migrate_postgres.py",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/scripts/wait_for_postgres_schema.py"
+      ],
+      "current_findings": [
+        "Railway production services and staging API/worker report offline.",
+        "Staging services still point to source SHA 81a9156fe0070743e7ab7a621783f6e5499b3f4e, 33 commits behind current main at the audit snapshot; last recorded API and worker deployments failed on 2026-12-05.",
+        "Default Neon staging has 10 public tables, 8 V2 evidence rows, no tenant RLS policies, and no Human Gate membership/nonce or Revolut inbox tables.",
+        "The current main migration is explicit and startup verification is fail-closed; do not make startup silently apply DDL."
+      ],
+      "acceptance_conditions": [
+        "Current main-bound staging source and build SHA are verified before deployment.",
+        "Disposable child migration and rollback rehearsal pass with row counts, sequence/hash-chain continuity, policy/trigger/role read-back and restore evidence.",
+        "Migration and runtime credentials are distinct and least-privilege; no broad privilege inheritance is present.",
+        "API and worker deploy separately, pass /readyz and worker identity/schema checks, and produce fresh source-bound runtime evidence."
+      ]
+    },
+    {
+      "id": "OLA-HUMAN-GATE-001",
+      "title": "Complete the real interactive OIDC, membership, signed approval and one-use nonce Human Gate",
+      "priority": 0,
+      "state": "BLOCKED",
+      "verification": "BLOCKED",
+      "proof": null,
+      "watched_files": {},
+      "source_links": [
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/blob/main/docs/security/HUMAN_GATE_V1_RELEASE_BLOCK.md",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/368",
+        "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/366"
+      ],
+      "current_findings": [
+        "The current main-line contract explicitly keeps paid-order execution, report approval/delivery and NINA approval fail-closed until a real Human Gate is wired.",
+        "PR #368 contains a broad Signed Human Gate candidate but is 316 commits behind current main and has no current exact-head PR workflow evidence or independent approval.",
+        "No live OIDC/JWKS session, external Ed25519 signer/KMS, step-up session or real nonce-use acceptance was observed."
+      ],
+      "acceptance_conditions": [
+        "OIDC issuer/audience/JWKS verification and OLA-owned tenant-scoped membership/version/revocation checks are live.",
+        "A separately managed Ed25519 signing service and trusted public-key registry are configured; test-only signers are rejected in production.",
+        "Execution and customer-report approval actions have separate principals, challenge/expiry/nonce binding and atomic one-use consumption.",
+        "Current PostgreSQL migration and APIs pass positive/negative integration, replay, revocation and separation-of-duties tests.",
+        "A real interactive human acceptance test and independent security review are complete before lifting any fail-closed interlock."
+      ]
     }
-  ]
+  ],
+  "latest_reconciliation": {
+    "observed_at": "2026-12-26",
+    "main": {
+      "branch": "main",
+      "sha": "07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1",
+      "changed": false
+    },
+    "pull_request_backlog": {
+      "open_count": 78,
+      "superseded_closed": [
+        {
+          "pr": 447,
+          "superseded_by": 459,
+          "reason": "same controlled invoice proof workflow; #459 adds OPENAI_AVAILABLE guard so deterministic/Ollama CI does not validate an absent OpenAI key; historical branch retained"
+        },
+        {
+          "pr": 449,
+          "superseded_by": 450,
+          "reason": "all 15 changed paths are retained in #450; newer variant adds loopback-only publisher, backend port isolation, disabled masquerading, pinned unprivileged proxy, sanitized errors and bounded logs; historical branch retained"
+        }
+      ],
+      "workstreams": [
+        {
+          "name": "E2E and source gates",
+          "candidate_pr": 459,
+          "head_sha": "27dd918aae80bea61a5ac8cb7f0bd397270770e1",
+          "checks": "25 completed workflow runs; 25 success",
+          "status": "DRAFT_HOLD",
+          "limits": [
+            "release_attestation NOT_PERFORMED",
+            "human_gate NOT_APPROVED",
+            "four commits unsigned",
+            "no production deployment"
+          ]
+        },
+        {
+          "name": "Windows desktop launcher",
+          "candidate_pr": 450,
+          "head_sha": "165f3699cb9decf1ae6c14990d704605e171e568",
+          "checks": "25 completed workflow runs; 25 success",
+          "status": "DRAFT_HOLD",
+          "limits": [
+            "52 commits ahead / 3 behind current main",
+            "no independent human approval",
+            "commit signature/release attestation not accepted",
+            "no owner-local Windows runtime receipt"
+          ]
+        },
+        {
+          "name": "Tenant isolation",
+          "candidate_pr": 434,
+          "head_sha": "d4e7f656a7db9b36557c0cc468089c41ac8f80c5",
+          "status": "HOLD",
+          "limits": [
+            "HMAC/GUC trust model conflicts with database-verifiable context candidate",
+            "160 ahead / 69 behind current main",
+            "manual Neon child SQL proof only; Python migration not executed end-to-end"
+          ]
+        },
+        {
+          "name": "Signed Human Gate and V5",
+          "candidate_pr": 368,
+          "head_sha": "61def5947624b3b60cd6b898a0e0ff8931c40ba7",
+          "status": "HOLD",
+          "limits": [
+            "196 ahead / 316 behind current main",
+            "no exact-head pull_request workflow runs returned",
+            "no independent approval or live OIDC/signer/nonce acceptance"
+          ]
+        },
+        {
+          "name": "NINA isolated worker",
+          "candidate_prs": [
+            397,
+            398,
+            400
+          ],
+          "status": "PARALLEL_DIVERGED",
+          "limits": [
+            "#397 and #398 share a base but diverge 48/49 commits and 40+ files; do not merge both without a single combined diff review"
+          ]
+        },
+        {
+          "name": "Evidence V5 and release attestation",
+          "candidate_prs": [
+            359,
+            361,
+            362,
+            365
+          ],
+          "status": "STACKED_DRAFT",
+          "limits": [
+            "#365 describes an integrated candidate carrying #359/#361/#362; #365 is a dependency ancestor of #368; the full stack remains unapproved and stale relative to current main"
+          ]
+        },
+        {
+          "name": "Continuity invoice milestones",
+          "candidate_pr": 363,
+          "status": "HOLD",
+          "limits": [
+            "18 ahead / 381 behind current main",
+            "T1-T9-only scope is narrower than the currently authorized broader OLA di-OS recovery; retain as historical milestone evidence only"
+          ]
+        },
+        {
+          "name": "Reverse main synchronization",
+          "candidate_pr": 395,
+          "status": "NOT_FOR_MAIN",
+          "limits": [
+            "PR direction is main as head into integration/full-ola-dios-product-gate as base; not a candidate to merge into main"
+          ]
+        }
+      ]
+    },
+    "runtime": {
+      "railway": {
+        "production": "OFFLINE",
+        "staging_api": "OFFLINE",
+        "staging_worker": "OFFLINE",
+        "staging_source_sha": "81a9156fe0070743e7ab7a621783f6e5499b3f4e",
+        "main_sha": "07c0c1e33b9d4d5678612ba00847f5f55a9fdcd1",
+        "behind_main_commits": 33,
+        "last_recorded_failed_deployments": "2026-12-05"
+      },
+      "neon_default_staging": {
+        "project": "red-surf-47816548",
+        "branch": "br-long-silence-ba4v85h4",
+        "database": "ola_staging",
+        "public_tables": 10,
+        "tenant_rls_enabled_tables": 0,
+        "tenant_rls_forced_tables": 0,
+        "public_policies": 0,
+        "rows": {
+          "tenants": 1,
+          "api_keys": 1,
+          "evidence_records": 8,
+          "checkout_orders": 0,
+          "stripe_events": 0
+        },
+        "evidence_records_version": "V2",
+        "missing_tables": [
+          "human_gate_memberships",
+          "human_gate_approval_nonce_ledger",
+          "revolut_events"
+        ]
+      },
+      "neon_manual_child_proof": {
+        "project": "red-surf-47816548",
+        "branch": "br-wispy-sun-bamgehdw",
+        "tenant_tables_with_rls_and_force": 10,
+        "tenant_policies": 10,
+        "status": "MANUAL_SQL_PROOF_ONLY",
+        "limits": [
+          "synthetic child branch",
+          "not the Python migration command",
+          "no staging parent or production RLS change"
+        ]
+      }
+    },
+    "architecture": {
+      "tenant_isolation_direction": "DATABASE_VERIFIABLE_AUTHENTICATION_CONTEXT",
+      "source_candidate_pr": 244,
+      "hmac_alternative_pr": 434,
+      "status": "NOT_INTEGRATED_ON_CURRENT_MAIN",
+      "human_gate": "FAIL_CLOSED",
+      "evidence_writer": "main append_evidence_atomic still calls append_evidence_v4_locked; V5 writer exists as a candidate but is not the active append path"
+    }
+  }
 }
