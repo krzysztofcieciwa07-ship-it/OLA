@@ -248,7 +248,7 @@
       "changed": false
     },
     "pull_request_backlog": {
-      "open_count": 79,
+      "open_count": 80,
       "superseded_closed": [
         {
           "pr": 447,
@@ -363,6 +363,37 @@
         "state": "OPEN_DRAFT",
         "status": "OPEN_DRAFT; registry JSON read-back and schema self-check pass; exact-head CI pending",
         "scope": "single canonical continuity registry only"
+      },
+      "dependency_refresh": {
+        "number": 461,
+        "url": "https://github.com/krzysztofcieciwa07-ship-it/OLA/pull/461",
+        "branch": "maintenance/dependency-refresh-20261226",
+        "head_sha": "688fe517ab1fc42b0d87dd1be162adc61e1b2d40",
+        "changed_files": [
+          "requirements.txt",
+          ".github/workflows/codeql.yml",
+          ".github/workflows/supply-chain-evidence.yml"
+        ],
+        "source_prs": [
+          411,
+          456,
+          451,
+          454,
+          453
+        ],
+        "included_updates": {
+          "sqlalchemy": "2.1.1 -> 2.1.10",
+          "psycopg": "3.3.9 -> 3.3.10",
+          "codeql_action": "v4.37.4 -> v4.39.7",
+          "action_commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+          "action_commit_signature": "GITHUB_VERIFIED"
+        },
+        "status": "OPEN_DRAFT; file read-back checks passed; exact-head CI pending; commit unsigned",
+        "rationale": [
+          "#411 and #456 both edit requirements.txt; one combined path prevents competing contents commits.",
+          "#451 and #454 both edit .github/workflows/codeql.yml; the two separate action uses were updated together.",
+          "#453 updates upload-sarif in a different workflow; both occurrences were included."
+        ]
       }
     },
     "runtime": {
