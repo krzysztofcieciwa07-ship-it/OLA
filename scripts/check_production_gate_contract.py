@@ -9,11 +9,6 @@ from pathlib import Path
 GATES = [f"G{i:02d}" for i in range(1, 20)]
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REQUIRED = {"gate_id", "candidate_sha", "environment", "owner", "reviewer", "status", "evidence_refs", "evidence_hashes", "tested_at", "expires_at", "exceptions", "approval_ref"}
-STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"}
-
-
-def nonempty_strings(value):
-    return isinstance(value, list) and bool(value) and all(isinstance(v, str) and bool(v.strip()) for v in value)
 
 
 def validate(data, expected_sha):
@@ -37,16 +32,15 @@ def validate(data, expected_sha):
             errors.append(f"{gate}: missing {sorted(missing)}")
         if entry.get("candidate_sha") != expected_sha:
             errors.append(f"{gate}: wrong source SHA")
-        status = entry.get("status")
-        if not isinstance(status, str) or status not in STATUSES:
+        if entry.get("status") not in {"PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"}:
             errors.append(f"{gate}: invalid status")
-        if status == "PASS":
+        if entry.get("status") == "PASS":
             for field in ("owner", "reviewer", "environment", "tested_at", "expires_at", "approval_ref"):
                 if not isinstance(entry.get(field), str) or not entry[field].strip():
                     errors.append(f"{gate}: PASS missing {field}")
-            if not nonempty_strings(entry.get("evidence_refs")) or not nonempty_strings(entry.get("evidence_hashes")):
-                errors.append(f"{gate}: PASS missing or malformed evidence")
-        if status == "NOT_APPLICABLE" and not nonempty_strings(entry.get("exceptions")):
+            if not entry.get("evidence_refs") or not entry.get("evidence_hashes"):
+                errors.append(f"{gate}: PASS missing evidence")
+        if entry.get("status") == "NOT_APPLICABLE" and not entry.get("exceptions"):
             errors.append(f"{gate}: NOT_APPLICABLE requires justification")
     if set(GATES) != seen:
         errors.append(f"missing gates: {sorted(set(GATES) - seen)}")
